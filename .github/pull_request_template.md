@@ -1,0 +1,18 @@
+## Description
+
+<!-- Explain the motivation, what changed, and any effect on contributors. -->
+
+## Related issues
+
+<!-- Link related issues. Use "Closes #123" only when this PR fully resolves one. -->
+
+## Validation
+
+<!-- Describe the checks performed. There are currently no application tests. -->
+
+## Checklist
+
+- [ ] I read the [contribution guide](https://github.com/Azure/double/blob/main/CONTRIBUTING.md).
+- [ ] I kept this change focused and updated related documentation.
+- [ ] I checked changed links and previewed affected Markdown or issue forms.
+- [ ] I removed credentials and private data from the changes and examples.

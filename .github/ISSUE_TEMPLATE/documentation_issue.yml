@@ -1,0 +1,25 @@
+name: Documentation feedback
+description: Report missing, incorrect, or unclear documentation.
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials or private data.
+  - type: input
+    id: location
+    attributes:
+      label: Documentation location
+      description: Provide the URL or repository path of the affected page.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What needs improvement?
+      description: Describe what is missing, incorrect, or unclear.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested improvement
+      description: Explain how the documentation could be improved.

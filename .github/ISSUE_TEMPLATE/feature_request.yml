@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement or discuss a project capability.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository has no emulator implementation yet. Proposals help shape the project.
+        Do not include credentials or private data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the need and who would benefit.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Explain the behavior or improvement you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe other approaches or workarounds you considered.

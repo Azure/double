@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://aka.ms/SECURITY.md
+    about: Follow Microsoft's private security reporting guidance instead of opening a public issue.
+  - name: Azure service and subscription support
+    url: https://azure.microsoft.com/support/
+    about: Get support for Azure services rather than this repository.
