@@ -1,5 +1,7 @@
 # Azure Double
 
+<img src="assets/azure-double.svg" alt="Azure Double: the Azure mark and its outlined test double" width="180">
+
 **Double** is a locally runnable emulator for Azure Services that allows you to test Azure solutions hermetically. Its name references the concept of Test Doubles given its aim to allow developers to test their changes locally before deployment. It implements fakes for portions of the Azure control plane and data plane that are not already covered by existing emulators (e.g., Azurite) and has a single executable and management experience. With Azure Double you can develop locally, and deploy globally.
 
 ## Project status
