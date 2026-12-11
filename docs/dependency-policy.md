@@ -151,7 +151,7 @@ exit 0
 
 ## Update dependencies
 
-Dependabot proposes new versions of the workspace crates in pull requests, and each proposal passes the same check as any other change. The [contribution guide](../CONTRIBUTING.md#continuous-integration) describes its schedule.
+Dependabot proposes new versions of the crates the workspace depends on in pull requests. CI runs `cargo xtask ci`, which includes `cargo xtask deny`, on each proposal. The [contribution guide](../CONTRIBUTING.md#continuous-integration) describes its schedule.
 
 ## Change the policy
 
