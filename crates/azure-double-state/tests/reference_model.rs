@@ -1,7 +1,7 @@
 //! Generated operation sequences compare the store with a plain-Rust reference model. A failing
-//! sequence is reduced and reported with the seed that reproduces it. The seed is fixed unless
-//! `PROPTEST_RNG_SEED` sets another. Failures aren't saved to a file, so an earlier failure can't
-//! change which sequences a later run checks.
+//! sequence is reduced to a minimal one, and the failure prints that sequence. The seed is fixed
+//! unless `PROPTEST_RNG_SEED` sets another, which reruns the generation from that seed. Failures
+//! aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
 
 #[path = "support/model.rs"]
 mod model;
