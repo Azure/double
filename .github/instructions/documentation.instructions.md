@@ -1,6 +1,6 @@
 ---
 description: Rules for writing or changing documentation in Azure Double.
-applyTo: "docs/**/*.md,README.md,**/README.md"
+applyTo: "docs/**/*.md,README.md,**/README.md,CONTRIBUTING.md,AGENTS.md"
 ---
 
 # Documentation instructions
@@ -30,7 +30,7 @@ An **entity** is something a reader knows by name, such as a service, a CLI comm
 
 ## Put pages under docs
 
-These rules cover every Markdown page under `docs/`, the root `README.md`, and every `README.md` in a subfolder.
+These rules cover every Markdown page under `docs/`, the root `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, and every `README.md` in a subfolder.
 
 - Put documentation under `docs/`. [The overview](../../docs/overview.md) is the entry point. It says what the emulators and the factory are and links to every page.
 - Describe architecture on two pages. `docs/architecture.md` covers the emulators: the components that exist, how they relate, and links to their code. [The factory design](../../docs/design/factory.md) is the factory architecture.
@@ -48,7 +48,9 @@ Use the following questions to find gaps. The pages read as ordinary prose and d
 | Concept | What is this and why does it exist? | Short explanation, often with a structural diagram |
 | Process | What happens inside the product, including on failure? | Behavioral diagram with a short explanation |
 | Procedure | What do I do, and how do I know each step worked? | Numbered steps with expected results |
-| Principle | What do I choose when a procedure doesn't fit, and why? | Rule with its reason, or a decision table |
+| Principle | What's the best practice, what do I choose when a procedure doesn't fit, and why? | Best practice with its reason, or a decision table |
+
+Cover all five kinds for each aspect of each entity when that aspect teaches a reader how to do something. Elsewhere, leave out a kind the reader wouldn't miss rather than pad a niche aspect.
 
 For each aspect, list the reader's questions, find the page that answers each one, and write the missing answers.
 
@@ -62,7 +64,7 @@ Draw a diagram when prose hides the parts of a system or the order of events. Us
 | What happens in one interaction, including on failure? | `sequenceDiagram` with an `alt` block for the failure |
 | Which states does something move through and what causes each change? | `stateDiagram-v2` |
 
-Draw what the code does. Each node and edge matches an implemented component or relationship. Use the same names in the diagram and prose. Introduce the diagram with a sentence explaining what it shows for readers who can't see it. Check that the diagram renders before you commit it.
+Draw what the code does. Each node and edge matches an implemented component or relationship. Use the same names in the diagram and prose. Introduce the diagram with a sentence explaining what it shows for readers who can't see it. Check that the diagram renders in the pull request's file view.
 
 ## Capture screenshots and terminal output
 
