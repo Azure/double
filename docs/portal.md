@@ -39,4 +39,6 @@ Every focus outline has at least 3:1 contrast with the color behind it.
 
 The portal has one light theme. A browser set to prefer a dark theme shows the same light page. When the window is narrower than 38rem, the Workspace links sit in a row above the page content.
 
+In a forced-colors mode, such as a Windows contrast theme, the browser draws the portal in the theme's colors. The top bar, the navigation, the current page, and the notice lose their background tints. The current page keeps the bar on its left edge and the notice keeps its left border, so both still stand out, and focus outlines stay 3 pixels wide in a color the theme sets.
+
 The Workspace links use the [Fluent UI](https://github.com/microsoft/fluentui) link component, which `navigation.js` defines before the page draws. If that script is blocked or missing, the Workspace links can't be clicked or reached with Tab. **Azure Double** in the top bar and **Skip to content** still work. To fix it, rebuild the portal as the [portal README](../portal/README.md) describes and check that `dist/navigation.js` exists.
