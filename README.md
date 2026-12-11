@@ -24,7 +24,7 @@ This repository currently contains project documentation and community contribut
 
 ## Releases and coverage
 
-Each release will list the services, API versions, and clients it supports on the [releases page](https://github.com/Azure/double/releases). Azure Double supports only what a release's support matrix shows.
+Each release lists the services, API versions, and clients it supports on the [releases page](https://github.com/Azure/double/releases). Azure Double supports only what a release's support matrix shows.
 
 ## Project scope
 
