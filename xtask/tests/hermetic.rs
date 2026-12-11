@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
@@ -27,14 +28,20 @@ fn concurrent_runs_have_disjoint_names_and_manifests() {
     let b = task(&["start"]);
     let a = first.join().unwrap();
     assert_ne!(a, b);
-    let x = task(&["create", &a, "directory", "client"]);
-    let y = task(&["create", &b, "directory", "client"]);
-    assert_ne!(x, y);
-    for (name, id, other) in [(&x, &a, &b), (&y, &b, &a)] {
-        assert!(name.contains(id));
-        let manifest = manifest(id).to_string();
-        assert!(manifest.contains(name));
-        assert!(!manifest.contains(other));
+    for (op, kind) in [
+        ("create", "directory"),
+        ("reserve", "container"),
+        ("reserve", "image"),
+    ] {
+        let x = task(&[op, &a, kind, "client"]);
+        let y = task(&[op, &b, kind, "client"]);
+        assert_ne!(x, y);
+        for (name, id, other) in [(&x, &a, &b), (&y, &b, &a)] {
+            assert!(name.contains(id));
+            let manifest = manifest(id).to_string();
+            assert!(manifest.contains(name));
+            assert!(!manifest.contains(other));
+        }
     }
     for id in [a, b] {
         fs::remove_dir_all(run_dir(&id)).unwrap();
@@ -168,6 +175,163 @@ fn workspace_identity_uses_fnv1a() {
     fs::remove_dir_all(run_dir(&id)).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn absence_uses_status_not_diagnostic_text() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let id = task(&["start"]);
+    let name = task(&["reserve", &id, "container", "client"]);
+    let dir = run_dir(&id);
+    let shim = dir.join("podman");
+    for (status, success) in [(125, false), (1, true)] {
+        fs::write(
+            &shim,
+            format!("#!/bin/sh\necho 'no such container {name}' >&2\nexit {status}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .env("PATH", &dir)
+            .args(["run", "cleanup", &id, "--runtime", "podman"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "engine exit {status}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Podman picks a free host port when it creates a container and binds the
+/// port when the container starts, so another socket can take it in between.
+/// This stand-in reports that collision for the first start only, or reports a
+/// different start error every time.
+#[cfg(unix)]
+fn publish_with_start_error(message: &str, once: bool) -> (String, std::process::Output, String) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let id = task(&["start"]);
+    let dir = run_dir(&id);
+    let labels = format!(r#"{{"org.azure.double.run":"{id}"}}"#);
+    let shim = format!(
+        r#"#!/bin/sh
+d='{dir}'
+echo "$*" >> "$d/calls"
+case "$1 $2" in
+"network exists") test -e "$d/network" || exit 1 ;;
+"network create") : > "$d/network" ;;
+"network inspect") echo '[{{"labels":{labels}}}]' ;;
+"container exists") test -e "$d/container" || exit 1 ;;
+"container inspect") echo '[{{"Config":{{"Labels":{labels}}}}}]' ;;
+"container rm") rm "$d/container" ;;
+run*)
+  : > "$d/container"
+  if [ {once} = false ] || [ ! -e "$d/collided" ]; then
+    : > "$d/collided"
+    echo 'Error: {message}' >&2
+    exit 126
+  fi
+  echo started ;;
+port*) echo 127.0.0.1:40000 ;;
+*) exit 2 ;;
+esac
+"#,
+        dir = dir.display(),
+    );
+    fs::write(dir.join("podman"), shim).expect("write stand-in");
+    fs::set_permissions(dir.join("podman"), fs::Permissions::from_mode(0o700))
+        .expect("make stand-in executable");
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .args([
+            "run",
+            "--runtime",
+            "podman",
+            "publish",
+            &id,
+            "web",
+            "8080",
+            "image",
+            "--",
+            "serve",
+        ])
+        .output()
+        .expect("launch xtask");
+    let calls = fs::read_to_string(dir.join("calls")).expect("stand-in call log");
+    (id, out, calls)
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_starts_again_when_another_socket_takes_the_chosen_port() {
+    let (id, out, calls) = publish_with_start_error(
+        "rootlessport listen tcp 127.0.0.1:36437: bind: address already in use",
+        true,
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "40000");
+    let name = format!("double-{id}-web");
+    let steps: Vec<_> = calls
+        .lines()
+        .filter(|call| call.starts_with("run ") || call.starts_with("container rm "))
+        .map(|call| call.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(steps, ["run", "container", "run"], "{calls}");
+    assert!(
+        calls.contains(&format!("container rm --force {name}\n")),
+        "{calls}"
+    );
+    let container = &manifest(&id)["resources"][1];
+    assert_eq!(container["name"], name.as_str());
+    assert_eq!(container["state"], "created");
+    assert_eq!(container["port"]["host"], 40000);
+    fs::remove_dir_all(run_dir(&id)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_does_not_start_again_after_other_start_errors() {
+    let (id, out, calls) = publish_with_start_error("crun: permission denied", false);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("permission denied"));
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|call| call.starts_with("run "))
+            .count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(manifest(&id)["resources"][1]["state"], "pending");
+    fs::remove_dir_all(run_dir(&id)).unwrap();
+}
+
+#[test]
+fn engine_launch_error_names_runtime() {
+    let id = task(&["start"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .env("PATH", run_dir(&id))
+        .args([
+            "run",
+            "create",
+            &id,
+            "volume",
+            "data",
+            "--runtime",
+            "podman",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("podman"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::remove_dir_all(run_dir(&id)).unwrap();
+}
+
 #[test]
 fn invalid_runtime_or_resource_cannot_change_a_run() {
     for args in [vec!["start"], vec!["start", "--runtime", "other"]] {
@@ -179,18 +343,20 @@ fn invalid_runtime_or_resource_cannot_change_a_run() {
     let dir = run_dir(&id);
     let original = snapshot(&dir);
     let long = "a".repeat(33);
-    let mut attempts: Vec<Vec<&str>> = [
-        "",
-        "client-",
-        "-option",
-        "../outside",
-        "two/parts",
-        "UPPER",
-        &long,
-    ]
-    .into_iter()
-    .map(|role| vec!["create", &id, "directory", role, "--runtime", "podman"])
-    .collect();
+    let mut attempts: Vec<Vec<&str>> = Vec::new();
+    for (op, kind) in [("create", "directory"), ("reserve", "image")] {
+        for role in [
+            "",
+            "client-",
+            "-option",
+            "../outside",
+            "two/parts",
+            "UPPER",
+            &long,
+        ] {
+            attempts.push(vec![op, &id, kind, role, "--runtime", "podman"]);
+        }
+    }
     attempts.push(vec!["cleanup", &id, "--runtime", "docker"]);
     for args in attempts {
         assert!(!call(&args).status.success(), "{args:?}");

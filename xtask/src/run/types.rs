@@ -1,3 +1,5 @@
+use std::num::NonZeroU16;
+
 use super::Result;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,20 +24,32 @@ impl Runtime {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    Container,
     Directory,
+    Image,
+    Network,
+    Volume,
 }
 
 impl Kind {
     pub fn parse(name: &str) -> Result<Self> {
         match name {
+            "container" => Ok(Self::Container),
             "directory" => Ok(Self::Directory),
+            "image" => Ok(Self::Image),
+            "network" => Ok(Self::Network),
+            "volume" => Ok(Self::Volume),
             _ => Err("unknown resource kind".into()),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Container => "container",
             Self::Directory => "directory",
+            Self::Image => "image",
+            Self::Network => "network",
+            Self::Volume => "volume",
         }
     }
 }
@@ -63,4 +77,10 @@ impl State {
             Self::Created => "created",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Port {
+    pub container: NonZeroU16,
+    pub host: NonZeroU16,
 }
