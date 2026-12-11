@@ -17,6 +17,31 @@ Options:
 ";
 const CHECK_USAGE: &str = "Usage: azure-double directory check <file>";
 
+const ROOT_FIELDS: &[&str] = &["tenants"];
+const TENANT_FIELDS: &[&str] = &[
+    "id",
+    "domain",
+    "displayName",
+    "users",
+    "groups",
+    "applications",
+];
+const USER_FIELDS: &[&str] = &["id", "userPrincipalName", "displayName", "password"];
+const GROUP_FIELDS: &[&str] = &[
+    "id",
+    "displayName",
+    "mailNickname",
+    "securityEnabled",
+    "members",
+];
+const APPLICATION_FIELDS: &[&str] = &[
+    "appId",
+    "displayName",
+    "redirectUris",
+    "certificates",
+    "graphApplicationPermissions",
+];
+
 #[derive(Default)]
 struct Counts {
     tenants: usize,
@@ -76,21 +101,23 @@ fn usage_error(problem: &str, argument: Option<&OsStr>) -> io::Result<ExitCode> 
 
 fn check_file(path: OsString) -> io::Result<ExitCode> {
     let Ok(input) = fs::read(path) else {
-        return report_error("file: could not be read; check that it exists and is readable");
+        return report_errors(&[
+            "file: could not be read; check that it exists and is readable".to_owned(),
+        ]);
     };
     let document = match serde_json::from_slice::<Value>(&input) {
         Ok(document) => document,
         Err(error) => {
-            return report_error(&format!(
+            return report_errors(&[format!(
                 "document: invalid JSON at line {} column {}",
                 error.line(),
                 error.column()
-            ));
+            )]);
         }
     };
     let counts = match validate_directory(&document) {
         Ok(counts) => counts,
-        Err(error) => return report_error(&error),
+        Err(errors) => return report_errors(&errors),
     };
 
     let report = json!({
@@ -104,17 +131,32 @@ fn check_file(path: OsString) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn report_error(message: &str) -> io::Result<ExitCode> {
+fn report_errors(errors: &[String]) -> io::Result<ExitCode> {
     let report = json!({
         "valid": false,
-        "errors": [message]
+        "errors": errors
     });
     writeln!(io::stderr().lock(), "{report}")?;
     Ok(ExitCode::FAILURE)
 }
 
-fn validate_directory(document: &Value) -> Result<Counts, String> {
+/// Validates `document` and returns its counts, or its errors: each unknown field that the check
+/// reached, by path, then the first rule that the document breaks.
+fn validate_directory(document: &Value) -> Result<Counts, Vec<String>> {
+    let mut unknown = Vec::new();
+    match check_directory(document, &mut unknown) {
+        Ok(counts) if unknown.is_empty() => Ok(counts),
+        Ok(_) => Err(unknown),
+        Err(error) => {
+            unknown.push(error);
+            Err(unknown)
+        }
+    }
+}
+
+fn check_directory(document: &Value, unknown: &mut Vec<String>) -> Result<Counts, String> {
     let root = object(document, "document")?;
+    unknown_fields(root, ROOT_FIELDS, "", unknown);
     let tenants = array_field(root, "tenants", "")?;
     if tenants.is_empty() {
         return Err("tenants: expected at least one tenant".to_owned());
@@ -127,6 +169,7 @@ fn validate_directory(document: &Value) -> Result<Counts, String> {
     for (tenant_index, tenant) in tenants.iter().enumerate() {
         let tenant_path = format!("tenants[{tenant_index}]");
         let tenant = object(tenant, &tenant_path)?;
+        unknown_fields(tenant, TENANT_FIELDS, &tenant_path, unknown);
         let id = guid_field(tenant, "id", &tenant_path)?;
         if !tenant_ids.insert(id.to_ascii_lowercase()) {
             return Err(format!("{tenant_path}.id: duplicate tenant ID"));
@@ -146,6 +189,7 @@ fn validate_directory(document: &Value) -> Result<Counts, String> {
         for (user_index, user) in users.iter().enumerate() {
             let user_path = format!("{tenant_path}.users[{user_index}]");
             let user = object(user, &user_path)?;
+            unknown_fields(user, USER_FIELDS, &user_path, unknown);
             let id = guid_field(user, "id", &user_path)?;
             if !object_ids.insert(id.to_ascii_lowercase()) {
                 return Err(format!("{user_path}.id: duplicate object ID"));
@@ -159,6 +203,7 @@ fn validate_directory(document: &Value) -> Result<Counts, String> {
         for (group_index, group) in groups.iter().enumerate() {
             let group_path = format!("{tenant_path}.groups[{group_index}]");
             let group = object(group, &group_path)?;
+            unknown_fields(group, GROUP_FIELDS, &group_path, unknown);
             let id = guid_field(group, "id", &group_path)?;
             if !object_ids.insert(id.to_ascii_lowercase()) {
                 return Err(format!("{group_path}.id: duplicate object ID"));
@@ -184,6 +229,7 @@ fn validate_directory(document: &Value) -> Result<Counts, String> {
         for (application_index, application) in applications.iter().enumerate() {
             let application_path = format!("{tenant_path}.applications[{application_index}]");
             let application = object(application, &application_path)?;
+            unknown_fields(application, APPLICATION_FIELDS, &application_path, unknown);
             let app_id = guid_field(application, "appId", &application_path)?;
             if !application_ids.insert(app_id.to_ascii_lowercase()) {
                 return Err(format!(
@@ -213,6 +259,21 @@ fn object<'a>(value: &'a Value, path: &str) -> Result<&'a serde_json::Map<String
     value
         .as_object()
         .ok_or_else(|| format!("{path}: expected an object"))
+}
+
+/// Adds the path of each field in `value` that `known` doesn't name. The path names the field
+/// but never its value.
+fn unknown_fields(
+    value: &serde_json::Map<String, Value>,
+    known: &[&str],
+    parent: &str,
+    unknown: &mut Vec<String>,
+) {
+    for name in value.keys() {
+        if !known.contains(&name.as_str()) {
+            unknown.push(format!("{}: unknown field", field_path(parent, name)));
+        }
+    }
 }
 
 fn field<'a>(

@@ -10,7 +10,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 | Page | What it covers |
 |---|---|
-| [CLI guide](cli.md) | The `azure-double` command: build it, show help, the banner, and the version, usage errors, and exit status |
+| [CLI guide](cli.md) | The `azure-double` command: build it, show help, the banner, and the version, the `directory` command group that checks a directory configuration file, usage errors, and exit status |
 | [Portal](portal.md) | The local portal's pages, navigation, keyboard use, and appearance |
 | [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal sources, the state engine, and the lint policy |
 | [State store design](design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
