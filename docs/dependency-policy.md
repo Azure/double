@@ -17,7 +17,7 @@ The advisory check reads the database already on disk and never downloads it. Th
 
 Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside a newer version of the same crate. Each entry names one crate at one version, so any other version of that crate, and a second version of any other crate, still fails the check. This section is the one place that explains each entry.
 
-Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires the four older versions below, while the rest of the graph uses newer ones. No workspace crate depends on shuttle yet. The list lets a crate add shuttle as a development dependency for its tests, and development dependencies never reach the emulator itself.
+Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires the four older versions below, while the rest of the graph uses newer ones. The list lets shuttle be a development dependency of `azure-double-state`, whose [linearizability tests](design/state-store.md#tests) use it. Development dependencies never reach the emulator itself.
 
 | Allowed version | Why shuttle 0.9 needs it | Newer version beside it |
 |---|---|---|
