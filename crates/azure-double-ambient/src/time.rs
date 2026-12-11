@@ -45,8 +45,9 @@ impl SystemClock {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "SystemClock is the one reader of the host clocks. Service code reads time from a \
-              Clock, which takes host readings as values so tests can inject them."
+    reason = "SystemClock is the only reader of the host clocks for service code. Service \
+              code reads time from a Clock, which takes host readings as values so tests can \
+              inject them."
 )]
 fn read_host_clocks() -> (SystemTime, Instant) {
     (SystemTime::now(), Instant::now())
