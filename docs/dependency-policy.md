@@ -149,6 +149,10 @@ $ echo "exit $?"
 exit 0
 ```
 
+## Update dependencies
+
+Dependabot proposes new versions of the workspace crates in pull requests, and each proposal passes the same check as any other change. The [contribution guide](../CONTRIBUTING.md#continuous-integration) describes its schedule.
+
 ## Change the policy
 
 The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) says how to submit a change to `deny.toml`.
