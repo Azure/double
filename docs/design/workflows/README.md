@@ -2,6 +2,10 @@
 
 Loading the plugin makes the factory available in a contributor's session. It does not start a build. A request or a named command supplies the intent. The plugin identifies the matching entry below; the runner starts it with the requested scope and the permissions already granted. A question about how the factory works does not start a run.
 
+## Entry points
+
+Each row pairs an event or request with the workflow it starts, where that workflow runs, and what it returns.
+
 | What starts it | Entry point | Where it runs and what it returns |
 |---|---|---|
 | A contributor asks for several services, a shared prerequisite, or a service without a bounded use case | [Plan](planning.md) | The contributor's checkout. Returns a plan for review on a plan-only request; on a build request it also starts the ready work. |
