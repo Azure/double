@@ -211,6 +211,7 @@ impl<V> Snapshot<V> {
 pub struct Store<V> {
     state: ArcSwap<State<V>>,
     origin: Arc<Origin>,
+    yield_point: fn(),
 }
 
 impl<V> Default for Store<V> {
@@ -223,6 +224,19 @@ impl<V> Store<V> {
     /// Creates an empty store.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_yield_point(|| {})
+    }
+
+    /// Creates an empty store that calls `yield_point` wherever two writes can interleave.
+    ///
+    /// This constructor is a scheduling hook for concurrency tests. Production code uses
+    /// [`Store::new`], which passes a function that does nothing.
+    ///
+    /// Every change to the store calls `yield_point` before it reads the current state and again
+    /// before it publishes the next state. A concurrency test passes its scheduler's yield
+    /// function, so the scheduler can run another thread at each of those points.
+    #[must_use]
+    pub fn with_yield_point(yield_point: fn()) -> Self {
         let state = State {
             entries: Arc::new(BTreeMap::new()),
             next_version: 1,
@@ -230,6 +244,7 @@ impl<V> Store<V> {
         Self {
             state: ArcSwap::from_pointee(state),
             origin: Arc::new(Origin),
+            yield_point,
         }
     }
 
@@ -353,11 +368,13 @@ impl<V> Store<V> {
         change: impl Fn(&State<V>) -> Result<(Option<State<V>>, T), E>,
     ) -> Result<T, E> {
         loop {
+            (self.yield_point)();
             let current = self.state.load_full();
             let (next, output) = change(&current)?;
             let Some(next) = next else {
                 return Ok(output);
             };
+            (self.yield_point)();
             let previous = self.state.compare_and_swap(&current, Arc::new(next));
             if Arc::ptr_eq(&previous, &current) {
                 return Ok(output);
