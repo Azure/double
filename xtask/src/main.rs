@@ -17,7 +17,8 @@ Usage: cargo xtask <task>
 
 Tasks:
   deny           Check dependency licenses, bans, sources, and advisories
-                 against deny.toml and print the advisory database commit
+                 against deny.toml and print the advisory database commit.
+                 --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   portal-assets  Build the static portal in portal/dist";
