@@ -134,6 +134,8 @@ The boundary prevents a scenario from succeeding by reaching real Azure. It does
 
 Released clients and application code remain unmodified. Scenarios record the documented endpoint and certificate settings they use and keep production security checks enabled under [Work with the clients customers ship](principles.md#p4-work-with-the-clients-customers-ship). A client that cannot connect under those conditions remains a coverage gap.
 
+For example, the [Microsoft Authentication Library for .NET uses instance discovery](https://learn.microsoft.com/en-us/entra/msal/dotnet/advanced/custom-authority-aliases) to validate an authority. An identity scenario starts the application with its usual authority builder and an empty cache, blocks external network access, and attempts to acquire a token. If that path needs a public endpoint, the matrix names the client version and the operation that could not complete offline. A different builder that works in a sample does not establish support for the application's original path.
+
 **Testing is hermetic.** Several worktrees can run checks at the same time, each with its own acceptance container. Each run derives its container and network names, volumes, temporary directories, and state from its run, and chooses its ports at run time. A run never reads, changes, or removes another run's resources, and it never changes host-wide settings. Cleanup removes only what the run created.
 
 ## State, ambient conditions, and asynchronous behavior
