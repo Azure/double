@@ -56,7 +56,7 @@ The crate's API documentation is in its source, and `cargo doc -p azure-double-s
 
 The reference model in [support/model.rs](../crates/azure-double-state/tests/support/model.rs) is the specification. When the engine and the model disagree, fix the engine.
 
-Run the crate's tests from the repository root. [state_conditional_write.rs](../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition, restores, a snapshot from another store, and concurrent writers, and [reference_model.rs](../crates/azure-double-state/tests/reference_model.rs) compares the store with a [model](../crates/azure-double-state/tests/support/model.rs) of the same behavior over 1024 generated operation sequences. This run is shortened after the command; the cut lines compile the dependencies:
+Run the crate's tests from the repository root. [state_conditional_write.rs](../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition, restores, a snapshot from another store, and concurrent writers, [linearizability.rs](../crates/azure-double-state/tests/linearizability.rs) checks concurrent histories under thousands of thread schedules, and [reference_model.rs](../crates/azure-double-state/tests/reference_model.rs) compares the store with a [model](../crates/azure-double-state/tests/support/model.rs) of the same behavior over 1024 generated operation sequences. This run is shortened after the command; the cut lines compile the dependencies:
 
 ```console
 $ cargo test --locked -p azure-double-state
@@ -68,19 +68,26 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/reference_model.rs (target/debug/build/azure-double-state/622316f51cc884a9/out/reference_model-622316f51cc884a9)
+     Running tests/linearizability.rs (target/debug/build/azure-double-state/bfdd62177aaa5441/out/linearizability-bfdd62177aaa5441)
+
+running 3 tests
+test unconditional_writes_to_different_keys_are_linearizable ... ok
+test conditional_writes_on_one_version_are_linearizable ... ok
+test restore_and_reset_during_writes_are_linearizable ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+
+     Running tests/reference_model.rs (target/debug/build/azure-double-state/290a951185743619/out/reference_model-290a951185743619)
 
 running 1 test
 test store_matches_the_reference_model ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
 
-     Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/8c36d8fe7eda77fa/out/state_conditional_write-8c36d8fe7eda77fa)
+     Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/19a536e3ca925256/out/state_conditional_write-19a536e3ca925256)
 
 running 8 tests
 test absent_precondition_fails_when_the_entry_exists ... ok
-test exists_and_matches_fail_when_the_entry_is_absent ... ok
-test saved_version_matches_immediately_after_restore ... ok
 test matching_version_writes_and_issues_a_new_version ... ok
 test store_rejects_a_snapshot_of_another_store ... ok
 test version_discarded_by_a_restore_never_matches_a_later_write ... ok
@@ -101,7 +108,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-A failing sequence is reduced to a minimal one and printed. To check other sequences, set `PROPTEST_RNG_SEED` to another number.
+A failing reference-model sequence is reduced to a minimal one and printed, and a failing linearizability run prints the schedule that reproduces it. Both tests start from a fixed seed. To check other sequences, set `PROPTEST_RNG_SEED` to another number, and to check other schedules, set `SHUTTLE_RANDOM_SEED`.
 
 ## Lint policy
 
