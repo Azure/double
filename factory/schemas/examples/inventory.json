@@ -3,6 +3,7 @@
     {
       "case": {
         "id": "read-widget",
+        "kind": "positive",
         "initial_state": "One widget named blue exists.",
         "action": "Read the widget named blue.",
         "expected_result": "Status 200 with name blue.",

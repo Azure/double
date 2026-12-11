@@ -45,7 +45,7 @@ impl TryFrom<String> for Date {
     type Error = &'static str;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        let invalid = "expected source retrieval date YYYY-MM-DD";
+        let invalid = "expected calendar date YYYY-MM-DD";
         let mut parts = value.split('-');
         let mut number = |width| {
             let part = parts.next().ok_or(invalid)?;
@@ -79,13 +79,49 @@ pub(crate) struct Client {
     version: Text,
 }
 
+impl Source {
+    fn location(&self) -> &str {
+        match self {
+            Self::Versioned { location, .. } | Self::Retrieved { location, .. } => &location.0,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Kind {
+    Positive,
+    Negative,
+    StateTransition,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum Expectation {
+    Known(Text),
+    Open(Question),
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "lowercase", deny_unknown_fields)]
+enum Question {
+    Undetermined {
+        investigation: Text,
+    },
+    Disputed {
+        investigation: Text,
+        conflicting_sources: Vec<Source>,
+    },
+}
+
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Case {
     pub(crate) id: Text,
+    kind: Kind,
     initial_state: Text,
     action: Text,
-    expected_result: Text,
+    expected_result: Expectation,
     source: Source,
     comparison_rules: Text,
     api_version: Text,
@@ -93,12 +129,51 @@ pub(crate) struct Case {
     pub(crate) client: Option<Client>,
 }
 
+impl Case {
+    pub(crate) fn source_location(&self) -> &str {
+        self.source.location()
+    }
+
+    pub(crate) fn investigation(&self) -> Result<Option<(&'static str, &str)>, &'static str> {
+        match &self.expected_result {
+            Expectation::Known(_) => Ok(None),
+            Expectation::Open(Question::Undetermined { investigation }) => {
+                Ok(Some(("undetermined", &investigation.0)))
+            }
+            Expectation::Open(Question::Disputed {
+                investigation,
+                conflicting_sources,
+            }) => {
+                if conflicting_sources.is_empty()
+                    || conflicting_sources
+                        .iter()
+                        .any(|source| source == &self.source)
+                {
+                    return Err(
+                        "conflicting_sources must identify a source distinct from the case source",
+                    );
+                }
+                Ok(Some(("disputed", &investigation.0)))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Execution {
+    pub(crate) result: Text,
+    pub(crate) artifact: Text,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Reference {
     pub(crate) case: Case,
+    pub(crate) run_id: Text,
+    executed_on: Date,
     pub(crate) result: Text,
-    artifact: Text,
+    pub(crate) artifact: Text,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -107,7 +182,7 @@ pub(crate) struct ClientRun {
     name: Text,
     version: Text,
     pub(crate) result: Text,
-    artifact: Text,
+    pub(crate) artifact: Text,
 }
 
 impl ClientRun {
@@ -120,9 +195,9 @@ impl ClientRun {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Scenario {
     pub(crate) case: Case,
-    pub(crate) implementation: Option<Text>,
+    pub(crate) implementation: Option<Execution>,
     pub(crate) reference: Option<Reference>,
-    pub(crate) comparison: Option<Text>,
+    pub(crate) comparison: Option<Execution>,
     pub(crate) released_client: Option<ClientRun>,
 }
 
