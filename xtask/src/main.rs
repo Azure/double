@@ -3,6 +3,7 @@
 mod ci;
 mod deny;
 mod lint_fixtures;
+mod lint_map;
 mod portal_assets;
 mod run;
 mod workspace_lints;
@@ -25,6 +26,10 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  lint-map [<file>]
+                 Check that the guideline-to-lint map in the contribution-review
+                 Rust reference, or in <file>, lists exactly the lints in
+                 [workspace.lints] and cites no source the review checklist cites
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)";
 
@@ -37,6 +42,10 @@ fn main() -> ExitCode {
         }
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
+        Some("lint-map") => match (args.next(), args.next()) {
+            (reference, None) => lint_map::run(reference.as_deref().map(Path::new)),
+            (_, Some(_)) => Err(USAGE.into()),
+        },
         Some("portal-assets") => portal_assets::run(),
         Some("run") => args
             .map(OsString::into_string)

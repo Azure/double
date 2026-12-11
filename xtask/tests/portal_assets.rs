@@ -31,8 +31,10 @@ fn missing_node_explains_how_to_build() -> Result<(), Box<dyn Error>> {
 fn failed_node_build_fails_the_task() -> Result<(), Box<dyn Error>> {
     let bin = env::current_exe()?.with_file_name(format!("portal-tools-{}", process::id()));
     fs::create_dir(&bin)?;
-    // The task runner is a portable stand-in that rejects "build.mjs" as an unknown task.
-    fs::copy(XTASK, bin.join(format!("node{}", env::consts::EXE_SUFFIX)))?;
+    // The task runner is a portable stand-in that rejects "build.mjs" as an unknown task. A hard
+    // link, unlike a copy, never holds the new file open for writing, so a child that another test
+    // forks meanwhile can't inherit that handle and make running it fail with `ETXTBSY`.
+    fs::hard_link(XTASK, bin.join(format!("node{}", env::consts::EXE_SUFFIX)))?;
     let result = build_with_path(&bin);
     fs::remove_dir_all(bin)?;
     let result = result?;

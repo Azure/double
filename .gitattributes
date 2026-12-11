@@ -8,6 +8,7 @@
 .gitignore text eol=lf
 LICENSE text eol=lf
 *.sh text eol=lf
+.githooks/* text eol=lf
 *.rs text eol=lf
 *.toml text eol=lf
 Cargo.lock text eol=lf
