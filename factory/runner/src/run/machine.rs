@@ -38,7 +38,7 @@ enum Ended {
 /// What `next` stopped at.
 #[derive(Debug)]
 pub(crate) enum Stop {
-    /// Agent or child-workflow work to dispatch, with its attempt already recorded.
+    /// Agent or child-workflow work to dispatch, with its reservation already recorded.
     Dispatch(Value),
     Blocked(Block),
     Complete,
@@ -72,6 +72,7 @@ impl Run {
         state: &Path,
         id: &str,
         definition: &Path,
+        budget: u64,
         workdir: &Path,
         inputs: &[(String, PathBuf)],
     ) -> Result<Self, String> {
@@ -106,6 +107,10 @@ impl Run {
                 status: Status::Running,
                 current: workflow.start.clone(),
                 inputs: BTreeMap::new(),
+                budget: super::spending::Budget {
+                    authorized: budget,
+                    ..Default::default()
+                },
                 pending: None,
                 blocked: None,
                 results: Vec::new(),
@@ -136,7 +141,7 @@ impl Run {
     }
 
     /// Takes steps until the run needs agent work, is blocked, or is complete. Each change is
-    /// durable before the action it allows, so a restart never repeats or loses a dispatch.
+    /// durable before the action it allows, so a restart never repeats or loses a paid dispatch.
     pub(crate) fn next(&mut self) -> Result<Stop, String> {
         loop {
             match self.record.status {
@@ -154,21 +159,7 @@ impl Run {
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
                 }
-                // The command was running when its process stopped. A step that changes nothing
-                // outside the run runs again; for one that does, diagnosis decides whether the
-                // interrupted action took effect.
-                if matches!(step.after_interruption, Some(Interruption::Verify { .. })) {
-                    self.record.pending = None;
-                    let when = "diagnosis establishes whether the interrupted action took effect";
-                    self.block(
-                        &pending.step,
-                        Cause::UnknownOutcome,
-                        when.into(),
-                        Some("Noor".into()),
-                    )?;
-                } else {
-                    self.execute(&pending)?;
-                }
+                self.interrupted(pending)?;
                 continue;
             }
             let id = self.record.current.clone();
@@ -183,7 +174,7 @@ impl Run {
                     continue;
                 }
             };
-            if let Some(result) = self.reusable(&id, &inputs) {
+            if let Some(result) = self.reusable(&id, &inputs).filter(|_| self.walking(&id)) {
                 let next = result.next.clone();
                 self.advance(&id, next, true, true, None)?;
                 continue;
@@ -192,20 +183,39 @@ impl Run {
         }
     }
 
-    /// Checks the attempt limit, then records the attempt before acting.
+    /// Checks the attempt and spending limits, then records the reservation before acting.
     fn begin(&mut self, id: &str, inputs: BTreeMap<String, String>) -> Result<(), String> {
         let step = self.step(id)?;
-        let limit = step.limits.attempts.unwrap_or(1);
+        let (limit, needed) = (
+            step.limits.attempts.unwrap_or(1),
+            step.limits.spending.unwrap_or(0),
+        );
         let command = step.kind == Some(Kind::Command);
         let attempts = self.attempts(id, &inputs);
         if attempts >= limit {
             let when = "a corrected input after diagnosis".to_owned();
             return self.block(id, Cause::Attempts, when, Some("Noor".into()));
         }
+        if let Err(decision) = self.record.budget.reserve(needed) {
+            let when = format!(
+                "an operator authorizes at least {} more",
+                decision.needed - decision.remaining
+            );
+            self.record.status = Status::Blocked;
+            self.record.blocked = Some(Block {
+                step: id.to_owned(),
+                cause: Cause::Spending,
+                resume_when: when,
+                role: None,
+                decision: Some(decision),
+            });
+            return self.save();
+        }
         let pending = Pending {
             step: id.to_owned(),
             attempt: attempts + 1,
             inputs,
+            reserved: needed,
         };
         self.record.pending = Some(pending.clone());
         self.save()?;
@@ -240,6 +250,7 @@ impl Run {
             cause,
             resume_when: when,
             role,
+            decision: None,
         });
         self.save()
     }
@@ -260,11 +271,28 @@ impl Run {
                     .iter()
                     .rev()
                     .find(|result| &result.step == name && result.passed)
-                    .map(|result| result.output.clone())
+                    .and_then(|result| result.output.clone())
             };
             inputs.insert(name.clone(), cited.ok_or_else(|| name.clone())?);
         }
         Ok(inputs)
+    }
+
+    /// Whether `next` reached `id` while `supply` walks the run again from the start step, the
+    /// only time an earlier pass stands. A transition from a step that ran, such as a failure or
+    /// branch that routes back, asks `id` for new work, and so does a walk that already reused it
+    /// and has come round again.
+    fn walking(&self, id: &str) -> bool {
+        let mut transitions = self.record.transitions.iter().rev().peekable();
+        if transitions
+            .peek()
+            .is_some_and(|last| last.to == id && !last.reused)
+        {
+            return false;
+        }
+        !transitions
+            .take_while(|transition| transition.reused)
+            .any(|transition| transition.from == id)
     }
 
     fn reusable(&self, id: &str, inputs: &BTreeMap<String, String>) -> Option<&StepResult> {
@@ -290,10 +318,11 @@ impl Run {
             "attempt": pending.attempt,
             "inputs": inputs,
             "minutes": step.limits.minutes,
+            "reserved": pending.reserved,
         })
     }
 
-    /// Runs a command step whose attempt is recorded, then checks and records its output.
+    /// Runs a command step whose reservation is recorded, then checks and records its output.
     fn execute(&mut self, pending: &Pending) -> Result<(), String> {
         let step = self.step(&pending.step)?;
         let argv = self.expand(
@@ -303,11 +332,12 @@ impl Run {
         );
         let (stdout, failure) = outcome(&argv, self.spawn(&argv, None, limit(step)));
         let output = self.retain_output(pending, &stdout)?;
-        self.finish(pending, output, failure)
+        let failure = failure.map(|detail| (argv, detail));
+        self.finish(pending, output, pending.reserved, failure)
     }
 
     /// Records an agent's output for its dispatched step and checks it.
-    pub(crate) fn submit(&mut self, id: &str, output: &Path) -> Result<bool, String> {
+    pub(crate) fn submit(&mut self, id: &str, output: &Path, spent: u64) -> Result<bool, String> {
         let pending = match &self.record.pending {
             Some(pending) if pending.step == id && self.step(id)?.kind != Some(Kind::Command) => {
                 pending.clone()
@@ -320,7 +350,7 @@ impl Run {
         };
         let bytes = fs::read(output).map_err(|error| format!("cannot read the output: {error}"))?;
         let output = self.retain_output(&pending, &bytes)?;
-        self.finish(&pending, output, None)?;
+        self.finish(&pending, output, spent, None)?;
         Ok(self
             .record
             .results
@@ -333,13 +363,15 @@ impl Run {
         self.store.retain(&relative, bytes)
     }
 
-    /// Runs the validation command on the retained output and takes the success or failure
-    /// transition. A failure also records a repair task.
+    /// Settles spending, runs the validation command on the retained output, and takes the
+    /// success or failure transition. A failure also records a repair task. `failure` names the
+    /// step's own command and what went wrong when that command failed.
     fn finish(
         &mut self,
         pending: &Pending,
         output: String,
-        failure: Option<String>,
+        spent: u64,
+        failure: Option<(Vec<String>, String)>,
     ) -> Result<(), String> {
         let step = self.step(&pending.step)?;
         let validation = self.expand(
@@ -348,12 +380,14 @@ impl Run {
             Some(&output),
         );
         let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
+        // When the step's own command failed, its validation doesn't run.
         let failure = failure.or_else(|| {
             outcome(
                 &validation,
                 self.spawn(&validation, Some(&bytes), limit(step)),
             )
             .1
+            .map(|detail| (validation.clone(), detail))
         });
         let rules = &step.transitions;
         let next = if failure.is_some() {
@@ -373,30 +407,34 @@ impl Run {
                 .or_else(|| rules.success.clone())
         }
         .unwrap_or_else(|| BLOCKED.to_owned());
-        if let Some(actual) = &failure {
+        if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
             self.record.repairs.push(Repair {
                 step: pending.step.clone(),
                 attempt: pending.attempt,
                 inputs: pending.inputs.clone(),
-                expected: format!("`{}` exits with status 0", validation.join(" ")),
+                expected: format!("`{}` exits with status 0", program.join(" ")),
                 actual: actual.clone(),
                 artifacts: vec![output.clone()],
                 role,
             });
         }
+        self.record.budget.settle(pending.reserved, spent);
         self.record.results.push(StepResult {
             step: pending.step.clone(),
             attempt: pending.attempt,
             inputs: pending.inputs.clone(),
-            output,
+            output: Some(output),
             validation,
             passed: failure.is_none(),
             next: next.clone(),
+            spent,
         });
         self.record.pending = None;
         let passed = failure.is_none();
-        let unstarted = failure.filter(|detail| detail.starts_with(CANNOT_START));
+        let unstarted = failure
+            .map(|(_, detail)| detail)
+            .filter(|detail| detail.starts_with(CANNOT_START));
         self.advance(&pending.step, next, passed, false, unstarted)
     }
 
@@ -463,6 +501,66 @@ impl Run {
             .filter(|check| !passed.contains(check))
             .map(|check| format!("`{check}`"))
             .collect()
+    }
+
+    /// Handles a command step that was running when the process stopped. The possible charge
+    /// counts as spent. `rerun` starts a new attempt. `verify` exits 0 when the action took
+    /// effect, 1 when it did not, and anything else leaves the outcome unknown for diagnosis.
+    fn interrupted(&mut self, pending: Pending) -> Result<(), String> {
+        let step = self.step(&pending.step)?;
+        let verified = match &step.after_interruption {
+            Some(Interruption::Verify { command }) => {
+                let argv = self.expand(command, &pending.inputs, None);
+                Some(self.verify(&argv, limit(step)))
+            }
+            _ => None,
+        };
+        match verified {
+            Some(Some((true, stdout))) => {
+                let output = self.retain_output(&pending, &stdout)?;
+                return self.finish(&pending, output, pending.reserved, None);
+            }
+            Some(None) => {
+                self.record
+                    .budget
+                    .settle(pending.reserved, pending.reserved);
+                self.record.pending = None;
+                let when = "diagnosis establishes whether the interrupted action took effect";
+                return self.block(
+                    &pending.step,
+                    Cause::UnknownOutcome,
+                    when.into(),
+                    Some("Noor".into()),
+                );
+            }
+            Some(Some((false, _))) | None => {}
+        }
+        self.record
+            .budget
+            .settle(pending.reserved, pending.reserved);
+        self.record.results.push(StepResult {
+            step: pending.step.clone(),
+            attempt: pending.attempt,
+            inputs: pending.inputs,
+            output: None,
+            validation: Vec::new(),
+            passed: false,
+            next: pending.step.clone(),
+            spent: pending.reserved,
+        });
+        self.record.pending = None;
+        self.save()
+    }
+
+    fn verify(&self, argv: &[String], limit: Duration) -> Option<(bool, Vec<u8>)> {
+        let Ok(Ended::Exited(status, stdout, _)) = self.spawn(argv, None, limit) else {
+            return None;
+        };
+        match status.code() {
+            Some(0) => Some((true, stdout)),
+            Some(1) => Some((false, stdout)),
+            _ => None,
+        }
     }
 
     /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations.
@@ -540,8 +638,13 @@ impl Run {
     pub(crate) fn supply(&mut self, name: &str, file: &Path) -> Result<bool, String> {
         if let Some(pending) = &self.record.pending {
             return Err(format!(
-                "step `{}` is awaiting its result; submit it before changing inputs",
-                pending.step
+                "step `{}` is awaiting its result; {} before changing inputs",
+                pending.step,
+                if self.step(&pending.step)?.kind == Some(Kind::Command) {
+                    "run `next` to settle it"
+                } else {
+                    "submit it"
+                }
             ));
         }
         let bytes = read_input(&self.workflow, name, file)?;
@@ -568,6 +671,21 @@ impl Run {
         let version = self.store.retain_input(name, first, bytes)?;
         self.record.inputs.insert(name.to_owned(), version);
         Ok(true)
+    }
+
+    /// Adds spending authorization and lifts a block that was waiting for it.
+    pub(crate) fn authorize(&mut self, amount: u64) -> Result<(), String> {
+        self.record.budget.authorize(amount)?;
+        if self
+            .record
+            .blocked
+            .as_ref()
+            .is_some_and(|block| block.cause == Cause::Spending)
+        {
+            self.record.blocked = None;
+            self.record.status = Status::Running;
+        }
+        self.save()
     }
 }
 
