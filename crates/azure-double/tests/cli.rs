@@ -86,6 +86,7 @@ fn help_lists_groups_and_notice() {
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains("<group> [<subgroup>] <command> [arguments]"));
     assert!(help.contains("Command groups:"));
+    assert!(help.contains("portal") && help.contains("Run the Azure Double portal"));
     assert!(help.contains("--help") && help.contains("--version"));
     assert!(help.lines().any(|line| line.contains("test double")
         && line.contains("never stands in for Azure in production")));
@@ -153,6 +154,46 @@ fn unknown_command_is_actionable() {
         assert!(
             error.contains(unexpected) && error.contains("azure-double --help"),
             "{error}"
+        );
+    }
+}
+
+#[test]
+fn portal_help_lists_start_options() {
+    for args in [
+        &["portal"][..],
+        &["portal", "--help"],
+        &["portal", "start", "--help"],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+        for expected in [
+            "azure-double portal start",
+            "--port <port>",
+            "--output json",
+        ] {
+            assert!(help.contains(expected), "{args:?}: {help}");
+        }
+    }
+}
+
+#[test]
+fn portal_rejects_invalid_arguments_with_group_help() {
+    for (args, unexpected) in [
+        (&["portal", "nonesuch"][..], "nonesuch"),
+        (&["portal", "start", "--port", "65536"], "65536"),
+        (&["portal", "start", "--port"], "--port"),
+        (&["portal", "start", "--output", "yaml"], "yaml"),
+        (&["portal", "start", "extra"], "extra"),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+        let error = String::from_utf8(output.stderr).expect("error is UTF-8");
+        assert!(
+            error.contains(unexpected) && error.contains("azure-double portal --help"),
+            "{args:?}: {error}"
         );
     }
 }
