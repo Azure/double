@@ -26,7 +26,7 @@ graph LR
 
 | Crate | Path | Role |
 |---|---|---|
-| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses the arguments and writes help, the version, or a usage error. The [CLI guide](cli.md) shows its output. |
+| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses the arguments and writes help, the version, or a usage error. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above the help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 
