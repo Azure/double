@@ -190,17 +190,21 @@ The store follows [No locks](principles.md#p9-no-locks). A write never waits for
 
 ```mermaid
 flowchart TD
-    Load["Load the current state"] --> Check{"Precondition holds?"}
+    Yield1["Yield point"] --> Load["Load the current state"]
+    Load --> Check{"Precondition holds?"}
     Check -- No --> Fail["Return PreconditionFailed"]
-    Check -- Yes --> Build["Build the next map and version"]
-    Build --> Swap{"Compare-and-swap succeeds?"}
-    Swap -- Yes --> Done["Return the new version"]
-    Swap -- No --> Load
+    Check -- Yes --> Change{"Anything to publish?"}
+    Change -- No --> Same["Return without publishing"]
+    Change -- Yes --> Build["Build the next map and version"]
+    Build --> Yield2["Yield point"]
+    Yield2 --> Swap{"Compare-and-swap succeeds?"}
+    Swap -- Yes --> Done["Return the result"]
+    Swap -- No --> Yield1
 ```
 
 A snapshot loads the current map and shares it, so later writes leave the snapshot unchanged. Restore and reset publish a different map with the same compare-and-swap loop. A restore first checks that the snapshot shares the store's identity, which each store allocates when it's created and passes to its snapshots.
 
-A store from `Store::with_yield_point` calls the given function at the two points where another change can interleave: before the loop loads the current state, and before the compare-and-swap. The linearizability tests pass the yield of their thread scheduler there. Without those calls, the scheduler switches threads only between whole operations, and a store that loses an update still passes. `Store::with_yield_point` is a scheduling hook for concurrency tests. Production code uses `Store::new`, which passes a function that does nothing.
+A store from `Store::with_yield_point` calls the given function at the two yield points in the flowchart, where another change can interleave: before the loop loads the current state, and before the compare-and-swap. The linearizability tests pass the yield of their thread scheduler there. Without those calls, the scheduler switches threads only between whole operations, and a store that loses an update still passes. `Store::with_yield_point` is a scheduling hook for concurrency tests. Production code uses `Store::new`, which passes a function that does nothing.
 
 ### Dependencies
 
