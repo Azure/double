@@ -2,7 +2,7 @@
 
 This file lists the notable changes in each Azure Double release, and the changes waiting for the next one. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Each entry says what changed for users and ends with links to the pull request that made the change and to the contributor who opened it, in the form `([#42](https://github.com/Azure/double/pull/42) by [@contoso--dev](https://github.com/contoso--dev))`. Merge commits get no entry. Each release also names the contributors whose first pull request it contains.
+Entries cover the changes that users and contributors notice. Each entry says what changed for them and ends with links to the pull request that made the change and to the contributor who opened it, in the form `([#42](https://github.com/Azure/double/pull/42) by [@contoso--dev](https://github.com/contoso--dev))`. Merge commits get no entry. Each release also names the contributors whose first pull request it contains.
 
 ## [Unreleased]
 
