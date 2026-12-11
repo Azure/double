@@ -7,7 +7,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let status = Command::new("node")
         .arg("build.mjs")
         .current_dir(portal)
-        .status()?;
+        .status()
+        .map_err(|error| format!("could not start node; check that Node.js is on PATH: {error}"))?;
     if status.success() {
         Ok(())
     } else {
