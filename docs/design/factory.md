@@ -31,7 +31,7 @@ flowchart TD
 
 ## Components
 
-The factory is an installable Copilot plugin that conforms to the [Agent Plugins](https://agent-plugins.org/specification) standard. A contributor starts a service or client-version run with one command. A person can use Azure Double without installing or running the factory.
+The design makes the factory an installable Copilot plugin that conforms to the [Agent Plugins](https://agent-plugins.org/specification) standard, so a contributor starts a service or client-version run with one command. A person can use Azure Double without installing or running the factory.
 
 | Component | Purpose |
 |---|---|
