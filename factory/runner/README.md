@@ -73,3 +73,19 @@ The same test target keeps the [schema](src/schema/workflow.schema.json) and the
 - A path that skips a required check, a workflow with no path to `complete`, and an unreachable step.
 
 The schema test compares numbers as floats, so it checks the spending bound with a value far beyond 2^63; the validator's own test checks 2^63 exactly.
+
+## Keep a run record
+
+The `runner` executable also starts a run of a valid definition and keeps its durable run record ([Recovery and spending](../../docs/design/factory.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
+
+```text
+runner start --state STATE --run RUN --workflow FILE [--input NAME=FILE]...
+runner supply --state STATE --run RUN --input NAME=FILE
+runner status --state STATE --run RUN
+```
+
+`start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Each supplied input is copied into the run. `supply` keeps a new version of an input when its contents differ and records that version.
+
+The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. Inputs are kept at `runs/RUN/inputs/NAME/VERSION`. `status` prints the latest record as JSON.
+
+Run `cargo test --locked -p factory-runner --test run` to check the record.
