@@ -10,6 +10,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 | Page | What it covers |
 |---|---|
+| [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, and the lint policy |
 | [Ambient conditions](design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
 
 ## The factory
@@ -33,5 +34,6 @@ The [design principles](design/principles.md) decide Azure Double's design, the 
 |---|---|
 | [Contribution guide](../CONTRIBUTING.md) | How to open an issue or pull request, and the Contributor License Agreement |
 | [Contribution review](../CONTRIBUTING.md#review-your-change-with-the-contribution-review-agent) | How to run the `contribution-review` custom agent, which reviews a pull request, a local change, a feature request, or selected Rust files and returns a report without posting it. Its [skill](../.github/skills/contribution-review/SKILL.md) defines the checks and the report format |
+| [Development tasks](xtask.md) | The `cargo xtask` tasks, with their output |
 | [Agent instructions](../AGENTS.md) | The rules for people and coding agents who change the repository, with links to the instructions for each task |
 | [Documentation instructions](../.github/instructions/documentation.instructions.md) | Where pages live and how to write them, including diagrams, screenshots, and terminal output |
