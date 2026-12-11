@@ -29,7 +29,9 @@ The project has two parts:
 
 The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access. The [factory design](docs/design/factory.md) describes how the factory builds an emulator and proves it with real clients.
 
-The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity. For a service with an official Microsoft emulator, such as [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for [Azure Storage](https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction), Azure Double manages that emulator instead of replacing it.
+The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
+
+When Microsoft provides an emulator or local runtime, the factory [integrates it](docs/design/workflows/official-integration.md). Examples include [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage and the local host for Azure Functions.
 
 ## Tech stack
 
@@ -46,7 +48,7 @@ This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT
 
 ## Support and security
 
-See [support](SUPPORT.md) for questions and bug reports. Report security vulnerabilities privately using the instructions in [SECURITY.md](SECURITY.md), not through public issues.
+See [support](SUPPORT.md) for questions and bug reports. Use the [private reporting instructions](SECURITY.md) for security vulnerabilities.
 
 ## License
 
