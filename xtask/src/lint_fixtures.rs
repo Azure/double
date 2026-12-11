@@ -5,18 +5,16 @@
 //! The crate root, `src/lib.rs`, only declares the fixture modules.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::error::Error;
-use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::Value;
 
-use crate::workspace_lints;
+use crate::{cargo, succeeded, workspace_lints, workspace_root};
 
 const EXPECT_MARKER: &str = "// expect-lint:";
 
@@ -80,16 +78,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn workspace_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the xtask crate sits in the workspace root")
-}
-
-fn cargo() -> OsString {
-    env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
-}
-
 fn expected_lints(fixtures: &Path) -> Result<Lints, Box<dyn Error>> {
     let crate_root = Path::new("src").join("lib.rs");
     let mut lints = Lints::new();
@@ -150,15 +138,6 @@ fn target_dir(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
         .as_str()
         .ok_or("cargo metadata reported no target directory")?;
     Ok(PathBuf::from(target))
-}
-
-fn succeeded(output: Output, command: &str) -> Result<String, Box<dyn Error>> {
-    if output.status.success() {
-        Ok(String::from_utf8(output.stdout)?)
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!("{command} failed with {}:\n{stderr}", output.status).into())
-    }
 }
 
 /// Groups the lint names in Cargo's JSON messages by the file of each

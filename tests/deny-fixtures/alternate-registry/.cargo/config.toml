@@ -1,0 +1,15 @@
+# Serves crates.io dependencies from stubs in a local directory so that Cargo
+# resolves them offline. Cargo still reports crates.io as their source.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "../vendor"
+
+# Serves the other registry's crates from the same directory.
+[registries.alternate]
+index = "sparse+https://example.invalid/index/"
+
+[source.alternate]
+registry = "sparse+https://example.invalid/index/"
+replace-with = "vendored"

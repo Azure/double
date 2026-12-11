@@ -1,0 +1,9 @@
+# Serves the Git dependency from a local directory so that Cargo resolves it
+# offline. Cargo still reports the dependency's source as the Git repository.
+[source."git+https://example.invalid/git-dependency.git?rev=0123456789abcdef0123456789abcdef01234567"]
+git = "https://example.invalid/git-dependency.git"
+rev = "0123456789abcdef0123456789abcdef01234567"
+replace-with = "vendored-git"
+
+[source.vendored-git]
+directory = "vendor"
