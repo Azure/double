@@ -11,7 +11,7 @@ The graph shows the workspace members, the code outside the workspace, and how t
 ```mermaid
 graph LR
     subgraph workspace["Cargo workspace"]
-        cli["azure-double<br/>command-line entry point"]
+        cli["azure-double<br/>command-line program"]
         xtask["xtask<br/>development tasks"]
     end
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
@@ -24,7 +24,7 @@ graph LR
 
 | Crate | Path | Role |
 |---|---|---|
-| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line entry point. It prints its name and version. |
+| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses the arguments and writes help, the version, or a usage error. The [CLI guide](cli.md) shows its output. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 

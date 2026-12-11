@@ -1,9 +1,135 @@
 # Azure Double CLI
 
-The `azure-double` command-line program lets people and scripts work with Azure Double from a terminal. Command groups use the form `azure-double <group> [<subgroup>] <command> [arguments]`, and `azure-double --help` lists the groups that are available.
+The `azure-double` command-line program lets people and scripts work with Azure Double from a terminal. Command groups use the form `azure-double <group> [<subgroup>] <command> [arguments]`.
 
 Run `azure-double --help` to see the available command groups and options. Running `azure-double` without arguments shows the same help. Neither invocation starts an emulator or waits for input.
 
 For scripts, use `azure-double --version`. It writes one line to standard output: the package name, a space, and the package version. Help and version both exit with status `0` on success.
 
 An unknown command, unknown option, or extra argument exits with status `2`. The CLI names the unexpected argument on standard error and leaves standard output empty. Run `azure-double --help` to check the spelling and syntax.
+
+## Build the CLI
+
+The [Rust workspace](../CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the executable. From the repository root:
+
+1. Build the package.
+
+   ```console
+   $ cargo build --locked -p azure-double
+       Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.01s
+   $ echo "exit $?"
+   exit 0
+   ```
+
+   The first build also prints a `Compiling` line for each crate.
+
+2. Run the executable from `target/debug`, as the examples on this page do. To run it by name, add `target/debug` to your `PATH`.
+
+## Show help
+
+The help starts with a notice that Azure Double never stands in for Azure in production. `Usage` lists the options, `Command groups` lists the groups and the syntax that each one uses, and `Options` describes each option.
+
+```console
+$ ./target/debug/azure-double --help
+Azure Double is a test double. It never stands in for Azure in production.
+
+Usage: azure-double [--help | --version]
+
+Command groups:
+  No command groups are available.
+  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
+
+Options:
+  --help     Show this help.
+  --version  Print the package name and version.
+$ echo "exit $?"
+exit 0
+```
+
+## Print the version
+
+The version line has two fields separated by one space, so a script can split it.
+
+```console
+$ ./target/debug/azure-double --version
+azure-double 0.1.0
+$ echo "exit $?"
+exit 0
+```
+
+## Usage errors
+
+The error names the unexpected argument in double quotes. Quotes, backslashes, and control characters in the argument are escaped, as in `"a\"b"`.
+
+```console
+$ ./target/debug/azure-double --verbose
+Unknown command or option "--verbose". Run 'azure-double --help' for usage.
+$ echo "exit $?"
+exit 2
+$ ./target/debug/azure-double --version now
+Unexpected argument "now". Run 'azure-double --help' for usage.
+$ echo "exit $?"
+exit 2
+```
+
+The message goes to standard error only. Hiding standard error leaves no output, and hiding standard output leaves the message:
+
+```console
+$ ./target/debug/azure-double serve 2>/dev/null
+$ echo "exit $?"
+exit 2
+$ ./target/debug/azure-double serve >/dev/null
+Unknown command or option "serve". Run 'azure-double --help' for usage.
+$ echo "exit $?"
+exit 2
+```
+
+## Exit status
+
+```mermaid
+flowchart TD
+    start["azure-double [arguments]"] --> first{"First argument"}
+    first -- "none or --help" --> extra{"Another argument?"}
+    first -- "--version" --> extra
+    first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
+    extra -- "yes" --> usage
+    extra -- "no" --> write{"Output written?"}
+    write -- "yes" --> ok["exit 0"]
+    write -- "no" --> fail["exit 1"]
+```
+
+| Status | Meaning |
+|---|---|
+| `0` | Help or version was written to standard output. |
+| `1` | The CLI couldn't write its output. It prints no message. |
+| `2` | Usage error. Standard error names the unexpected argument. |
+
+Status `1` appears when standard output can't accept the text, as with a full device:
+
+```console
+$ ./target/debug/azure-double --version >/dev/full
+$ echo "exit $?"
+exit 1
+```
+
+## Test the CLI
+
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input.
+
+```console
+$ cargo test --locked -p azure-double --test cli
+   Compiling azure-double v0.1.0 (/tmp/work/crates/azure-double)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running tests/cli.rs (target/debug/build/azure-double/c4b4443cfc4ecc65/out/cli-c4b4443cfc4ecc65)
+
+running 4 tests
+test version_output_is_machine_readable ... ok
+test help_lists_groups_and_notice ... ok
+test unknown_command_is_actionable ... ok
+test closed_stdin_does_not_block ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+$ echo "exit $?"
+exit 0
+```
