@@ -54,29 +54,36 @@ The crate's API documentation is in its source, and `cargo doc -p azure-double-s
 
 ## Test the state engine
 
-Run the crate's tests from the repository root. [state_conditional_write.rs](../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition, restores, a snapshot from another store, and concurrent writers:
+Run the crate's tests from the repository root. [state_conditional_write.rs](../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition, restores, a snapshot from another store, and concurrent writers, and [reference_model.rs](../crates/azure-double-state/tests/reference_model.rs) compares the store with a [model](../crates/azure-double-state/tests/support/model.rs) of the same behavior over 1024 generated operation sequences. This run is shortened after the command; the cut lines compile the dependencies:
 
 ```console
 $ cargo test --locked -p azure-double-state
-   Compiling azure-double-state v0.1.0 (crates/azure-double-state)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.64s
-     Running unittests src/lib.rs (target/debug/build/azure-double-state/d6922e228e26f76e/out/azure_double_state-d6922e228e26f76e)
+...
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.19s
+     Running unittests src/lib.rs (target/debug/build/azure-double-state/2b34af237f098593/out/azure_double_state-2b34af237f098593)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/4880219078423d8c/out/state_conditional_write-4880219078423d8c)
+     Running tests/reference_model.rs (target/debug/build/azure-double-state/622316f51cc884a9/out/reference_model-622316f51cc884a9)
+
+running 1 test
+test store_matches_the_reference_model ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+     Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/8c36d8fe7eda77fa/out/state_conditional_write-8c36d8fe7eda77fa)
 
 running 8 tests
 test absent_precondition_fails_when_the_entry_exists ... ok
 test exists_and_matches_fail_when_the_entry_is_absent ... ok
-test saved_version_matches_immediately_after_restore ... ok
-test stale_version_fails_and_leaves_state_unchanged ... ok
 test matching_version_writes_and_issues_a_new_version ... ok
 test store_rejects_a_snapshot_of_another_store ... ok
+test saved_version_matches_immediately_after_restore ... ok
 test version_discarded_by_a_restore_never_matches_a_later_write ... ok
 test concurrent_writers_with_one_version_have_one_winner ... ok
+test stale_version_fails_and_leaves_state_unchanged ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
@@ -91,6 +98,8 @@ all doctests ran in 0.32s; merged doctests compilation took 0.32s
 $ echo "exit $?"
 exit 0
 ```
+
+A failing sequence is reduced to a minimal one and printed. To check other sequences, set `PROPTEST_RNG_SEED` to another number.
 
 ## Lint policy
 
