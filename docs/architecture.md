@@ -14,6 +14,7 @@ graph LR
         cli["azure-double<br/>command-line program"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
+        ambient["azure-double-ambient<br/>time, space, and randomness sources"]
     end
     experiment["experiments/state-store<br/>excluded from the workspace"]
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
@@ -25,12 +26,14 @@ graph LR
     policy -- "applies to" --> cli
     policy -- "applies to" --> xtask
     policy -- "applies to" --> state
+    policy -- "applies to" --> ambient
     experiment -- "chose the design of" --> state
 ```
 
 | Crate | Path | Role |
 |---|---|---|
 | `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses the arguments and writes help, the version, or a usage error. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above the help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
+| `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
