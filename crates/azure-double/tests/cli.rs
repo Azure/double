@@ -179,34 +179,562 @@ fn directory_check_reports_counts_for_valid_configuration() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains(&password));
 }
 
-#[test]
-fn directory_check_rejects_broken_membership_without_leaking_password() {
-    let password = format!(
-        "directory-check-{}-{}",
-        std::process::id(),
-        NEXT_DIRECTORY_FILE.load(Ordering::Relaxed)
-    );
-    let mut directory = valid_directory(&password);
-    directory["tenants"][0]["groups"][0]["members"][0] =
-        serde_json::json!("1357d8f2-ac4a-451d-8017-ea8d6c296fb8");
-    let file = DirectoryFile::from_value(&directory);
+/// Collects every string value in `value`, skipping blank strings, which any message contains.
+fn string_values(value: &serde_json::Value, values: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) if !text.trim().is_empty() => values.push(text.clone()),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                string_values(item, values);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for field in fields.values() {
+                string_values(field, values);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Checks that `directory check` rejects `directory` with exit status 1, exactly the `expected`
+/// errors, and a standard error that repeats none of the file's string values.
+fn assert_rejected(case: &str, directory: &serde_json::Value, expected: &[&str]) {
+    let file = DirectoryFile::from_value(directory);
     let output = run_directory_check(&file);
 
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(output.stdout, b"");
+    assert_eq!(output.status.code(), Some(1), "{case}");
+    assert_eq!(output.stdout, b"", "{case}");
     let error = String::from_utf8_lossy(&output.stderr);
     let report: serde_json::Value =
         serde_json::from_slice(&output.stderr).expect("failure output is JSON");
-    assert_eq!(report["valid"], false);
-    assert!(
-        report["errors"][0]
-            .as_str()
-            .is_some_and(|message| message.contains("tenants[0].groups[0].members[0]")),
-        "{error}"
+    assert_eq!(
+        report,
+        serde_json::json!({ "valid": false, "errors": expected }),
+        "{case}"
     );
-    assert!(!error.contains(&password));
+    let mut values = Vec::new();
+    string_values(directory, &mut values);
+    for value in values {
+        assert!(
+            !error.contains(&value),
+            "{case}: standard error repeats {value:?}: {error}"
+        );
+    }
 }
 
+/// A second tenant whose users, groups, and applications reuse the first tenant's IDs, which
+/// is allowed because those IDs only need to be unique in their own tenant.
+fn second_tenant(directory: &serde_json::Value, id: &str, domain: &str) -> serde_json::Value {
+    let mut tenant = directory["tenants"][0].clone();
+    tenant["id"] = serde_json::json!(id);
+    tenant["domain"] = serde_json::json!(domain);
+    tenant
+}
+
+#[test]
+fn directory_check_rejects_broken_membership_without_leaking_values() {
+    let mut directory = valid_directory("broken-membership-password");
+    directory["tenants"][0]["groups"][0]["members"][0] =
+        serde_json::json!("1357d8f2-ac4a-451d-8017-ea8d6c296fb8");
+
+    assert_rejected(
+        "member ID that no user or group has",
+        &directory,
+        &["tenants[0].groups[0].members[0]: no user or group has this ID"],
+    );
+}
+
+#[test]
+fn directory_check_accepts_ids_that_differ_only_across_tenants() {
+    let mut directory = valid_directory("second-tenant-password");
+    let tenant = second_tenant(
+        &directory,
+        "0b8d2f3e-5a41-4c7e-9d26-1f0a8b7c6e54",
+        "away.test",
+    );
+    directory["tenants"].as_array_mut().unwrap().push(tenant);
+    directory["tenants"][0]["groups"][0]["members"] = serde_json::json!([
+        "E89B2E30-8B27-434E-886E-AB6C6DED30CB",
+        "3b200c10-c256-4a6e-ab17-77b4b5825602"
+    ]);
+    let file = DirectoryFile::from_value(&directory);
+    let output = run_directory_check(&file);
+
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert_eq!(output.stderr, b"");
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("success output is JSON");
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "valid": true, "tenants": 2, "users": 2, "groups": 2, "applications": 2
+        })
+    );
+}
+
+#[test]
+fn directory_check_rejects_a_misspelled_field() {
+    let mut directory = valid_directory("misspelled-field-password");
+    directory["tenants"][0]["users"][0]["acountEnabled"] = serde_json::json!(false);
+
+    assert_rejected(
+        "misspelled accountEnabled",
+        &directory,
+        &["tenants[0].users[0].acountEnabled: unknown field"],
+    );
+}
+
+#[test]
+fn directory_check_names_every_unknown_field_without_its_value() {
+    let mut directory = valid_directory("unknown-fields-password");
+    directory["extra"] = serde_json::json!("root-extra-value");
+    let tenant = &mut directory["tenants"][0];
+    tenant["tenantType"] = serde_json::json!("tenant-extra-value");
+    tenant["users"][0]["accountEnabled"] = serde_json::json!("user-extra-value");
+    tenant["groups"][0]["visibility"] = serde_json::json!(["group-extra-value"]);
+    tenant["applications"][0]["signInAudience"] =
+        serde_json::json!({ "audience": "application-extra-value" });
+
+    assert_rejected(
+        "unknown field on every object",
+        &directory,
+        &[
+            "extra: unknown field",
+            "tenants[0].tenantType: unknown field",
+            "tenants[0].users[0].accountEnabled: unknown field",
+            "tenants[0].groups[0].visibility: unknown field",
+            "tenants[0].applications[0].signInAudience: unknown field",
+        ],
+    );
+
+    directory["tenants"][0]["users"][0]["id"] = serde_json::json!("user-id-not-a-guid");
+    assert_rejected(
+        "unknown fields before a rule violation",
+        &directory,
+        &[
+            "extra: unknown field",
+            "tenants[0].tenantType: unknown field",
+            "tenants[0].users[0].accountEnabled: unknown field",
+            "tenants[0].users[0].id: expected a GUID string",
+        ],
+    );
+}
+
+/// An edit that breaks one rule in the valid directory.
+type Edit = fn(&mut serde_json::Value);
+
+/// Applies each edit to its own copy of the valid directory and checks that `directory check`
+/// rejects the result with exactly the expected error.
+fn assert_each_rejected(cases: &[(&str, Edit, &str)]) {
+    for (case, edit, expected) in cases {
+        let mut directory = valid_directory("rule-case-password");
+        edit(&mut directory);
+        assert_rejected(case, &directory, &[*expected]);
+    }
+}
+
+/// Replaces the value at the JSON `pointer`.
+fn set(directory: &mut serde_json::Value, pointer: &str, value: serde_json::Value) {
+    *directory.pointer_mut(pointer).expect("pointer exists") = value;
+}
+
+/// Removes `field` from the object at the JSON `pointer`.
+fn without(directory: &mut serde_json::Value, pointer: &str, field: &str) {
+    let object = directory
+        .pointer_mut(pointer)
+        .and_then(serde_json::Value::as_object_mut);
+    drop(object.expect("pointer names an object").remove(field));
+}
+
+/// Appends `value` to the array at the JSON `pointer`.
+fn push(directory: &mut serde_json::Value, pointer: &str, value: serde_json::Value) {
+    let array = directory
+        .pointer_mut(pointer)
+        .and_then(serde_json::Value::as_array_mut);
+    array.expect("pointer names an array").push(value);
+}
+
+#[test]
+fn directory_check_rejects_each_root_rule_by_field_path() {
+    assert_each_rejected(&[
+        (
+            "document that is not an object",
+            |d| *d = serde_json::json!(["document-not-an-object"]),
+            "document: expected an object",
+        ),
+        (
+            "missing tenants",
+            |d| without(d, "", "tenants"),
+            "tenants: required field is missing",
+        ),
+        (
+            "tenants that is not an array",
+            |d| set(d, "/tenants", serde_json::json!("tenants-not-an-array")),
+            "tenants: expected an array",
+        ),
+        (
+            "empty tenants",
+            |d| set(d, "/tenants", serde_json::json!([])),
+            "tenants: expected at least one tenant",
+        ),
+    ]);
+}
+
+#[test]
+fn directory_check_rejects_each_tenant_rule_by_field_path() {
+    assert_each_rejected(&[
+        (
+            "tenant that is not an object",
+            |d| set(d, "/tenants/0", serde_json::json!("tenant-not-an-object")),
+            "tenants[0]: expected an object",
+        ),
+        (
+            "tenant ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/id",
+                    serde_json::json!("tenant-id-not-a-guid"),
+                );
+            },
+            "tenants[0].id: expected a GUID string",
+        ),
+        (
+            "tenant ID with a non-hex digit",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/id",
+                    serde_json::json!("784a16c7-f35a-4302-aea4-6f8c3619f42g"),
+                );
+            },
+            "tenants[0].id: expected a GUID string",
+        ),
+        (
+            "tenant ID with a misplaced hyphen",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/id",
+                    serde_json::json!("784a16c7f-35a-4302-aea4-6f8c3619f42c"),
+                );
+            },
+            "tenants[0].id: expected a GUID string",
+        ),
+        (
+            "tenant ID that is a number",
+            |d| set(d, "/tenants/0/id", serde_json::json!(784)),
+            "tenants[0].id: expected a GUID string",
+        ),
+        (
+            "duplicate tenant ID in another case",
+            |d| {
+                let tenant = second_tenant(d, "784A16C7-F35A-4302-AEA4-6F8C3619F42C", "away.test");
+                push(d, "/tenants", tenant);
+            },
+            "tenants[1].id: duplicate tenant ID",
+        ),
+        (
+            "missing tenant domain",
+            |d| without(d, "/tenants/0", "domain"),
+            "tenants[0].domain: required field is missing",
+        ),
+        (
+            "blank tenant domain",
+            |d| set(d, "/tenants/0/domain", serde_json::json!(" \t ")),
+            "tenants[0].domain: expected a non-empty string",
+        ),
+        (
+            "duplicate tenant domain in another case",
+            |d| {
+                let tenant = second_tenant(d, "0b8d2f3e-5a41-4c7e-9d26-1f0a8b7c6e54", "HOME.TEST");
+                push(d, "/tenants", tenant);
+            },
+            "tenants[1].domain: duplicate tenant domain",
+        ),
+        (
+            "blank tenant display name",
+            |d| set(d, "/tenants/0/displayName", serde_json::json!("")),
+            "tenants[0].displayName: expected a non-empty string",
+        ),
+        (
+            "users that is not an array",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users",
+                    serde_json::json!("users-not-an-array"),
+                );
+            },
+            "tenants[0].users: expected an array",
+        ),
+        (
+            "missing groups",
+            |d| without(d, "/tenants/0", "groups"),
+            "tenants[0].groups: required field is missing",
+        ),
+        (
+            "applications that is not an array",
+            |d| set(d, "/tenants/0/applications", serde_json::json!({})),
+            "tenants[0].applications: expected an array",
+        ),
+    ]);
+}
+
+#[test]
+fn directory_check_rejects_each_user_rule_by_field_path() {
+    assert_each_rejected(&[
+        (
+            "user that is not an object",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0",
+                    serde_json::json!("user-not-an-object"),
+                );
+            },
+            "tenants[0].users[0]: expected an object",
+        ),
+        (
+            "user ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/id",
+                    serde_json::json!("user-id-not-a-guid"),
+                );
+            },
+            "tenants[0].users[0].id: expected a GUID string",
+        ),
+        (
+            "duplicate user ID in another case",
+            |d| {
+                let mut user = d["tenants"][0]["users"][0].clone();
+                user["id"] = serde_json::json!("E89B2E30-8B27-434E-886E-AB6C6DED30CB");
+                push(d, "/tenants/0/users", user);
+            },
+            "tenants[0].users[1].id: duplicate object ID",
+        ),
+        (
+            "blank user principal name",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/userPrincipalName",
+                    serde_json::json!("   "),
+                );
+            },
+            "tenants[0].users[0].userPrincipalName: expected a non-empty string",
+        ),
+        (
+            "missing user display name",
+            |d| without(d, "/tenants/0/users/0", "displayName"),
+            "tenants[0].users[0].displayName: required field is missing",
+        ),
+        (
+            "password that is not a string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/password",
+                    serde_json::json!({ "value": "password-in-an-object" }),
+                );
+            },
+            "tenants[0].users[0].password: expected a string",
+        ),
+        (
+            "blank password",
+            |d| set(d, "/tenants/0/users/0/password", serde_json::json!("\n")),
+            "tenants[0].users[0].password: expected a non-empty string",
+        ),
+    ]);
+}
+
+#[test]
+fn directory_check_rejects_each_group_rule_by_field_path() {
+    assert_each_rejected(&[
+        (
+            "group that is not an object",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0",
+                    serde_json::json!(["group-not-an-object"]),
+                );
+            },
+            "tenants[0].groups[0]: expected an object",
+        ),
+        (
+            "group ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/id",
+                    serde_json::json!("group-id-not-a-guid"),
+                );
+            },
+            "tenants[0].groups[0].id: expected a GUID string",
+        ),
+        (
+            "group ID that a user has",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/id",
+                    serde_json::json!("E89B2E30-8B27-434E-886E-AB6C6DED30CB"),
+                );
+            },
+            "tenants[0].groups[0].id: duplicate object ID",
+        ),
+        (
+            "blank group display name",
+            |d| set(d, "/tenants/0/groups/0/displayName", serde_json::json!(" ")),
+            "tenants[0].groups[0].displayName: expected a non-empty string",
+        ),
+        (
+            "missing mail nickname",
+            |d| without(d, "/tenants/0/groups/0", "mailNickname"),
+            "tenants[0].groups[0].mailNickname: required field is missing",
+        ),
+        (
+            "missing securityEnabled",
+            |d| without(d, "/tenants/0/groups/0", "securityEnabled"),
+            "tenants[0].groups[0].securityEnabled: required field is missing",
+        ),
+        (
+            "securityEnabled that is a string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/securityEnabled",
+                    serde_json::json!("true"),
+                );
+            },
+            "tenants[0].groups[0].securityEnabled: expected a boolean",
+        ),
+        (
+            "members that is not an array",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/members",
+                    serde_json::json!("members-not-an-array"),
+                );
+            },
+            "tenants[0].groups[0].members: expected an array",
+        ),
+        (
+            "member that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/members/0",
+                    serde_json::json!("member-not-a-guid"),
+                );
+            },
+            "tenants[0].groups[0].members[0]: expected a GUID string",
+        ),
+        (
+            "member from another tenant",
+            |d| {
+                let away_user = "9f4c1d7a-2b3e-4a5f-8c6d-7e8f9a0b1c2d";
+                let mut tenant =
+                    second_tenant(d, "0b8d2f3e-5a41-4c7e-9d26-1f0a8b7c6e54", "away.test");
+                tenant["users"][0]["id"] = serde_json::json!(away_user);
+                tenant["groups"][0]["members"] = serde_json::json!([]);
+                push(d, "/tenants", tenant);
+                set(
+                    d,
+                    "/tenants/0/groups/0/members/0",
+                    serde_json::json!(away_user),
+                );
+            },
+            "tenants[0].groups[0].members[0]: no user or group has this ID",
+        ),
+    ]);
+}
+
+#[test]
+fn directory_check_rejects_each_application_rule_by_field_path() {
+    assert_each_rejected(&[
+        (
+            "application that is not an object",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0",
+                    serde_json::json!("app-not-an-object"),
+                );
+            },
+            "tenants[0].applications[0]: expected an object",
+        ),
+        (
+            "application ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/appId",
+                    serde_json::json!("app-id-not-a-guid"),
+                );
+            },
+            "tenants[0].applications[0].appId: expected a GUID string",
+        ),
+        (
+            "duplicate application ID in another case",
+            |d| {
+                let mut application = d["tenants"][0]["applications"][0].clone();
+                application["appId"] = serde_json::json!("4011F379-F70E-4593-837D-9A40242FB760");
+                push(d, "/tenants/0/applications", application);
+            },
+            "tenants[0].applications[1].appId: duplicate application ID",
+        ),
+        (
+            "blank application display name",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/displayName",
+                    serde_json::json!("\t"),
+                );
+            },
+            "tenants[0].applications[0].displayName: expected a non-empty string",
+        ),
+        (
+            "redirect URI that is blank",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/redirectUris/0",
+                    serde_json::json!(" "),
+                );
+            },
+            "tenants[0].applications[0].redirectUris[0]: expected a non-empty string",
+        ),
+        (
+            "certificate that is not a string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/certificates",
+                    serde_json::json!([7]),
+                );
+            },
+            "tenants[0].applications[0].certificates[0]: expected a string",
+        ),
+        (
+            "permissions that is not an array",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/graphApplicationPermissions",
+                    serde_json::json!("User.Read.All"),
+                );
+            },
+            "tenants[0].applications[0].graphApplicationPermissions: expected an array",
+        ),
+    ]);
+}
 #[test]
 fn directory_check_rejects_malformed_json_without_echoing_input() {
     let password = format!(
