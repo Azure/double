@@ -43,4 +43,4 @@ The `[workspace.lints]` table in [Cargo.toml](../Cargo.toml) applies to every me
 - **[No locks](design/principles.md#p9-no-locks).** `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock` are disallowed types. Shared state uses ownership, a channel, or an atomic version check.
 - **[Tests control every input](design/principles.md#p7-tests-control-every-input).** `SystemTime::now`, `Instant::now`, and their `elapsed` methods are disallowed. Code reads time from an injected clock.
 
-The [design principles](design/principles.md) define both principles. The `cargo xtask lint-fixtures` task proves that each lint in the policy still fires; the [xtask page](xtask.md#cargo-xtask-lint-fixtures) shows its output.
+The [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml) covers the crates the workspace depends on: their licenses, versions, sources, and security advisories. The [design principles](design/principles.md) define both principles. The `cargo xtask lint-fixtures` task proves that each lint in the policy still fires; the [xtask page](xtask.md#cargo-xtask-lint-fixtures) shows its output.
