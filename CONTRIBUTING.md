@@ -31,7 +31,7 @@ See the [local portal guide](portal/README.md) to build the static assets and ch
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 
-No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
+For factory service changes, follow [Deliver a service change](factory/runner/README.md) to create isolated worktrees, reconcile review feedback, and check a dependent pull request. No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
 ## Contributor License Agreement
 
