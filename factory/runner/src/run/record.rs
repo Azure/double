@@ -1,0 +1,130 @@
+//! The durable run record. Each change writes a new numbered version; none is rewritten.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process,
+};
+
+/// The runner's state for one workflow execution.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Record {
+    pub(crate) run: String,
+    /// The workflow definition's full text, so a later edit to the file can't change this run.
+    pub(crate) workflow: String,
+    pub(crate) current: String,
+    /// Each workflow input's latest retained version.
+    pub(crate) inputs: BTreeMap<String, u32>,
+}
+
+/// One run's directory, `runs/<run-id>` under the state directory.
+#[derive(Debug)]
+pub(crate) struct Store {
+    state: PathBuf,
+    run: String,
+}
+
+impl Store {
+    /// Creates the run's directory; an existing run is an error.
+    pub(crate) fn create(state: &Path, run: &str) -> Result<Self, String> {
+        let store = Self::at(state, run)?;
+        let created = fs::create_dir_all(store.state.join("runs"))
+            .and_then(|()| fs::create_dir(store.dir()))
+            .and_then(|()| fs::create_dir(store.dir().join("record")));
+        match created {
+            Ok(()) => Ok(store),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(format!("run `{run}` already exists"))
+            }
+            Err(error) => Err(format!("cannot create the run directory: {error}")),
+        }
+    }
+
+    pub(crate) fn open(state: &Path, run: &str) -> Result<Self, String> {
+        let store = Self::at(state, run)?;
+        if !store.dir().join("record").is_dir() {
+            return Err(format!("run `{run}` does not exist"));
+        }
+        Ok(store)
+    }
+
+    fn at(state: &Path, run: &str) -> Result<Self, String> {
+        let state = std::path::absolute(state).map_err(|error| error.to_string())?;
+        Ok(Self {
+            state,
+            run: run.to_owned(),
+        })
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.state.join("runs").join(&self.run)
+    }
+
+    /// The location of a retained file cited relative to the state directory.
+    pub(crate) fn path(&self, cited: &str) -> PathBuf {
+        self.state.join(cited)
+    }
+
+    /// Reads the newest version of the record.
+    pub(crate) fn load(&self) -> Result<(u64, Record), String> {
+        let unreadable = |error: io::Error| format!("cannot read the run record: {error}");
+        let mut latest = 0;
+        for entry in fs::read_dir(self.dir().join("record")).map_err(unreadable)? {
+            let name = entry.map_err(unreadable)?.file_name();
+            let version = name.to_str().and_then(|name| name.strip_suffix(".json"));
+            if let Some(version) = version.and_then(|version| version.parse::<u64>().ok()) {
+                latest = latest.max(version);
+            }
+        }
+        let text = fs::read(self.version(latest)).map_err(unreadable)?;
+        let record = serde_json::from_slice(&text)
+            .map_err(|error| format!("the run record is not valid: {error}"))?;
+        Ok((latest, record))
+    }
+
+    fn version(&self, version: u64) -> PathBuf {
+        self.dir().join("record").join(format!("{version}.json"))
+    }
+
+    /// Writes `version` only if no other writer created it first. The file is complete and
+    /// synced under a temporary name, then linked to its final name, which fails if it exists.
+    pub(crate) fn save(&self, version: u64, record: &Record) -> Result<(), String> {
+        let text = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
+        let temporary = self
+            .dir()
+            .join("record")
+            .join(format!("{version}.{}.tmp", process::id()));
+        let written = synced(&temporary, &text)
+            .and_then(|()| fs::hard_link(&temporary, self.version(version)));
+        let _ = fs::remove_file(&temporary);
+        match written {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(
+                "the run record changed while this command ran; read it again before retrying"
+                    .into(),
+            ),
+            Err(error) => Err(format!("cannot write the run record: {error}")),
+        }
+    }
+
+    /// Retains a file at `runs/<run-id>/<relative>` and returns that cited location.
+    pub(crate) fn retain(&self, relative: &str, bytes: &[u8]) -> Result<String, String> {
+        let cited = format!("runs/{}/{relative}", self.run);
+        let path = self.path(&cited);
+        let temporary = path.with_extension(format!("{}.tmp", process::id()));
+        path.parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| synced(&temporary, bytes))
+            .and_then(|()| fs::rename(&temporary, &path))
+            .map_err(|error| format!("cannot retain `{cited}`: {error}"))?;
+        Ok(cited)
+    }
+}
+
+fn synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
