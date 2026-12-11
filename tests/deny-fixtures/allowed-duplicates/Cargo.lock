@@ -12,6 +12,7 @@ dependencies = [
  "rand 0.8.8",
  "rand_core 0.10.1",
  "rand_core 0.6.4",
+ "windows-sys 0.52.0",
  "windows-sys 0.59.0",
  "windows-sys 0.61.2",
 ]
@@ -44,6 +45,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 [[package]]
 name = "rand_core"
 version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "windows-sys"
+version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
