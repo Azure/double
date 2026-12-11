@@ -186,6 +186,27 @@ impl<V> Snapshot<V> {
 }
 
 /// The versioned entries of one environment.
+///
+/// # Examples
+///
+/// Create a store, write an entry that must not exist yet, then update it only at the version the
+/// first write returned. A second update at that old version fails and changes nothing.
+///
+/// ```
+/// use azure_double_state::{Precondition, Store};
+///
+/// let store = Store::new();
+/// let created = store.put("greeting", "hello", Precondition::Absent)?;
+/// let updated = store.put("greeting", "hi", Precondition::Matches(created))?;
+///
+/// let entry = store.get("greeting").expect("the entry exists");
+/// assert_eq!(*entry.value, "hi");
+/// assert_eq!(entry.version, updated);
+///
+/// let stale = store.put("greeting", "hey", Precondition::Matches(created));
+/// assert_eq!(stale.unwrap_err().current, Some(updated));
+/// # Ok::<(), azure_double_state::PreconditionFailed>(())
+/// ```
 #[derive(Debug)]
 pub struct Store<V> {
     state: ArcSwap<State<V>>,
