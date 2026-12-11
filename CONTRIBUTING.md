@@ -25,13 +25,13 @@ The version test starts the built executable and checks its output against the p
 
 The `deny` task runs `cargo deny check licenses bans sources advisories` against the [dependency policy](docs/dependency-policy.md) in [deny.toml](deny.toml) and prints the commit of the advisory database the check read. If a fetch changes the database during the check, the task runs the check again. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git.
 
-The task never downloads anything, so prepare the workspace before you run it. Download every crate in `Cargo.lock`, including crates built only for other platforms, and the [RustSec advisory database](https://github.com/rustsec/advisory-db). Download the database again when the task reports it as stale or missing:
+The task never downloads anything, so prepare the workspace before the first run:
 
-```shell
-cargo install cargo-deny --version 0.22.3 --locked
-cargo deny fetch db
-cargo fetch --locked
-```
+1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`.
+2. Run `cargo deny fetch db` to download the [RustSec advisory database](https://github.com/rustsec/advisory-db). The command exits with status 0.
+3. Run `cargo fetch --locked` to download every crate in `Cargo.lock`, including crates built only for other platforms. The command exits with status 0.
+
+Run step 2 again when the task reports the database as stale or missing.
 
 The `xtask` alias in [.cargo/config.toml](.cargo/config.toml) runs `cargo run --package xtask`, and that Cargo builds the task before the task can pass `--offline` to cargo-deny. To keep the build offline as well, run the task in a prepared workspace through Cargo's offline flags:
 

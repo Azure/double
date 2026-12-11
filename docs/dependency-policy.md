@@ -63,6 +63,18 @@ exit 1
 
 When the advisory database is missing, the task stops before the check and asks you to run `cargo deny fetch db`.
 
+## Fix a failing check
+
+The summary line marks the failing check, as in `licenses FAILED`. This table says how to fix each failure, and when to change `deny.toml` instead. Submit a change to `deny.toml` as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes.
+
+| Failing check | Fix | Change `deny.toml` instead when |
+|---|---|---|
+| `licenses` | Use a crate, or a version of it, whose license MIT or Apache-2.0 satisfies. | The dependency is needed and its license is permissive. Allow the license in the pull request that adds the dependency, with a comment naming that dependency. |
+| `sources` | Depend on a published crates.io version instead of a Git repository or another registry. | Never. Every crate comes from crates.io, where a published version never changes. |
+| `advisories` | Update to a version that the advisory lists as fixed, or to one that isn't yanked. If no such version exists, replace the crate. | The advisory can't affect how Azure Double uses the crate. Add its ID to `ignore` in the `[advisories]` table, with a comment that says why. |
+| `bans`, two versions | Update the dependencies that bring in the older version so they agree on one. `cargo tree --duplicates` shows the paths that bring in each version. | No released versions agree yet. Add the older version to `skip` in the `[bans]` table, with a comment naming the dependency that needs it. |
+| `bans`, wildcard | Give the dependency a version requirement. | Never. A `*` requirement accepts any future release. |
+
 ## Test the check
 
 The tests in [xtask/tests/deny.rs](../xtask/tests/deny.rs) run the task on the workspace and on fixtures in [tests/deny-fixtures](../tests/deny-fixtures), one for each way a crate can break the policy. Each run gets a new directory under the system temporary directory, with its own Cargo home and a small advisory database and index built by the test, so the results don't depend on the database on your machine. Each fixture run copies `tests/deny-fixtures` into that directory and checks its copy of the fixture.
