@@ -1,0 +1,16 @@
+upper-case-acronyms-aggressive = true
+avoid-breaking-exported-api = false
+allow-unwrap-in-tests = true
+
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "P9 No locks: use ownership, a channel, or an atomic version check" },
+    { path = "std::sync::RwLock", reason = "P9 No locks: use ownership, a channel, or an atomic version check" },
+    { path = "std::sync::Condvar", reason = "P9 No locks: wait on a channel instead" },
+    { path = "std::sync::OnceLock", reason = "P9 No locks: use a const, explicit construction, or a passed value" },
+    { path = "std::sync::LazyLock", reason = "P9 No locks: use a const, explicit construction, or a passed value" },
+]
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "P7 Tests control every input: read time from the injected clock" },
+    { path = "std::time::Instant::now", reason = "P7 Tests control every input: read time from the injected clock" },
+]
