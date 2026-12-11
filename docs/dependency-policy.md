@@ -7,11 +7,24 @@ Every crate that Azure Double builds on becomes part of what its users run. The 
 | Check | A crate fails when |
 |---|---|
 | Licenses | Its license expression can't be satisfied by MIT or Apache-2.0 alone. MIT is the workspace's own license. |
-| Bans | Two versions of one crate appear anywhere in the graph, including development and build dependencies, or a dependency uses the version requirement `*`. Path dependencies between unpublished crates are exempt from the wildcard rule. |
+| Bans | Two versions of one crate appear anywhere in the graph, including development and build dependencies, unless the policy lists the extra version as an [allowed duplicate](#allowed-duplicate-versions). A dependency also fails when it uses the version requirement `*`. Path dependencies between unpublished crates are exempt from the wildcard rule. |
 | Sources | It comes from a registry other than crates.io, or from a Git repository. A published crates.io version never changes. |
 | Advisories | The [RustSec advisory database](https://github.com/rustsec/advisory-db) lists a vulnerability for it, marks it unmaintained or unsound, or its version is yanked. |
 
 The advisory check reads the database already on disk and never downloads it. The task prints the commit of the database it read, so each run records which advisories it checked. cargo-deny rejects a database downloaded more than 90 days ago.
+
+## Allowed duplicate versions
+
+Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside the newer ones the rest of the graph uses. Each entry names one crate at one version, so a second version of any other crate still fails the check. Each entry's `reason` gives the chain of version requirements that needs the older version.
+
+The list holds the older `rand`, `rand_core`, `getrandom`, and `windows-sys` versions that the [shuttle](https://docs.rs/shuttle) test scheduler needs. Shuttle is a development dependency of `azure-double-state`, so these versions never reach the emulator itself.
+
+Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
+
+1. Run `cargo tree --locked --duplicates --edges all --target all` to see each duplicated crate and the crates that require each version.
+2. Add `{ crate = "<name>@<version>", reason = "<chain of requirements>" }` to the `skip` list.
+3. Run `cargo xtask deny` and check that the summary shows `bans ok`.
+4. Remove the entry when the crate that needs the older version moves to the newer one.
 
 ## Run the check
 
