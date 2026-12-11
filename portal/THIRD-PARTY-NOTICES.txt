@@ -1,4 +1,4 @@
-Fluent UI Web Components and FAST Element
+Fluent UI Web Components, Fluent UI tokens, and FAST Element
 
 MIT License
 

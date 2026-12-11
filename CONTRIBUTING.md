@@ -81,7 +81,7 @@ cargo test --locked -p azure-double-provider-example --features hosts-file --tes
 
 The target reports `test result: ok. 1 passed`.
 
-See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
+See the [local portal guide](portal/README.md) to build the static assets, check them in a browser, and [check accessibility with AI-Scan](portal/README.md#check-accessibility-with-ai-scan).
 
 The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
 
