@@ -61,7 +61,7 @@ Run the crate's tests from the repository root. [state_conditional_write.rs](../
 ```console
 $ cargo test --locked -p azure-double-state
 ...
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.01s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.03s
      Running unittests src/lib.rs (target/debug/build/azure-double-state/79d65cfe827e8c2f/out/azure_double_state-79d65cfe827e8c2f)
 
 running 0 tests
@@ -71,29 +71,29 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running tests/linearizability.rs (target/debug/build/azure-double-state/bfdd62177aaa5441/out/linearizability-bfdd62177aaa5441)
 
 running 3 tests
-test conditional_writes_on_one_version_are_linearizable ... ok
 test unconditional_writes_to_different_keys_are_linearizable ... ok
+test conditional_writes_on_one_version_are_linearizable ... ok
 test restore_and_reset_during_writes_are_linearizable ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
 
      Running tests/reference_model.rs (target/debug/build/azure-double-state/290a951185743619/out/reference_model-290a951185743619)
 
 running 1 test
 test store_matches_the_reference_model ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
 
      Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/19a536e3ca925256/out/state_conditional_write-19a536e3ca925256)
 
 running 8 tests
 test absent_precondition_fails_when_the_entry_exists ... ok
 test exists_and_matches_fail_when_the_entry_is_absent ... ok
-test matching_version_writes_and_issues_a_new_version ... ok
 test saved_version_matches_immediately_after_restore ... ok
 test store_rejects_a_snapshot_of_another_store ... ok
-test stale_version_fails_and_leaves_state_unchanged ... ok
 test version_discarded_by_a_restore_never_matches_a_later_write ... ok
+test matching_version_writes_and_issues_a_new_version ... ok
+test stale_version_fails_and_leaves_state_unchanged ... ok
 test concurrent_writers_with_one_version_have_one_winner ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -105,12 +105,69 @@ test crates/azure-double-state/src/lib.rs - Store (line 195) ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-all doctests ran in 0.33s; merged doctests compilation took 0.31s
+all doctests ran in 0.30s; merged doctests compilation took 0.29s
 $ echo "exit $?"
 exit 0
 ```
 
 A failing reference-model sequence is reduced to a minimal one and printed, and a failing linearizability run prints the schedule that reproduces it. Both tests start from a fixed seed. To check other sequences, set `PROPTEST_RNG_SEED` to another number, and to check other schedules, set `SHUTTLE_RANDOM_SEED`.
+
+## Replay a failing schedule
+
+A failing linearizability test prints the schedule that failed, as a hexadecimal string after `failing schedule:`, and the history that no order of the operations explains. To reproduce that one failure:
+
+1. Copy the string after `failing schedule:` from the failing run.
+2. Run the failing test alone, on the same code, with that string in `LINEARIZABILITY_SCHEDULE`. The test runs only that schedule and fails with the same history.
+
+   ```sh
+   LINEARIZABILITY_SCHEDULE=<schedule> cargo test --locked -p azure-double-state --test linearizability <test> -- --exact
+   ```
+
+3. Fix the engine, then run the tests without `LINEARIZABILITY_SCHEDULE`. Every test passes.
+
+The run below replays a schedule from a store that publishes each write without the compare-and-swap, so a write can overwrite another write. Its history is the same, line for line, as the history the full run printed. The output is shortened inside the history:
+
+```console
+$ LINEARIZABILITY_SCHEDULE=910221fdb5b6fef2ac8d9ae401002009842592964cd026610300 cargo test --locked -p azure-double-state --test linearizability conditional_writes_on_one_version_are_linearizable -- --exact
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running tests/linearizability.rs (target/debug/build/azure-double-state/bfdd62177aaa5441/out/linearizability-bfdd62177aaa5441)
+
+running 1 test
+test conditional_writes_on_one_version_are_linearizable ... FAILED
+
+failures:
+
+---- conditional_writes_on_one_version_are_linearizable stdout ----
+Task failed, serializing schedule
+test panicked in task 'main-thread'
+failing schedule:
+"
+910221fdb5b6fef2ac8d9ae401002009842592964cd026610300
+"
+pass that string to `shuttle::replay` to replay the failure
+
+thread 'conditional_writes_on_one_version_are_linearizable' (1475) panicked at crates/azure-double-state/tests/linearizability.rs:115:5:
+history is not linearizable: [
+    Event {
+        started: 0,
+        returned: 1,
+...
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test panicked in task 'main-thread'
+
+
+failures:
+    conditional_writes_on_one_version_are_linearizable
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p azure-double-state --test linearizability`
+$ echo "exit $?"
+exit 101
+```
+
+A schedule records the thread switches of the code that printed it. After the fix, the same schedule fails with `scheduled task is not runnable`, because the fixed code switches threads at other points. That message means the schedule no longer applies, so check the fix with step 3.
 
 ## Lint policy
 
