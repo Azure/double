@@ -22,7 +22,7 @@ The [documentation overview](docs/overview.md) explains the emulators and the fa
 
 ## Project status
 
-The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. No emulator, release, or installation instructions are available yet.
+The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output. No emulator, release, or installation instructions are available yet.
 
 ## Releases and coverage
 
