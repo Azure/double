@@ -3,7 +3,11 @@
 //! check reads.
 //!
 //! The check never fetches. It reads the advisory database already on disk, and
-//! the printed commit records which advisories the run checked.
+//! the printed commit records which advisories the run checked. The task reads
+//! each database's commit before and after the check. cargo-deny never loads a
+//! database while a cargo-deny fetch is changing it, so when both reads return
+//! the same commit, the check loaded that commit. When a commit changes, the
+//! task runs the check again.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -15,6 +19,10 @@ use crate::{cargo, succeeded, workspace_root};
 
 const CHECKS: [&str; 4] = ["licenses", "bans", "sources", "advisories"];
 
+/// How many times the task runs the check before it gives up on an advisory
+/// database that changes during every run.
+const ATTEMPTS: usize = 3;
+
 /// The debug message cargo-deny logs for each advisory database it opens
 /// without fetching.
 const OPENING_DATABASE: &str = "Opening advisory database at '";
@@ -25,7 +33,8 @@ const OPENING_DATABASE: &str = "Opening advisory database at '";
 /// # Errors
 ///
 /// Returns an error when the arguments are invalid, the advisory database is
-/// missing, cargo-deny or Git can't run, or the check finds a violation.
+/// missing or changes during every attempt, cargo-deny or Git can't run, or
+/// the check finds a violation.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let root = workspace_root();
     // The command runs in the manifest's directory, so a relative path would
@@ -45,8 +54,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     if databases.is_empty() {
         return Err(format!("cargo-deny didn't open an advisory database:\n{log}").into());
     }
-    let mut out = io::stdout().lock();
-    for database in databases {
+    for database in &databases {
         if !database.is_dir() {
             return Err(format!(
                 "advisory database not found at {}; run cargo deny fetch db",
@@ -54,16 +62,34 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
             )
             .into());
         }
-        writeln!(out, "Advisory database commit: {}", head_commit(&database)?)?;
     }
-    drop(out);
 
-    let status = deny().arg("check").args(CHECKS).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("cargo deny check failed with {status}").into())
+    for attempt in 1..=ATTEMPTS {
+        let before = head_commits(&databases)?;
+        let status = deny().arg("check").args(CHECKS).status()?;
+        if head_commits(&databases)? != before {
+            if attempt < ATTEMPTS {
+                writeln!(
+                    io::stderr(),
+                    "The advisory database changed during the check, so the check runs again."
+                )?;
+            }
+            continue;
+        }
+        let mut out = io::stdout();
+        for commit in before {
+            writeln!(out, "Advisory database commit: {commit}")?;
+        }
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("cargo deny check failed with {status}").into())
+        };
     }
+    Err(format!(
+        "the advisory database changed during each of {ATTEMPTS} checks; run the task again after the fetch finishes"
+    )
+    .into())
 }
 
 fn manifest_path(
@@ -97,6 +123,13 @@ fn opened_databases(log: &str) -> Vec<PathBuf> {
         .filter_map(|line| line.split_once(OPENING_DATABASE))
         .filter_map(|(_, rest)| rest.strip_suffix('\''))
         .map(PathBuf::from)
+        .collect()
+}
+
+fn head_commits(databases: &[PathBuf]) -> Result<Vec<String>, Box<dyn Error>> {
+    databases
+        .iter()
+        .map(|database| head_commit(database))
         .collect()
 }
 
