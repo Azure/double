@@ -13,6 +13,8 @@ $ cargo xtask
 Usage: cargo xtask <task>
 
 Tasks:
+  ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
+                 the portal's npm packages, and PORTAL_BROWSER
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
@@ -36,6 +38,28 @@ Tasks:
 $ echo "exit $?"
 exit 1
 ```
+
+## cargo xtask ai-scan
+
+This task checks every [portal](portal.md) page in the light, dark, and contrast themes with AI-Scan, the Accessibility Insights command line scanner. It builds `azure-double`, starts the portal on a free loopback port, and runs the portal's `ai-scan.mjs`. It needs Node.js, the portal's npm packages, and `PORTAL_BROWSER` set to a Chromium-based browser such as Microsoft Edge. The [portal README](../portal/README.md#check-accessibility-with-ai-scan) describes the report it writes and the review it leaves for a person.
+
+The task prints the AI-Scan and axe-core versions and one line per page and theme. Each line counts the page's failures and names the rules that AI-Scan couldn't decide and that need manual review. When every page passes, the task exits with status 0. This run is shortened in the build output and between the first and last page:
+
+```console
+$ cargo xtask ai-scan
+...
+     Running `target/debug/xtask ai-scan`
+...
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.24s
+AI-Scan 3.5.0 with axe-core 4.11.3
+light /: 0 failures; needs review: color-contrast
+...
+high contrast /index.html: 0 failures; needs review: color-contrast
+$ echo "exit $?"
+exit 0
+```
+
+When a page has a failure, a page can't be opened, or AI-Scan reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
 
 ## cargo xtask artifact-check
 

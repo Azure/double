@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { startPortal } from "../launch.mjs";
 
 const dist = new URL("../dist/", import.meta.url);
 
@@ -29,4 +30,18 @@ test("shell_uses_relative_urls", async () => {
 test("the built assets include third-party notices", async () => {
   assert.equal(await readFile(new URL("notices.txt", dist), "utf8"),
     await readFile(new URL("../../THIRD-PARTY-NOTICES.txt", import.meta.url), "utf8"));
+});
+
+// The executable embeds the checked-in build, so a source change without a rebuild ships stale files.
+test("portal_serves_the_built_assets", async (t) => {
+  const portal = await startPortal();
+  t.after(() => portal.stop());
+  const files = (await readdir(dist)).sort();
+  assert.ok(files.includes("index.html"));
+  for (const name of files) {
+    const response = await fetch(new URL(name, portal.url));
+    assert.equal(response.status, 200, name);
+    const served = Buffer.from(await response.arrayBuffer());
+    assert.ok(served.equals(await readFile(new URL(name, dist))), `${name} differs from the build; rebuild portal/dist`);
+  }
 });

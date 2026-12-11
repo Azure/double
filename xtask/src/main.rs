@@ -1,5 +1,6 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
 
+mod ai_scan;
 mod artifact_check;
 mod ci;
 mod deny;
@@ -23,6 +24,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
+                 the portal's npm packages, and PORTAL_BROWSER
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
         Some("ci") => ci::run(),
         Some("deny") => deny::run(args),
