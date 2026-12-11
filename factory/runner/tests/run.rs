@@ -1,0 +1,168 @@
+//! The run record survives restarts, and only checks advance a run.
+#![cfg(test)]
+
+use serde_json::Value;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+/// A run's private directories under the system temporary directory, outside every repository.
+struct Scratch {
+    root: PathBuf,
+    state: PathBuf,
+    work: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+const RESULT_SCHEMA: &str = r#"{"type":"object","properties":{"expectation":{"type":"boolean"}}}"#;
+
+/// One agent step checked against `expected.json`, then a command step that reads its output.
+const SAMPLE: &str = r#"
+name: sample
+inputs: [scope]
+required_checks: [scenarios]
+start: write
+steps:
+  - id: write
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, expected.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: record, failure: write }
+    limits: { attempts: 2, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+  - id: record
+    kind: command
+    command: [git, hash-object, "{input:write}"]
+    inputs: [write]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        let root = env::temp_dir().join(format!("factory-runner-{test}-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let (state, work) = (root.join("state"), root.join("work"));
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("result.schema.json"), RESULT_SCHEMA).unwrap();
+        fs::write(work.join("expected.json"), "{\"scenarios\": 1}\n").unwrap();
+        fs::write(work.join("scope.txt"), "widgets\n").unwrap();
+        Self { root, state, work }
+    }
+
+    fn runner(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_runner"))
+            .args(args)
+            .current_dir(&self.work)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    /// Runs a record command against `run` and returns its standard output.
+    fn ok(&self, run: &str, command: &str, rest: &[&str]) -> String {
+        let state = self.state.to_str().unwrap();
+        let mut args = vec![command, "--state", state, "--run", run];
+        args.extend_from_slice(rest);
+        let out = self.runner(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "runner {args:?} failed: {stderr}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn start(&self, run: &str, workflow: &str, inputs: &[&str]) {
+        let file = format!("{run}.yaml");
+        fs::write(self.work.join(&file), workflow).unwrap();
+        let mut rest = vec!["--workflow", &file];
+        for input in inputs {
+            rest.extend(["--input", input]);
+        }
+        self.ok(run, "start", &rest);
+    }
+
+    fn status(&self, run: &str) -> Value {
+        serde_json::from_str(&self.ok(run, "status", &[])).unwrap()
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=runner",
+            "-c",
+            "user.email=runner@example.invalid",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn record_outside_repository() {
+    let s = Scratch::new("outside");
+    git(&s.work, &["init", "--quiet"]);
+    fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();
+    git(&s.work, &["add", "--all"]);
+    git(&s.work, &["commit", "--quiet", "--message", "fixture"]);
+
+    let inside = s.work.join("state");
+    let args = ["start", "--state", inside.to_str().unwrap(), "--run", "r"];
+    let refused = s.runner(&[&args[..], &["--workflow", "r.yaml"]].concat());
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(!inside.exists());
+
+    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    let changed = s.root.join("scope.txt");
+    fs::write(&changed, "gadgets\n").unwrap();
+    let input = format!("scope={}", changed.to_str().unwrap());
+    assert_eq!(
+        s.ok("r", "supply", &["--input", &input]),
+        "input `scope` changed\n"
+    );
+    assert!(s.state.join("runs/r/record").read_dir().unwrap().count() > 1);
+    assert_eq!(git(&s.work, &["status", "--porcelain", "--ignored"]), "");
+}
+
+#[test]
+fn failed_write_changes_nothing() {
+    let s = Scratch::new("write");
+    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    let record = s.state.join("runs/r/record");
+    let obstruction = record.join("2.json");
+    fs::create_dir(&obstruction).unwrap();
+    let changed = s.root.join("scope.txt");
+    fs::write(&changed, "gadgets\n").unwrap();
+    let input = format!("scope={}", changed.to_str().unwrap());
+    let state = s.state.to_str().unwrap();
+    let args = ["supply", "--state", state, "--run", "r", "--input", &input];
+    assert_eq!(s.runner(&args).status.code(), Some(1));
+
+    fs::remove_dir(&obstruction).unwrap();
+    assert_eq!(s.status("r")["inputs"]["scope"], 1);
+    s.ok("r", "supply", &["--input", &input]);
+    assert_eq!(s.status("r")["inputs"]["scope"], 2);
+}
