@@ -8,13 +8,14 @@ Run `cargo xtask <task>` from the repository root. Without a task name, `cargo x
 
 ```console
 $ cargo xtask
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
      Running `target/debug/xtask`
 Usage: cargo xtask <task>
 
 Tasks:
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  portal-assets  Build the static portal in portal/dist
 $ echo "exit $?"
 exit 1
 ```
@@ -65,3 +66,21 @@ To add a lint to the policy:
 2. Add a fixture file under [tests/lint-fixtures/src](../tests/lint-fixtures/src) with code that triggers the lint, and declare its module in [src/lib.rs](../tests/lint-fixtures/src/lib.rs).
 3. Name the lint on an `// expect-lint:` line in the new file.
 4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0. If you delete the `// expect-lint:` line, the task marks the file `FAILED` and exits with status 1, as in the run above.
+
+## cargo xtask portal-assets
+
+This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. When the build fails, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
+
+When `node` isn't on the `PATH`, the task can't start the build:
+
+```console
+$ command -v node
+$ echo "exit $?"
+exit 1
+$ cargo xtask portal-assets
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/xtask portal-assets`
+could not start node; check that Node.js is on PATH: No such file or directory (os error 2)
+$ echo "exit $?"
+exit 1
+```
