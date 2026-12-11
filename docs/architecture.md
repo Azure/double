@@ -6,6 +6,8 @@ This page describes the code of the Azure Double emulators as it exists in the r
 
 Azure Double is one Cargo workspace, defined in the root [Cargo.toml](../Cargo.toml). The workspace members are every crate under [crates](../crates) plus [xtask](../xtask). The [lint fixtures](../tests/lint-fixtures) crate sits outside the workspace, so its deliberate lint violations never fail a workspace build.
 
+The graph shows the workspace members, the code outside the workspace, and how they relate:
+
 ```mermaid
 graph LR
     subgraph workspace["Cargo workspace"]
@@ -34,7 +36,7 @@ The `[workspace.lints]` table in [Cargo.toml](../Cargo.toml) applies to every me
 
 [clippy.toml](../clippy.toml) bans types and methods that break a design principle:
 
-- **No locks (P9).** `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock` are disallowed types. Shared state uses ownership, a channel, or an atomic version check.
-- **Tests control every input (P7).** `SystemTime::now`, `Instant::now`, and their `elapsed` methods are disallowed. Code reads time from an injected clock.
+- **[No locks](design/principles.md#p9-no-locks).** `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock` are disallowed types. Shared state uses ownership, a channel, or an atomic version check.
+- **[Tests control every input](design/principles.md#p7-tests-control-every-input).** `SystemTime::now`, `Instant::now`, and their `elapsed` methods are disallowed. Code reads time from an injected clock.
 
-The [design principles](design/principles.md) define P7 and P9. The `cargo xtask lint-fixtures` task proves that each lint in the policy still fires; the [xtask page](xtask.md#cargo-xtask-lint-fixtures) shows its output.
+The [design principles](design/principles.md) define both principles. The `cargo xtask lint-fixtures` task proves that each lint in the policy still fires; the [xtask page](xtask.md#cargo-xtask-lint-fixtures) shows its output.

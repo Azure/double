@@ -59,4 +59,9 @@ $ echo "exit $?"
 exit 1
 ```
 
-To add a lint to the policy, add a fixture file that triggers it, declare the module in [src/lib.rs](../tests/lint-fixtures/src/lib.rs), and name the lint on an `// expect-lint:` line.
+To add a lint to the policy:
+
+1. Turn the lint on in the `[workspace.lints]` table of [Cargo.toml](../Cargo.toml), or ban the type or method in [clippy.toml](../clippy.toml).
+2. Add a fixture file under [tests/lint-fixtures/src](../tests/lint-fixtures/src) with code that triggers the lint, and declare its module in [src/lib.rs](../tests/lint-fixtures/src/lib.rs).
+3. Name the lint on an `// expect-lint:` line in the new file.
+4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0. If you delete the `// expect-lint:` line, the task marks the file `FAILED` and exits with status 1, as in the run above.
