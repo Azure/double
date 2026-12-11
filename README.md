@@ -20,7 +20,7 @@ The name comes from *test doubles*: substitutes for a dependency during testing.
 
 ## Project status
 
-This repository currently contains project documentation and community contribution templates only. The description above outlines the project's goals; no emulator implementation, executable, installation instructions, or automated tests are available yet.
+The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [release coverage](#releases-and-coverage) lists supported operations.
 
 ## Releases and coverage
 
@@ -48,7 +48,7 @@ When Microsoft provides an emulator or local runtime, the factory [integrates it
 
 ## Contributing
 
-Contributions to documentation and project discussions are welcome. Read the [contribution guide](CONTRIBUTING.md) before opening an issue or pull request.
+Read the [contribution guide](CONTRIBUTING.md) to build the workspace, run its checks, or open an issue or pull request.
 
 This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
 

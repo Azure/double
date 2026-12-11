@@ -1,12 +1,26 @@
 # Contributing
 
-Thank you for your interest in Azure Double. This repository currently contains documentation and community templates, with no application code or build and test commands.
+Thank you for your interest in Azure Double.
 
 ## Before you start
 
 Search [existing issues](https://github.com/Azure/double/issues) and [pull requests](https://github.com/Azure/double/pulls) before opening a new one. Use the issue templates for bug reports, feature requests, and documentation feedback. Discuss significant changes in an issue before starting work.
 
 Do not post credentials, private customer data, or security vulnerabilities in issues or pull requests. Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
+## Build and check the Rust workspace
+
+Run these commands from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml):
+
+```shell
+cargo build --workspace --locked
+cargo test --workspace --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo xtask lint-fixtures
+```
+
+The version test starts the built executable and checks its output against the package version. The last command runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
 ## Submitting a pull request
 
