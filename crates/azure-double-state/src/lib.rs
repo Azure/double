@@ -1,0 +1,312 @@
+//! Versioned shared state for one Azure Double environment.
+//!
+//! A [`Store`] maps keys to versioned values. Every write carries a [`Precondition`] on the
+//! entry's current [`Version`], the way an HTTP request carries `If-Match` or `If-None-Match`
+//! with an `ETag`. A write whose precondition fails returns [`PreconditionFailed`] and changes
+//! nothing.
+//!
+//! The store never takes a lock. The current state is an immutable map behind an atomic
+//! pointer. A write reads the current state, builds the next state, and publishes it with one
+//! compare-and-swap. A write that loses the race to another write retries against the newer
+//! state, so a paused or crashed caller never blocks another caller.
+//!
+//! A [`Snapshot`] shares the map it captures, so taking one copies no entries. Restoring a
+//! snapshot or resetting the store replaces the map in one step and keeps the version counter, so
+//! a version issued before a restore or reset never matches a later write.
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+
+use arc_swap::ArcSwap;
+
+/// Identifies one write of one entry.
+///
+/// Each successful [`Store::put`] increments the store's version by exactly one, across all
+/// keys, and the first gets version 1. A put whose precondition fails, a delete, a restore, and
+/// a reset leave the version unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version(u64);
+
+impl Version {
+    /// Creates a version from its number, such as a number parsed from an `ETag`.
+    #[must_use]
+    pub const fn new(number: u64) -> Self {
+        Self(number)
+    }
+
+    /// Returns the version's number.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// The condition a write requires of the entry it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precondition {
+    /// The write applies in any state, like a request without a condition header.
+    None,
+    /// The entry must be absent, like `If-None-Match: *`.
+    Absent,
+    /// The entry must exist, like `If-Match: *`.
+    Exists,
+    /// The entry must exist at this version, like `If-Match` with an `ETag`.
+    Matches(Version),
+}
+
+impl Precondition {
+    fn check(self, current: Option<Version>) -> Result<(), PreconditionFailed> {
+        let holds = match self {
+            Self::None => true,
+            Self::Absent => current.is_none(),
+            Self::Exists => current.is_some(),
+            Self::Matches(version) => current == Some(version),
+        };
+        if holds {
+            Ok(())
+        } else {
+            Err(PreconditionFailed { current })
+        }
+    }
+}
+
+/// A write's precondition did not hold, and the store is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreconditionFailed {
+    /// The entry's version when the write checked it, or `None` if the entry was absent.
+    pub current: Option<Version>,
+}
+
+impl fmt::Display for PreconditionFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.current {
+            Some(version) => write!(f, "precondition failed: the entry is at version {version}"),
+            None => f.write_str("precondition failed: the entry is absent"),
+        }
+    }
+}
+
+impl Error for PreconditionFailed {}
+
+/// A stored value and the version of the write that stored it.
+#[derive(Debug)]
+pub struct Versioned<V> {
+    /// The stored value.
+    pub value: Arc<V>,
+    /// The version of the write that stored the value.
+    pub version: Version,
+}
+
+impl<V> Clone for Versioned<V> {
+    fn clone(&self) -> Self {
+        Self {
+            value: Arc::clone(&self.value),
+            version: self.version,
+        }
+    }
+}
+
+type Entries<V> = BTreeMap<Arc<str>, Versioned<V>>;
+
+#[derive(Debug)]
+struct State<V> {
+    entries: Arc<Entries<V>>,
+    next_version: u64,
+}
+
+/// A store's entries at one instant.
+///
+/// Later writes to the store leave the snapshot unchanged.
+#[derive(Debug)]
+pub struct Snapshot<V> {
+    entries: Arc<Entries<V>>,
+}
+
+impl<V> Clone for Snapshot<V> {
+    fn clone(&self) -> Self {
+        Self {
+            entries: Arc::clone(&self.entries),
+        }
+    }
+}
+
+impl<V> Snapshot<V> {
+    /// Returns the entry stored under `key`.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&Versioned<V>> {
+        self.entries.get(key)
+    }
+
+    /// Iterates over the entries in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Versioned<V>)> {
+        self.entries.iter().map(|(key, entry)| (&**key, entry))
+    }
+
+    /// Returns the number of entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` if the snapshot holds no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// The versioned entries of one environment.
+#[derive(Debug)]
+pub struct Store<V> {
+    state: ArcSwap<State<V>>,
+}
+
+impl<V> Default for Store<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V> Store<V> {
+    /// Creates an empty store.
+    #[must_use]
+    pub fn new() -> Self {
+        let state = State {
+            entries: Arc::new(BTreeMap::new()),
+            next_version: 1,
+        };
+        Self {
+            state: ArcSwap::from_pointee(state),
+        }
+    }
+
+    /// Returns the entry stored under `key`.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<Versioned<V>> {
+        self.state.load().entries.get(key).cloned()
+    }
+
+    /// Stores `value` under `key` if `precondition` holds, and returns the write's version.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PreconditionFailed`] if the entry doesn't satisfy `precondition`. The store is
+    /// then unchanged.
+    pub fn put(
+        &self,
+        key: &str,
+        value: V,
+        precondition: Precondition,
+    ) -> Result<Version, PreconditionFailed> {
+        let key: Arc<str> = Arc::from(key);
+        let value = Arc::new(value);
+        self.update(|state| {
+            precondition.check(state.entries.get(&*key).map(|entry| entry.version))?;
+            let version = Version(state.next_version);
+            let mut entries = Entries::clone(&state.entries);
+            entries.insert(
+                Arc::clone(&key),
+                Versioned {
+                    value: Arc::clone(&value),
+                    version,
+                },
+            );
+            let next = State {
+                entries: Arc::new(entries),
+                next_version: state.next_version + 1,
+            };
+            Ok((Some(next), version))
+        })
+    }
+
+    /// Removes the entry under `key` if `precondition` holds, and returns whether an entry was
+    /// removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PreconditionFailed`] if the entry doesn't satisfy `precondition`. The store is
+    /// then unchanged.
+    pub fn delete(
+        &self,
+        key: &str,
+        precondition: Precondition,
+    ) -> Result<bool, PreconditionFailed> {
+        self.update(|state| {
+            let current = state.entries.get(key).map(|entry| entry.version);
+            precondition.check(current)?;
+            if current.is_none() {
+                return Ok((None, false));
+            }
+            let mut entries = Entries::clone(&state.entries);
+            entries.remove(key);
+            let next = State {
+                entries: Arc::new(entries),
+                next_version: state.next_version,
+            };
+            Ok((Some(next), true))
+        })
+    }
+
+    /// Returns the current entries as one snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot<V> {
+        Snapshot {
+            entries: Arc::clone(&self.state.load().entries),
+        }
+    }
+
+    /// Replaces every entry with the entries of `snapshot`.
+    ///
+    /// The next write gets a version that no earlier write has used.
+    pub fn restore(&self, snapshot: &Snapshot<V>) {
+        self.replace(&snapshot.entries);
+    }
+
+    /// Removes every entry.
+    ///
+    /// The next write gets a version that no earlier write has used.
+    pub fn reset(&self) {
+        self.replace(&Arc::new(BTreeMap::new()));
+    }
+
+    fn replace(&self, entries: &Arc<Entries<V>>) {
+        let Ok(()) = self.update::<(), Infallible>(|state| {
+            let entries = Arc::clone(entries);
+            Ok((
+                Some(State {
+                    entries,
+                    next_version: state.next_version,
+                }),
+                (),
+            ))
+        });
+    }
+
+    /// Applies `change` to the current state and publishes the result with a compare-and-swap,
+    /// retrying when another write publishes first. `change` returns `None` to publish nothing.
+    fn update<T, E>(
+        &self,
+        change: impl Fn(&State<V>) -> Result<(Option<State<V>>, T), E>,
+    ) -> Result<T, E> {
+        loop {
+            let current = self.state.load_full();
+            let (next, output) = change(&current)?;
+            let Some(next) = next else {
+                return Ok(output);
+            };
+            let previous = self.state.compare_and_swap(&current, Arc::new(next));
+            if Arc::ptr_eq(&previous, &current) {
+                return Ok(output);
+            }
+        }
+    }
+}
