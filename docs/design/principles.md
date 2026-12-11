@@ -136,7 +136,7 @@ The portal follows [Fluent 2](https://fluent2.microsoft.design/), Microsoft's de
 
 A change, an emulator, or a factory stage is done when a check that could have failed passes against the built artifact. Agent claims and model reviews don't count as proof.
 
-Every required scenario passes. Skipped tests, infrastructure errors, and unsupported required behavior remain failures to complete the requested work. A failed check immediately routes a repair task to the responsible agent or contributor, followed by another check. Independent work continues. Repair and diagnosis agents resolve blocked work. A person decides only before [potentially risky or dangerous actions](values.md#user-content-fn-1), such as raising a spending budget that is exhausted or too small for the next paid step. Completed work stays in the run record for recovery.
+Every required scenario passes. Skipped tests, infrastructure errors, and unsupported required behavior remain failures to complete the requested work. A failed check immediately routes a repair task to the responsible agent or contributor, followed by another check. Independent work continues. Repair and diagnosis agents resolve blocked work. A person decides only before [potentially risky or dangerous actions](values.md#values), such as raising a spending budget that is exhausted or too small for the next paid step. Completed work stays in the run record for recovery.
 
 **Why:** Agents satisfy the interface of a task without doing the grounding work. Only checks against the real artifact catch that.
 
