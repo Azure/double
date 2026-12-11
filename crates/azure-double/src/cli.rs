@@ -1,7 +1,9 @@
 use std::env;
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
+
+use crate::banner;
 
 const HELP: &str = "\
 Azure Double is a test double. It never stands in for Azure in production.
@@ -32,8 +34,22 @@ pub(super) fn run() -> io::Result<ExitCode> {
         return usage_error("Unexpected argument", &extra);
     }
 
+    if text == HELP {
+        show_banner()?;
+    }
     io::stdout().lock().write_all(text.as_bytes())?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Decorates help for a person at a terminal. Redirected standard error stays empty, so
+/// scripts and log files see only the help on standard output.
+fn show_banner() -> io::Result<()> {
+    let stderr = io::stderr();
+    let no_color = banner::no_color(env::var_os("NO_COLOR").as_deref());
+    match banner::palette(stderr.is_terminal(), no_color) {
+        Some(palette) => stderr.lock().write_all(banner::render(palette).as_bytes()),
+        None => Ok(()),
+    }
 }
 
 fn usage_error(problem: &str, argument: &OsStr) -> io::Result<ExitCode> {
