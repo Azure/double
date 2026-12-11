@@ -32,6 +32,15 @@ allow = [
 # build dependencies, fail the check.
 multiple-versions = "deny"
 multiple-versions-include-dev = true
+# Older versions that shuttle needs, allowed beside the newer versions the rest
+# of the graph uses. Each entry names one exact version, so a second version of
+# any other crate still fails the check.
+skip = [
+    { crate = "rand@0.8.8", reason = "shuttle 0.9 requires rand ^0.8.6. shuttle is a development dependency of azure-double-state used only by the linearizability test." },
+    { crate = "rand_core@0.6.4", reason = "shuttle 0.9 requires rand_core ^0.6.4. shuttle is a development dependency of azure-double-state used only by the linearizability test." },
+    { crate = "getrandom@0.2.17", reason = "shuttle 0.9 requires rand ^0.8.6, whose rand_core 0.6 requires getrandom ^0.2. shuttle is a development dependency of azure-double-state used only by the linearizability test." },
+    { crate = "windows-sys@0.59.0", reason = "shuttle 0.9 requires corosensei ^0.3.1, and corosensei 0.3 requires windows-sys ^0.59.0 on Windows. shuttle is a development dependency of azure-double-state used only by the linearizability test." },
+]
 # A version requirement of `*` accepts any future release. Path dependencies
 # between unpublished crates have no version and are allowed.
 wildcards = "deny"
