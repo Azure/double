@@ -38,6 +38,8 @@ graph LR
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 
+The `ci_concurrent` engine-host test starts two detached worktrees at the same commit and checks that their acceptance containers run concurrently without sharing run-owned names, ports, or manifests. The [hermetic runs guide](hermetic-runs.md#concurrent-engine-host-check) documents its command and host requirements.
+
 The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs` renders static pages that identify the local test environment and bundles the [Fluent UI](https://github.com/microsoft/fluentui) link component into one local script. The [portal page](portal.md) shows the pages, and the [portal README](../portal/README.md) describes building and checking them.
 
 The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml) and its formatting in [rustfmt.toml](../rustfmt.toml).

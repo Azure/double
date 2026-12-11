@@ -175,3 +175,28 @@ test "$(podman network inspect "double-$b-services")" = "$peer"
 podman volume exists "double-$b-data"
 if podman volume exists "double-$a-data"; then exit 1; else test "$?" -eq 1; fi
 ```
+
+## Isolated workspace checks
+
+Run the workspace's seven checks inside an isolated acceptance container:
+
+```sh
+cargo xtask ci --runtime podman
+```
+
+The command checks the current `HEAD` commit; commit the desired changes before running it. It provisions the pinned image and dependencies first, then runs the ordinary `cargo xtask ci` check list in a container with no network and no host mounts. Provisioning may need network access to obtain the image, toolchain, crates, and advisory data. A failed check preserves its exit status; a cleanup error also makes an otherwise successful run fail.
+
+## Concurrent engine-host check
+
+The concurrent test runs two isolated workspace checks against the same commit and verifies that their containers overlap without sharing run-owned names, ports, or manifests. It also checks that sentinel resources and selected host configuration remain unchanged.
+
+Run this test on a Linux engine host with Podman, Bash, Git, `jq`, `ss`, `timeout`, and GNU core utilities. The pinned image from [`xtask/ci/azure-linux-image`](../xtask/ci/azure-linux-image) must be present locally; if it is absent, pull that image before running the test. The host must have at least 8 GB of available memory for both checks and the sentinel; an 8 GB total-memory allocation does not establish that 8 GB is available.
+
+```sh
+export DOUBLE_TEST_RUNTIME=podman
+export DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)"
+podman image exists "$DOUBLE_TEST_IMAGE" || podman pull "$DOUBLE_TEST_IMAGE"
+cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture
+```
+
+The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. On hosts that cannot supply the required available memory, use the CI runtime job instead.
