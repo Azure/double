@@ -39,6 +39,6 @@ The [design principles](design/principles.md) decide Azure Double's design, the 
 | [Contribution review](../CONTRIBUTING.md#review-your-change-with-the-contribution-review-agent) | How to run the `contribution-review` custom agent, which reviews a pull request, a local change, a feature request, or selected Rust files and returns a report without posting it. Its [skill](../.github/skills/contribution-review/SKILL.md) defines the checks and the report format |
 | [Changelog](../CHANGELOG.md) | The notable changes in each release, with the pull request and contributor for each entry |
 | [Dependency policy](dependency-policy.md) | The rules every dependency meets, how `cargo xtask deny` checks them, and its output |
-| [Development tasks](xtask.md) | The `cargo xtask` tasks, with their output |
+| [Development tasks](xtask.md) | The `cargo xtask` tasks, with their output, including hermetic runs for checks |
 | [Agent instructions](../AGENTS.md) | The rules for people and coding agents who change the repository, with links to the instructions for each task |
 | [Documentation instructions](../.github/instructions/documentation.instructions.md) | Where pages live and how to write them, including diagrams, screenshots, and terminal output |
