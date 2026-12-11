@@ -17,6 +17,16 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
+## Review your change with the contribution review agent
+
+The `contribution-review` custom agent reviews a pull request, a local change, a feature request, or selected Rust files against the repository's rules. It returns a report to you and doesn't post comments or change files. The [contribution review skill](.github/skills/contribution-review/SKILL.md) lists what it checks and the report format.
+
+To review a local change with [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli):
+
+1. In your worktree, run `copilot --agent contribution-review`. In a session that's already running, enter `/agent contribution-review` instead. Copilot CLI starts with the contribution review agent selected.
+2. Ask for the review and name the base, for example "Review my local change against main." For a stacked branch, name the preceding branch. The agent replies with a report headed `Contribution review: <result>`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`.
+3. Fix each row under **What to fix**, then ask for the review again. The report says `no problems found`, or `ready for maintainer review` when a maintainer still needs to look at the change.
+
 ## Contributor License Agreement
 
 All contributions must be made subject to Microsoft's [Contributor License Agreement (CLA)](https://cla.opensource.microsoft.com/), declaring that you have the right to, and actually do, grant us the rights to use your contribution.
