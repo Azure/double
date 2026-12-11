@@ -16,6 +16,8 @@ The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `
 
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
+The `lint-map` task compares the guideline-to-lint map in the [Rust conventions reference](.github/skills/contribution-review/references/rust-conventions.md#lints-that-decide-a-convention) with `[workspace.lints]` in [Cargo.toml](Cargo.toml). It fails, naming the lint, when the map omits a configured lint or lists one the workspace doesn't configure. It also fails, naming the source, when a link in the Source column of the review checklist in that reference also appears in the Source column of the map, because the checklist covers only the conventions no lint decides. The check reads no other checklist column. To check an edited copy of the reference, pass its path: `cargo xtask lint-map <file>`.
+
 The `deny` task runs `cargo deny check licenses bans sources advisories` against the [dependency policy](docs/dependency-policy.md) in [deny.toml](deny.toml) and prints the commit of the advisory database the check read. If a fetch changes the database during the check, the task runs the check again. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git.
 
 The task never downloads anything, so prepare the workspace before the first run:
@@ -86,6 +88,18 @@ UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test m
 [Manage Azure Double](docs/management.md#declare-management-operations-in-a-provider) describes how a provider declares its operations.
 
 To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
+
+## Check each commit
+
+The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit and stops the commit when either check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. It builds in that clone's `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml).
+
+Git doesn't run hooks from a fresh clone. To turn on the hook for one clone, run this command from the repository root:
+
+```shell
+git config core.hooksPath .githooks
+```
+
+The setting applies only to that clone. To turn the hook off, run `git config --unset core.hooksPath`. The hook's tests in [xtask/tests/commit_hook.rs](xtask/tests/commit_hook.rs) commit in scratch clones inside the test run's temporary directory and never change your Git configuration.
 
 ## Continuous integration
 

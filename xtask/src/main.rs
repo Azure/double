@@ -3,6 +3,7 @@
 mod ci;
 mod deny;
 mod lint_fixtures;
+mod lint_map;
 mod notices;
 mod portal_assets;
 mod release;
@@ -27,6 +28,11 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  lint-map [<file>]
+                 Check that the guideline-to-lint map in the contribution-review
+                 Rust reference, or in <file>, lists exactly the lints in
+                 [workspace.lints] and that no link in the review checklist's
+                 Source column also appears in the map's Source column
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
@@ -44,6 +50,10 @@ fn main() -> ExitCode {
         }
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
+        Some("lint-map") => match (args.next(), args.next()) {
+            (reference, None) => lint_map::run(reference.as_deref().map(Path::new)),
+            (_, Some(_)) => Err(USAGE.into()),
+        },
         Some("notices") => notices::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
