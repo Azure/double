@@ -1,0 +1,12 @@
+[package]
+name = "wildcard"
+version = "0.1.0"
+description = "Accepts any version of a dependency"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+registry-dependency = "*"
+
+[workspace]

@@ -18,6 +18,7 @@ These changes are waiting for the next release.
 - A local portal shell with shared navigation and the test-double notice on every page, checked in an offline browser. ([#16](https://github.com/Azure/double/pull/16) by [@nihaue](https://github.com/nihaue))
 - `azure-double` and `azure-double --help` show a color banner above the help on an interactive terminal. ([#17](https://github.com/Azure/double/pull/17) by [@nihaue](https://github.com/nihaue))
 - A changelog that credits each pull request and its contributor. ([#18](https://github.com/Azure/double/pull/18) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask deny` checks dependency licenses, duplicate versions, sources, and security advisories against `deny.toml`, and prints the commit of the advisory database it read. ([#19](https://github.com/Azure/double/pull/19) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
