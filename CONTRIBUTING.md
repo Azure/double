@@ -19,9 +19,9 @@ No dependencies need to be installed for documentation-only contributions. Follo
 
 ## Contributor License Agreement
 
-Most contributions require you to agree to a [Contributor License Agreement (CLA)](https://cla.opensource.microsoft.com/) declaring that you have the right to, and actually do, grant us the rights to use your contribution.
+All contributions must be made subject to Microsoft's [Contributor License Agreement (CLA)](https://cla.opensource.microsoft.com/), declaring that you have the right to, and actually do, grant us the rights to use your contribution.
 
-When you submit a pull request, a CLA bot may determine whether you need to provide a CLA and decorate the pull request appropriately. Follow any instructions provided by the bot. You generally only need to do this once across repositories using Microsoft's CLA.
+When you submit a pull request, the CLA bot determines whether you need to sign the CLA and decorates the pull request appropriately. Follow any instructions provided by the bot before your contribution can be accepted. You generally only need to sign once across repositories using Microsoft's CLA.
 
 ## Code of conduct
 
