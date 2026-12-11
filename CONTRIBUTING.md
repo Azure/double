@@ -15,6 +15,8 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. Open a pull request against `Azure/double`'s `main` branch. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 
+The review rules for `main` live in [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json). Maintainers apply them by importing that file as a branch ruleset, as GitHub's [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) describes.
+
 No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
 ## Contributor License Agreement
