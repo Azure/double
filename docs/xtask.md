@@ -96,23 +96,28 @@ exit 1
 
 ## cargo xtask run
 
-This task gives a check its own hermetic run: a run ID and scratch directories under `target/hermetic/<run>` that belong to that run alone. Without an operation, it prints its usage and exits with status 1:
+This task gives a check its own [hermetic run](hermetic-runs.md): a run ID, and containers, networks, volumes, image tags, and scratch directories that belong to that run alone. Without an operation, it prints its usage and exits with status 1:
 
 ```console
 $ cargo xtask run
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask run`
 Usage: cargo xtask run --runtime podman <operation>
   start                              Print a new run ID
-  create ID directory ROLE           Create and print a run-owned directory name
-  cleanup ID                         Remove only directories the run created
+  create ID directory|network|volume ROLE
+                                     Create and print a run-owned name
+  reserve ID container|image ROLE    Record and print a name before create or build
+  publish ID ROLE PORT IMAGE [-- COMMAND ...]
+                                     Start a container on its own internal network
+                                     and print its loopback TCP port
+  cleanup ID                         Remove only resources the run owns
 $ echo "exit $?"
 exit 1
 ```
 
 Every operation needs `--runtime podman`. Azure Double uses Podman as its container runtime, and the task rejects any other runtime before the run changes.
 
-`start` prints a new run ID, `create` makes a directory for a role and prints its name, and `cleanup` removes only the directories the run created. A role uses lowercase letters, digits, and interior hyphens, so `create` rejects `Client` and exits with status 1. After cleanup, the run's manifest stays:
+`start` prints a new run ID, `create` makes a resource for a role and prints its name, and `cleanup` removes only the resources the run created. This run creates one directory. A role uses lowercase letters, digits, and interior hyphens, so `create` rejects `Client` and exits with status 1. After cleanup, the run's manifest stays:
 
 ```console
 $ run=$(cargo xtask run start --runtime podman)
@@ -152,4 +157,4 @@ $ echo "exit $?"
 exit 0
 ```
 
-The [xtask README](../xtask/README.md) describes which commands can run at the same time and how cleanup recovers after an interruption.
+The [hermetic runs page](hermetic-runs.md) describes the Podman resources, published ports, which commands can run at the same time, how cleanup recovers after an interruption, and the tests.
