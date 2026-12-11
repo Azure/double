@@ -61,8 +61,8 @@ Run the crate's tests from the repository root. [state_conditional_write.rs](../
 ```console
 $ cargo test --locked -p azure-double-state
 ...
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.70s
-     Running unittests src/lib.rs (target/debug/build/azure-double-state/2b34af237f098593/out/azure_double_state-2b34af237f098593)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.01s
+     Running unittests src/lib.rs (target/debug/build/azure-double-state/79d65cfe827e8c2f/out/azure_double_state-79d65cfe827e8c2f)
 
 running 0 tests
 
@@ -71,27 +71,29 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running tests/linearizability.rs (target/debug/build/azure-double-state/bfdd62177aaa5441/out/linearizability-bfdd62177aaa5441)
 
 running 3 tests
-test unconditional_writes_to_different_keys_are_linearizable ... ok
 test conditional_writes_on_one_version_are_linearizable ... ok
+test unconditional_writes_to_different_keys_are_linearizable ... ok
 test restore_and_reset_during_writes_are_linearizable ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
 
      Running tests/reference_model.rs (target/debug/build/azure-double-state/290a951185743619/out/reference_model-290a951185743619)
 
 running 1 test
 test store_matches_the_reference_model ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
 
      Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/19a536e3ca925256/out/state_conditional_write-19a536e3ca925256)
 
 running 8 tests
 test absent_precondition_fails_when_the_entry_exists ... ok
+test exists_and_matches_fail_when_the_entry_is_absent ... ok
 test matching_version_writes_and_issues_a_new_version ... ok
+test saved_version_matches_immediately_after_restore ... ok
 test store_rejects_a_snapshot_of_another_store ... ok
-test version_discarded_by_a_restore_never_matches_a_later_write ... ok
 test stale_version_fails_and_leaves_state_unchanged ... ok
+test version_discarded_by_a_restore_never_matches_a_later_write ... ok
 test concurrent_writers_with_one_version_have_one_winner ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
