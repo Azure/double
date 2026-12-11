@@ -1,6 +1,6 @@
 ---
 description: Rules for writing or changing documentation in Azure Double.
-applyTo: "**/*.md"
+applyTo: "docs/**/*.md"
 ---
 
 # Documentation instructions
