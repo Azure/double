@@ -3,6 +3,7 @@
 mod deny;
 mod lint_fixtures;
 mod portal_assets;
+mod run;
 mod workspace_lints;
 
 use std::env;
@@ -21,7 +22,8 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
-  portal-assets  Build the static portal in portal/dist";
+  portal-assets  Build the static portal in portal/dist
+  run            Manage one worktree's hermetic run (cargo xtask run for usage)";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
@@ -30,6 +32,11 @@ fn main() -> ExitCode {
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("portal-assets") => portal_assets::run(),
+        Some("run") => args
+            .map(OsString::into_string)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|arg| format!("argument is not UTF-8: {}", arg.display()).into())
+            .and_then(|args| run::command(&args)),
         _ => Err(USAGE.into()),
     };
     match result {
