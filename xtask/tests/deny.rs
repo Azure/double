@@ -1,24 +1,38 @@
 //! Runs `cargo xtask deny` on the workspace and on fixtures that break the
 //! dependency policy in `deny.toml`.
 //!
-//! The workspace run reads the advisory database prepared in the contributor's
-//! Cargo home. Every fixture run instead gets its own Cargo home that holds
-//! only what the fixtures need: a Git repository built from
-//! `tests/deny-fixtures/advisory-db`, whose advisories are copied unchanged
-//! from `rustsec/advisory-db`, and crates.io index entries for the stub crates
-//! in `tests/deny-fixtures/vendor`.
+//! Every run gets a Cargo home in a new directory of its own, so runs that
+//! overlap, in one test process or in several, never share or delete each
+//! other's inputs. Each Cargo home holds a Git repository built from
+//! `tests/deny-fixtures/advisory-db` in place of the advisory database that
+//! `cargo deny fetch` downloads. Its advisories are byte-for-byte copies of
+//! the same files in `rustsec/advisory-db` at commit
+//! `9af89d8dc6de67777f9d58b78106c8add835ea2b`, including the trailing
+//! whitespace that `git diff --check` reports.
+//!
+//! A fixture's Cargo home also holds crates.io index entries for the stub
+//! crates in `tests/deny-fixtures/vendor`. The workspace's Cargo home holds a
+//! copy of every crate in the workspace's `Cargo.lock`, made by `cargo vendor`
+//! from the crates already downloaded, and an index entry for each. No test
+//! reads the advisory database in the contributor's Cargo home. Running
+//! `cargo xtask deny` checks the workspace against that database.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use toml::{Table, Value};
+
 /// Where cargo-deny looks for the advisory database inside a Cargo home. The
 /// directory name ends with a hash of the database URL.
-const ADVISORY_DATABASE: &str = "advisory-dbs/advisory-db-3157b0e258782691";
+const ADVISORY_DATABASE: [&str; 2] = ["advisory-dbs", "advisory-db-3157b0e258782691"];
 
 /// Where Cargo caches crates.io's sparse index inside a Cargo home.
 const CRATES_IO_INDEX: &str = "registry/index/index.crates.io-1949cf8c6b5b557f/.cache";
+
+/// The source `Cargo.lock` records for a crate from crates.io.
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 /// The crates.io releases that the stub crates stand in for, and whether each
 /// release is yanked.
@@ -32,6 +46,9 @@ const RELEASES: [(&str, &str, bool); 8] = [
     ("terminal-dependency", "0.1.0", false),
     ("yanked-dependency", "0.1.0", true),
 ];
+
+/// The line the task prints before each advisory database commit.
+const COMMIT_LINE: &str = "Advisory database commit: ";
 
 fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,50 +64,181 @@ fn fixture(name: &str) -> PathBuf {
     fixtures().join(name).join("Cargo.toml")
 }
 
-/// Creates an empty Cargo home named `name` under the integration test
-/// directory, replacing any left from an earlier run.
-fn empty_cargo_home(name: &str) -> PathBuf {
-    let home = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("deny-cargo-home")
-        .join(name);
-    if home.exists() {
-        fs::remove_dir_all(&home).expect("the old Cargo home is removed");
-    }
-    fs::create_dir_all(&home).expect("the Cargo home is created");
-    home
+/// A Cargo home that belongs to one run. Dropping it removes its directory.
+struct CargoHome {
+    path: PathBuf,
 }
 
-/// Creates a Cargo home named `name` with the fixture advisory database and
-/// index entries for every release in [`RELEASES`].
-fn cargo_home(name: &str) -> PathBuf {
-    let home = empty_cargo_home(name);
-    let database = home.join(ADVISORY_DATABASE);
-    copy_dir(&fixtures().join("advisory-db"), &database);
-    git(&database, &["init", "--quiet"]);
-    git(&database, &["add", "--all"]);
-    git(
-        &database,
-        &[
-            "-c",
-            "user.name=dev",
-            "-c",
-            "user.email=dev@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--message",
-            "Add the advisories the fixtures need",
-        ],
-    );
-    let head = git(&database, &["rev-parse", "HEAD"]);
-    // cargo-deny reads the time of the last fetch from FETCH_HEAD, so a new
-    // file keeps the database from counting as stale.
-    fs::write(database.join(".git").join("FETCH_HEAD"), head).expect("FETCH_HEAD is written");
-    for (name, version, yanked) in RELEASES {
-        add_index_entry(&home, name, version, yanked);
+impl CargoHome {
+    /// Creates an empty Cargo home in a new directory whose name starts with
+    /// `name`. Creating a directory that already exists fails, so the next
+    /// number is tried, and no two runs ever get the same directory.
+    fn empty(name: &str) -> Self {
+        let parent = Path::new(env!("CARGO_TARGET_TMPDIR")).join("deny-cargo-home");
+        fs::create_dir_all(&parent).expect("the parent of the Cargo homes is created");
+        let mut number = 0_u32;
+        loop {
+            let path = parent.join(format!("{name}-{number}"));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self { path },
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+                Err(error) => panic!("{} isn't created: {error}", path.display()),
+            }
+        }
     }
-    home
+
+    /// Creates a Cargo home for a fixture, with the fixture advisory database
+    /// and index entries for every release in [`RELEASES`].
+    fn fixture(name: &str) -> Self {
+        let home = Self::empty(name);
+        home.add_advisory_database();
+        for (name, version, yanked) in RELEASES {
+            home.add_index_entry(name, version, yanked);
+        }
+        home
+    }
+
+    /// Creates a Cargo home for the workspace, with the fixture advisory
+    /// database, a vendored copy of every crate in the workspace's
+    /// `Cargo.lock`, and an index entry for each crate from crates.io.
+    /// `cargo vendor` copies the crates from the Cargo home that runs the
+    /// tests, so it needs the crates that `cargo fetch` downloads.
+    fn workspace() -> Self {
+        let home = Self::empty("workspace");
+        home.add_advisory_database();
+        let vendor = home.path.join("vendor");
+        let output = Command::new(env!("CARGO"))
+            .args([
+                "vendor",
+                "--offline",
+                "--locked",
+                "--respect-source-config",
+                "--versioned-dirs",
+                "--manifest-path",
+            ])
+            .arg(workspace_root().join("Cargo.toml"))
+            .arg(&vendor)
+            .output()
+            .expect("cargo vendor starts");
+        assert!(
+            output.status.success(),
+            "cargo vendor: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // A literal TOML string keeps the path's characters as they are.
+        let config = format!(
+            "[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = '{}'\n",
+            vendor.display()
+        );
+        fs::write(home.path.join("config.toml"), config)
+            .expect("the Cargo configuration is written");
+        let lock: Table = fs::read_to_string(workspace_root().join("Cargo.lock"))
+            .expect("Cargo.lock is readable")
+            .parse()
+            .expect("Cargo.lock is TOML");
+        let packages = lock["package"]
+            .as_array()
+            .expect("Cargo.lock lists packages");
+        for package in packages {
+            if package.get("source").and_then(Value::as_str) == Some(CRATES_IO) {
+                let field = |key: &str| {
+                    package[key]
+                        .as_str()
+                        .expect("the package has a name and version")
+                };
+                home.add_index_entry(field("name"), field("version"), false);
+            }
+        }
+        home
+    }
+
+    fn database(&self) -> PathBuf {
+        self.path
+            .join(ADVISORY_DATABASE.iter().collect::<PathBuf>())
+    }
+
+    fn advisory_commit(&self) -> String {
+        git(&self.database(), &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    }
+
+    /// Adds a Git repository built from `tests/deny-fixtures/advisory-db` where
+    /// cargo-deny looks for the advisory database.
+    fn add_advisory_database(&self) {
+        let database = self.database();
+        copy_dir(&fixtures().join("advisory-db"), &database);
+        git(&database, &["init", "--quiet"]);
+        git(&database, &["add", "--all"]);
+        git(
+            &database,
+            &[
+                "-c",
+                "user.name=dev",
+                "-c",
+                "user.email=dev@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--message",
+                "Add the advisories the fixtures need",
+            ],
+        );
+        // cargo-deny reads the time of the last fetch from FETCH_HEAD, so a new
+        // file keeps the database from counting as stale.
+        fs::write(
+            database.join(".git").join("FETCH_HEAD"),
+            self.advisory_commit(),
+        )
+        .expect("FETCH_HEAD is written");
+    }
+
+    /// Appends a release to the crate's file in Cargo's sparse index cache: a
+    /// header, then the version and its index line, each ending in a NUL byte.
+    fn add_index_entry(&self, name: &str, version: &str, yanked: bool) {
+        let file = self.path.join(CRATES_IO_INDEX).join(index_path(name));
+        fs::create_dir_all(file.parent().expect("the file has a directory"))
+            .expect("the index directory is created");
+        let mut entry = Vec::new();
+        if !file.exists() {
+            entry.extend_from_slice(b"\x03\x02\x00\x00\x00Unknown\x00");
+        }
+        let checksum = "0".repeat(64);
+        let line = format!(
+            r#"{{"name":"{name}","vers":"{version}","deps":[],"cksum":"{checksum}","features":{{}},"yanked":{yanked}}}"#
+        );
+        for field in [version, &line] {
+            entry.extend_from_slice(field.as_bytes());
+            entry.push(0);
+        }
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file)
+            .and_then(|mut cache| cache.write_all(&entry))
+            .expect("the index entry is written");
+    }
+}
+
+impl Drop for CargoHome {
+    fn drop(&mut self) {
+        // A directory left behind changes no later run, which gets its own.
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Returns a crate's path in a sparse index, which groups crates by the
+/// length and first characters of their lowercase names.
+fn index_path(name: &str) -> PathBuf {
+    let name = name.to_lowercase();
+    let directory = match name.len() {
+        1 => PathBuf::from("1"),
+        2 => PathBuf::from("2"),
+        3 => Path::new("3").join(&name[..1]),
+        _ => Path::new(&name[..2]).join(&name[2..4]),
+    };
+    directory.join(name)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -121,96 +269,99 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// Appends a release to the crate's file in Cargo's sparse index cache: a
-/// header, then the version and its index line, each ending in a NUL byte.
-fn add_index_entry(home: &Path, name: &str, version: &str, yanked: bool) {
-    let file = home
-        .join(CRATES_IO_INDEX)
-        .join(&name[..2])
-        .join(&name[2..4])
-        .join(name);
-    fs::create_dir_all(file.parent().expect("the file has a directory"))
-        .expect("the index directory is created");
-    let mut entry = Vec::new();
-    if !file.exists() {
-        entry.extend_from_slice(b"\x03\x02\x00\x00\x00Unknown\x00");
-    }
-    let checksum = "0".repeat(64);
-    let line = format!(
-        r#"{{"name":"{name}","vers":"{version}","deps":[],"cksum":"{checksum}","features":{{}},"yanked":{yanked}}}"#
-    );
-    for field in [version, &line] {
-        entry.extend_from_slice(field.as_bytes());
-        entry.push(0);
-    }
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&file)
-        .and_then(|mut cache| cache.write_all(&entry))
-        .expect("the index entry is written");
-}
-
 fn xtask_deny() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
     command.arg("deny");
     command
 }
 
-fn run(command: &mut Command) -> (Output, String) {
-    let output = command.output().expect("xtask starts");
-    let text = format!(
+fn text(output: &Output) -> String {
+    format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    );
+    )
+}
+
+fn run(command: &mut Command) -> (Output, String) {
+    let output = command.output().expect("xtask starts");
+    let text = text(&output);
     (output, text)
 }
 
-/// Runs the task on the workspace, or on a fixture manifest with a Cargo home
-/// built for that fixture.
-fn deny(manifest: Option<&Path>) -> (Output, String) {
-    let mut command = xtask_deny();
-    if let Some(manifest) = manifest {
-        let name = manifest
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            .expect("the fixture has a name");
-        command
-            .arg("--manifest-path")
-            .arg(manifest)
-            .env("CARGO_HOME", cargo_home(name));
-    }
-    run(&mut command)
+/// Runs the task on a fixture manifest with a Cargo home built for this run.
+fn deny(manifest: &Path) -> (Output, String) {
+    let name = manifest
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .expect("the fixture has a name");
+    let home = CargoHome::fixture(name);
+    run(xtask_deny()
+        .arg("--manifest-path")
+        .arg(manifest)
+        .env("CARGO_HOME", &home.path))
 }
 
-fn is_commit(text: &str) -> bool {
-    text.len() == 40
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+fn advisory_commits(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix(COMMIT_LINE))
+        .collect()
+}
+
+/// Splits cargo-deny's output into diagnostics. Each one starts at a line such
+/// as `error[vulnerability]: ...` and runs until the next one starts.
+fn diagnostics(text: &str) -> Vec<String> {
+    let mut diagnostics = Vec::<String>::new();
+    for line in text.lines() {
+        if ["error[", "warning[", "note[", "help["]
+            .iter()
+            .any(|start| line.starts_with(start))
+        {
+            diagnostics.push(String::new());
+        }
+        if let Some(diagnostic) = diagnostics.last_mut() {
+            diagnostic.push_str(line);
+            diagnostic.push('\n');
+        }
+    }
+    diagnostics
+}
+
+/// Returns the one diagnostic in `text` that contains `needle`.
+fn diagnostic(text: &str, needle: &str) -> String {
+    let mut matching: Vec<String> = diagnostics(text)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.contains(needle))
+        .collect();
+    assert_eq!(
+        matching.len(),
+        1,
+        "one diagnostic contains {needle} in:\n{text}"
+    );
+    matching.remove(0)
 }
 
 #[test]
 fn deny_passes_on_workspace() {
-    let (output, text) = deny(None);
+    let home = CargoHome::workspace();
+    let (output, text) = run(xtask_deny().env("CARGO_HOME", &home.path));
 
     assert!(output.status.success(), "{text}");
     assert!(
         text.contains("advisories ok, bans ok, licenses ok, sources ok"),
         "{text}"
     );
-    let commit = text
-        .lines()
-        .find_map(|line| line.strip_prefix("Advisory database commit: "))
-        .unwrap_or_else(|| panic!("no advisory database commit in:\n{text}"));
-    assert!(is_commit(commit), "{commit}");
+    assert_eq!(
+        advisory_commits(&text),
+        [home.advisory_commit().as_str()],
+        "{text}"
+    );
 }
 
 #[test]
 fn deny_rejects_disallowed_license() {
-    let (output, text) = deny(Some(&fixture("disallowed-license")));
+    let (output, text) = deny(&fixture("disallowed-license"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("licenses FAILED"), "{text}");
@@ -220,7 +371,7 @@ fn deny_rejects_disallowed_license() {
 
 #[test]
 fn deny_rejects_git_source() {
-    let (output, text) = deny(Some(&fixture("git-source")));
+    let (output, text) = deny(&fixture("git-source"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("sources FAILED"), "{text}");
@@ -232,21 +383,23 @@ fn deny_rejects_git_source() {
 
 #[test]
 fn deny_rejects_advisory() {
-    let (output, text) = deny(Some(&fixture("advisory")));
+    let (output, text) = deny(&fixture("advisory"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("advisories FAILED"), "{text}");
-    assert!(text.contains("error[vulnerability]"), "{text}");
-    assert!(text.contains("RUSTSEC-2021-0003"), "{text}");
-    assert!(text.contains("error[unmaintained]"), "{text}");
-    assert!(text.contains("RUSTSEC-2021-0139"), "{text}");
-    assert!(text.contains("error[unsound]"), "{text}");
-    assert!(text.contains("RUSTSEC-2021-0145"), "{text}");
+    for (id, code) in [
+        ("RUSTSEC-2021-0003", "error[vulnerability]"),
+        ("RUSTSEC-2021-0139", "error[unmaintained]"),
+        ("RUSTSEC-2021-0145", "error[unsound]"),
+    ] {
+        let diagnostic = diagnostic(&text, id);
+        assert!(diagnostic.starts_with(&format!("{code}: ")), "{diagnostic}");
+    }
 }
 
 #[test]
 fn deny_rejects_transitive_advisory() {
-    let (output, text) = deny(Some(&fixture("transitive-advisory")));
+    let (output, text) = deny(&fixture("transitive-advisory"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("advisories FAILED"), "{text}");
@@ -256,16 +409,17 @@ fn deny_rejects_transitive_advisory() {
 
 #[test]
 fn deny_checks_optional_features() {
-    let (output, text) = deny(Some(&fixture("optional-feature")));
+    let (output, text) = deny(&fixture("optional-feature"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("licenses FAILED"), "{text}");
     assert!(text.contains("gpl-dependency v0.1.0"), "{text}");
     assert!(text.contains("license = \"GPL-3.0-only\""), "{text}");
 }
+
 #[test]
 fn deny_rejects_yanked_version() {
-    let (output, text) = deny(Some(&fixture("yanked-version")));
+    let (output, text) = deny(&fixture("yanked-version"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("advisories FAILED"), "{text}");
@@ -275,7 +429,7 @@ fn deny_rejects_yanked_version() {
 
 #[test]
 fn deny_rejects_alternate_registry() {
-    let (output, text) = deny(Some(&fixture("alternate-registry")));
+    let (output, text) = deny(&fixture("alternate-registry"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("sources FAILED"), "{text}");
@@ -287,16 +441,20 @@ fn deny_rejects_alternate_registry() {
 
 #[test]
 fn deny_rejects_wildcard() {
-    let (output, text) = deny(Some(&fixture("wildcard")));
+    let (output, text) = deny(&fixture("wildcard"));
 
     assert!(!output.status.success(), "{text}");
-    assert!(text.contains("error[wildcard]"), "{text}");
     assert!(text.contains("bans FAILED"), "{text}");
+    let diagnostic = diagnostic(&text, "error[wildcard]");
+    assert!(
+        diagnostic.contains("registry-dependency = \"*\""),
+        "{diagnostic}"
+    );
 }
 
 #[test]
 fn deny_rejects_duplicate_versions() {
-    let (output, text) = deny(Some(&fixture("duplicate-versions")));
+    let (output, text) = deny(&fixture("duplicate-versions"));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("error[duplicate]"), "{text}");
@@ -307,13 +465,14 @@ fn deny_rejects_duplicate_versions() {
 
 #[test]
 fn deny_accepts_relative_manifest_path() {
+    let home = CargoHome::fixture("relative-manifest-path");
     let (output, text) = run(xtask_deny()
         .args([
             "--manifest-path",
             "tests/deny-fixtures/disallowed-license/Cargo.toml",
         ])
         .current_dir(workspace_root())
-        .env("CARGO_HOME", cargo_home("relative-manifest-path")));
+        .env("CARGO_HOME", &home.path));
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("licenses FAILED"), "{text}");
@@ -322,16 +481,163 @@ fn deny_accepts_relative_manifest_path() {
 
 #[test]
 fn deny_reports_missing_advisory_database() {
-    let home = empty_cargo_home("missing-advisory-database");
+    let home = CargoHome::empty("missing-advisory-database");
     let (output, text) = run(xtask_deny()
         .arg("--manifest-path")
         .arg(fixture("disallowed-license"))
-        .env("CARGO_HOME", &home));
+        .env("CARGO_HOME", &home.path));
 
     assert!(!output.status.success(), "{text}");
     let expected = format!(
         "advisory database not found at {}; run cargo deny fetch db",
-        home.join(ADVISORY_DATABASE).display()
+        home.database().display()
     );
     assert!(text.contains(&expected), "{text}");
+}
+
+/// Writes a shell script that the task runs in place of Cargo, because the
+/// task runs the program named by `CARGO`. The script runs the real Cargo,
+/// named by `REAL_CARGO`, when it finishes.
+#[cfg(unix)]
+fn stand_in_cargo(home: &CargoHome, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let cargo = home.path.join(name);
+    fs::write(&cargo, script).expect("the stand-in for Cargo is written");
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))
+        .expect("the stand-in for Cargo is executable");
+    cargo
+}
+
+/// Stands in for Cargo. When the full check starts, it reports that on
+/// standard error and waits until its standard input closes.
+#[cfg(unix)]
+const PAUSING_CARGO: &str = r#"#!/bin/sh
+case " $* " in
+*" licenses "*)
+    echo "The check started." >&2
+    cat > /dev/null
+    ;;
+esac
+exec "$REAL_CARGO" "$@"
+"#;
+
+/// The first run of the advisory fixture holds its full check open while a
+/// second run of the same fixture prepares its inputs, checks, and removes its
+/// Cargo home. Then the first run's check reads its own inputs.
+#[cfg(unix)]
+#[test]
+fn overlapping_runs_of_one_fixture_both_complete() {
+    use std::io::{BufRead as _, BufReader, Read as _};
+    use std::process::Stdio;
+
+    let manifest = fixture("advisory");
+    let first_home = CargoHome::fixture("advisory");
+    let cargo = stand_in_cargo(&first_home, "pausing-cargo", PAUSING_CARGO);
+    let mut first = xtask_deny()
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .env("CARGO_HOME", &first_home.path)
+        .env("CARGO", &cargo)
+        .env("REAL_CARGO", env!("CARGO"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("xtask starts");
+    let mut first_stderr = BufReader::new(first.stderr.take().expect("standard error is piped"));
+    let mut line = String::new();
+    while line != "The check started.\n" {
+        line.clear();
+        let read = first_stderr
+            .read_line(&mut line)
+            .expect("the first run's standard error is read");
+        assert_ne!(read, 0, "the first run ended before its check started");
+    }
+
+    let (second, second_text) = deny(&manifest);
+    drop(first.stdin.take());
+    let mut first_text = String::new();
+    first_stderr
+        .read_to_string(&mut first_text)
+        .expect("the first run's standard error is read");
+    let first_output = first.wait_with_output().expect("the first run finishes");
+    first_text.push_str(&String::from_utf8_lossy(&first_output.stdout));
+
+    assert!(!second.status.success(), "{second_text}");
+    assert!(second_text.contains("advisories FAILED"), "{second_text}");
+    assert!(!first_output.status.success(), "{first_text}");
+    assert!(first_text.contains("advisories FAILED"), "{first_text}");
+    assert_eq!(
+        advisory_commits(&first_text),
+        [first_home.advisory_commit().as_str()],
+        "{first_text}"
+    );
+}
+
+/// Stands in for Cargo. Before each full check, while the count in the file
+/// named by `REFRESHES` is above zero, it lowers the count and commits to the
+/// advisory database, as a `cargo deny fetch` that finishes then would.
+#[cfg(unix)]
+const REFRESHING_CARGO: &str = r#"#!/bin/sh
+case " $* " in
+*" licenses "*)
+    remaining=$(cat "$REFRESHES")
+    if [ "$remaining" -gt 0 ]; then
+        echo $((remaining - 1)) > "$REFRESHES"
+        git -C "$ADVISORY_DATABASE" -c user.name=dev -c user.email=dev@example.invalid \
+            -c commit.gpgsign=false commit --quiet --allow-empty --message Refresh
+    fi
+    ;;
+esac
+exec "$REAL_CARGO" "$@"
+"#;
+
+/// Runs the task on a fixture while the advisory database changes during the
+/// first `refreshes` full checks.
+#[cfg(unix)]
+fn deny_with_refreshes(home: &CargoHome, refreshes: u32) -> (Output, String) {
+    let cargo = stand_in_cargo(home, "refreshing-cargo", REFRESHING_CARGO);
+    let remaining = home.path.join("refreshes");
+    fs::write(&remaining, refreshes.to_string()).expect("the refresh count is written");
+    run(xtask_deny()
+        .arg("--manifest-path")
+        .arg(fixture("disallowed-license"))
+        .env("CARGO_HOME", &home.path)
+        .env("CARGO", &cargo)
+        .env("REAL_CARGO", env!("CARGO"))
+        .env("REFRESHES", &remaining)
+        .env("ADVISORY_DATABASE", home.database()))
+}
+
+#[cfg(unix)]
+#[test]
+fn deny_prints_the_commit_its_check_read_after_a_refresh() {
+    let home = CargoHome::fixture("refresh-once");
+    let before = home.advisory_commit();
+    let (output, text) = deny_with_refreshes(&home, 1);
+    let after = home.advisory_commit();
+
+    assert_ne!(before, after);
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("licenses FAILED"), "{text}");
+    assert!(
+        text.contains("The advisory database changed during the check, so the check runs again."),
+        "{text}"
+    );
+    assert_eq!(advisory_commits(&text), [after.as_str()], "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn deny_stops_when_the_database_changes_during_every_check() {
+    let home = CargoHome::fixture("refresh-always");
+    let (output, text) = deny_with_refreshes(&home, 3);
+
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("the advisory database changed during each of 3 checks"),
+        "{text}"
+    );
+    assert!(advisory_commits(&text).is_empty(), "{text}");
 }
