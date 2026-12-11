@@ -13,6 +13,8 @@ $ cargo xtask
 Usage: cargo xtask <task>
 
 Tasks:
+  ci             Run every check that continuous integration runs, in order,
+                 and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
@@ -24,6 +26,61 @@ $ echo "exit $?"
 exit 1
 ```
 
+## cargo xtask ci
+
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`.
+
+Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
+
+When every step passes, the last line is `all 7 steps passed` and the task exits with status 0. This run is shortened after the first step:
+
+```console
+$ cargo xtask ci
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask ci`
+==> fmt: cargo fmt --all -- --check
+ok fmt
+...
+==> deny: cargo xtask deny
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask deny`
+Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
+advisories ok, bans ok, licenses ok, sources ok
+ok deny
+all 7 steps passed
+$ echo "exit $?"
+exit 0
+```
+
+When a step fails, the task still runs the rest, names each failed step on its last line, and exits with status 1. This run follows a change that adds a second space before `->` in `xtask/src/main.rs`, and it is shortened inside the formatting diff and after the failed step:
+
+```console
+$ cargo xtask ci
+   Compiling xtask v0.1.0 (/tmp/work/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running `target/debug/xtask ci`
+==> fmt: cargo fmt --all -- --check
+Diff in /tmp/work/xtask/src/main.rs:27:
+...
+-fn main()  -> ExitCode {
++fn main() -> ExitCode {
+     let mut args = env::args_os().skip(1);
+     let task = args.next();
+     let result = match task.as_ref().and_then(|task| task.to_str()) {
+FAILED fmt: exit status: 1
+...
+==> deny: cargo xtask deny
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask deny`
+Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
+advisories ok, bans ok, licenses ok, sources ok
+ok deny
+1 of 7 steps failed: fmt
+$ echo "exit $?"
+exit 1
+```
+
+The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 ## cargo xtask deny
 
 This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it.
