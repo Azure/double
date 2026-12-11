@@ -23,13 +23,25 @@ cargo xtask deny
 
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
-The `deny` task runs `cargo deny check licenses bans sources advisories` against the [dependency policy](docs/dependency-policy.md) in [deny.toml](deny.toml) and prints the commit of the advisory database it read. Its tests run the task on the workspace and on fixtures in `tests/deny-fixtures` that break the policy. Each fixture run gets its own Cargo home with a small advisory database and index built by the test, so the fixture results don't depend on the advisory database on your machine. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git. The task never downloads anything. Before running it, download every crate in `Cargo.lock`, including crates built only for other platforms, and the [RustSec advisory database](https://github.com/rustsec/advisory-db). Download the database again when the task reports it as stale or missing:
+The `deny` task runs `cargo deny check licenses bans sources advisories` against the [dependency policy](docs/dependency-policy.md) in [deny.toml](deny.toml) and prints the commit of the advisory database the check read. If a fetch changes the database during the check, the task runs the check again. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git.
+
+The task never downloads anything, so prepare the workspace before you run it. Download every crate in `Cargo.lock`, including crates built only for other platforms, and the [RustSec advisory database](https://github.com/rustsec/advisory-db). Download the database again when the task reports it as stale or missing:
 
 ```shell
 cargo install cargo-deny --version 0.22.3 --locked
 cargo deny fetch db
 cargo fetch --locked
 ```
+
+The `xtask` alias in [.cargo/config.toml](.cargo/config.toml) runs `cargo run --package xtask`, and that Cargo builds the task before the task can pass `--offline` to cargo-deny. To keep the build offline as well, run the task in a prepared workspace through Cargo's offline flags:
+
+```shell
+cargo run --offline --locked --package xtask -- deny
+```
+
+Add `--manifest-path <path to Cargo.toml>` after `deny` to check another manifest's dependency graph against the same policy. The task runs cargo-deny in that manifest's directory, so the Cargo configuration beside the manifest applies. The tests use this option to run the task on fixtures in `tests/deny-fixtures` that break the policy.
+
+Each test run gets its own Cargo home with a small advisory database built by the test, so no test reads the advisory database on your machine. The workspace test copies every crate in `Cargo.lock` into its Cargo home with `cargo vendor`, so it needs the crates that `cargo fetch --locked` downloads. To check the workspace against the current advisory database, run the `deny` task.
 
 Submit a change to `deny.toml` in its own pull request. The exception is a newly allowed license: add it in the pull request that adds the dependency needing it, with a comment beside it naming that dependency.
 
