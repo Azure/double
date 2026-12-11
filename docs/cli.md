@@ -37,6 +37,7 @@ Usage: azure-double [--help | --version]
 
 Command groups:
   directory  Check directory configuration.
+  portal     Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -147,6 +148,22 @@ $ echo "exit $?"
 exit 1
 ```
 
+## Start the portal
+
+`azure-double portal start` runs the built Azure Double portal in the foreground. It binds only to `127.0.0.1`, chooses a free port by default, and prints its URL when the listener is ready. Open that URL in a browser. Press Ctrl+C to stop the server; the command then exits with status `0`.
+
+The command serves the portal pages and scripts embedded in the executable. It reads no portal files at run time, contacts no CDN, and makes no outbound calls. Browser navigation stays on the loopback origin.
+
+| Command | Behavior |
+|---|---|
+| `azure-double portal start` | Choose a free port and print a human-readable readiness line. |
+| `azure-double portal start --port <port>` | Bind the selected local port. Use `0` to let the operating system choose one. |
+| `azure-double portal start --output json` | Print one JSON readiness object containing `url` and `ready: true`. |
+
+The Portal navigation uses client-side history for the Overview and About pages, and direct requests to `/` and `/about` open the corresponding page. The live status view reads `GET /api/status`. That JSON response reports the running portal address, Azure Double package version, and available CLI capabilities. It contains no configuration values or credentials.
+
+`GET` serves pages and built assets. Unknown paths return `404`; methods other than `GET`, including `HEAD`, return `405` with `Allow: GET`. If a selected port is already in use, the command prints an actionable error to standard error and exits with status `1`. The [Portal guide](portal.md) describes the pages and status view.
+
 ## Banner
 When standard error is an interactive terminal, `azure-double` and `azure-double --help` write a small banner to standard error before the help. The banner shows the Azure Double mark, a blue cube tilted on its corner with a half-filled white circle, beside the name and a one-line description. It takes eight lines of art followed by one blank line before the help. The art is 16 columns wide, and the widest line, the one with the description, is 59 columns. The banner is written in one piece and never waits for input. Other invocations, including `--version` and usage errors, never show it, and standard output never contains the banner, color, or escape sequences.
 
@@ -190,6 +207,7 @@ Usage: azure-double [--help | --version]
 
 Command groups:
   directory  Check directory configuration.
+  portal     Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
