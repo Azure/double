@@ -76,18 +76,58 @@ The same test target keeps the [schema](src/schema/workflow.schema.json) and the
 
 The schema test compares numbers as floats, so it checks the spending bound with a value far beyond 2^63; the validator's own test checks 2^63 exactly.
 
-## Keep a run record
+## Run a workflow
 
-The `runner` executable also starts a run of a valid definition and keeps its durable run record ([Recovery and spending](../../docs/design/factory.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
+The `runner` executable also runs a valid definition and keeps its durable run record ([Recovery and spending](../../docs/design/factory.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
 
 ```text
-runner start --state STATE --run RUN --workflow FILE [--input NAME=FILE]...
+runner start --state STATE --run RUN --workflow FILE [--workdir DIR] [--input NAME=FILE]...
+runner next --state STATE --run RUN
+runner submit --state STATE --run RUN --step STEP --output FILE
 runner supply --state STATE --run RUN --input NAME=FILE
 runner status --state STATE --run RUN
 ```
 
-`start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Each supplied input is copied into the run. `supply` keeps a new version of an input when its contents differ and records that version.
+`start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Commands and validators run in `--workdir`, which defaults to the current directory. Each supplied input is copied into the run.
 
-The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. Inputs are kept at `runs/RUN/inputs/NAME/VERSION`. `status` prints the latest record as JSON.
+`next` takes steps until the run needs agent work, is blocked, or is complete:
 
-Run `cargo test --locked -p factory-runner --test run` to check the record.
+- A `command` step runs its program, and its standard output becomes the step's output.
+- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, and time limit in `minutes`. Running `next` again before the result arrives prints the same order and starts no other attempt.
+- A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
+- A complete run prints ``run `RUN` is complete``.
+
+`submit` records the output of a dispatched step. The runner then runs the step's validation command with the retained output on standard input. In command arguments, `{output}` becomes the retained output's path and `{input:NAME}` the path of the step's input `NAME`. Exit status 0 takes the `success` transition, or the first branch whose `when` pointer is `true` in the output. Any other status takes the `failure` transition. Nothing in the output itself, such as `"status": "success"`, advances a step.
+
+A step's `minutes` limit bounds each program the runner starts for the step: its command and its validation command. A program runs until it exits and its standard output closes, so a background process that keeps that output open is part of it. The runner stops a program that is still running at the limit, and the step takes its `failure` transition. On Unix each program starts in its own process group, and stopping it stops every process in the group.
+
+To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
+
+```yaml
+  - id: triage
+    kind: agent
+    agent: Ellis
+    transitions:
+      success: repair            # Rowan fixes the implementation
+      failure: blocked
+      branches:
+        - when: /expectation
+          to: scenario-review    # Sage reviews the scenario
+```
+
+A run blocks for one of these causes:
+
+| Cause | When | What continues the run |
+|---|---|---|
+| `missing-input` | A step input has no value: a workflow input wasn't supplied, or an input step has no passing result. | `supply` the input. |
+| `attempts` | The step used its attempt limit on the same inputs. | A corrected input after diagnosis by Noor. |
+| `failure-transition` | A failed check's transition is `blocked`. | A corrected input. |
+| `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |
+
+A blocked run consumes no attempts while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. A change lifts a block, and the blocked step runs again with the latest version of each input.
+
+When `next` finds a command step that was running when its process stopped, it runs the step again as the same attempt, whatever its `after_interruption` mode.
+
+The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. A failed write stops the command before any dispatch, so no work starts without its recorded attempt. Inputs are kept at `runs/RUN/inputs/NAME/VERSION` and outputs at `runs/RUN/steps/STEP/ATTEMPT`, which is the path a coverage matrix cites as evidence ([specification packs](../schemas/README.md#add-evidence)). `status` prints the latest record as JSON.
+
+The runner doesn't dispatch agents through Conductor or expand prompts; it prints the work order for the agent host, which applies the time limit to agent work. Run `cargo test --locked -p factory-runner --test run` to check the record and transitions.

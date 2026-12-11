@@ -14,9 +14,68 @@ pub(crate) struct Record {
     pub(crate) run: String,
     /// The workflow definition's full text, so a later edit to the file can't change this run.
     pub(crate) workflow: String,
+    pub(crate) workdir: PathBuf,
+    pub(crate) status: Status,
     pub(crate) current: String,
     /// Each workflow input's latest retained version.
     pub(crate) inputs: BTreeMap<String, u32>,
+    pub(crate) pending: Option<Pending>,
+    pub(crate) blocked: Option<Block>,
+    pub(crate) results: Vec<StepResult>,
+    pub(crate) transitions: Vec<Transition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Status {
+    Running,
+    Blocked,
+    Complete,
+}
+
+/// An attempt that started and has no checked result yet: dispatched agent work or a command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Pending {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    pub(crate) inputs: BTreeMap<String, String>,
+}
+
+/// One checked attempt. `inputs` maps each input to the retained file the attempt read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct StepResult {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    pub(crate) inputs: BTreeMap<String, String>,
+    pub(crate) output: String,
+    pub(crate) validation: Vec<String>,
+    pub(crate) passed: bool,
+    pub(crate) next: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Transition {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) passed: bool,
+}
+
+/// Why the run can't take its next step, and what lets the same run continue.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Block {
+    pub(crate) step: String,
+    pub(crate) cause: Cause,
+    pub(crate) resume_when: String,
+    pub(crate) role: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Cause {
+    MissingInput,
+    Attempts,
+    FailureTransition,
+    MissingChecks,
 }
 
 /// One run's directory, `runs/<run-id>` under the state directory.
