@@ -126,7 +126,7 @@ fn consistency<S: Store>(dir: &Path) {
             let (store, keys, stop, transfers) = (&store, &keys, &stop, &transfers);
             scope.spawn(move || {
                 let mut session = store.session();
-                let mut rng = Rng(writer * 0x9E37_79B9_7F4A_7C15);
+                let mut rng = Rng(writer.wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let mut count = 0;
                 while !stop.load(Ordering::Relaxed) {
                     let from = rng.below(ACCOUNTS);
