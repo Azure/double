@@ -6,6 +6,7 @@ mod schema {
 mod run {
     pub(crate) mod machine;
     pub(crate) mod record;
+    pub(crate) mod spending;
 }
 mod validate;
 
@@ -18,10 +19,11 @@ use std::{
 };
 
 const USAGE: &str = "usage: runner validate --workflow <file>
-       runner start --state <dir> --run <id> --workflow <file> [--workdir <dir>] [--input <name>=<file>]...
+       runner start --state <dir> --run <id> --workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...
        runner next --state <dir> --run <id>
-       runner submit --state <dir> --run <id> --step <step> --output <file>
+       runner submit --state <dir> --run <id> --step <step> --output <file> --spent <units>
        runner supply --state <dir> --run <id> --input <name>=<file>
+       runner authorize --state <dir> --run <id> --amount <units>
        runner status --state <dir> --run <id>";
 
 fn main() -> ExitCode {
@@ -56,7 +58,8 @@ fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
     let state = Path::new(state);
     let line = match command {
         "start" => {
-            let Some(workflow) = flags.one("--workflow") else {
+            let (Some(workflow), Some(budget)) = (flags.one("--workflow"), flags.one("--budget"))
+            else {
                 return Ok(None);
             };
             let workdir = flags
@@ -66,7 +69,14 @@ fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
                 .all("--input")
                 .map(pair)
                 .collect::<Result<Vec<_>, _>>()?;
-            let run = Run::start(state, id, Path::new(workflow), &workdir, &inputs)?;
+            let run = Run::start(
+                state,
+                id,
+                Path::new(workflow),
+                units(budget)?,
+                &workdir,
+                &inputs,
+            )?;
             format!("run `{id}` started at step `{}`", run.record.current)
         }
         "next" => match Run::open(state, id)?.next()? {
@@ -75,10 +85,14 @@ fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
             Stop::Complete => format!("run `{id}` is complete"),
         },
         "submit" => {
-            let (Some(step), Some(output)) = (flags.one("--step"), flags.one("--output")) else {
+            let (Some(step), Some(output), Some(spent)) = (
+                flags.one("--step"),
+                flags.one("--output"),
+                flags.one("--spent"),
+            ) else {
                 return Ok(None);
             };
-            let passed = Run::open(state, id)?.submit(step, Path::new(output))?;
+            let passed = Run::open(state, id)?.submit(step, Path::new(output), units(spent)?)?;
             let verdict = if passed {
                 "passed its check"
             } else {
@@ -94,6 +108,14 @@ fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
             let changed = Run::open(state, id)?.supply(&name, &file)?;
             let effect = if changed { "changed" } else { "is unchanged" };
             format!("input `{name}` {effect}")
+        }
+        "authorize" => {
+            let Some(amount) = flags.one("--amount") else {
+                return Ok(None);
+            };
+            let mut run = Run::open(state, id)?;
+            run.authorize(units(amount)?)?;
+            serde_json::json!({ "budget": run.record.budget }).to_string()
         }
         "status" => serde_json::to_string_pretty(&Run::open(state, id)?.record)
             .map_err(|error| error.to_string())?,
@@ -137,6 +159,11 @@ fn pair(text: &str) -> Result<(String, PathBuf), String> {
     text.split_once('=')
         .map(|(name, file)| (name.to_owned(), PathBuf::from(file)))
         .ok_or_else(|| format!("`{text}` is not of the form <name>=<file>"))
+}
+
+fn units(text: &str) -> Result<u64, String> {
+    text.parse()
+        .map_err(|error| format!("`{text}` is not a whole number of budget units: {error}"))
 }
 
 fn prefixed(path: &str, findings: Vec<String>) -> Vec<String> {
