@@ -1,0 +1,27 @@
+# Changelog
+
+This file lists the notable changes in each Azure Double release, and the changes waiting for the next one. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Each entry says what changed for users and ends with links to the pull request that made the change and to the contributor who opened it, in the form `([#42](https://github.com/Azure/double/pull/42) by [@contoso--dev](https://github.com/contoso--dev))`. Merge commits get no entry. Each release also names the contributors whose first pull request it contains.
+
+## [Unreleased]
+
+These changes are waiting for the next release.
+
+### Added
+
+- Design documents for the factory, the design principles and values, and the ambient conditions a test can control. ([#7](https://github.com/Azure/double/pull/7) by [@nihaue](https://github.com/nihaue))
+- A design section on how the factory delivers services as a stack of small, dependent pull requests. ([#12](https://github.com/Azure/double/pull/12) by [@nihaue](https://github.com/nihaue))
+- A contribution review agent for maintainers, with Rust review guidance. ([#13](https://github.com/Azure/double/pull/13) by [@nihaue](https://github.com/nihaue))
+- The Rust workspace and the commands that build and check it. ([#14](https://github.com/Azure/double/pull/14) by [@nihaue](https://github.com/nihaue))
+- `azure-double --help` shows usage, and the CLI rejects an invalid argument with an error that names it. ([#15](https://github.com/Azure/double/pull/15) by [@nihaue](https://github.com/nihaue))
+- A local portal shell with shared navigation and the test-double notice on every page, checked in an offline browser. ([#16](https://github.com/Azure/double/pull/16) by [@nihaue](https://github.com/nihaue))
+- `azure-double` and `azure-double --help` show a color banner above the help on an interactive terminal. ([#17](https://github.com/Azure/double/pull/17) by [@nihaue](https://github.com/nihaue))
+- A changelog that credits each pull request and its contributor. ([#18](https://github.com/Azure/double/pull/18) by [@nihaue](https://github.com/nihaue))
+
+### Changed
+
+- The README explains the project's purpose, scope, and tech stack. ([#9](https://github.com/Azure/double/pull/9) by [@nihaue](https://github.com/nihaue))
+- Contributor instructions start in `AGENTS.md`, which links to the instructions for each task. ([#11](https://github.com/Azure/double/pull/11) by [@nihaue](https://github.com/nihaue))
+
+[Unreleased]: https://github.com/Azure/double/commits/main
