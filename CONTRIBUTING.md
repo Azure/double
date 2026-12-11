@@ -15,7 +15,7 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. Open a pull request against `Azure/double`'s `main` branch. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 
-No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
+Install Node.js 20 or later for implementation contributions. There are no third-party package dependencies. Run `npm test` before submitting a change.
 
 ## Contributor License Agreement
 

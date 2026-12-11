@@ -1,0 +1,17 @@
+{
+  "name": "azure-double",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Locally runnable Azure service test doubles",
+  "bin": {
+    "azure-double": "bin/azure-double.js"
+  },
+  "scripts": {
+    "start": "node bin/azure-double.js",
+    "test": "node --test",
+    "gate": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
