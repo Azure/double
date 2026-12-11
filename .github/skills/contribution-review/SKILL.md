@@ -41,7 +41,20 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - **Factory run.** When the [factory workflow](../../../docs/design/factory.md#workflow-execution) built the change, the description gives its exact command, with placeholders for local paths and user names, and the state the run ended in, such as completed, failed, or blocked. It lists each action taken after the run ended, with its commits, or says there were none. It links to an excerpt of the [run record](../../../docs/design/factory.md#components) that you can open, with private values removed or replaced by placeholders. Check that the excerpt records the same workflow command and the same state the run ended in, allowing only those placeholder substitutions. If you can't tell whether the factory built the change, report that as missing evidence.
 4. Flag changes to agent definitions, skills, contributor instructions, permissions, principles, or other project rules with the maintainer line at the top of the report. Its sentence says what the change affects. When principles change, check their numbering, test questions, exceptions, and references against the values and the rest of the repository. For changes to factory agent roles, check the definitions, routing table, and startup evidence against the [factory design](../../../docs/design/factory.md#agents-and-session-start).
 5. For Rust source, manifests, lockfiles, or Rust tool configuration, apply the [code instructions](../../instructions/code.instructions.md) and the [Rust conventions](references/rust-conventions.md). For other changes, skip the Rust checks.
-6. Check the writing in the pull request title, the description, each changed document, and each changed code comment or error message that a user reads. Apply the plain-language rules in the [documentation instructions](../../instructions/documentation.instructions.md) to every changed document, including one in a pull request that also changes code. Report a sentence that breaks one of the rules below as a needs-attention finding, with the sentence's `path:line` (or "description") and a rewrite. Report it as a required change only when a reader would take the wrong action or get a wrong fact from it.
+6. Check the changelog entries with [check-changelog.ps1](scripts/check-changelog.ps1), which needs PowerShell 7 (`pwsh`). Run the base revision's copy of the script, as with the other rules. From the repository root, these commands write that copy to a temporary file and run it, so you don't need to switch branches:
+
+   ```powershell
+   $base = '<base commit>'
+   $head = '<head commit>'
+   $checker = Join-Path ([IO.Path]::GetTempPath()) "check-changelog-$([guid]::NewGuid()).ps1"
+   git show "${base}:.github/skills/contribution-review/scripts/check-changelog.ps1" | Set-Content $checker
+   pwsh -NoProfile -File $checker -Base $base -Commit $head
+   Remove-Item $checker
+   ```
+
+   With `-Base`, the script compares the head with the point where it branched from the base, which is the diff the pull request shows. If that diff changes `CHANGELOG.md`, the script checks the entries under `## [Unreleased]` at the head. Otherwise, it reports that it skipped the check. If the base doesn't contain the script, `git show` exits with code 128. In that case, don't run these commands; review the changelog entries by hand. Running the head's copy of the script, as for a pull request that introduces it, needs separate authorization, and the report says that you ran it. To review a single commit, read the script from the commit's parent and leave out `-Base`; the script then compares the commit with its first parent. Report the script's findings; a failure to run it leaves the changelog review unverified. The script reads committed content only, so review uncommitted changelog changes manually.
+
+7. Check the writing in the pull request title, the description, each changed document, and each changed code comment or error message that a user reads. Apply the plain-language rules in the [documentation instructions](../../instructions/documentation.instructions.md) to every changed document, including one in a pull request that also changes code. Report a sentence that breaks one of the rules below as a needs-attention finding, with the sentence's `path:line` (or "description") and a rewrite. Report it as a required change only when a reader would take the wrong action or get a wrong fact from it.
    - The first sentence states the result or the action the reader needs. Openers, recaps, and closing offers are cut.
    - Each claim says what happens. Replace a significance claim ("a big step forward", "robust", "seamless") or a metaphor that stands for a behavior with the behavior itself, or delete it.
    - Words are everyday words, and sentences are short. Each term, abbreviation, or label is defined where it first appears.
@@ -50,7 +63,7 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - No em dashes outside a quotation, no curly quotes, and US spelling. No "There is" or "There are" opener. No "not X, but Y" contrast pair where a plain statement of Y works.
    - Docs use present tense. Events in the description use past tense.
    - One source line per Markdown paragraph.
-## Return the report
+
 
 Every report uses the same format, whoever runs the review. Return the report without posting it or submitting a review decision.
 
@@ -123,7 +136,6 @@ Write for a new contributor:
 - Use plain words and short sentences. Explain a term or replace it.
 - Put code, paths, commands, and SHAs in backticks. Write repository paths with forward slashes.
 - State each finding once, without filler or hedging.
-- Hold the report to the same writing rules as step 6. Lead with the result, and give each finding's rewrite in the same plain words.
 - Leave out local paths, user names, and machine names.
 
 Before you return the report, check that every repository path in it, including each Where cell, uses forward slashes.
