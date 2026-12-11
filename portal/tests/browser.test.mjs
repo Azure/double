@@ -84,8 +84,63 @@ test("keyboard_reaches_every_control", async (t) => {
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("main:focus").count(), 1);
   }
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
   assert.equal(page.url(), base + "index.html");
-  await page.getByRole("link", { name: "About", exact: true }).click();
+  await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
   assert.equal(page.url(), base + "about.html");
+});
+
+// WCAG 2.2 contrast ratio of two opaque sRGB colors.
+function contrast(first, second) {
+  const luminance = (color) => {
+    const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
+      const channel = value / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+test("focus_ring_contrasts_with_its_background", async (t) => {
+  const { page, base, pages } = await openPortal(t);
+  for (const file of pages) {
+    await page.goto(base + file);
+    const reached = [];
+    for (;;) {
+      await page.keyboard.press("Tab");
+      // Reads the outline color and the background of the element painted under the outline.
+      const ring = await page.evaluate(() => {
+        const focused = document.activeElement;
+        if (focused === document.body) return null;
+        const style = getComputedStyle(focused);
+        const box = focused.getBoundingClientRect();
+        const x = box.left - parseFloat(style.outlineOffset) - parseFloat(style.outlineWidth) / 2;
+        let under = document.elementsFromPoint(x, box.top + box.height / 2)
+          .find((element) => !focused.contains(element));
+        while (getComputedStyle(under).backgroundColor === "rgba(0, 0, 0, 0)") under = under.parentElement;
+        return { label: focused.innerText.trim(), outline: style.outlineColor, background: getComputedStyle(under).backgroundColor };
+      });
+      if (!ring) break;
+      reached.push(ring.label);
+      const ratio = contrast(ring.outline, ring.background);
+      assert.ok(ratio >= 3, `${file} ${ring.label}: ${ring.outline} on ${ring.background} is ${ratio.toFixed(2)}:1`);
+    }
+    assert.ok(reached.includes("Skip to content"), file);
+  }
+});
+
+test("local_files_navigate_offline", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
+  const page = await context.newPage();
+  await page.goto(new URL("index.html", dist).href);
+  await page.getByRole("link", { name: "About", exact: true }).click();
+  assert.equal(page.url(), new URL("about.html", dist).href);
+  assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
+  const notice = page.getByRole("note", { name: "Test double" });
+  assert.ok(await notice.isVisible());
+  assert.match(await notice.innerText(), /not.*production/i);
 });
