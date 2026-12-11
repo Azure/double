@@ -36,7 +36,7 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Command groups:
-  No command groups are available.
+  directory  Check directory configuration.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -44,6 +44,74 @@ Options:
   --version  Print the package name and version.
 $ echo "exit $?"
 exit 0
+```
+
+## Check a directory configuration
+
+A directory configuration is a JSON file that describes tenants and the users, groups, and applications in each one, using fictional test data. `azure-double directory check <file>` checks that a file has this shape. It only reads the file: it doesn't change the file, start an emulator, or contact Azure. Run `azure-double directory --help` to list the command and its syntax.
+
+Check a file after you write or change it, and in a script before you rely on it. The exit status says whether the file is valid, and the report names the field to fix. Use fictional data only; never put production credentials in the file.
+
+The root object has a non-empty `tenants` array. Every tenant has a GUID `id`, non-empty `domain` and `displayName` strings, and `users`, `groups`, and `applications` arrays. Every user has a GUID `id` and non-empty `userPrincipalName`, `displayName`, and `password` strings. Every group has a GUID `id`, non-empty `displayName` and `mailNickname` strings, a Boolean `securityEnabled` value, and a `members` array of GUIDs that identify users or groups in the same tenant. Every application has a GUID `appId`, a non-empty `displayName`, and `redirectUris`, `certificates`, and `graphApplicationPermissions` arrays of non-empty strings. Tenant IDs and domains are unique in the file. In each tenant, user and group IDs are unique, and application IDs are unique. These comparisons ignore case. Unrecognized fields do not affect validation.
+
+1. Save this fictional configuration as `directory.json`:
+
+   ```json
+   {
+     "tenants": [
+       {
+         "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
+         "domain": "home.test",
+         "displayName": "Home",
+         "users": [
+           {
+             "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
+             "userPrincipalName": "member@home.test",
+             "displayName": "Member",
+             "password": "not-a-real-password"
+           }
+         ],
+         "groups": [
+           {
+             "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
+             "displayName": "Administrators",
+             "mailNickname": "administrators",
+             "securityEnabled": true,
+             "members": ["e89b2e30-8b27-434e-886e-ab6c6ded30cb"]
+           }
+         ],
+         "applications": [
+           {
+             "appId": "4011f379-f70e-4593-837d-9a40242fb760",
+             "displayName": "Web app",
+             "redirectUris": ["http://localhost:5080/signin-oidc"],
+             "certificates": [],
+             "graphApplicationPermissions": ["User.Read.All"]
+           }
+         ]
+       }
+     ]
+   }
+   ```
+
+2. Check the file. A valid file prints one line with the counts and exits with status `0`:
+
+   ```console
+   $ ./target/debug/azure-double directory check directory.json
+   {"applications":1,"groups":1,"tenants":1,"users":1,"valid":true}
+   $ echo "exit $?"
+   exit 0
+   ```
+
+On success, the command writes one JSON object to standard output with `valid: true` and total `tenants`, `users`, `groups`, and `applications` counts, then exits with status `0`. If the file cannot be read, contains invalid JSON, or does not match the directory shape, it writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. Validation errors identify the field path without echoing supplied values. Invalid JSON errors include the line and column. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
+
+In this run, the file doesn't exist, so the report on standard error names the file as the problem:
+
+```console
+$ ./target/debug/azure-double directory check missing.json
+{"errors":["file: could not be read; check that it exists and is readable"],"valid":false}
+$ echo "exit $?"
+exit 1
 ```
 
 ## Banner
@@ -88,7 +156,7 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Command groups:
-  No command groups are available.
+  directory  Check directory configuration.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -156,6 +224,7 @@ flowchart TD
     start["azure-double [arguments]"] --> first{"First argument"}
     first -- "none or --help" --> extra{"Another argument?"}
     first -- "--version" --> extra
+    first -- "directory" --> dircmd["Directory command<br/>see Check a directory configuration"]
     first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
     extra -- "yes" --> usage
     extra -- "no" --> write{"Output written?"}
@@ -165,9 +234,9 @@ flowchart TD
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output. |
-| `1` | The CLI couldn't write its output. It prints no message. |
-| `2` | Usage error. Standard error names the unexpected argument. |
+| `0` | Help or version was written to standard output, or `directory check` found the file valid. |
+| `1` | `directory check` found the file unreadable or invalid and reported it on standard error, or the CLI couldn't write its output and printed no message. |
+| `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
 
@@ -179,29 +248,36 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
 
 ```console
 $ cargo test --locked -p azure-double --test cli
+   Compiling serde_core v1.0.230
+   Compiling serde_json v1.0.157
    Compiling azure-double v0.1.0 (/tmp/work/crates/azure-double)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
-     Running tests/cli.rs (target/debug/build/azure-double/c4b4443cfc4ecc65/out/cli-c4b4443cfc4ecc65)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.11s
+     Running tests/cli.rs (target/debug/build/azure-double/e626f6747754ff35/out/cli-e626f6747754ff35)
 
-running 12 tests
-test help_lists_groups_and_notice ... ok
+running 17 tests
+test directory_check_reports_counts_for_valid_configuration ... ok
+test directory_check_rejects_malformed_json_without_echoing_input ... ok
+test directory_check_rejects_broken_membership_without_leaking_password ... ok
 test version_output_is_machine_readable ... ok
+test directory_check_usage_errors_show_the_command_syntax ... ok
+test directory_help_lists_the_check_command ... ok
+test help_lists_groups_and_notice ... ok
 test unknown_command_is_actionable ... ok
-test terminal::empty_no_color_keeps_color ... ok
-test terminal::banner_precedes_help ... ok
 test terminal::no_color_respected ... ok
-test terminal::version_on_terminal_has_no_banner ... ok
-test terminal::help_redirected_to_file_stays_plain ... ok
+test terminal::empty_no_color_keeps_color ... ok
 test terminal::no_color_keeps_banner ... ok
+test terminal::banner_precedes_help ... ok
+test terminal::help_redirected_to_file_stays_plain ... ok
+test terminal::version_on_terminal_has_no_banner ... ok
 test closed_stdin_does_not_block ... ok
 test terminal::banner_only_on_terminal ... ok
 test terminal::usage_errors_on_terminal_show_only_the_error ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 
 $ echo "exit $?"
 exit 0
