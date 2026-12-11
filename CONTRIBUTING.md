@@ -52,6 +52,8 @@ Then a new container from that image runs with `--network none`, so its only net
 
 The workflow can only read the repository contents. Each action it uses is pinned to a full commit SHA, with its version tag in a comment. Adding a check changes only `xtask`.
 
+[Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference) checks weekly for new versions of the workflow's actions and of the workspace crates, as set in [.github/dependabot.yml](.github/dependabot.yml). It proposes a version only after that version has been public for 7 days, which gives others time to find and report a compromised release. Its action updates keep each action pinned to a full commit SHA with the version tag in a comment.
+
 ## Submitting a pull request
 
 1. Fork the repository and create a branch for your change.
