@@ -1,14 +1,81 @@
 //! Exercises the CLI as a person or script running the executable.
 
+use std::fs;
+use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
+static NEXT_DIRECTORY_FILE: AtomicU64 = AtomicU64::new(0);
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_azure-double"))
         .args(args)
         .output()
         .expect("azure-double starts")
+}
+
+struct DirectoryFile(PathBuf);
+
+impl DirectoryFile {
+    fn new(contents: &[u8]) -> Self {
+        let sequence = NEXT_DIRECTORY_FILE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "azure-double-directory-{}-{sequence}.json",
+            std::process::id()
+        ));
+        fs::write(&path, contents).expect("directory file is written");
+        Self(path)
+    }
+
+    fn from_value(value: &serde_json::Value) -> Self {
+        Self::new(&serde_json::to_vec(value).expect("directory JSON is serialized"))
+    }
+}
+
+impl Drop for DirectoryFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn run_directory_check(file: &DirectoryFile) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_azure-double"))
+        .args(["directory", "check"])
+        .arg(&file.0)
+        .output()
+        .expect("azure-double starts")
+}
+
+fn valid_directory(password: &str) -> serde_json::Value {
+    serde_json::json!({
+        "tenants": [{
+            "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
+            "domain": "home.test",
+            "displayName": "Home",
+            "users": [{
+                "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
+                "userPrincipalName": "member@home.test",
+                "displayName": "Member",
+                "password": password
+            }],
+            "groups": [{
+                "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
+                "displayName": "Administrators",
+                "mailNickname": "administrators",
+                "securityEnabled": true,
+                "members": ["e89b2e30-8b27-434e-886e-ab6c6ded30cb"]
+            }],
+            "applications": [{
+                "appId": "4011f379-f70e-4593-837d-9a40242fb760",
+                "displayName": "Web app",
+                "redirectUris": ["http://localhost:5080/signin-oidc"],
+                "certificates": [],
+                "graphApplicationPermissions": ["User.Read.All"]
+            }]
+        }]
+    })
 }
 
 #[test]
@@ -87,6 +154,112 @@ fn unknown_command_is_actionable() {
             error.contains(unexpected) && error.contains("azure-double --help"),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn directory_check_reports_counts_for_valid_configuration() {
+    let password = format!(
+        "directory-check-{}-{}",
+        std::process::id(),
+        NEXT_DIRECTORY_FILE.load(Ordering::Relaxed)
+    );
+    let file = DirectoryFile::from_value(&valid_directory(&password));
+    let output = run_directory_check(&file);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, b"");
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("success output is JSON");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["tenants"], 1);
+    assert_eq!(report["users"], 1);
+    assert_eq!(report["groups"], 1);
+    assert_eq!(report["applications"], 1);
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(&password));
+}
+
+#[test]
+fn directory_check_rejects_broken_membership_without_leaking_password() {
+    let password = format!(
+        "directory-check-{}-{}",
+        std::process::id(),
+        NEXT_DIRECTORY_FILE.load(Ordering::Relaxed)
+    );
+    let mut directory = valid_directory(&password);
+    directory["tenants"][0]["groups"][0]["members"][0] =
+        serde_json::json!("1357d8f2-ac4a-451d-8017-ea8d6c296fb8");
+    let file = DirectoryFile::from_value(&directory);
+    let output = run_directory_check(&file);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let error = String::from_utf8_lossy(&output.stderr);
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stderr).expect("failure output is JSON");
+    assert_eq!(report["valid"], false);
+    assert!(
+        report["errors"][0]
+            .as_str()
+            .is_some_and(|message| message.contains("tenants[0].groups[0].members[0]")),
+        "{error}"
+    );
+    assert!(!error.contains(&password));
+}
+
+#[test]
+fn directory_check_rejects_malformed_json_without_echoing_input() {
+    let password = format!(
+        "directory-check-{}-{}",
+        std::process::id(),
+        NEXT_DIRECTORY_FILE.load(Ordering::Relaxed)
+    );
+    let file = DirectoryFile::new(format!(r#"{{"password":"{password}""#).as_bytes());
+    let output = run_directory_check(&file);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let error = String::from_utf8_lossy(&output.stderr);
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stderr).expect("failure output is JSON");
+    assert_eq!(report["valid"], false);
+    assert!(!error.contains(&password));
+}
+
+#[test]
+fn directory_check_usage_errors_show_the_command_syntax() {
+    for args in [&["directory"][..], &["directory", "check"]] {
+        let output = run(args);
+
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("azure-double directory check <file>"),
+            "{:?}",
+            output.stderr
+        );
+    }
+}
+
+#[test]
+fn directory_help_lists_the_check_command() {
+    let root_help = run(&["--help"]);
+    assert_eq!(root_help.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&root_help.stdout)
+            .contains("directory  Check directory configuration.")
+    );
+
+    for args in [
+        &["directory", "--help"][..],
+        &["directory", "check", "--help"],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(output.stderr, b"", "{args:?}");
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(help.contains("Usage: azure-double directory"), "{help}");
+        assert!(help.contains("check <file>"), "{help}");
     }
 }
 
