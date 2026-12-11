@@ -1,0 +1,235 @@
+//! The server certificate resolver: it picks the certificate for each TLS handshake from the
+//! server name the client sends.
+
+use std::sync::Arc;
+
+use rustls::ServerConfig;
+use rustls::crypto::CryptoProvider;
+use rustls::server::{ClientHello, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
+
+use crate::host_certificate::{HostCertificate, HostCertificateError};
+
+/// Picks the certificate for each TLS handshake from the client's server name indication (SNI).
+///
+/// An exact match on a named host's name, ignoring case, picks that host's certificate. Every
+/// other handshake, including one for `localhost`, one for an IP address, and one without a
+/// server name, gets the authority leaf. A client that asked for another name then rejects the
+/// authority leaf through its own name check.
+#[derive(Debug)]
+pub struct HostResolver {
+    authority: Arc<CertifiedKey>,
+    hosts: Vec<HostCertificate>,
+}
+
+impl HostResolver {
+    /// Creates a resolver from the authority leaf and the named hosts' certificates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostCertificateError::Duplicate`] when two certificates name the same host.
+    pub fn new(
+        authority: CertifiedKey,
+        hosts: Vec<HostCertificate>,
+    ) -> Result<Self, HostCertificateError> {
+        for (index, host) in hosts.iter().enumerate() {
+            if hosts[..index]
+                .iter()
+                .any(|other| other.name() == host.name())
+            {
+                return Err(HostCertificateError::Duplicate {
+                    name: host.name().to_owned(),
+                });
+            }
+        }
+        Ok(Self {
+            authority: Arc::new(authority),
+            hosts,
+        })
+    }
+
+    /// The names of the hosts that have a certificate.
+    pub fn host_names(&self) -> impl Iterator<Item = &str> {
+        self.hosts.iter().map(HostCertificate::name)
+    }
+
+    /// The certificate for a server name.
+    fn select(&self, server_name: Option<&str>) -> &Arc<CertifiedKey> {
+        server_name
+            .and_then(|server_name| {
+                self.hosts
+                    .iter()
+                    .find(|host| host.name().eq_ignore_ascii_case(server_name))
+            })
+            .map_or(&self.authority, HostCertificate::certified_key)
+    }
+}
+
+impl ResolvesServerCert for HostResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(Arc::clone(self.select(client_hello.server_name())))
+    }
+}
+
+/// Builds the rustls server configuration for the HTTPS listener.
+///
+/// The configuration uses the ring crypto provider, rustls's default protocol versions, no client
+/// certificates, and the resolver. The caller sets the ALPN protocols.
+///
+/// # Errors
+///
+/// Returns the rustls error when the provider does not support the default protocol versions.
+pub fn server_config(resolver: Arc<HostResolver>) -> Result<ServerConfig, rustls::Error> {
+    Ok(
+        ServerConfig::builder_with_provider(Arc::new(ring_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_cert_resolver(resolver),
+    )
+}
+
+/// rustls's ring crypto provider.
+pub(crate) fn ring_provider() -> CryptoProvider {
+    #[expect(
+        deprecated,
+        reason = "rustls 0.23.48 deprecates the ring provider because ring has no post-quantum key \
+                  exchange; listeners on local addresses do not need it"
+    )]
+    rustls::crypto::ring::default_provider()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rustls::{CertificateError, Error as TlsError};
+
+    use super::{HostResolver, server_config};
+    use crate::host_certificate::{HostCertificate, HostCertificateError};
+    use crate::root::InstallationRoot;
+    use crate::test_support::{OperatorAuthority, ScratchDirectory, client_config, handshake, now};
+
+    const GRAPH: &str = "graph.microsoft.com";
+
+    struct Fixture {
+        root: InstallationRoot,
+        operator: OperatorAuthority,
+        resolver: Arc<HostResolver>,
+    }
+
+    fn fixture(test: &str) -> Fixture {
+        let directory = ScratchDirectory::new(test);
+        let root = InstallationRoot::generate(now()).unwrap();
+        let operator = OperatorAuthority::new();
+        let issued = operator.issue(&[GRAPH]);
+        let host = HostCertificate::load(
+            GRAPH,
+            &directory.write("graph.pem", &issued.certificate),
+            &directory.write("graph-key.pem", &issued.key),
+        )
+        .unwrap();
+        let authority = root.issue_authority_leaf(now()).unwrap();
+        let resolver = Arc::new(HostResolver::new(authority, vec![host]).unwrap());
+        Fixture {
+            root,
+            operator,
+            resolver,
+        }
+    }
+
+    impl Fixture {
+        fn connect(
+            &self,
+            name: &str,
+        ) -> Result<rustls::pki_types::CertificateDer<'static>, TlsError> {
+            let server = Arc::new(server_config(Arc::clone(&self.resolver)).unwrap());
+            let client = client_config(&[self.root.certificate_der(), self.operator.certificate()]);
+            handshake(server, client, name)
+        }
+
+        fn authority_leaf(&self) -> &rustls::pki_types::CertificateDer<'static> {
+            &self.resolver.authority.cert[0]
+        }
+    }
+
+    #[test]
+    fn localhost_gets_the_authority_leaf() {
+        let fixture = fixture("resolver-localhost");
+        let presented = fixture.connect("localhost").unwrap();
+        assert_eq!(&presented, fixture.authority_leaf());
+    }
+
+    #[test]
+    fn a_handshake_without_a_server_name_gets_the_authority_leaf() {
+        // A client connecting to an IP address sends no server name.
+        let fixture = fixture("resolver-no-sni");
+        let presented = fixture.connect("127.0.0.1").unwrap();
+        assert_eq!(&presented, fixture.authority_leaf());
+    }
+
+    #[test]
+    fn a_named_host_gets_its_certificate() {
+        let fixture = fixture("resolver-named");
+        let presented = fixture.connect(GRAPH).unwrap();
+        assert_eq!(presented, fixture.resolver.hosts[0].certified_key().cert[0]);
+    }
+
+    #[test]
+    fn host_names_match_without_regard_to_case() {
+        let fixture = fixture("resolver-case");
+        let selected = fixture.resolver.select(Some("GRAPH.Microsoft.COM"));
+        assert!(Arc::ptr_eq(
+            selected,
+            fixture.resolver.hosts[0].certified_key()
+        ));
+    }
+
+    #[test]
+    fn an_unknown_name_gets_the_authority_leaf_and_the_client_rejects_it() {
+        let fixture = fixture("resolver-unknown");
+        let refused = fixture.connect("management.azure.com");
+        assert!(
+            matches!(
+                refused,
+                Err(TlsError::InvalidCertificate(
+                    CertificateError::NotValidForName
+                        | CertificateError::NotValidForNameContext { .. }
+                ))
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn host_names_lists_the_named_hosts() {
+        let fixture = fixture("resolver-names");
+        assert_eq!(fixture.resolver.host_names().collect::<Vec<_>>(), [GRAPH]);
+    }
+
+    #[test]
+    fn refuses_two_certificates_for_one_host() {
+        let directory = ScratchDirectory::new("resolver-duplicate");
+        let root = InstallationRoot::generate(now()).unwrap();
+        let operator = OperatorAuthority::new();
+        for second in [GRAPH, "Graph.Microsoft.com."] {
+            let hosts = [GRAPH, second]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let issued = operator.issue(&[GRAPH]);
+                    HostCertificate::load(
+                        name,
+                        &directory.write(&format!("graph-{index}.pem"), &issued.certificate),
+                        &directory.write(&format!("graph-{index}-key.pem"), &issued.key),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let refused = HostResolver::new(root.issue_authority_leaf(now()).unwrap(), hosts);
+            assert!(
+                matches!(refused, Err(HostCertificateError::Duplicate { .. })),
+                "{second}: {refused:?}"
+            );
+        }
+    }
+}
