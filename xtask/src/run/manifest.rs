@@ -1,4 +1,4 @@
-//! The recovery ledger contains names, not arbitrary paths.
+//! The recovery ledger contains names, not arbitrary paths or engine arguments.
 //!
 //! Each change writes the next numbered version of the manifest. A writer that
 //! finds its version number already taken reloads the manifest and tries again,
@@ -7,11 +7,12 @@
 use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{Kind, Result, Runtime, State};
+use super::{Kind, Port, Result, Runtime, State};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Resource {
@@ -19,6 +20,7 @@ pub(super) struct Resource {
     role: String,
     pub name: String,
     pub state: State,
+    pub port: Option<Port>,
 }
 
 impl Resource {
@@ -35,11 +37,16 @@ impl Resource {
                 "use 1 to 32 lowercase letters or digits, with optional interior hyphens".into(),
             );
         }
+        let name = match kind {
+            Kind::Image => format!("localhost/double-{role}:{id}"),
+            _ => format!("double-{id}-{role}"),
+        };
         Ok(Self {
             kind,
             role: role.into(),
-            name: format!("double-{id}-{role}"),
+            name,
             state: State::Pending,
+            port: None,
         })
     }
 }
@@ -148,6 +155,22 @@ impl Manifest {
             {
                 return Err("invalid manifest resource".into());
             }
+            if let Some(binding) = r.get("port") {
+                if resource.kind != Kind::Container || binding["address"] != "127.0.0.1" {
+                    return Err("invalid published port".into());
+                }
+                let number = |key: &str| {
+                    binding[key]
+                        .as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .and_then(NonZeroU16::new)
+                        .ok_or("invalid port number")
+                };
+                resource.port = Some(Port {
+                    host: number("host")?,
+                    container: number("container")?,
+                });
+            }
             resources.push(resource);
         }
         Ok(Self {
@@ -183,7 +206,12 @@ impl Manifest {
             .resources
             .iter()
             .map(|r| {
-                json!({"kind": r.kind.name(), "name": r.name, "role": r.role, "state": r.state.name()})
+                let mut entry = json!({"kind": r.kind.name(), "name": r.name, "role": r.role, "state": r.state.name()});
+                if let Some(p) = &r.port {
+                    entry["port"] =
+                        json!({"address": "127.0.0.1", "container": p.container, "host": p.host});
+                }
+                entry
             })
             .collect();
         let doc = json!({"run": self.id, "runtime": self.runtime.name(), "resources": entries});
@@ -205,5 +233,18 @@ impl Manifest {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roles_cannot_form_invalid_image_repositories_or_paths() {
+        for role in ["", "client-", "../peer", "-option", "two/parts", "UPPER"] {
+            assert!(Resource::new("run", Kind::Image, role).is_err(), "{role}");
+        }
+        Resource::new("run", Kind::Image, "client-2").expect("a hyphen between words is valid");
     }
 }

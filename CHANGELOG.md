@@ -24,6 +24,7 @@ These changes are waiting for the next release.
 - A reference-model test that compares the state engine with a plain-Rust model over generated operation sequences. ([#32](https://github.com/Azure/double/pull/32) by [@nihaue](https://github.com/nihaue))
 - A linearizability test that runs concurrent state engine writes through 12,000 `shuttle` schedules and checks every history against the reference model. ([#23](https://github.com/Azure/double/pull/23) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask run` gives each check its own run and records scratch directories before creating them, including directories created at the same time in one run. Cleanup removes only the directories the run created. ([#24](https://github.com/Azure/double/pull/24) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask run` records containers, networks, volumes, and images before creating them, and removes only the labeled resources it recorded. Its networks are internal, and it publishes a container port only on a loopback address. ([#25](https://github.com/Azure/double/pull/25) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
