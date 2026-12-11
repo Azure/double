@@ -4,7 +4,7 @@ The `azure-double-ambient` crate in [`crates/azure-double-ambient`](../crates/az
 
 ## Environments and sources
 
-Each named environment owns one value of each source. By default, the clock and the location follow the host, and the network address follows the caller's connection. The region has no host value, so it starts unset, and each environment draws its own seed. An override in one environment changes neither the host nor another environment. The sources hold no global state and no locks, as [No locks](design/principles.md#p9-no-locks) requires. The code that owns an environment holds its sources and passes them, or the values they produce, to the code that reads them.
+Each named environment holds one value of each source. By default, the clock and the location follow the host, and the network address follows the caller's connection. The region has no host value, so it starts unset, and each environment draws its own seed. An override in one environment changes neither the host nor another environment. The sources hold no global state and no locks, as [No locks](design/principles.md#p9-no-locks) requires. The code that creates an environment holds its sources and passes them, or the values they produce, to the code that reads them.
 
 The crate has one module for each source.
 
