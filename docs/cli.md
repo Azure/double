@@ -86,6 +86,8 @@ exit 2
 
 ## Exit status
 
+The CLI picks its exit status like this:
+
 ```mermaid
 flowchart TD
     start["azure-double [arguments]"] --> first{"First argument"}
