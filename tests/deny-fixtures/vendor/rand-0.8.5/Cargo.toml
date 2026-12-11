@@ -1,0 +1,6 @@
+[package]
+name = "rand"
+version = "0.8.5"
+description = "Stands in for an older crates.io release that the policy does not list"
+edition = "2024"
+license = "MIT"
