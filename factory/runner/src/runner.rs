@@ -6,6 +6,7 @@ mod schema {
 mod run {
     pub(crate) mod machine;
     pub(crate) mod record;
+    pub(crate) mod spending;
 }
 mod validate;
 
@@ -51,6 +52,9 @@ const WORKDIR: FlagSpec = FlagSpec {
 };
 const STEP: FlagSpec = FlagSpec::required("--step", "<step>");
 const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
+const BUDGET: FlagSpec = FlagSpec::required("--budget", "<units>");
+const SPENT: FlagSpec = FlagSpec::required("--spent", "<units>");
+const AMOUNT: FlagSpec = FlagSpec::required("--amount", "<units>");
 
 #[derive(Debug)]
 struct Command {
@@ -71,6 +75,7 @@ const COMMANDS: &[Command] = &[
             STATE,
             RUN,
             WORKFLOW,
+            BUDGET,
             WORKDIR,
             FlagSpec {
                 arity: Arity::Repeated,
@@ -86,13 +91,18 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "submit",
-        options: &[STATE, RUN, STEP, OUTPUT],
+        options: &[STATE, RUN, STEP, OUTPUT, SPENT],
         execute: submit,
     },
     Command {
         name: "supply",
         options: &[STATE, RUN, INPUT],
         execute: supply,
+    },
+    Command {
+        name: "authorize",
+        options: &[STATE, RUN, AMOUNT],
+        execute: authorize,
     },
     Command {
         name: "status",
@@ -155,7 +165,8 @@ fn start(flags: &Flags<'_>) -> Result<String, String> {
     let workflow = Path::new(flags.one(WORKFLOW));
     let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
-    let run = Run::start(state, id, workflow, workdir, &inputs)?;
+    let budget = units(flags.one(BUDGET))?;
+    let run = Run::start(state, id, workflow, budget, workdir, &inputs)?;
     Ok(format!(
         "run `{id}` started at step `{}`",
         run.record.current
@@ -174,7 +185,9 @@ fn next(flags: &Flags<'_>) -> Result<String, String> {
 fn submit(flags: &Flags<'_>) -> Result<String, String> {
     let step = flags.one(STEP);
     let output = Path::new(flags.one(OUTPUT));
-    let passed = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?.submit(step, output)?;
+    let spent = units(flags.one(SPENT))?;
+    let mut run = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?;
+    let passed = run.submit(step, output, spent)?;
     let verdict = if passed {
         "passed its check"
     } else {
@@ -188,6 +201,13 @@ fn supply(flags: &Flags<'_>) -> Result<String, String> {
     let changed = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?.supply(&name, &file)?;
     let effect = if changed { "changed" } else { "is unchanged" };
     Ok(format!("input `{name}` {effect}"))
+}
+
+fn authorize(flags: &Flags<'_>) -> Result<String, String> {
+    let amount = units(flags.one(AMOUNT))?;
+    let mut run = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?;
+    run.authorize(amount)?;
+    Ok(serde_json::json!({ "budget": run.record.budget }).to_string())
 }
 
 fn status(flags: &Flags<'_>) -> Result<String, String> {
@@ -242,6 +262,11 @@ fn pair(text: &str) -> Result<(String, PathBuf), String> {
     text.split_once('=')
         .map(|(name, file)| (name.to_owned(), PathBuf::from(file)))
         .ok_or_else(|| format!("`{text}` is not of the form <name>=<file>"))
+}
+
+fn units(text: &str) -> Result<u64, String> {
+    text.parse()
+        .map_err(|error| format!("`{text}` is not a whole number of budget units: {error}"))
 }
 
 fn report(out: &mut impl Write, text: &str, status: u8) -> ExitCode {
