@@ -18,7 +18,7 @@ The `deny` task runs `cargo deny check licenses bans sources advisories` against
 
 The task never downloads anything, so prepare the workspace before the first run:
 
-1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`.
+1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [.github/workflows/ci.yml](.github/workflows/ci.yml), and change both together.
 2. Run `cargo deny fetch db` to download the [RustSec advisory database](https://github.com/rustsec/advisory-db). The command exits with status 0.
 3. Run `cargo fetch --locked` to download every crate in `Cargo.lock`, including crates built only for other platforms. The command exits with status 0.
 
