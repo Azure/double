@@ -27,6 +27,7 @@ Follow the [evidence and testing instructions](.github/instructions/evidence.md)
 
 ## Conventions
 
+- End each GitHub comment, review, reply, or pull request description that you write through a person's account with a line that contains only your agent identifier, the address in your co-author trailer.
 - Keep changes focused. Preserve unrelated work and avoid speculative features and unrelated cleanup.
 - Work in your own Git worktree on its own branch, in a folder outside the main checkout. Start an independent change from the latest `main`; for a stacked pull request, start from the preceding branch's tip. Never switch branches or change files in the main checkout. Keep each worktree's checks hermetic as described in the [acceptance environment](docs/design/factory.md#acceptance-environment). Remove your worktree when the pull request merges or the work stops.
 - Commit, push, or open a pull request only when a human explicitly requests it.
