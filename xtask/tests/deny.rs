@@ -46,7 +46,7 @@ const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 /// The crates.io releases that the stub crates stand in for, and whether each
 /// release is yanked.
-const RELEASES: [(&str, &str, bool); 17] = [
+const RELEASES: [(&str, &str, bool); 18] = [
     ("ansi_term", "0.12.1", false),
     ("atty", "0.2.14", false),
     ("duplicate-dependency", "1.0.0", false),
@@ -61,6 +61,7 @@ const RELEASES: [(&str, &str, bool); 17] = [
     ("registry-dependency", "0.1.0", false),
     ("smallvec", "1.6.0", false),
     ("terminal-dependency", "0.1.0", false),
+    ("windows-sys", "0.52.0", false),
     ("windows-sys", "0.59.0", false),
     ("windows-sys", "0.61.2", false),
     ("yanked-dependency", "0.1.0", true),

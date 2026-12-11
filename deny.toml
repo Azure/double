@@ -25,6 +25,14 @@ allow = [
     # Offered with MIT by serde, serde_json, toml, and most other dependencies.
     # It is permissive and includes a patent grant.
     "Apache-2.0",
+    # ring requires it with Apache-2.0, and untrusted and rustls-webpki use it
+    # alone. azure-double-tls uses them for HTTPS and certificates. ISC is a
+    # short permissive license like MIT.
+    "ISC",
+    # subtle, which rustls uses for constant-time comparison. It is permissive:
+    # it requires keeping the copyright notice and not using the authors'
+    # names to endorse a product.
+    "BSD-3-Clause",
 ]
 
 [bans]
@@ -34,7 +42,7 @@ multiple-versions = "deny"
 multiple-versions-include-dev = true
 # Exact older versions allowed beside a newer one. Every other duplicate still
 # fails. docs/dependency-policy.md#allowed-duplicate-versions explains each.
-skip = ["rand@0.8.8", "rand_core@0.6.4", "getrandom@0.2.17", "windows-sys@0.59.0"]
+skip = ["rand@0.8.8", "rand_core@0.6.4", "getrandom@0.2.17", "windows-sys@0.59.0", "windows-sys@0.52.0"]
 # A version requirement of `*` accepts any future release. Path dependencies
 # between unpublished crates have no version and are allowed.
 wildcards = "deny"
