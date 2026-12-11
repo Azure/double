@@ -4,7 +4,7 @@ This document records the values behind the [design principles](principles.md), 
 
 ## Values
 
-Each value names the invariants it implies and the principle that enforces it.
+Each value's row states the invariants it implies and names the principle that enforces it.
 
 | Value | Invariants it implies | Principle |
 |---|---|---|
@@ -31,7 +31,7 @@ Each value names the invariants it implies and the principle that enforces it.
 
 ## Example conflicts with resolution
 
-Each example names the evidence and the mechanism that resolves the conflict.
+Each example's row cites the evidence and describes the mechanism that resolves the conflict.
 
 | Conflict | Evidence | Resolution |
 |---|---|---|
