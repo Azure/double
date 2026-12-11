@@ -2,9 +2,32 @@
 
 The factory starts with published Azure specifications, service documentation, and the behavior expected by released clients. It writes behavioral tests, validates them against real Azure or reuses applicable Azure-validated scenarios, and builds a stateful local fake that passes the required scenarios. The same scenarios exercise the packaged product with released clients in an environment without external network access.
 
-Azure Double's factory drives deterministic workflow execution, isolated acceptance, and recovery of completed work.
+The [principles](principles.md) guide decisions about what to build and what counts as evidence. The [values](values.md) explain why those principles matter.
 
-This design specifies the factory. Its workflow files, checks, and acceptance environment are required artifacts. The [principles](principles.md) govern its behavior, and the [values document](values.md) explains the values the principles are rooted in and helps agents weigh trade-offs between both the principles and the values.
+With the factory plugin loaded, a contributor can ask, "Build emulators for Service Bus and Key Vault." The plugin starts a plan because the request spans two services. The runner can integrate Microsoft's Service Bus emulator in one worktree while a second worktree builds the Key Vault operations the application needs. The plan brings the tested changes together in a pull request stack for review. [From a request to a stack](workflows/README.md#from-a-request-to-a-stack) follows that request through both runs.
+
+## Building a service
+
+The [service build](workflows/service-build.md) takes one service from a customer use case to a published coverage report. If Microsoft provides an emulator or a local runtime, the factory [uses it](workflows/official-integration.md) rather than rebuilding the service.
+
+```mermaid
+flowchart TD
+    Scope["Select scope"] --> Discover["Discover behavior"]
+    Discover --> Scenarios["Write and validate scenarios"]
+    Scenarios --> Build["Build the fake"]
+    Build --> Check["Check and repair"]
+    Check --> Acceptance["Run acceptance"]
+    Acceptance -->|Required scenario fails| Check
+    Acceptance -->|All required scenarios pass| Publish["Publish results"]
+```
+
+1. **Select scope.** Identify the service, operations, API versions, released clients, and real use cases. Check whether Microsoft provides an official emulator or local runtime.
+2. **Discover behavior.** Read the sources, identify client expectations and inputs that affect responses, and record gaps in the coverage matrix.
+3. **Write and validate scenarios.** Create executable positive, negative, and state-transition tests from documentation, examples, client behavior, and relevant reference observations. Before implementing the corresponding fake behavior, validate each required behavioral scenario against real Azure or establish that a recorded successful Azure run applies.
+4. **Build the fake.** Implement the selected operations using request data and environment state. Where a configuration service is in scope, tests create, update, list, and read values with varied names and inputs, then verify deletion and absence.
+5. **Check and repair.** Build the actual package, run the checks and scenarios, route failures to repair, and repeat the affected checks.
+6. **Run acceptance.** Start the packaged product and released clients together in the isolated environment. Require every in-scope scenario to pass, with zero unexpected skips or errors.
+7. **Publish results.** Generate the coverage matrix and report from the checked results. Unsupported behavior and out-of-scope cases remain visible; neither changes the denominator for required scenarios.
 
 ## Components
 
@@ -13,7 +36,7 @@ The factory is an installable Copilot plugin that conforms to the [Agent Plugins
 | Component | Purpose |
 |---|---|
 | Workflow | A declarative definition of steps, inputs, checks, transitions, limits, and restart behavior for one kind of work. |
-| Runner | Executes the workflow, runs checks, records results, and selects the next step from declared transitions. |
+| Runner | Runs each step, checks its output, records the result, and selects the next step. |
 | Agent | A named model-assisted role that performs a judgment task or repairs an artifact when the runner dispatches it. |
 | Model provider | The service or local model used by an agent. Its connection belongs to the agent host and is separate from the acceptance environment. |
 | Specification pack | The selected contracts, source references, client analysis, and test expectations for a run. |
@@ -49,44 +72,13 @@ The runner uses the same workflow representation for service construction, plann
 
 Each step specifies its identifier, kind, input artifacts, output schema, validation command, success and failure transitions, time and attempt limits, authorized spending, and behavior after interruption. A step can run a command, request agent work, or invoke another workflow. The runner checks actual outputs; an agent's statement that work succeeded does not advance a step.
 
-The state diagram shows how a run proceeds when a check fails, a step is interrupted, or the budget runs short.
+The runner takes the next step whose inputs are ready, checks its output, and saves the result. A failed check sends the work straight to the role that can fix it. Other steps with valid inputs continue.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Ready
-    Ready --> Running: Inputs ready and budget covers the step
-    Running --> Checking: Step produces output
-    Running --> Recovering: Process interrupted
-    Checking --> Recovering: Process interrupted
-    Recovering --> Ready: Completed results verified and reused
-    Recovering --> Diagnosing: Side-effect outcome unknown
-    Checking --> Ready: Check passes and result is saved
-    Checking --> Repairing: Check finds a defect
-    Repairing --> Checking: Repair produces a candidate
-    Repairing --> Diagnosing: Repeated ineffective repairs
-    Diagnosing --> Repairing: Remedy identified
-    Diagnosing --> Ready: Outcome established or recovery procedure followed
-    Diagnosing --> Incomplete: No remedy within the run's scope
-    Ready --> Decision: Budget exhausted or insufficient
-    Repairing --> Decision: Budget exhausted or insufficient
-    Diagnosing --> Decision: Budget exhausted or insufficient
-    Decision --> Ready: Spending authorization recorded
-    Checking --> Complete: All required checks pass
-    Complete --> [*]
-    Incomplete --> [*]
-```
+A blocked run records what prevents the next step and what would let it proceed. It spends nothing retrying the same blocked work. New evidence, a corrected input, or additional spending authorization can unblock the same run. For example, a missing client package blocks only the scenarios that use it. An incomplete report lists the missing results; it neither closes the run nor counts as acceptance.
 
-**Decision** is the only state that waits for a person, and only an exhausted or insufficient spending budget leads to it. The person records a spending authorization, and the run continues from its run record. Agents handle every other blocked state:
+A failed check creates a **repair task** in the run record with the failing input, expected and actual results, artifacts, and responsible role. A wrong test expectation goes to scenario review; the implementer cannot change it to make a test pass. Transient errors have bounded retries. An expert investigates when a repair produces the same failure without progress or when [the outcome of an interrupted action](#recovery-and-spending) cannot be determined. Only a spending increase requires an operator decision. A repair task is never a repository file or a GitHub issue for uncommitted work.
 
-- **Interrupted step with an unknown outcome.** When the runner cannot establish whether an interrupted step's side effects happened, the step goes to diagnosis. The diagnosis agent establishes the outcome or follows the workflow's declared recovery procedure.
-- **Repeated ineffective repairs.** Repeated equivalent failures or unchanged repair candidates go to diagnosis. The diagnosis agent identifies a remedy, and the run returns to repair.
-- **No remedy.** When diagnosis finds no remedy within the run's scope, the diagnosis agent records the cause in the run record, and the run ends **Incomplete** with its completed work kept for recovery.
-
-A failed check adds a **repair task** to the run record. The task holds the failing input, expected and actual results, relevant artifacts, and the responsible role. A repair task is never a file in the repository, and uncommitted work never gets a GitHub issue. A failure in a test expectation goes to scenario review; a repair agent cannot silently change the expected result to make an implementation pass. Independent work continues when its inputs and budget remain valid.
-
-Transient failures receive bounded retries. Diagnosis is also bounded, and it spends from the existing budget without increasing it.
-
-The runner uses [Microsoft Conductor](https://github.com/microsoft/conductor) as its workflow engine. Conductor's documented declarative routing and checkpoints need integration tests against this design. Conductor's [resume behavior](https://github.com/microsoft/conductor/blob/5e37ac7c09d0c37e0192285d2ab1530e85e57424/docs/cli-reference.md#conductor-resume) allows parallel work or sub-workflows to rerun. The inspected [spending limits](https://github.com/microsoft/conductor/blob/5e37ac7c09d0c37e0192285d2ab1530e85e57424/src/conductor/engine/limits.py) start a new budget window on ordinary resume, and terminal failure can remove recovery checkpoints. Because Conductor's resume and limits behavior alone does not meet the recovery and spending guarantees, the runner adds its own durable step-result and cumulative spending records.
+The runner uses [Microsoft Conductor](https://github.com/microsoft/conductor) to dispatch workflow steps. Conductor can [rerun parallel work on resume](https://github.com/microsoft/conductor/blob/5e37ac7c09d0c37e0192285d2ab1530e85e57424/docs/cli-reference.md#conductor-resume) and [start a new budget window](https://github.com/microsoft/conductor/blob/5e37ac7c09d0c37e0192285d2ab1530e85e57424/src/conductor/engine/limits.py). The runner keeps its own validated results, attempt limits, and cumulative spending across restarts.
 
 ## Sources and expected behavior
 
@@ -108,17 +100,7 @@ Client analysis examines the selected application-facing operations at a pinned 
 
 Scenarios exercise the expectations without requiring a permanent public matrix row for every source branch. A separate instrumented coverage run checks which identified branches run; acceptance uses the unmodified released client. A relevant dependency, source, API version, or configuration change invalidates the affected analysis and tests. Matching request shapes across API versions does not establish matching behavior.
 
-## Building a service
-
-The service-construction workflow follows these steps. Each transition requires its stated output and a passing check.
-
-1. **Select scope.** Identify the service, operations, API versions, released clients, and real use cases. Check whether Microsoft provides an official emulator.
-2. **Discover behavior.** Read the sources, identify client expectations and inputs that affect responses, and record gaps in the coverage matrix.
-3. **Write and validate scenarios.** Create executable positive, negative, and state-transition tests from documentation, examples, client behavior, and relevant reference observations. Before implementing the corresponding fake behavior, validate each required behavioral scenario against real Azure or establish that a recorded successful Azure run applies.
-4. **Build the fake.** Implement the selected operations using request data and environment state. Where a configuration service is in scope, tests create, update, list, and read values with varied names and inputs, then verify deletion and absence.
-5. **Check and repair.** Build the actual package, run the checks and scenarios, route failures to repair, and repeat the affected checks.
-6. **Run acceptance.** Start the packaged product and released clients together in the isolated environment. Require every in-scope scenario to pass, with zero unexpected skips or errors.
-7. **Publish results.** Generate the coverage matrix and report from the checked results. Unsupported behavior and out-of-scope cases remain visible; neither changes the denominator for required scenarios.
+## Checking service behavior
 
 Independent evaluation challenges the scenarios and implementation using varied inputs, invalid examples, and state transitions. It runs separately from the authoring step and uses the preserved acceptance criteria. At execution time, the evaluator generates previously unseen valid names and values and records them for reproduction. Independent clients verify creation, update, reading, listing, deletion, and absence where those operations apply. Expected results derive from the contract and qualified reference evidence. The evaluator does not need secret tests. A canned response that passes one example but ignores a changed request or prior state fails the varied-input scenarios.
 
@@ -144,11 +126,13 @@ The factory derives state transitions from service evidence and tests different 
 
 A service also reads **ambient conditions**, inputs from its surroundings such as the time, the caller's location, or a sign-in policy's outcome. [Ambient conditions](ambient-conditions.md) defines each condition, how tests control it, and how the factory decides which conditions a service reads.
 
-Monitoring illustrates behavior that crosses protocol planes. A scenario uses a released client to configure a [metric alert rule](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-overview), which evaluates a metric condition, and an [action group](https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups), which specifies notification recipients and actions. An [alert processing rule](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-processing-rules) can add or suppress action groups for a fired alert.
+For example, a test uses a released client to create an [Azure Monitor metric alert rule](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-overview): fire when average CPU usage exceeds 80% over five minutes. It attaches an [action group](https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups) with an email recipient.
 
-The scenario supplies timestamped samples through an Azure Double test-control API, sets the clock to instants across the rule's evaluation windows, and checks alert state. It reads the local synthetic message through both the portal and an API. A suppression case keeps the alert visible, emits no message, and does not send the suppressed message later. A stateful metric-alert recovery test exercises the documented consecutive nonbreaching evaluations and a subsequent breach. The test-control API establishes evaluation of supplied samples; it does not establish Azure Monitor ingestion compatibility.
+The test supplies timestamped CPU samples through the test-control API and sets the clock to the next evaluation. A five-minute average of 70% leaves the alert inactive and produces no message. When the average reaches 90%, the rule fires. In Azure, the action group sends email to its configured recipient. In Azure Double, the same action creates a synthetic message for that recipient in the local environment. A person can read it in the portal or CLI; a test can read the same message through the API. No email leaves the machine.
 
-The tenant-scoped local message record identifies the recipient, event, resource, rule, simulated time, and structured payload. Messages use Azure Double's own visual identity and local links, do not copy exact Microsoft email templates, and never send external mail. This example defines a factory capability; it does not add monitoring to the initial ARM and Entra implementation scope.
+A separate test enables an [alert processing rule](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-processing-rules) that suppresses the action group. The alert still fires and remains visible, but no message appears, even after suppression ends. Another test checks that a stateful alert recovers after the documented consecutive evaluations below the threshold and can fire again on a later breach. These tests cover evaluation of supplied samples; they do not establish Azure Monitor ingestion compatibility.
+
+The local message belongs to the test tenant and identifies the recipient, event, resource, rule, simulated time, and structured payload. Messages use Azure Double's own visual identity and local links and do not copy Microsoft email templates.
 
 ## Reference models and generated tests
 
@@ -191,7 +175,7 @@ A model check covers only its stated bounds, and a sampled test is not an exhaus
 
 The runner writes each completed step's validated result before advancing. The run record identifies the workflow revision, expanded prompt or command, each completed step's inputs and retained outputs, validation result, transitions, attempts, and cumulative authorized spending. It uses existing immutable identifiers, such as commits, package versions, and image digests, where they are available, and checksums only for unversioned local artifacts whose contents must stay unchanged for reuse. The runner retains completed outputs and outstanding reservations across process restarts and budget increases.
 
-Before reusing a completed result on restart, the runner confirms that its inputs and retained outputs still match the recorded versions or, for unversioned local artifacts, their recorded checksums. Before retrying an interrupted side-effecting step, including tool installation or data migration, the runner inspects the observed outcome. It reuses a verified completed effect or follows the workflow's declared safe retry or recovery procedure. When the outcome cannot be established, the step goes to diagnosis, and the runner repeats the action only after the diagnosis agent establishes the outcome or the declared recovery procedure allows the repeat. Changed inputs invalidate affected results. A new authorization increases the budget for the same run; it does not reset prior spending. A failed result write prevents the next paid dispatch until the record can be saved.
+On restart, the runner reuses results whose inputs and outputs still match. Changed inputs invalidate only the steps that depend on them. Before an action that changes something outside the run, the runner records what it is about to do and how to check the result. For example, if it loses the response to a request to open a pull request, it looks for the expected head and base before trying again. A match lets the step continue without opening a second pull request. The runner retries only when it can establish that doing so is safe. If the result is still ambiguous, it holds that step for bounded investigation rather than repeating the action. A failed result write prevents another paid dispatch; a budget increase preserves prior spending.
 
 A provider request may incur cost immediately before a crash even when no response is durably received. The runner records that uncertainty and reconciles it through the provider when supported. When the result cannot be recovered, the runner counts the possible charge as spent and retries only when the remaining budget covers the retry. The factory does not promise to recover a response that was never saved.
 
@@ -218,19 +202,11 @@ The plugin includes one self-contained writing skill. Every agent uses it for te
 
 ## Other workflows
 
-**Planning and decomposition.** A plan states the outcome, constraints, evidence, and remaining questions. It decomposes the next piece when enough is known to do so and uses small experiments to resolve questions before the next decision. The approach follows [Will AI learn how planning actually works?](https://nickhauenstein.com/blog/2026/04/14/will-ai-learn-how-planning-actually-works/).
-
-**SDK and API updates.** The workflow detects new releases, compares contracts and client behavior, updates scenarios, and routes implementation or compatibility changes. A version enters the support matrix only after its required released-client scenarios pass.
-
-**Official-emulator integration.** When Microsoft provides an official emulator, the factory builds a command group around its documented controls rather than building another fake. It pins the package or image, exercises documented installation and lifecycle controls with released clients, and records omitted commands and reasons. An `open` command can invoke any documented user interface; a web interface is not required. The workflow uses a documented telemetry switch when available and states the limits of what it can verify.
-
-**Release and state upgrades.** The workflow identifies public compatibility and persisted-data changes separately. Releases use [Semantic Versioning](https://semver.org/); incompatible public or persisted-state changes receive an appropriate major version. Release guidance lists supported source releases and data versions, required bridge releases, and the tested upgrade path. The upgrader checks the data version before modification, creates a consistent backup, and tests recovery after interrupted migration. Unsupported data receives an error before modification. Downgrade is offered only for combinations that have been tested. [The code is easy, the change is hard](https://nickhauenstein.com/blog/2026/04/21/the-code-is-easy-the-change-is-hard/) explains the value of incremental compatible changes; desktop state migration uses the tested local path rather than assuming live-service dual writes.
-
-**Scheduled audit.** A weekly [GitHub Agentic Workflow](https://github.github.com/gh-aw/) invokes the same audit workflow as a local run. It prepares the image and dependencies, starts the actual packaged Azure Double in a container, checks readiness, and runs released-client scenarios without external network access. The report records the product version, exact container image digest, client versions, scenario counts, and results. Missing reports, failed cases, and incomplete execution produce a failed audit. The audit runs against committed code, so the workflow opens or updates a GitHub issue for each failure. A separate online check can identify changed public contracts or client releases; live Azure comparisons require a separate spending authorization.
+The [workflow directory](workflows/README.md) maps contributor requests, upstream releases, and scheduled jobs to their entry points. Each definition gives the caller, inputs, execution environment, steps, and result. These are the contracts for the runner's YAML definitions.
 
 ## Checks and required artifacts
 
-The following paths and invocation contracts specify work required to implement the factory. These commands do not exist yet. Each check returns zero only after all required cases pass; it returns nonzero for a failure or incomplete execution and writes machine-readable results.
+Each factory check writes machine-readable results. It returns zero only when all required cases pass. A failure or a missing result gives a nonzero exit code.
 
 | Required artifact | Invocation contract and result |
 |---|---|
