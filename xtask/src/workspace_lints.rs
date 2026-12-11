@@ -1,10 +1,18 @@
-//! Turns the `[workspace.lints]` table of a manifest into compiler lint flags.
+//! Reads the `[workspace.lints]` table of a manifest.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 
 use toml::{Table, Value};
 
 const LEVELS: [&str; 4] = ["forbid", "deny", "warn", "allow"];
+
+/// One entry of `[workspace.lints]`, with the lint named as the compiler names it.
+struct Setting {
+    lint: String,
+    level: String,
+    priority: i64,
+}
 
 /// Returns the compiler flags for the `[workspace.lints]` table in `manifest`.
 ///
@@ -16,6 +24,31 @@ const LEVELS: [&str; 4] = ["forbid", "deny", "warn", "allow"];
 ///
 /// Returns an error when `manifest` isn't valid TOML or a lint has no valid level.
 pub fn compiler_flags(manifest: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut settings = settings(manifest)?;
+    settings.sort_by_key(|setting| setting.priority);
+    Ok(settings
+        .into_iter()
+        .map(|setting| format!("--{}={}", setting.level, setting.lint))
+        .collect())
+}
+
+/// Returns the names of the lints in the `[workspace.lints]` table in `manifest`.
+///
+/// Compiler lints keep their plain names, and other tools' lints carry the tool
+/// prefix, as in `clippy::unwrap_used`. Cargo's own lints are skipped, as in
+/// [`compiler_flags`].
+///
+/// # Errors
+///
+/// Returns an error when `manifest` isn't valid TOML or a lint has no valid level.
+pub fn names(manifest: &str) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    Ok(settings(manifest)?
+        .into_iter()
+        .map(|setting| setting.lint)
+        .collect())
+}
+
+fn settings(manifest: &str) -> Result<Vec<Setting>, Box<dyn Error>> {
     let manifest: Table = manifest.parse()?;
     let Some(tools) = manifest
         .get("workspace")
@@ -24,7 +57,7 @@ pub fn compiler_flags(manifest: &str) -> Result<Vec<String>, Box<dyn Error>> {
     else {
         return Ok(Vec::new());
     };
-    let mut flags = Vec::new();
+    let mut settings = Vec::new();
     for (tool, lints) in tools.iter().filter(|(tool, _)| tool.as_str() != "cargo") {
         let lints = lints
             .as_table()
@@ -37,11 +70,14 @@ pub fn compiler_flags(manifest: &str) -> Result<Vec<String>, Box<dyn Error>> {
             } else {
                 format!("{tool}::{name}")
             };
-            flags.push((priority, format!("--{level}={lint}")));
+            settings.push(Setting {
+                lint,
+                level: level.to_owned(),
+                priority,
+            });
         }
     }
-    flags.sort_by_key(|(priority, _)| *priority);
-    Ok(flags.into_iter().map(|(_, flag)| flag).collect())
+    Ok(settings)
 }
 
 fn level_and_priority(setting: &Value) -> Option<(&str, i64)> {
@@ -58,7 +94,28 @@ fn level_and_priority(setting: &Value) -> Option<(&str, i64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::compiler_flags;
+    use std::collections::BTreeSet;
+
+    use super::{compiler_flags, names};
+
+    #[test]
+    fn names_carry_the_tool_prefix_except_compiler_lints() {
+        let manifest = r#"
+            [workspace.lints.rust]
+            unsafe_code = "forbid"
+
+            [workspace.lints.clippy]
+            pedantic = { level = "warn", priority = -1 }
+
+            [workspace.lints.cargo]
+            implicit_features = "warn"
+        "#;
+
+        assert_eq!(
+            names(manifest).unwrap(),
+            BTreeSet::from(["clippy::pedantic".to_owned(), "unsafe_code".to_owned()])
+        );
+    }
 
     #[test]
     fn groups_with_lower_priority_come_first() {

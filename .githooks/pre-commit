@@ -1,0 +1,22 @@
+#!/bin/sh
+# Checks the staged Rust workspace with rustfmt and with Clippy at the workspace
+# lint levels, and stops the commit when either reports a problem.
+#
+# The checks run on a copy of the index, so unstaged edits and untracked files
+# don't change the result. They build in this worktree's target/pre-commit and
+# ignore CARGO_TARGET_DIR, because a build directory that another worktree
+# shares can hold a newer result for the same path and hide a finding.
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+target=$root/target/pre-commit
+staged=$target/staged
+
+rm -rf "$staged"
+mkdir -p "$staged"
+git checkout-index --all --prefix="$staged/"
+cd "$staged"
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked --target-dir "$target" -- -D warnings
+echo "pre-commit: rustfmt and Clippy passed" >&2
