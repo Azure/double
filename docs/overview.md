@@ -1,0 +1,36 @@
+# Azure Double overview
+
+Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who use Azure Double, people who contribute to it, and coding agents. It says what each part is and links to the pages that describe it.
+
+The [README](../README.md) states the project's purpose, scope, and tech stack, and the warning that Azure Double is for development and testing only.
+
+## The emulators
+
+An emulator is a stateful local fake of one Azure service. Tests reach it through local endpoints with unmodified published Azure clients, without external network access. A test controls each input the emulator reads from its surroundings, such as the current time or the caller's location. The [project scope](../README.md#project-scope) names the first services.
+
+| Page | What it covers |
+|---|---|
+| [Ambient conditions](design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
+
+## The factory
+
+The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin.
+
+| Page | What it covers |
+|---|---|
+| [Factory design](design/factory.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
+| [Factory workflows](design/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
+
+The factory design describes the intended design. It links to the code for each part that's built.
+
+## Principles and values
+
+The [design principles](design/principles.md) decide Azure Double's design, the triage of feature requests, and pull request reviews. They're listed in priority order, and each has a test question. The [values](design/values.md) explain that order and show how conflicts between principles are resolved.
+
+## Contributing
+
+| Page | What it covers |
+|---|---|
+| [Contribution guide](../CONTRIBUTING.md) | How to open an issue or pull request, and the Contributor License Agreement |
+| [Agent instructions](../AGENTS.md) | The rules for people and coding agents who change the repository, with links to the instructions for each task |
+| [Documentation instructions](../.github/instructions/documentation.instructions.md) | Where pages live and how to write them, including diagrams, screenshots, and terminal output |

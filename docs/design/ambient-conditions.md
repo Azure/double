@@ -2,7 +2,7 @@
 
 An **ambient condition** is an input that a service reads from its surroundings instead of from a request, such as the current time, the caller's location, or the outcome of a sign-in policy. A failure that depends on an input a test can't control can't be reproduced, so [Tests control every input](principles.md#p7-tests-control-every-input) requires tests to control each ambient condition.
 
-Each condition follows [the shared rule](#the-shared-rule). The [conditions table](#conditions) lists them, and each condition's own section defines its default, controls, limits, and checks.
+Each condition follows [the shared rule](#the-shared-rule). The [conditions table](#conditions) lists them, and each condition's own section defines its default, controls, limits, and checks. This page describes the intended design and links to the code for each part that's built.
 
 ## The shared rule
 
