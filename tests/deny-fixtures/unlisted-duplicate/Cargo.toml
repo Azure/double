@@ -1,0 +1,13 @@
+[package]
+name = "unlisted-duplicate"
+version = "0.1.0"
+description = "Uses an older rand version that deny.toml doesn't allow beside the newer one"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rand = "=0.10.5"
+rand-old = { package = "rand", version = "=0.8.5" }
+
+[workspace]
