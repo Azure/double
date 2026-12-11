@@ -27,6 +27,18 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
 3. For each code change, locate **both** the test that exercises the changed behavior and the documentation that explains it. Report either omission, even if no test or document appears in the diff. Apply the [evidence and testing instructions](../../instructions/evidence.md) to the assertion, the implementation it exercises, changes to existing tests, and the reported runs. Distinguish a missing test from a test that exists but does not prove the claim. A test that only reads source or file text, or runs a checker defined only in the test, does not prove behavior. For a documentation-only change, mark code tests not applicable and use the [documentation instructions](../../instructions/documentation.instructions.md) to check whether the intended reader can follow the text.
 4. Flag changes to agent definitions, skills, contributor instructions, permissions, principles, or other project rules with the maintainer line at the top of the report. Its sentence says what the change affects. When principles change, check their numbering, test questions, exceptions, and references against the values and the rest of the repository. For changes to factory agent roles, check the definitions, routing table, and startup evidence against the [factory design](../../../docs/design/factory.md#agents-and-session-start).
 5. For Rust source, manifests, lockfiles, or Rust tool configuration, apply the [code instructions](../../instructions/code.instructions.md) and the [Rust conventions](references/rust-conventions.md). For other changes, skip the Rust checks.
+6. Check the changelog entries with [check-changelog.ps1](scripts/check-changelog.ps1), which needs PowerShell 7 (`pwsh`). Run the base revision's copy of the script, as with the other rules. From the repository root, these commands write that copy to a temporary file and run it, so you don't need to switch branches:
+
+   ```powershell
+   $base = '<base commit>'
+   $head = '<head commit>'
+   $checker = Join-Path ([IO.Path]::GetTempPath()) "check-changelog-$([guid]::NewGuid()).ps1"
+   git show "${base}:.github/skills/contribution-review/scripts/check-changelog.ps1" | Set-Content $checker
+   pwsh -NoProfile -File $checker -Base $base -Commit $head
+   Remove-Item $checker
+   ```
+
+   With `-Base`, the script compares the head with the point where it branched from the base, which is the diff the pull request shows. If that diff changes `CHANGELOG.md`, the script checks the entries under `## [Unreleased]` at the head. Otherwise, it reports that it skipped the check. If the base doesn't contain the script, `git show` exits with code 128. In that case, don't run these commands; review the changelog entries by hand. Running the head's copy of the script, as for a pull request that introduces it, needs separate authorization, and the report says that you ran it. To review a single commit, read the script from the commit's parent and leave out `-Base`; the script then compares the commit with its first parent. Report the script's findings; a failure to run it leaves the changelog review unverified. The script reads committed content only, so review uncommitted changelog changes manually.
 
 ## Return the report
 
