@@ -6,7 +6,7 @@ This page is the factory architecture. It describes the factory's intended desig
 
 The [principles](principles.md) guide decisions about what to build and what counts as evidence. The [values](values.md) explain why those principles matter.
 
-With the factory plugin loaded, a contributor can ask, "Build emulators for Service Bus and Key Vault." The plugin starts a plan because the request spans two services. The runner can integrate Microsoft's Service Bus emulator in one worktree while a second worktree builds the Key Vault operations the application needs. The plan brings the tested changes together in a pull request stack for review. [From a request to a stack](workflows/README.md#from-a-request-to-a-stack) follows that request through both runs.
+With the factory plugin loaded, a contributor can ask, "Build emulators for Service Bus and Key Vault." The plugin starts a plan because the request spans two services. The runner can integrate Microsoft's Service Bus emulator in one worktree while a second worktree builds the Key Vault operations the application needs. The plan brings the tested changes together in a [pull request stack](#delivering-services-in-a-pull-request-stack) for review. [From a request to a stack](workflows/README.md#from-a-request-to-a-stack) follows that request through both runs.
 
 ## Building a service
 
