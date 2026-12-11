@@ -1,7 +1,7 @@
 //! The run record survives restarts, and only checks advance a run.
 #![cfg(test)]
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -96,8 +96,30 @@ impl Scratch {
         self.ok(run, "start", &rest);
     }
 
+    fn next(&self, run: &str) -> Value {
+        let out = self.ok(run, "next", &[]);
+        serde_json::from_str(&out).unwrap_or_else(|_| Value::String(out.trim().to_owned()))
+    }
+
+    fn submit(&self, run: &str, step: &str, output: &str) -> String {
+        let file = self.root.join(format!("{run}-{step}-output.json"));
+        fs::write(&file, output).unwrap();
+        let file = file.to_str().unwrap();
+        self.ok(run, "submit", &["--step", step, "--output", file])
+    }
+
     fn status(&self, run: &str) -> Value {
         serde_json::from_str(&self.ok(run, "status", &[])).unwrap()
+    }
+
+    fn results(&self, run: &str, step: &str) -> Vec<Value> {
+        let status = self.status(run);
+        let results = status["results"].as_array().unwrap();
+        results
+            .iter()
+            .filter(|r| r["step"] == step)
+            .cloned()
+            .collect()
     }
 }
 
@@ -136,33 +158,251 @@ fn record_outside_repository() {
     assert!(!inside.exists());
 
     s.start("r", SAMPLE, &["scope=scope.txt"]);
-    let changed = s.root.join("scope.txt");
-    fs::write(&changed, "gadgets\n").unwrap();
-    let input = format!("scope={}", changed.to_str().unwrap());
-    assert_eq!(
-        s.ok("r", "supply", &["--input", &input]),
-        "input `scope` changed\n"
-    );
+    s.next("r");
+    s.submit("r", "write", "{\"scenarios\": 1}\n");
+    assert_eq!(s.next("r"), "run `r` is complete");
     assert!(s.state.join("runs/r/record").read_dir().unwrap().count() > 1);
     assert_eq!(git(&s.work, &["status", "--porcelain", "--ignored"]), "");
 }
 
 #[test]
-fn failed_write_changes_nothing() {
+fn outputs_stored_by_run() {
+    let s = Scratch::new("outputs");
+    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.next("r");
+    s.submit("r", "write", "{\"scenarios\": 1}\n");
+    s.next("r");
+    let write = fs::read_to_string(s.state.join("runs/r/steps/write/1")).unwrap();
+    assert_eq!(write, "{\"scenarios\": 1}\n");
+    let hash = fs::read_to_string(s.state.join("runs/r/steps/record/1")).unwrap();
+    assert_eq!(
+        hash.trim(),
+        git(&s.work, &["hash-object", "expected.json"]).trim()
+    );
+    for (step, output) in [
+        ("write", "runs/r/steps/write/1"),
+        ("record", "runs/r/steps/record/1"),
+    ] {
+        assert_eq!(s.results("r", step)[0]["output"], output);
+    }
+
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../schemas/examples/inventory.json");
+    let mut pack: Value = serde_json::from_slice(&fs::read(examples).unwrap()).unwrap();
+    pack["scenarios"][0]["implementation"] =
+        json!({ "result": "passed", "artifact": "runs/r/steps/record/1" });
+    let matrix = check_pack(&pack);
+    assert_eq!(matrix[0]["level"], "implemented");
+}
+
+/// Checks a pack with the specification pack checker, built from this workspace.
+fn check_pack(pack: &Value) -> Value {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../schemas/Cargo.toml");
+    let mut child = Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--locked", "--manifest-path"])
+        .arg(manifest)
+        .args(["--", "validate"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(child.stdin.take().unwrap(), pack).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn agent_success_claim_does_not_advance() {
+    let s = Scratch::new("claim");
+    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    let order = s.next("r");
+    assert_eq!(
+        (order["step"].as_str(), order["agent"].as_str()),
+        (Some("write"), Some("Sage"))
+    );
+    let verdict = s.submit(
+        "r",
+        "write",
+        r#"{"status":"success","summary":"all checks pass"}"#,
+    );
+    assert_eq!(verdict.trim(), "step `write` failed its check");
+
+    assert_eq!(s.status("r")["current"], "write");
+    assert_eq!(s.results("r", "record"), Vec::<Value>::new());
+
+    let retry = s.next("r");
+    assert_eq!(
+        (retry["step"].as_str(), retry["attempt"].as_u64()),
+        (Some("write"), Some(2))
+    );
+}
+
+#[test]
+fn blocked_run_records_cause() {
+    let s = Scratch::new("cause");
+    let failing = SAMPLE.replace(
+        r#"[git, hash-object, "{input:write}"]"#,
+        "[git, hash-object, absent.txt]",
+    );
+    let once = SAMPLE.replace("attempts: 2", "attempts: 1");
+    s.start("missing", SAMPLE, &[]);
+    s.start("attempts", &once, &["scope=scope.txt"]);
+    s.next("attempts");
+    s.submit("attempts", "write", "{}");
+    s.start("failure", &failing, &["scope=scope.txt"]);
+    s.next("failure");
+    s.submit("failure", "write", "{\"scenarios\": 1}\n");
+
+    for (run, cause) in [
+        ("missing", "missing-input"),
+        ("attempts", "attempts"),
+        ("failure", "failure-transition"),
+    ] {
+        assert_eq!(s.next(run)["blocked"]["cause"], cause, "{run}");
+    }
+}
+
+/// Prepares from the scope, then needs a client package before Sage writes scenarios.
+const PACKAGED: &str = r#"
+name: packaged
+inputs: [scope, client]
+required_checks: [scenarios]
+start: prepare
+steps:
+  - id: prepare
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: write, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: write
+    kind: agent
+    agent: Sage
+    inputs: [prepare, client]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, expected.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: write }
+    limits: { attempts: 2, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+"#;
+
+#[test]
+fn blocked_step_resumes_same_run() {
+    let s = Scratch::new("resume");
+    s.start("blocked", PACKAGED, &["scope=scope.txt"]);
+    s.start("ready", SAMPLE, &["scope=scope.txt"]);
+    assert_eq!(s.next("blocked")["blocked"]["step"], "write");
+    let before = s.status("blocked");
+
+    s.next("ready");
+    s.submit("ready", "write", "{\"scenarios\": 1}\n");
+    assert_eq!(s.next("ready"), "run `ready` is complete");
+    assert_eq!(s.next("blocked")["blocked"]["cause"], "missing-input");
+    let after = s.status("blocked");
+    assert_eq!(after["results"], before["results"]);
+
+    fs::write(s.work.join("client.txt"), "example-client 1.0\n").unwrap();
+    s.ok("blocked", "supply", &["--input", "client=client.txt"]);
+    let order = s.next("blocked");
+    assert_eq!(
+        (order["step"].as_str(), order["attempt"].as_u64()),
+        (Some("write"), Some(1))
+    );
+    assert_eq!(s.results("blocked", "prepare").len(), 1);
+    s.submit("blocked", "write", "{\"scenarios\": 1}\n");
+    assert_eq!(s.next("blocked"), "run `blocked` is complete");
+}
+
+#[test]
+fn failed_write_blocks_paid_dispatch() {
     let s = Scratch::new("write");
     s.start("r", SAMPLE, &["scope=scope.txt"]);
     let record = s.state.join("runs/r/record");
-    let obstruction = record.join("2.json");
+    let versions = record.read_dir().unwrap().count();
+    let obstruction = record.join(format!("{}.json", versions + 1));
     fs::create_dir(&obstruction).unwrap();
-    let changed = s.root.join("scope.txt");
-    fs::write(&changed, "gadgets\n").unwrap();
-    let input = format!("scope={}", changed.to_str().unwrap());
     let state = s.state.to_str().unwrap();
-    let args = ["supply", "--state", state, "--run", "r", "--input", &input];
-    assert_eq!(s.runner(&args).status.code(), Some(1));
+    let failed = s.runner(&["next", "--state", state, "--run", "r"]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(
+        failed.stdout.is_empty(),
+        "dispatched without a durable attempt"
+    );
 
     fs::remove_dir(&obstruction).unwrap();
-    assert_eq!(s.status("r")["inputs"]["scope"], 1);
-    s.ok("r", "supply", &["--input", &input]);
-    assert_eq!(s.status("r")["inputs"]["scope"], 2);
+    assert_eq!(s.status("r")["pending"], Value::Null);
+    assert_eq!(s.next("r")["attempt"], 1);
+}
+
+/// Acceptance failures go to Ellis for triage, which routes a wrong expectation to Sage.
+const TRIAGE: &str = r#"
+name: triage
+inputs: [scope]
+required_checks: [acceptance]
+start: acceptance
+steps:
+  - id: acceptance
+    kind: command
+    command: [git, hash-object, absent.txt]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [acceptance]
+    transitions: { success: complete, failure: triage }
+    limits: { attempts: 2, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: triage
+    kind: agent
+    agent: Ellis
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: repair
+      failure: blocked
+      branches:
+        - when: /expectation
+          to: scenario-review
+    limits: { attempts: 1, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: scenario-review
+    kind: agent
+    agent: Sage
+    inputs: [triage]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: acceptance, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: repair
+    kind: agent
+    agent: Rowan
+    inputs: [triage]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: acceptance, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+#[test]
+fn test_expectation_failure_goes_to_scenario_review() {
+    let s = Scratch::new("expectation");
+    s.start("r", TRIAGE, &["scope=scope.txt"]);
+    assert_eq!(s.next("r")["agent"], "Ellis");
+    s.submit("r", "triage", r#"{"expectation": true}"#);
+    let order = s.next("r");
+    assert_eq!(
+        (order["step"].as_str(), order["agent"].as_str()),
+        (Some("scenario-review"), Some("Sage"))
+    );
 }

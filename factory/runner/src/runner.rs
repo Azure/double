@@ -9,7 +9,7 @@ mod run {
 }
 mod validate;
 
-use run::machine::Run;
+use run::machine::{Run, Stop};
 use std::{
     env,
     io::{self, Write},
@@ -18,7 +18,9 @@ use std::{
 };
 
 const USAGE: &str = "usage: runner validate --workflow <file>
-       runner start --state <dir> --run <id> --workflow <file> [--input <name>=<file>]...
+       runner start --state <dir> --run <id> --workflow <file> [--workdir <dir>] [--input <name>=<file>]...
+       runner next --state <dir> --run <id>
+       runner submit --state <dir> --run <id> --step <step> --output <file>
        runner supply --state <dir> --run <id> --input <name>=<file>
        runner status --state <dir> --run <id>";
 
@@ -57,12 +59,32 @@ fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
             let Some(workflow) = flags.one("--workflow") else {
                 return Ok(None);
             };
+            let workdir = flags
+                .one("--workdir")
+                .map_or_else(|| PathBuf::from("."), PathBuf::from);
             let inputs = flags
                 .all("--input")
                 .map(pair)
                 .collect::<Result<Vec<_>, _>>()?;
-            let run = Run::start(state, id, Path::new(workflow), &inputs)?;
+            let run = Run::start(state, id, Path::new(workflow), &workdir, &inputs)?;
             format!("run `{id}` started at step `{}`", run.record.current)
+        }
+        "next" => match Run::open(state, id)?.next()? {
+            Stop::Dispatch(order) => order.to_string(),
+            Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
+            Stop::Complete => format!("run `{id}` is complete"),
+        },
+        "submit" => {
+            let (Some(step), Some(output)) = (flags.one("--step"), flags.one("--output")) else {
+                return Ok(None);
+            };
+            let passed = Run::open(state, id)?.submit(step, Path::new(output))?;
+            let verdict = if passed {
+                "passed its check"
+            } else {
+                "failed its check"
+            };
+            format!("step `{step}` {verdict}")
         }
         "supply" => {
             let Some(input) = flags.one("--input") else {

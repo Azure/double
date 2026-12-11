@@ -1,11 +1,27 @@
-//! Starting a run and changing its inputs. Each change is a new version of the run record.
-use super::record::{Record, Store};
-use crate::schema::{workflow::Workflow, yaml};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
+//! Run transitions. Only checks advance a step: the runner runs the step's validation command
+//! on the retained output, and an agent's own report of success changes nothing.
+use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store, Transition};
+use crate::schema::{
+    workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
+    yaml,
 };
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// What `next` stopped at.
+#[derive(Debug)]
+pub(crate) enum Stop {
+    /// Agent or child-workflow work to dispatch, with its attempt already recorded.
+    Dispatch(Value),
+    Blocked(Block),
+    Complete,
+}
 
 /// A loaded run: the store, the record's version, and the workflow it was started with.
 #[derive(Debug)]
@@ -35,6 +51,7 @@ impl Run {
         state: &Path,
         id: &str,
         definition: &Path,
+        workdir: &Path,
         inputs: &[(String, PathBuf)],
     ) -> Result<Self, String> {
         crate::validate::validate(definition).map_err(|findings| findings.join("\n"))?;
@@ -58,8 +75,14 @@ impl Run {
             record: Record {
                 run: id.to_owned(),
                 workflow: text,
+                workdir: std::path::absolute(workdir).map_err(|error| error.to_string())?,
+                status: Status::Running,
                 current: workflow.start.clone(),
                 inputs: BTreeMap::new(),
+                pending: None,
+                blocked: None,
+                results: Vec::new(),
+                transitions: Vec::new(),
             },
             workflow,
         };
@@ -76,10 +99,339 @@ impl Run {
         Ok(())
     }
 
-    /// Supplies or changes a workflow input. A change writes a new record version.
+    fn step(&self, id: &str) -> Result<&Step, String> {
+        self.workflow
+            .steps
+            .iter()
+            .find(|step| step.id == id)
+            .ok_or_else(|| format!("the workflow has no step `{id}`"))
+    }
+
+    /// Takes steps until the run needs agent work, is blocked, or is complete. Each change is
+    /// durable before the action it allows, so a restart never repeats or loses a dispatch.
+    pub(crate) fn next(&mut self) -> Result<Stop, String> {
+        loop {
+            match self.record.status {
+                Status::Complete => return Ok(Stop::Complete),
+                Status::Blocked => {
+                    let block = self.record.blocked.clone();
+                    return block
+                        .map(Stop::Blocked)
+                        .ok_or("blocked without a cause".into());
+                }
+                Status::Running => {}
+            }
+            if let Some(pending) = self.record.pending.clone() {
+                let step = self.step(&pending.step)?;
+                if step.kind != Some(Kind::Command) {
+                    return Ok(Stop::Dispatch(self.order(step, &pending)));
+                }
+                // The command was running when its process stopped; it runs again.
+                self.execute(&pending)?;
+                continue;
+            }
+            let id = self.record.current.clone();
+            let step = self.step(&id)?;
+            let inputs = match self.resolve(step) {
+                Ok(inputs) => inputs,
+                Err(missing) => {
+                    let when = format!("`{missing}` has a checked value");
+                    self.block(&id, Cause::MissingInput, when, None)?;
+                    continue;
+                }
+            };
+
+            self.begin(&id, inputs)?;
+        }
+    }
+
+    /// Checks the attempt limit, then records the attempt before acting.
+    fn begin(&mut self, id: &str, inputs: BTreeMap<String, String>) -> Result<(), String> {
+        let step = self.step(id)?;
+        let limit = step.limits.attempts.unwrap_or(1);
+        let command = step.kind == Some(Kind::Command);
+        let attempts = self.attempts(id, &inputs);
+        if attempts >= limit {
+            let when = "a corrected input after diagnosis".to_owned();
+            return self.block(id, Cause::Attempts, when, Some("Noor".into()));
+        }
+        let pending = Pending {
+            step: id.to_owned(),
+            attempt: attempts + 1,
+            inputs,
+        };
+        self.record.pending = Some(pending.clone());
+        self.save()?;
+        if command {
+            self.execute(&pending)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Counts attempts on the same inputs; a changed input starts a new count.
+    fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> u32 {
+        let count = self
+            .record
+            .results
+            .iter()
+            .filter(|result| result.step == id && &result.inputs == inputs)
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    fn block(
+        &mut self,
+        id: &str,
+        cause: Cause,
+        when: String,
+        role: Option<String>,
+    ) -> Result<(), String> {
+        self.record.status = Status::Blocked;
+        self.record.blocked = Some(Block {
+            step: id.to_owned(),
+            cause,
+            resume_when: when,
+            role,
+        });
+        self.save()
+    }
+
+    /// Maps each step input to its retained file: a workflow input's latest version, or the
+    /// output of another step's latest passing result.
+    fn resolve(&self, step: &Step) -> Result<BTreeMap<String, String>, String> {
+        let mut inputs = BTreeMap::new();
+        for name in step.inputs.iter().flatten() {
+            let cited = if self.workflow.inputs.contains(name) {
+                self.record
+                    .inputs
+                    .get(name)
+                    .map(|version| format!("runs/{}/inputs/{name}/{version}", self.record.run))
+            } else {
+                self.record
+                    .results
+                    .iter()
+                    .rev()
+                    .find(|result| &result.step == name && result.passed)
+                    .map(|result| result.output.clone())
+            };
+            inputs.insert(name.clone(), cited.ok_or_else(|| name.clone())?);
+        }
+        Ok(inputs)
+    }
+
+    /// The work order for a dispatched agent or child workflow.
+    fn order(&self, step: &Step, pending: &Pending) -> Value {
+        let inputs: BTreeMap<&String, PathBuf> = pending
+            .inputs
+            .iter()
+            .map(|(name, cited)| (name, self.store.path(cited)))
+            .collect();
+        json!({
+            "run": self.record.run,
+            "step": step.id,
+            "agent": step.agent,
+            "workflow": step.workflow,
+            "attempt": pending.attempt,
+            "inputs": inputs,
+        })
+    }
+
+    /// Runs a command step whose attempt is recorded, then checks and records its output.
+    fn execute(&mut self, pending: &Pending) -> Result<(), String> {
+        let step = self.step(&pending.step)?;
+        let argv = self.expand(
+            step.command.as_deref().unwrap_or_default(),
+            &pending.inputs,
+            None,
+        );
+        let (stdout, failed) = match self.spawn(&argv, None) {
+            Ok((passed, stdout)) => (stdout, !passed),
+            Err(_) => (Vec::new(), true),
+        };
+        let output = self.retain_output(pending, &stdout)?;
+        self.finish(pending, output, failed)
+    }
+
+    /// Records an agent's output for its dispatched step and checks it.
+    pub(crate) fn submit(&mut self, id: &str, output: &Path) -> Result<bool, String> {
+        let pending = match &self.record.pending {
+            Some(pending) if pending.step == id && self.step(id)?.kind != Some(Kind::Command) => {
+                pending.clone()
+            }
+            _ => {
+                return Err(format!(
+                    "step `{id}` has no dispatched work awaiting a result"
+                ));
+            }
+        };
+        let bytes = fs::read(output).map_err(|error| format!("cannot read the output: {error}"))?;
+        let output = self.retain_output(&pending, &bytes)?;
+        self.finish(&pending, output, false)?;
+        Ok(self
+            .record
+            .results
+            .last()
+            .is_some_and(|result| result.passed))
+    }
+
+    fn retain_output(&self, pending: &Pending, bytes: &[u8]) -> Result<String, String> {
+        let relative = format!("steps/{}/{}", pending.step, pending.attempt);
+        self.store.retain(&relative, bytes)
+    }
+
+    /// Runs the validation command on the retained output and takes the success or failure
+    /// transition.
+    fn finish(&mut self, pending: &Pending, output: String, failed: bool) -> Result<(), String> {
+        let step = self.step(&pending.step)?;
+        let validation = self.expand(
+            step.validation.as_deref().unwrap_or_default(),
+            &pending.inputs,
+            Some(&output),
+        );
+        let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
+        let passed = !failed && matches!(self.spawn(&validation, Some(&bytes)), Ok((true, _)));
+        let rules = &step.transitions;
+        let next = if passed {
+            let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
+            rules
+                .branches
+                .iter()
+                .find(|branch| {
+                    checked
+                        .as_ref()
+                        .and_then(|value| value.pointer(&branch.when))
+                        == Some(&Value::Bool(true))
+                })
+                .map(|branch| branch.to.clone())
+                .or_else(|| rules.success.clone())
+        } else {
+            rules.failure.clone()
+        }
+        .unwrap_or_else(|| BLOCKED.to_owned());
+        self.record.results.push(StepResult {
+            step: pending.step.clone(),
+            attempt: pending.attempt,
+            inputs: pending.inputs.clone(),
+            output,
+            validation,
+            passed,
+            next: next.clone(),
+        });
+        self.record.pending = None;
+        self.advance(&pending.step, next, passed)
+    }
+
+    /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
+    fn advance(&mut self, from: &str, next: String, passed: bool) -> Result<(), String> {
+        self.record.transitions.push(Transition {
+            from: from.to_owned(),
+            to: next.clone(),
+            passed,
+        });
+        if next == BLOCKED {
+            let when = "a corrected input".to_owned();
+            return self.block(from, Cause::FailureTransition, when, None);
+        }
+        if next == COMPLETE {
+            let missing = self.missing_checks();
+            if !missing.is_empty() {
+                let when = format!("passing results for {}", missing.join(", "));
+                return self.block(from, Cause::MissingChecks, when, None);
+            }
+            self.record.status = Status::Complete;
+        }
+        self.record.current = next;
+        self.save()
+    }
+
+    fn missing_checks(&self) -> Vec<String> {
+        let passed: BTreeSet<&String> = self
+            .workflow
+            .steps
+            .iter()
+            .filter(|step| {
+                self.record
+                    .transitions
+                    .iter()
+                    .any(|transition| transition.from == step.id && transition.passed)
+            })
+            .flat_map(|step| &step.checks)
+            .collect();
+        self.workflow
+            .required_checks
+            .iter()
+            .filter(|check| !passed.contains(check))
+            .map(|check| format!("`{check}`"))
+            .collect()
+    }
+
+    /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations.
+    fn expand(
+        &self,
+        argv: &[String],
+        inputs: &BTreeMap<String, String>,
+        output: Option<&str>,
+    ) -> Vec<String> {
+        argv.iter()
+            .map(|arg| {
+                let cited = match arg
+                    .strip_prefix("{input:")
+                    .and_then(|rest| rest.strip_suffix('}'))
+                {
+                    Some(name) => inputs.get(name).map(String::as_str),
+                    None if arg == "{output}" => output,
+                    None => None,
+                };
+                cited.map_or_else(
+                    || arg.clone(),
+                    |cited| self.store.path(cited).display().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn command(&self, argv: &[String]) -> Command {
+        let mut command = Command::new(argv.first().map_or("", String::as_str));
+        command
+            .args(argv.iter().skip(1))
+            .current_dir(&self.record.workdir);
+        command
+    }
+
+    /// Runs a program, feeding `stdin` when given. Returns whether it exited with status 0 and
+    /// its standard output.
+    fn spawn(&self, argv: &[String], stdin: Option<&[u8]>) -> Result<(bool, Vec<u8>), String> {
+        let mut child = self
+            .command(argv)
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start `{}`: {error}", argv.join(" ")))?;
+        if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            // A validator may exit without reading its input; its exit status still decides.
+            let _ = pipe.write_all(bytes);
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|error| error.to_string())?;
+        Ok((output.status.success(), output.stdout))
+    }
+
+    /// Supplies or changes a workflow input. A change lifts a block, so the blocked step runs
+    /// again with the new input.
     pub(crate) fn supply(&mut self, name: &str, file: &Path) -> Result<bool, String> {
         if !self.retain_input(name, file)? {
             return Ok(false);
+        }
+        if self.record.status == Status::Blocked {
+            self.record.status = Status::Running;
+            self.record.blocked = None;
         }
         self.save()?;
         Ok(true)
