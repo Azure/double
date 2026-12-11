@@ -12,7 +12,7 @@
 
 ## Validation
 
-<!-- Describe the checks performed. There are currently no application tests. -->
+<!-- Describe the checks performed, including the result of `cargo xtask ci`. -->
 
 ## Checklist
 
