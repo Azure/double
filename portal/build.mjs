@@ -21,6 +21,7 @@ await build({
   format: "iife",
 });
 await copyFile(new URL("shell.css", root), new URL("shell.css", dist));
+await copyFile(new URL("portal.js", root), new URL("portal.js", dist));
 await copyFile(new URL("../THIRD-PARTY-NOTICES.txt", root), new URL("notices.txt", dist));
 const template = await readFile(new URL("shell.html", root), "utf8");
 for (const [file, title, description] of pages) {
