@@ -54,14 +54,23 @@ const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 /// The crates.io releases that the stub crates stand in for, and whether each
 /// release is yanked.
-const RELEASES: [(&str, &str, bool); 8] = [
+const RELEASES: [(&str, &str, bool); 17] = [
     ("ansi_term", "0.12.1", false),
     ("atty", "0.2.14", false),
     ("duplicate-dependency", "1.0.0", false),
     ("duplicate-dependency", "2.0.0", false),
+    ("getrandom", "0.2.17", false),
+    ("getrandom", "0.4.4", false),
+    ("rand", "0.8.5", false),
+    ("rand", "0.8.8", false),
+    ("rand", "0.10.5", false),
+    ("rand_core", "0.6.4", false),
+    ("rand_core", "0.10.1", false),
     ("registry-dependency", "0.1.0", false),
     ("smallvec", "1.6.0", false),
     ("terminal-dependency", "0.1.0", false),
+    ("windows-sys", "0.59.0", false),
+    ("windows-sys", "0.61.2", false),
     ("yanked-dependency", "0.1.0", true),
 ];
 
@@ -592,6 +601,37 @@ fn deny_rejects_duplicate_versions() {
     assert!(text.contains("bans FAILED"), "{text}");
     assert!(text.contains("duplicate-dependency v1.0.0"), "{text}");
     assert!(text.contains("duplicate-dependency v2.0.0"), "{text}");
+}
+
+/// Each older version that the `skip` list in `deny.toml` allows sits beside
+/// the newer version of the same crate, and the check passes.
+#[test]
+fn deny_allows_listed_duplicate_versions() {
+    let (output, text) = deny("allowed-duplicates");
+
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("advisories ok, bans ok, licenses ok, sources ok"),
+        "{text}"
+    );
+    assert!(!text.contains("error[duplicate]"), "{text}");
+}
+
+/// The `skip` list names exact versions, so an older `rand` that it doesn't
+/// list still fails beside the newer one.
+#[test]
+fn deny_rejects_unlisted_duplicate_version() {
+    let (output, text) = deny("unlisted-duplicate");
+
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("bans FAILED"), "{text}");
+    let diagnostic = diagnostic(&text, "error[duplicate]");
+    assert!(
+        diagnostic.contains("found 2 duplicate entries for crate 'rand'"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("rand v0.8.5"), "{diagnostic}");
+    assert!(diagnostic.contains("rand v0.10.5"), "{diagnostic}");
 }
 
 #[test]
