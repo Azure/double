@@ -1,0 +1,16 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+description = "Development tasks for the Azure Double workspace"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.157"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+[lints]
+workspace = true

@@ -13,3 +13,10 @@ max_line_length = off
 
 [*.{bat,cmd}]
 end_of_line = crlf
+
+[*.rs]
+indent_size = 4
+max_line_length = 100
+
+[*.toml]
+indent_size = 4
