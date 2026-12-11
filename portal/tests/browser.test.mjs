@@ -8,7 +8,8 @@ const dist = new URL("../dist/", import.meta.url);
 const prefix = "/forwarded/portal/";
 const types = { html: "text/html", css: "text/css", js: "text/javascript" };
 
-async function openPortal(t) {
+// Opens the built portal behind a forwarded prefix. A file named by `slowAsset` arrives 300 ms late.
+async function openPortal(t, slowAsset) {
   const server = createServer(async (req, res) => {
     const name = req.url.slice(prefix.length) || "index.html";
     if (req.url.startsWith(prefix) && /^[\w.-]+$/.test(name)) {
@@ -27,10 +28,14 @@ async function openPortal(t) {
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const failures = [];
-  await context.route("**/*", (route) => {
-    if (route.request().url().startsWith(base)) return route.continue();
-    failures.push(route.request().url());
-    return route.abort();
+  await context.route("**/*", async (route) => {
+    const url = route.request().url();
+    if (!url.startsWith(base)) {
+      failures.push(url);
+      return route.abort();
+    }
+    if (url === base + slowAsset) await new Promise((resolve) => setTimeout(resolve, 300));
+    return route.continue();
   });
   const page = await context.newPage();
   page.on("pageerror", (e) => failures.push(e.message));
@@ -90,6 +95,16 @@ test("keyboard_reaches_every_control", async (t) => {
   assert.equal(page.url(), base + "about.html");
 });
 
+test("workspace_link_works_as_soon_as_it_appears", async (t) => {
+  const { page, base } = await openPortal(t, "navigation.js");
+  await page.goto(base + "index.html", { waitUntil: "commit" });
+  await Promise.all([
+    page.waitForURL(base + "about.html"),
+    page.getByRole("link", { name: "About", exact: true }).click(),
+  ]);
+  assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
+});
+
 // WCAG 2.2 contrast ratio of two opaque sRGB colors.
 function contrast(first, second) {
   const luminance = (color) => {
@@ -103,31 +118,53 @@ function contrast(first, second) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+// Reads the focused element's outline color and, at the middle of each edge of the outline inside
+// the viewport, the background of the element painted under it. The page itself is white.
+function readRing() {
+  const focused = document.activeElement;
+  if (focused === document.body) return null;
+  const label = focused.localName === "main" ? "main" : focused.innerText.trim();
+  const style = getComputedStyle(focused);
+  if (style.outlineStyle === "none") return { label, outline: "none", edges: [] };
+  const box = focused.getBoundingClientRect();
+  const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
+  const [midX, midY] = [box.left + box.width / 2, box.top + box.height / 2];
+  const points = { top: [midX, box.top - out], right: [box.right + out, midY], bottom: [midX, box.bottom + out], left: [box.left - out, midY] };
+  const edges = [];
+  for (const [edge, [x, y]] of Object.entries(points)) {
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+    let under = document.elementsFromPoint(x, y).find((element) => element === focused || !focused.contains(element));
+    while (under && getComputedStyle(under).backgroundColor === "rgba(0, 0, 0, 0)") under = under.parentElement;
+    edges.push({ edge, background: under ? getComputedStyle(under).backgroundColor : "rgb(255, 255, 255)" });
+  }
+  return { label, outline: style.outlineColor, edges };
+}
+
 test("focus_ring_contrasts_with_its_background", async (t) => {
   const { page, base, pages } = await openPortal(t);
   for (const file of pages) {
     await page.goto(base + file);
     const reached = [];
+    const check = (ring) => {
+      assert.notEqual(ring.outline, "none", `${file} ${ring.label}`);
+      for (const { edge, background } of ring.edges) {
+        const ratio = contrast(ring.outline, background);
+        assert.ok(ratio >= 3, `${file} ${ring.label} ${edge}: ${ring.outline} on ${background} is ${ratio.toFixed(2)}:1`);
+      }
+    };
     for (;;) {
       await page.keyboard.press("Tab");
-      // Reads the outline color and the background of the element painted under the outline.
-      const ring = await page.evaluate(() => {
-        const focused = document.activeElement;
-        if (focused === document.body) return null;
-        const style = getComputedStyle(focused);
-        const box = focused.getBoundingClientRect();
-        const x = box.left - parseFloat(style.outlineOffset) - parseFloat(style.outlineWidth) / 2;
-        let under = document.elementsFromPoint(x, box.top + box.height / 2)
-          .find((element) => !focused.contains(element));
-        while (getComputedStyle(under).backgroundColor === "rgba(0, 0, 0, 0)") under = under.parentElement;
-        return { label: focused.innerText.trim(), outline: style.outlineColor, background: getComputedStyle(under).backgroundColor };
-      });
+      const ring = await page.evaluate(readRing);
       if (!ring) break;
       reached.push(ring.label);
-      const ratio = contrast(ring.outline, ring.background);
-      assert.ok(ratio >= 3, `${file} ${ring.label}: ${ring.outline} on ${ring.background} is ${ratio.toFixed(2)}:1`);
+      check(ring);
     }
     assert.ok(reached.includes("Skip to content"), file);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    const main = await page.evaluate(readRing);
+    assert.equal(main?.label, "main", file);
+    check(main);
   }
 });
 
