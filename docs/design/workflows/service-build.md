@@ -1,0 +1,17 @@
+# Build one service
+
+**Start:** The plugin receives a bounded single-service build request, a [plan](planning.md) dispatches a service, or a [version check](version-update.md) identifies behavior that needs changing. The input names the service, client use case, target base, and required versions.
+
+**Location:** Research and authoring run in the service's Git worktree. Acceptance runs the packaged product and released clients together [without external network access](../factory.md#acceptance-environment).
+
+| Step | Checked result and next step |
+|---|---|
+| Select scope | Record the operations and client versions the use case needs. If Microsoft provides an emulator or local runtime, call [official integration](official-integration.md) and return its result. Otherwise discover behavior. |
+| Discover behavior | Build a specification pack from the service contract, released clients, and observed behavior. Identify inputs that change what the client sees, then write scenarios. |
+| Write and validate scenarios | Validate each required case against Azure, or reuse a recorded successful Azure run for the same behavior, versions, and conditions. Without either result, the case stays open. Lock the validated expectations before building the fake. |
+| Build the fake | Implement request and state changes against the locked scenarios. Keep the tests and documentation with the change, then check the package. |
+| Check and repair | Build the package and run the affected checks. Return a failure to the agent responsible for the defect; repeat the affected checks. Continue to acceptance when they pass. |
+| Run acceptance | Run all required scenarios against the package with unchanged released clients. A failed, missing, or unexpectedly skipped case returns to check and repair. |
+| Publish results | Record the tested commit, versions, required count, outcomes, and gaps. Hand the result to the caller for [delivery](README.md#from-a-request-to-a-stack). |
+
+**Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../factory.md#building-a-service) shows the same sequence.
