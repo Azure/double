@@ -1,5 +1,6 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
 
+mod ci;
 mod deny;
 mod lint_fixtures;
 mod portal_assets;
@@ -17,6 +18,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  ci             Run every check that continuous integration runs, in order,
+                 and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
@@ -29,6 +32,7 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("ci") => ci::run(),
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("portal-assets") => portal_assets::run(),

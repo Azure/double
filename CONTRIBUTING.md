@@ -10,16 +10,11 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 ## Build and check the Rust workspace
 
-Run these commands from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml):
+Run `cargo xtask ci` from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite: the checks listed in `STEPS` in [xtask/src/ci.rs](xtask/src/ci.rs), in that order. The [CI workflow](.github/workflows/ci.yml) runs the same command, so a local run checks what continuous integration checks.
 
-```shell
-cargo build --workspace --locked
-cargo test --workspace --locked
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo xtask lint-fixtures
-cargo xtask deny
-```
+The task runs every check even after one fails, so a single run reports every failure. It prints `==> <step>: <command>` before each check, then the check's own output, then `ok <step>` or `FAILED <step>`. A Clippy failure names its lint in that output. When any check fails, the task exits with a nonzero status and its last line names each failed step. Every check runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. To run one check alone, run the command the task prints for it. The suite doesn't run the real-engine lane: the `hermetic_engine` test target in `xtask` needs a container engine and the `engine` feature. Clippy runs with `--all-features` so it lints that target. `cargo test` runs without the feature, so the task skips it. The [xtask README](xtask/README.md#check-cleanup-scope-with-podman) explains how to run the lane.
+
+To add a check, add a step to `STEPS`.
 
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
@@ -50,6 +45,16 @@ On Linux, the [CLI tests](crates/azure-double/tests/cli.rs) whose names start wi
 If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
 
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
+
+## Continuous integration
+
+The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
+
+First, a networked container prepares everything the suite needs. As root, it installs the C compiler and linker, Git, `script`, and the `dev` account, and receives a copy of the checkout. As `dev`, it verifies the SHA-256 checksum of `rustup-init`, installs the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) and cargo-deny, and downloads the advisory database and every crate in `Cargo.lock`. Cargo downloads crates from crates.io. The job saves the container as a local image and removes it. The workflow caches nothing between runs.
+
+Then a new container from that image runs with `--network none`, so its only network interface is loopback. An isolation check opens a TCP connection to `192.0.2.1`, an address reserved for documentation. It passes only when the connection fails with `Network is unreachable`, and it prints that error. The container then runs `cargo xtask ci` as `dev` with `CARGO_NET_OFFLINE=true`. The job fails when the isolation check or any step of `cargo xtask ci` fails, and its log shows both results.
+
+The workflow can only read the repository contents. Each action it uses is pinned to a full commit SHA, with its version tag in a comment. Adding a check changes only `xtask`.
 
 ## Submitting a pull request
 
