@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This repository has no emulator implementation yet. Proposals help shape the project.
+        Proposals help shape the project.
         Do not include credentials or private data.
   - type: textarea
     id: problem

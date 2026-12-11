@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in Azure Double. This repository currently contains documentation and community templates, with no application code or build and test commands.
+Thank you for your interest in Azure Double.
 
 ## Before you start
 
