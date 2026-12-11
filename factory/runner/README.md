@@ -101,7 +101,7 @@ runner status --state STATE --run RUN
 
 A step's `minutes` limit bounds each program the runner starts for the step: its command and its validation command. A program runs until it exits and its standard output closes, so a background process that keeps that output open is part of it. The runner stops a program that is still running at the limit, and the step takes its `failure` transition. On Unix each program starts in its own process group, and stopping it stops every process in the group.
 
-To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
+A failed check adds a repair task with the attempt's inputs, the expected result, the validator's actual exit status and output or the time limit it ran past, the retained output, and the responsible role. The role is the agent of the step that the failure transition leads to, otherwise the failing step's agent, otherwise Noor for diagnosis. To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
 
 ```yaml
   - id: triage
@@ -124,7 +124,7 @@ A run blocks for one of these causes:
 | `failure-transition` | A failed check's transition is `blocked`. | A corrected input. |
 | `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |
 
-A blocked run consumes no attempts while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. A change lifts a block, and the blocked step runs again with the latest version of each input.
+A blocked run consumes no attempts while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result.
 
 When `next` finds a command step that was running when its process stopped, it runs the step again as the same attempt, whatever its `after_interruption` mode.
 

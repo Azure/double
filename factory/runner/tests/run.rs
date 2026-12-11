@@ -372,8 +372,25 @@ fn agent_success_claim_does_not_advance() {
     );
     assert_eq!(verdict.trim(), "step `write` failed its check");
 
-    assert_eq!(s.status("r")["current"], "write");
+    let status = s.status("r");
+    assert_eq!(status["current"], "write");
     assert_eq!(s.results("r", "record"), Vec::<Value>::new());
+    let repair = &status["repairs"][0];
+    assert_eq!(repair["role"], "Sage");
+    assert_eq!(repair["inputs"]["scope"], "runs/r/inputs/scope/1");
+    assert!(
+        repair["expected"]
+            .as_str()
+            .unwrap()
+            .contains("expected.json")
+    );
+    assert!(
+        repair["actual"]
+            .as_str()
+            .unwrap()
+            .ends_with("` exited with status 1")
+    );
+    assert_eq!(repair["artifacts"][0], "runs/r/steps/write/1");
 
     let retry = s.next("r");
     assert_eq!(
@@ -509,6 +526,63 @@ fn failed_write_blocks_paid_dispatch() {
     assert_eq!(s.next("r")["attempt"], 1);
 }
 
+/// Two command steps, each reading one input.
+const TWO_INPUTS: &str = r#"
+name: two-inputs
+inputs: [first, second]
+required_checks: [hashed]
+start: one
+steps:
+  - id: one
+    kind: command
+    command: [git, hash-object, "{input:first}"]
+    inputs: [first]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: two, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: two
+    kind: command
+    command: [git, hash-object, "{input:second}"]
+    inputs: [second]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [hashed]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+#[test]
+fn reuse_checks_inputs() {
+    let s = Scratch::new("reuse");
+    fs::write(s.work.join("first.txt"), "one\n").unwrap();
+    fs::write(s.work.join("second.txt"), "two\n").unwrap();
+    s.start("r", TWO_INPUTS, &["first=first.txt", "second=second.txt"]);
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    let same = s.ok("r", "supply", &["--input", "first=first.txt"]);
+    assert_eq!(same.trim(), "input `first` is unchanged");
+    fs::write(s.work.join("second.txt"), "changed\n").unwrap();
+    s.ok("r", "supply", &["--input", "second=second.txt"]);
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    assert_eq!(s.results("r", "one").len(), 1);
+    let two = s.results("r", "two");
+    assert_eq!(two.len(), 2);
+    assert_eq!(two[1]["inputs"]["second"], "runs/r/inputs/second/2");
+    let status = s.status("r");
+    let reused: Vec<(&str, bool)> = status["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(2)
+        .map(|t| (t["from"].as_str().unwrap(), t["reused"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(reused, [("one", true), ("two", false)]);
+}
+
 /// Acceptance failures go to Ellis for triage, which routes a wrong expectation to Sage.
 const TRIAGE: &str = r#"
 name: triage
@@ -571,6 +645,14 @@ fn test_expectation_failure_goes_to_scenario_review() {
         (order["step"].as_str(), order["agent"].as_str()),
         (Some("scenario-review"), Some("Sage"))
     );
+    let status = s.status("r");
+    let roles: Vec<&str> = status["repairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["Ellis"]);
 }
 
 /// A command step that stops its own runner the first time it runs, as a crash would. Each run
@@ -681,6 +763,9 @@ fn step_stops_at_time_limit() {
             (&json!("blocked"), &json!("failure-transition"))
         );
         assert_eq!(s.results("r", "record")[0]["passed"], false);
+        let actual = status["repairs"][0]["actual"].as_str().unwrap();
+        let stopped = "` ran past the step's time limit and was stopped";
+        assert!(actual.ends_with(stopped), "{actual}");
         let retained = fs::read_to_string(s.state.join("runs/r/steps/record/1")).unwrap();
         assert_eq!(retained, output);
     }
