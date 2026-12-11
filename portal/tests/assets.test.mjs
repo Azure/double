@@ -4,9 +4,11 @@ import test from "node:test";
 
 const dist = new URL("../dist/", import.meta.url);
 
-test("the built portal uses document-relative links and local assets", async () => {
+test("shell_uses_relative_urls", async () => {
   const files = await readdir(dist);
-  for (const page of ["index.html", "about.html"]) {
+  const pages = files.filter((name) => name.endsWith(".html"));
+  assert.ok(pages.includes("index.html"));
+  for (const page of pages) {
     const html = await readFile(new URL(page, dist), "utf8");
     const references = Array.from(html.matchAll(/\b(?:href|src)="([^"]+)"/g), ([, url]) => url);
     assert.ok(references.length > 0);
@@ -22,4 +24,9 @@ test("the built portal uses document-relative links and local assets", async () 
     const content = asset.replaceAll(/http:\/\/www\.w3\.org\/(?:1999\/(?:xhtml|xlink)|2000\/svg)/g, "");
     assert.doesNotMatch(content, /https?:\/\//i, name);
   }
+});
+
+test("the built assets include third-party notices", async () => {
+  assert.equal(await readFile(new URL("notices.txt", dist), "utf8"),
+    await readFile(new URL("../../THIRD-PARTY-NOTICES.txt", import.meta.url), "utf8"));
 });
