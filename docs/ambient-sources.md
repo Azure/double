@@ -1,0 +1,111 @@
+# Ambient sources
+
+The `azure-double-ambient` crate in [`crates/azure-double-ambient`](../crates/azure-double-ambient) holds the sources that Azure Double services read for ambient conditions: the current time, the location and network address, and generated identifiers. Contributors use these sources when they write service behavior that depends on an ambient condition, and when they test that behavior. [Ambient conditions](design/ambient-conditions.md) defines each condition, its default, and its operations.
+
+## Environments and sources
+
+Each named environment owns one value of each source. A source follows the host by default, and an override in one environment changes neither the host nor another environment. The sources hold no global state and no locks, as [No locks](design/principles.md#p9-no-locks) requires. The code that owns an environment holds its sources and passes them, or the values they produce, to the code that reads them.
+
+The crate has one module for each source.
+
+| Source | Types | Supplies |
+|---|---|---|
+| [Time](#time) | `Clock`, `SystemClock`, `HostTime`, `ClockMode`, `ClockReading`, `Deadline` | The current instant, and the deadlines it's compared with |
+| [Space](#space) | `Space`, `Location`, `Region` | The location, the Azure region, and the caller's network address |
+| [Randomness](#randomness) | `Randomness`, `Guid` | Generated identifiers, such as object, tenant, and client identifiers |
+
+## Time
+
+Service code reads time only from an environment's `Clock`. The workspace's [Clippy configuration](../clippy.toml) rejects `SystemTime::now` and `Instant::now`, so a test controls every instant that a service sees, as [Tests control every input](design/principles.md#p7-tests-control-every-input) requires.
+
+These types make up the time source.
+
+| Type | Purpose |
+|---|---|
+| `SystemClock` | Reads the host system clock and the host monotonic clock. Service code reads the host clocks only through it. A process creates one `SystemClock` and passes copies, which share one monotonic origin. |
+| `HostTime` | One reading of the host clocks: the system time and the monotonic time elapsed since the reader's origin. |
+| `Clock` | One environment's clock. A new clock is system-synchronized. Each operation takes a `HostTime` value instead of reading the host. |
+| `ClockReading` | The instant and the `ClockMode` that `Clock::read` returns. |
+| `Deadline` | An instant, such as a token's `exp` or `nbf`, that's reached at that instant and stays reached afterward. |
+
+The `Clock` methods implement the [clock operations](design/ambient-conditions.md#clock-operations) in the design.
+
+| Method | Clock operation |
+|---|---|
+| `read(host)` | Read |
+| `set(instant, host)` | Set |
+| `stop(host)` | Stop |
+| `run(host)` | Run |
+| `synchronize()` | Synchronize |
+
+A running override advances at the rate of the host monotonic clock, so a host system-clock adjustment changes only system-synchronized clocks. A stopped clock returns the same instant on every read, so a test that needs an exact instant stops the clock and sets it.
+
+A deadline is reached at its instant. That matches [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4), which rejects a token on or after its `exp` instant and before its `nbf` instant. Service code that checks a token's lifetime reads the environment's clock once, with a fresh host reading, and compares that instant with both deadlines.
+
+```rust
+use azure_double_ambient::{Clock, Deadline, SystemClock};
+
+fn is_within_lifetime(clock: &Clock, host_clock: SystemClock, nbf: Deadline, exp: Deadline) -> bool {
+    let now = clock.read(host_clock.now()).instant;
+    nbf.is_reached(now) && !exp.is_reached(now)
+}
+```
+
+### Test time-dependent behavior
+
+Tests construct `HostTime` values instead of reading the host. A test moves host time forward or backward, or advances the monotonic clock alone, without changing the host clock.
+
+1. Create the environment's `Clock` with `Clock::default()`, and set or stop it when the scenario needs an override.
+2. Pass a constructed `HostTime` to each operation. To follow the host, change its `system` field. To advance a running override, change its `monotonic` field.
+3. Express each expiry as a `Deadline`, and check the instants one nanosecond before the deadline, at the deadline, and one nanosecond after it.
+4. Check each deadline in each clock mode that the behavior supports. `Clock::read` returns the mode with the instant.
+
+The tests in [`crates/azure-double-ambient/tests`](../crates/azure-double-ambient/tests) follow these steps.
+
+### Real waits
+
+Code that bounds a real wait, such as a test's limit on how long a child process runs, measures elapsed host time. Overrides never change [network timeouts or the execution budget](design/ambient-conditions.md#scope). That code reads the host clock directly under a narrowly scoped `#[expect(clippy::disallowed_methods, reason = "...")]` attribute whose reason names the wait.
+
+## Space
+
+Service code reads where the environment and its callers are from the environment's `Space`: the location, the Azure region, and the caller's network address, as [Space](design/ambient-conditions.md#space) in the design describes. `Space` reads only the values passed to it. It reads nothing from the host and makes no external location lookup.
+
+| Part | Default | Override | Rejoin |
+|---|---|---|---|
+| Location | `location(host)` returns `host`, the host's configured location, or `None` when the host has no configured location. | `set_location(location)` | `use_system_location()` |
+| Region | `region()` returns `None` until a test sets a region. | `set_region(region)` | The region has no host value to rejoin. |
+| Network address | `network_address(connection, request)` returns `connection`, the source address of the caller's connection. | `set_network_address(address)` | `use_connection_address()` |
+
+The caller of `location(host)` passes the host's configured location each time it reads, so the location follows changes on the host.
+
+For one request, such as a sign-in attempt, the caller passes the address set for that request as `request`. The request's address wins over the environment's override, and the override wins over the connection's address. Reading the address doesn't change the environment. Service code that reports a caller's address, such as in a token's `ipaddr` claim, reads it from `network_address`.
+
+These steps test location-dependent behavior without changing host settings.
+
+1. Create the environment's `Space` with `Space::default()`.
+2. Pass a constructed `Location` as the host's configured location, or `None` for a host with no configured location. To follow a change on the host, pass the changed value.
+3. Override the location in one environment, and check that other environments still report the host's value.
+
+## Randomness
+
+Generated values, such as object identifiers, come from the environment's `Randomness`. A new environment draws its own seed and reports it, and a test sets the seed so that a rerun reproduces the generated values, as [Randomness](design/ambient-conditions.md#randomness) in the design describes.
+
+| Method | Purpose |
+|---|---|
+| `Randomness::new()` | Creates the source for a new environment, with a seed derived from the standard library's randomly keyed hasher. |
+| `Randomness::from_seed(seed)` | Creates a source that starts the sequence for `seed`. |
+| `seed()` | Returns the seed, so a scenario can record it. |
+| `set_seed(seed)` | Restarts the environment's sequence from `seed`. |
+| `next_guid()` | Returns the next generated identifier as a `Guid`. |
+
+A `Guid` displays as 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens. It carries the version and variant bits of a random UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them.
+
+The sequence comes from the SplitMix64 algorithm. The same seed gives the same values in the same order, and anyone who knows the seed can predict every value. Keys, secrets, and any other value that must be unpredictable never come from `Randomness`. Code that generates them reads the operating system's random source.
+
+A test in [`seeded_randomness.rs`](../crates/azure-double-ambient/tests/seeded_randomness.rs) compares the identifiers for one seed with reference values computed outside Azure Double, so a change to the algorithm fails the build.
+
+These steps reproduce the generated identifiers of a scenario.
+
+1. Run the scenario and record the environment's `seed()`.
+2. Rerun the scenario with `Randomness::from_seed` or `set_seed` and the recorded seed, and send the same requests in the same order.
+3. Check that the rerun generates the same identifiers as the first run.
