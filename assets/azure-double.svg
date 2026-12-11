@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">Azure Double</title>
+  <desc id="desc">A blue cube tilted on its corner. A white circle on its face is half filled: the filled half stands for the real service and the open half, which echoes the curve of the letter D, stands for its test double.</desc>
+  <g transform="rotate(-25 32 32)">
+    <rect x="11" y="11" width="42" height="42" rx="2" fill="#0078D4"/>
+    <circle cx="32" cy="32" r="15" fill="none" stroke="#FFFFFF" stroke-width="3"/>
+    <path d="M32 17 A15 15 0 0 0 32 47 Z" fill="#FFFFFF"/>
+  </g>
+</svg>

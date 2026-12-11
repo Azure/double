@@ -1,8 +1,14 @@
+<div align="center">
+
+![Azure Double mark: a blue tilted cube with a half-filled white circle](assets/azure-double-stacked-mark.svg)
+
 # Azure Double
 
 **Real tests. Fake cloud.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Azure/double/blob/main/LICENSE)
+
+</div>
 
 **Local test doubles for Azure applications.**
 
