@@ -4,29 +4,33 @@ This folder holds the source of the Azure Double portal, a set of static pages t
 
 ## Build and open the portal
 
-From `portal`, run `npm ci --ignore-scripts --no-audit` using your configured package registry. The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components, build tools and browser test driver. The build bundles the link component locally. Viewing the portal needs no package registry, CDN, or running service.
+The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components, build tools and browser test driver. The build bundles the link component locally. Viewing the portal needs no package registry, CDN, or running service.
 
-Run `cargo xtask portal-assets` from the workspace root, or `npm run build` from `portal`. The build writes the pages, the bundled link script, the styles, and the notices to `portal/dist`:
+1. From `portal`, run `npm ci --ignore-scripts --no-audit` using your configured package registry. npm installs the locked packages into `portal/node_modules` and exits with status 0.
+2. Run `cargo xtask portal-assets` from the workspace root, or `npm run build` from `portal`. The build writes the pages, the bundled link script, the styles, and the notices to `portal/dist`:
 
-```console
-$ npm run build
+   ```console
+   $ npm run build
 
-> build
-> node build.mjs
+   > build
+   > node build.mjs
 
-$ echo "exit $?"
-exit 0
-$ ls dist
-about.html
-index.html
-navigation.js
-notices.txt
-shell.css
-$ echo "exit $?"
-exit 0
-```
+   $ echo "exit $?"
+   exit 0
+   $ ls dist
+   about.html
+   index.html
+   navigation.js
+   notices.txt
+   shell.css
+   $ echo "exit $?"
+   exit 0
+   ```
 
-If the task can't start `node`, it exits with status 1. Install [Node.js](https://nodejs.org/) and make sure `node --version` works in the same terminal. The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) shows the error. Open `portal/dist/index.html` in a browser. To serve the portal at a forwarded prefix, mount the whole `dist` directory and open its `index.html` or a directory URL ending in `/`. Sibling links and assets resolve relative to the document. Distribute `notices.txt` with the assets.
+   If the task can't start `node`, it exits with status 1. Install [Node.js](https://nodejs.org/) and make sure `node --version` works in the same terminal. The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) shows the error.
+3. Open `portal/dist/index.html` in a browser. The browser shows the **Overview** page.
+
+To serve the portal at a forwarded prefix, mount the whole `dist` directory and open its `index.html` or a directory URL ending in `/`. Sibling links and assets resolve relative to the document. Distribute `notices.txt` with the assets.
 
 The portal uses `@fluentui/web-components` for link behavior and styling instead of maintaining its own implementation of the Fluent component. At build time, `esbuild` bundles the link and its imports into one local script without shipping the whole component library. The test driver, `playwright-core`, sends real keystrokes and reads the browser's accessibility tree without installing another browser. Neither build tool ships in the portal.
 
