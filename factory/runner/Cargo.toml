@@ -1,0 +1,24 @@
+[package]
+name = "factory-runner"
+version = "0.1.0"
+description = "Local workflow steps for the Azure Double factory"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "runner"
+path = "src/runner.rs"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+yaml-rust2 = { version = "0.13.2", default-features = false }
+
+[dev-dependencies]
+boon = "0.6.1"
+
+[lints]
+workspace = true
