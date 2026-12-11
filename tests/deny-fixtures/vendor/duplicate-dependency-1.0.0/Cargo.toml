@@ -1,0 +1,6 @@
+[package]
+name = "duplicate-dependency"
+version = "1.0.0"
+description = "Stands in for the first of two crates.io releases"
+edition = "2024"
+license = "MIT"

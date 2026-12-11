@@ -1,0 +1,12 @@
+[package]
+name = "disallowed-license"
+version = "0.1.0"
+description = "Depends on a crate whose license the dependency policy doesn't allow"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+gpl-dependency = { path = "gpl-dependency" }
+
+[workspace]
