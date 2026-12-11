@@ -15,16 +15,41 @@ The advisory check reads the database already on disk and never downloads it. Th
 
 ## Allowed duplicate versions
 
-Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside the newer ones the rest of the graph uses. Each entry names one crate at one version, so a second version of any other crate still fails the check. Each entry's `reason` gives the chain of version requirements that needs the older version.
+Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside a newer version of the same crate. Each entry names one crate at one version, so any other version of that crate, and a second version of any other crate, still fails the check. This section is the one place that explains each entry.
 
-The list holds the older `rand`, `rand_core`, `getrandom`, and `windows-sys` versions that the [shuttle](https://docs.rs/shuttle) test scheduler needs. Shuttle is a development dependency of `azure-double-state`, so these versions never reach the emulator itself.
+Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires the four older versions below, while the rest of the graph uses newer ones. No workspace crate depends on shuttle yet. The list lets a crate add shuttle as a development dependency for its tests, and development dependencies never reach the emulator itself.
+
+| Allowed version | Why shuttle 0.9 needs it | Newer version beside it |
+|---|---|---|
+| `rand` 0.8.8 | shuttle requires `rand` ^0.8.6. | `rand` 0.10 |
+| `rand_core` 0.6.4 | shuttle requires `rand_core` ^0.6.4. | `rand_core` 0.10 |
+| `getrandom` 0.2.17 | `rand_core` 0.6 requires `getrandom` ^0.2. | `getrandom` 0.4 |
+| `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
 
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
 1. Run `cargo tree --locked --duplicates --edges all --target all` to see each duplicated crate and the crates that require each version.
-2. Add `{ crate = "<name>@<version>", reason = "<chain of requirements>" }` to the `skip` list.
-3. Run `cargo xtask deny` and check that the summary shows `bans ok`.
-4. Remove the entry when the crate that needs the older version moves to the newer one.
+2. Add `"<name>@<version>"` to the `skip` list, and add a row to the table above with the chain of requirements that needs it.
+3. Add the version to the [allowed-duplicates](../tests/deny-fixtures/allowed-duplicates) fixture, and run `cargo xtask deny` and the [tests](#test-the-check).
+4. Remove the entry and its row when the crate that needs the older version moves to the newer one.
+
+The allowed-duplicates fixture depends on each allowed version and the newer version beside it, and the check passes:
+
+```console
+$ cargo xtask deny --manifest-path tests/deny-fixtures/allowed-duplicates/Cargo.toml
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/xtask deny --manifest-path tests/deny-fixtures/allowed-duplicates/Cargo.toml`
+warning[license-not-encountered]: license was not encountered
+   ┌─ /tmp/work/deny.toml:27:6
+   │
+27 │     "Apache-2.0",
+   │      ━━━━━━━━━━ unmatched license allowance
+
+advisories ok, bans ok, licenses ok, sources ok
+Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
+$ echo "exit $?"
+exit 0
+```
 
 ## Run the check
 
@@ -90,33 +115,35 @@ The summary line marks the failing check, as in `licenses FAILED`. This table sa
 
 ## Test the check
 
-The tests in [xtask/tests/deny.rs](../xtask/tests/deny.rs) run the task on the workspace and on fixtures in [tests/deny-fixtures](../tests/deny-fixtures), one for each way a crate can break the policy. Each run gets a new directory under the system temporary directory, with its own Cargo home and a small advisory database and index built by the test, so the results don't depend on the database on your machine. Each fixture run copies `tests/deny-fixtures` into that directory and checks its copy of the fixture.
+The tests in [xtask/tests/deny.rs](../xtask/tests/deny.rs) run the task on the workspace and on fixtures in [tests/deny-fixtures](../tests/deny-fixtures), one for each way a crate can break the policy. Two fixtures test the [allowed duplicate versions](#allowed-duplicate-versions): one with each allowed pair passes, and one with an unlisted older `rand` fails with a duplicate error that names `rand`. Each run gets a new directory under the system temporary directory, with its own Cargo home and a small advisory database and index built by the test, so the results don't depend on the database on your machine. Each fixture run copies `tests/deny-fixtures` into that directory and checks its copy of the fixture.
 
 Cargo and cargo-deny read `.cargo/config.toml` in every directory above the one they run in, so a file there can point crates.io at a mirror the test didn't build. When a directory above a run holds a `.cargo/config.toml`, the test fails with a message that names the file. Move the temporary directory with `TMPDIR`, or `TMP` on Windows, or move the checkout, so that no such file sits above it.
 
 ```console
 $ cargo test --locked -p xtask --test deny
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.58s
      Running tests/deny.rs (target/debug/build/xtask/5d8a803e6381f4b2/out/deny-5d8a803e6381f4b2)
 
-running 15 tests
+running 17 tests
 test deny_reports_missing_advisory_database ... ok
-test deny_accepts_relative_manifest_path ... ok
-test deny_rejects_yanked_version ... ok
+test deny_rejects_alternate_registry ... ok
 test deny_rejects_git_source ... ok
+test deny_rejects_advisory ... ok
+test deny_allows_listed_duplicate_versions ... ok
+test deny_rejects_disallowed_license ... ok
 test deny_rejects_wildcard ... ok
-test deny_rejects_duplicate_versions ... ok
+test deny_rejects_unlisted_duplicate_version ... ok
+test deny_accepts_relative_manifest_path ... ok
 test deny_checks_optional_features ... ok
 test deny_rejects_transitive_advisory ... ok
-test deny_rejects_alternate_registry ... ok
-test deny_rejects_advisory ... ok
-test deny_rejects_disallowed_license ... ok
-test deny_passes_on_workspace ... ok
+test deny_rejects_duplicate_versions ... ok
+test deny_rejects_yanked_version ... ok
 test deny_prints_the_commit_its_check_read_after_a_refresh ... ok
 test deny_stops_when_the_database_changes_during_every_check ... ok
 test overlapping_runs_of_one_fixture_both_complete ... ok
+test deny_passes_on_workspace ... ok
 
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.21s
 
 $ echo "exit $?"
 exit 0

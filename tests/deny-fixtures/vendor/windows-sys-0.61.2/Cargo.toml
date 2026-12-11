@@ -1,0 +1,6 @@
+[package]
+name = "windows-sys"
+version = "0.61.2"
+description = "Stands in for the newer crates.io release"
+edition = "2024"
+license = "MIT"
