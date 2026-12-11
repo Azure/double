@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 
+mod banner;
 mod cli;
 
 fn main() -> ExitCode {
