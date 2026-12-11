@@ -48,3 +48,4 @@ Read the instructions for your task before you start it.
 | Write or change code | [Code instructions](.github/instructions/code.instructions.md) |
 | Write or change documentation | [Documentation instructions](.github/instructions/documentation.instructions.md) |
 | Prepare or open a pull request | [Pull request instructions](.github/instructions/pull-requests.instructions.md) |
+| Review a contribution or triage a feature request | [Contribution review](.github/skills/contribution-review/SKILL.md) |
