@@ -20,6 +20,7 @@ These changes are waiting for the next release.
 - A changelog that credits each pull request and its contributor. ([#18](https://github.com/Azure/double/pull/18) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask deny` checks dependency licenses, duplicate versions, sources, and security advisories against `deny.toml`, and prints the commit of the advisory database it read. ([#19](https://github.com/Azure/double/pull/19) by [@nihaue](https://github.com/nihaue))
 - An experiment that measures SQLite and in-memory state for the state store on five criteria. ([#31](https://github.com/Azure/double/pull/31) by [@nihaue](https://github.com/nihaue))
+- An in-memory state engine with versioned conditional writes, and the decision to use it rather than SQLite. ([#20](https://github.com/Azure/double/pull/20) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
