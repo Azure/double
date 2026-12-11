@@ -31,7 +31,7 @@ aside { background: #f0f6ff; border-inline-start: .25rem solid #115ea3; padding:
 h1 { margin: 1.5rem 0 .25rem; line-height: 1.2; }
 main p { margin: .5rem 0; }
 .skip { position: absolute; transform: translateY(-150%); background: white; padding: .4rem .8rem; }
-.skip:focus { transform: none; inset: .4rem auto auto .4rem; z-index: 1; }
+.skip:focus { transform: none; inset: .4rem auto auto .4rem; z-index: 1; outline-color: white; }
 :focus-visible, .rail fluent-link:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
 @media (max-width: 38rem) {
   .workspace { display: block; }
