@@ -20,6 +20,10 @@ required-features = ["engine"]
 name = "ci_runtime"
 required-features = ["engine"]
 
+[[test]]
+name = "ci_concurrent"
+required-features = ["engine"]
+
 [dependencies]
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }

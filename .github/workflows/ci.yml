@@ -76,3 +76,24 @@ jobs:
           podman run --rm --network none --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
             double-ci bash -euo pipefail -c "$SUITE"
+  runtime:
+    runs-on: ubuntu-24.04
+    env:
+      DOUBLE_TEST_RUNTIME: podman
+      CARGO_BUILD_JOBS: 1
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the pinned scenario image
+        run: |
+          image=$(cat xtask/ci/azure-linux-image)
+          podman pull "$image"
+          echo "DOUBLE_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Check isolation on the engine host
+        run: cargo test --locked -p xtask --features engine --test hermetic_engine --test ci_runtime --test ci_concurrent -- --nocapture --test-threads=1
+      - name: Run the offline workspace checks
+        run: cargo xtask ci --runtime podman
