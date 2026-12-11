@@ -46,6 +46,28 @@ See the [local portal guide](portal/README.md) to build the static assets and ch
 
 To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
 
+## Use the dev container
+
+The [dev container](https://containers.dev/) in [.devcontainer](.devcontainer/devcontainer.json) is the supported development environment, and [Podman](https://podman.io/) is the container runtime. Its [Containerfile](.devcontainer/Containerfile) starts from an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 base image pinned by digest. It installs Git, `script`, and the C compiler and linker from the Azure Linux package repositories, then the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) with Clippy and rustfmt, and cargo-deny. The container runs as the `dev` account. To open the repository in it from Visual Studio Code, set the Dev Containers extension's `dev.containers.dockerPath` setting to `podman`; the extension then builds the image and runs `cargo fetch --locked` and `cargo deny fetch db` once after it creates the container.
+
+Provisioning and checking are separate. Building the image downloads the system packages, the toolchain, and cargo-deny. Fetching the locked crates and the advisory database into Cargo's home is the only other step that uses the network. `cargo xtask ci` then runs with the network off. The `RUST_TOOLCHAIN` argument in the Containerfile matches the channel in `rust-toolchain.toml`; when the two differ, the offline checks fail because rustup can't download the other toolchain. To download crates through a mirror of crates.io, set `CARGO_REGISTRY_MIRROR` to the mirror's sparse index URL, such as `sparse+https://example.com/index/`, before opening the container, or pass it with `--build-arg` as below.
+
+To build the image and run the checks from a terminal, run these commands from the repository root in Bash. The workspace runs from a volume that holds a clone of the repository, so build output stays out of your working tree.
+
+```shell
+podman build --tag azure-double-dev --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" --file .devcontainer/Containerfile .devcontainer
+podman run --rm --network none azure-double-dev sh -c 'grep -E "^(ID|VERSION_ID)=" /etc/os-release && id -un'
+podman volume create azure-double-workspace
+podman volume create azure-double-registry
+podman volume create azure-double-advisory-dbs
+podman run --rm --volume "$PWD:/source:ro" --volume azure-double-workspace:/workspaces/double azure-double-dev git -c safe.directory='*' clone --quiet /source /workspaces/double
+set -- --volume azure-double-workspace:/workspaces/double --volume azure-double-registry:/home/dev/.cargo/registry --volume azure-double-advisory-dbs:/home/dev/.cargo/advisory-dbs --workdir /workspaces/double
+podman run --rm "$@" azure-double-dev sh -c 'cargo fetch --locked && cargo deny fetch db'
+podman run --rm --network none --env CARGO_NET_OFFLINE=true "$@" azure-double-dev cargo xtask ci
+```
+
+The second command prints `ID=azurelinux`, a `VERSION_ID` that starts with `4`, and `dev`. The last command runs every check with the network off and exits with status 0 when they pass. To remove what these commands created, run `podman volume rm azure-double-workspace azure-double-registry azure-double-advisory-dbs` and `podman image rm azure-double-dev`.
+
 ## Check each commit
 
 The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit and stops the commit when either check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. It builds in that clone's `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml).

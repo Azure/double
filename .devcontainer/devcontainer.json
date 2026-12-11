@@ -1,0 +1,14 @@
+{
+  "name": "Azure Double",
+  "build": {
+    "dockerfile": "Containerfile",
+    "context": ".",
+    "args": {
+      "CARGO_REGISTRY_MIRROR": "${localEnv:CARGO_REGISTRY_MIRROR}"
+    }
+  },
+  "runArgs": ["--userns=keep-id"],
+  "containerUser": "dev",
+  "remoteUser": "dev",
+  "postCreateCommand": "cargo fetch --locked && cargo deny fetch db"
+}
