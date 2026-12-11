@@ -52,7 +52,7 @@ An application uses released Azure SDKs, MSAL, and Azure CLI exactly as publishe
 
 ## P5: No environment setup beyond install
 
-Installing Azure Double is the only change to a developer's environment except where [Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) requires certificate setup. It runs as one container, or as a native process inside a container a team already uses, with no nested Docker or Podman. Traffic uses plain HTTP where the client's security checks allow it and HTTPS where required. The host trusts no new certificate unless a person runs the certificate command. No cloud account, subscription, or companion service is required.
+Installing Azure Double is the only change to a developer's environment except where [Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) requires certificate setup. It runs as one container, or as a native process inside a container a team already uses, with no nested container engine. Traffic uses plain HTTP where the client's security checks allow it and HTTPS where required. The host trusts no new certificate unless a person runs the certificate command. No cloud account, subscription, or companion service is required.
 
 Loading test data is separate from setup. App registrations, users, groups, resources, and imported Azure exports, such as an app registration manifest downloaded from the Azure portal, are inputs that a test or a person loads through a command, a file, or the portal ([Tests control every input](#p7-tests-control-every-input)). Loading them never changes the machine.
 
@@ -134,15 +134,17 @@ The portal follows [Fluent 2](https://fluent2.microsoft.design/), Microsoft's de
 
 ## P13: Evidence decides
 
-A change, an emulator, or a factory stage is done when a check that could have failed passes against the built artifact. Agent claims and model reviews don't count as proof.
+Tests establish behavior by exercising the built product or a checker shipped by the repository, using the same interface available to its users, with controlled inputs and assertions on observable results. A test-only helper is not the implementation under test. Tests must verify the named behavior. Finding expected code or text in source, configuration, workflow, test, or documentation files does not establish that behavior. For a product scenario, run the actual artifact through the relevant client path; for a checker, provide representative inputs and assert its outputs or diagnostics. A text-presence check may support a static-content rule, but it does not prove behavior.
 
-Every required scenario passes. Skipped tests, infrastructure errors, and unsupported required behavior remain failures to complete the requested work. A failed check immediately routes a repair task to the responsible agent or contributor, followed by another check. Independent work continues. Repair and diagnosis agents resolve blocked work. A person decides only before [potentially risky or dangerous actions](values.md#user-content-fn-1), such as raising a spending budget that is exhausted or too small for the next paid step. Completed work stays in the run record for recovery.
+A code change, an emulator, or a factory stage is done when a check that could have failed passes against the built artifact. Agent claims and model reviews don't count as proof. No code change is pushed until it has been exercised end to end and observed working: the built artifact runs through the client path the change affects, and the result shows the intended behavior. For example, a change to a Key Vault operation is pushed only after a released Key Vault client calls the packaged product and gets the expected result. A documentation-only change has no client path to run. Its contributor checks the spelling, the Markdown rendering, and each added or changed link before pushing, as the [contribution guide](../../CONTRIBUTING.md#submitting-a-pull-request) requires.
+
+Every required scenario passes. Skipped tests, infrastructure errors, and unsupported required behavior remain failures to complete the requested work. A failed check immediately routes a repair task to the responsible agent or contributor, followed by another check. Independent work continues. Repair and diagnosis agents resolve blocked work. A person decides only before [potentially risky or dangerous actions](values.md#values), such as raising a spending budget that is exhausted or too small for the next paid step. Completed work stays in the run record for recovery.
 
 **Why:** Agents satisfy the interface of a task without doing the grounding work. Only checks against the real artifact catch that.
 
 **When it may bend:** Never. A missing check stays visible as missing.
 
-**Test:** Could someone say this works without running it?
+**Test:** Could someone say this code works, or push it, without running it end to end?
 
 ## P14: Don't repeat yourself (DRY)
 
