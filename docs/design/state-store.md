@@ -157,9 +157,54 @@ Request cost isn't one of the five criteria, but [Fast](principles.md#p10-fast) 
 In-memory reads are faster at every size. In-memory writes are faster at 100 entries on both filesystems and at 1,000 entries on the overlay filesystem. At 1,000 entries on tmpfs, SQLite writes are faster: the in-memory median is 34.7 µs and SQLite's is 27.0 µs. From 10,000 entries, SQLite writes are faster on both filesystems, because each in-memory write copies the map.
 ## Limits
 
-- **Write cost grows with the environment.** An in-memory write copies the map, so its median cost is about 3.5 µs at 100 entries, 35 µs at 1,000, 340 µs at 10,000, and 4.9 to 6.3 ms at 100,000. A persistent map, which shares unchanged nodes between versions, makes a write's cost grow with the logarithm of the size instead.
+- **Write cost grows with the environment.** An in-memory write copies the map, so its median cost is about 3.5 µs at 100 entries, 35 µs at 1,000, 340 µs at 10,000, and 4.9 to 6.3 ms at 100,000. A persistent map, which shares unchanged nodes between versions, makes a write's cost grow with the logarithm of the size instead. The [state engine](#state-engine)'s interface doesn't expose its map type, so such a map can replace it without changing any caller.
 - **State lives in the process.** The store holds an environment's live state in memory. An environment that outlives its process needs a saved snapshot written to disk, which the store itself doesn't write.
 
 ## Budget inputs
 
 [Fast](principles.md#p10-fast) sets each budget by experiment. For an environment of up to 1,000 entries, the in-memory medians in these runs are at most 0.1 µs for a snapshot, 18.2 µs for a restore, 79.9 µs for a reset, 45.1 µs for a write, 0.6 µs for a read, and 1.0 µs to create an environment and serve its first request.
+
+## State engine
+
+The [`azure-double-state`](../../crates/azure-double-state) crate implements the chosen store. A `Store` holds one environment's entries, each a value with the version of the write that stored it.
+
+### Versions and preconditions
+
+Each successful put increments the store's version by exactly one, across all keys, and the first gets version 1. A put whose precondition fails, a delete, a restore, and a reset leave the version unchanged, so a version issued before a restore or reset never matches a later write. A version maps to an HTTP `ETag`.
+
+Every write carries a precondition on the entry's current version:
+
+| Precondition | HTTP equivalent | Holds when |
+|---|---|---|
+| `None` | No condition header | Always |
+| `Absent` | `If-None-Match: *` | The entry is absent |
+| `Exists` | `If-Match: *` | The entry exists |
+| `Matches(version)` | `If-Match` with an `ETag` | The entry exists at that version |
+
+A write whose precondition fails returns `PreconditionFailed` with the entry's current version, and the store is unchanged. A delete of an absent entry whose precondition holds returns `false` and publishes nothing.
+
+### Concurrency
+
+The store follows [No locks](principles.md#p9-no-locks). A write never waits for another caller, so a paused or crashed caller can't stall it:
+
+```mermaid
+flowchart TD
+    Load["Load the current state"] --> Check{"Precondition holds?"}
+    Check -- No --> Fail["Return PreconditionFailed"]
+    Check -- Yes --> Build["Build the next map and version"]
+    Build --> Swap{"Compare-and-swap succeeds?"}
+    Swap -- Yes --> Done["Return the new version"]
+    Swap -- No --> Load
+```
+
+A snapshot loads the current map and shares it, so later writes leave the snapshot unchanged. Restore and reset publish a different map with the same compare-and-swap loop.
+
+### Dependencies
+
+[`arc-swap`](https://docs.rs/arc-swap) 1.9.5, under MIT or Apache-2.0, provides the atomic pointer to the current state. The standard library has no atomic pointer to an `Arc` with lock-free loads, and building one on raw pointers needs `unsafe` code, which the workspace forbids. `arc-swap` uses [`rustversion`](https://docs.rs/rustversion) 1.0.23, under MIT or Apache-2.0, at build time.
+
+### Tests
+
+The tests run the engine itself:
+
+- [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks that a write with a stale version fails with `PreconditionFailed` and leaves every entry and the version unchanged, so the next successful put gets the previous put's version plus one. It also checks that `Absent`, `Exists`, and `Matches` fail when they should, that a version from before a restore or reset never matches, and that eight threads writing against one version produce exactly one winner.
