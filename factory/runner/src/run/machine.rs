@@ -1,6 +1,6 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
-use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store, Transition};
+use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
     yaml,
@@ -13,6 +13,9 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+
+/// The longest command or validator output kept in a repair task, in bytes.
+const DETAIL: usize = 4096;
 
 /// What `next` stopped at.
 #[derive(Debug)]
@@ -83,6 +86,7 @@ impl Run {
                 blocked: None,
                 results: Vec::new(),
                 transitions: Vec::new(),
+                repairs: Vec::new(),
             },
             workflow,
         };
@@ -140,7 +144,11 @@ impl Run {
                     continue;
                 }
             };
-
+            if let Some(result) = self.reusable(&id, &inputs) {
+                let next = result.next.clone();
+                self.advance(&id, next, true, true)?;
+                continue;
+            }
             self.begin(&id, inputs)?;
         }
     }
@@ -220,6 +228,14 @@ impl Run {
         Ok(inputs)
     }
 
+    fn reusable(&self, id: &str, inputs: &BTreeMap<String, String>) -> Option<&StepResult> {
+        self.record
+            .results
+            .iter()
+            .rev()
+            .find(|result| result.step == id && result.passed && &result.inputs == inputs)
+    }
+
     /// The work order for a dispatched agent or child workflow.
     fn order(&self, step: &Step, pending: &Pending) -> Value {
         let inputs: BTreeMap<&String, PathBuf> = pending
@@ -245,12 +261,13 @@ impl Run {
             &pending.inputs,
             None,
         );
-        let (stdout, failed) = match self.spawn(&argv, None) {
-            Ok((passed, stdout)) => (stdout, !passed),
-            Err(_) => (Vec::new(), true),
+        let (stdout, failure) = match self.spawn(&argv, None) {
+            Ok((true, stdout, _)) => (stdout, None),
+            Ok((false, stdout, detail)) => (stdout, Some(detail)),
+            Err(error) => (Vec::new(), Some(error)),
         };
         let output = self.retain_output(pending, &stdout)?;
-        self.finish(pending, output, failed)
+        self.finish(pending, output, failure)
     }
 
     /// Records an agent's output for its dispatched step and checks it.
@@ -267,7 +284,7 @@ impl Run {
         };
         let bytes = fs::read(output).map_err(|error| format!("cannot read the output: {error}"))?;
         let output = self.retain_output(&pending, &bytes)?;
-        self.finish(&pending, output, false)?;
+        self.finish(&pending, output, None)?;
         Ok(self
             .record
             .results
@@ -281,8 +298,13 @@ impl Run {
     }
 
     /// Runs the validation command on the retained output and takes the success or failure
-    /// transition.
-    fn finish(&mut self, pending: &Pending, output: String, failed: bool) -> Result<(), String> {
+    /// transition. A failure also records a repair task.
+    fn finish(
+        &mut self,
+        pending: &Pending,
+        output: String,
+        failure: Option<String>,
+    ) -> Result<(), String> {
         let step = self.step(&pending.step)?;
         let validation = self.expand(
             step.validation.as_deref().unwrap_or_default(),
@@ -290,9 +312,15 @@ impl Run {
             Some(&output),
         );
         let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
-        let passed = !failed && matches!(self.spawn(&validation, Some(&bytes)), Ok((true, _)));
+        let failure = failure.or_else(|| match self.spawn(&validation, Some(&bytes)) {
+            Ok((true, ..)) => None,
+            Ok((false, _, detail)) => Some(detail),
+            Err(error) => Some(error),
+        });
         let rules = &step.transitions;
-        let next = if passed {
+        let next = if failure.is_some() {
+            rules.failure.clone()
+        } else {
             let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
             rules
                 .branches
@@ -305,29 +333,56 @@ impl Run {
                 })
                 .map(|branch| branch.to.clone())
                 .or_else(|| rules.success.clone())
-        } else {
-            rules.failure.clone()
         }
         .unwrap_or_else(|| BLOCKED.to_owned());
+        if let Some(actual) = &failure {
+            let role = self.role(step, &next);
+            self.record.repairs.push(Repair {
+                step: pending.step.clone(),
+                attempt: pending.attempt,
+                inputs: pending.inputs.clone(),
+                expected: format!("`{}` exits with status 0", validation.join(" ")),
+                actual: actual.clone(),
+                artifacts: vec![output.clone()],
+                role,
+            });
+        }
         self.record.results.push(StepResult {
             step: pending.step.clone(),
             attempt: pending.attempt,
             inputs: pending.inputs.clone(),
             output,
             validation,
-            passed,
+            passed: failure.is_none(),
             next: next.clone(),
         });
         self.record.pending = None;
-        self.advance(&pending.step, next, passed)
+        self.advance(&pending.step, next, failure.is_none(), false)
+    }
+
+    /// The role that receives a repair task: the agent of the step the failure leads to, the
+    /// failing step's own agent, or diagnosis when no agent owns the fix.
+    fn role(&self, step: &Step, next: &str) -> String {
+        self.step(next)
+            .ok()
+            .and_then(|target| target.agent.clone())
+            .or_else(|| step.agent.clone())
+            .unwrap_or_else(|| "Noor".into())
     }
 
     /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
-    fn advance(&mut self, from: &str, next: String, passed: bool) -> Result<(), String> {
+    fn advance(
+        &mut self,
+        from: &str,
+        next: String,
+        passed: bool,
+        reused: bool,
+    ) -> Result<(), String> {
         self.record.transitions.push(Transition {
             from: from.to_owned(),
             to: next.clone(),
             passed,
+            reused,
         });
         if next == BLOCKED {
             let when = "a corrected input".to_owned();
@@ -399,9 +454,13 @@ impl Run {
         command
     }
 
-    /// Runs a program, feeding `stdin` when given. Returns whether it exited with status 0 and
-    /// its standard output.
-    fn spawn(&self, argv: &[String], stdin: Option<&[u8]>) -> Result<(bool, Vec<u8>), String> {
+    /// Runs a program, feeding `stdin` when given. Returns whether it exited with status 0,
+    /// its standard output, and a bounded description of how it ended.
+    fn spawn(
+        &self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+    ) -> Result<(bool, Vec<u8>, String), String> {
         let mut child = self
             .command(argv)
             .stdin(if stdin.is_some() {
@@ -410,7 +469,7 @@ impl Run {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("cannot start `{}`: {error}", argv.join(" ")))?;
         if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
@@ -420,19 +479,36 @@ impl Run {
         let output = child
             .wait_with_output()
             .map_err(|error| error.to_string())?;
-        Ok((output.status.success(), output.stdout))
+        let mut detail = format!("`{}` exited with {}", argv.join(" "), output.status);
+        for stream in [&output.stdout, &output.stderr] {
+            let text = String::from_utf8_lossy(stream);
+            let text = text.trim();
+            if !text.is_empty() {
+                let end = (0..=DETAIL.min(text.len()))
+                    .rev()
+                    .find(|&end| text.is_char_boundary(end))
+                    .unwrap_or(0);
+                detail = format!("{detail}\n{}", &text[..end]);
+            }
+        }
+        Ok((output.status.success(), output.stdout, detail))
     }
 
-    /// Supplies or changes a workflow input. A change lifts a block, so the blocked step runs
-    /// again with the new input.
+    /// Supplies or changes a workflow input. A change restarts the walk from the start step, so
+    /// results whose inputs still match are reused and only dependent steps run again.
     pub(crate) fn supply(&mut self, name: &str, file: &Path) -> Result<bool, String> {
+        if let Some(pending) = &self.record.pending {
+            return Err(format!(
+                "step `{}` is awaiting its result; submit it before changing inputs",
+                pending.step
+            ));
+        }
         if !self.retain_input(name, file)? {
             return Ok(false);
         }
-        if self.record.status == Status::Blocked {
-            self.record.status = Status::Running;
-            self.record.blocked = None;
-        }
+        self.record.current = self.workflow.start.clone();
+        self.record.status = Status::Running;
+        self.record.blocked = None;
         self.save()?;
         Ok(true)
     }
