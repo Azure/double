@@ -13,4 +13,6 @@ disallowed-types = [
 disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "P7 Tests control every input: read time from the injected clock" },
     { path = "std::time::Instant::now", reason = "P7 Tests control every input: read time from the injected clock" },
+    { path = "std::time::SystemTime::elapsed", reason = "P7 Tests control every input: read time from the injected clock" },
+    { path = "std::time::Instant::elapsed", reason = "P7 Tests control every input: read time from the injected clock" },
 ]
