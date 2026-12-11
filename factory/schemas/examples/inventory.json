@@ -1,0 +1,21 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "read-widget",
+        "initial_state": "One widget named blue exists.",
+        "action": "Read the widget named blue.",
+        "expected_result": "Status 200 with name blue.",
+        "source": {
+          "location": "widget-contract.md",
+          "license": "MIT",
+          "version": "1"
+        },
+        "comparison_rules": "Compare status and name exactly.",
+        "api_version": "2025-01-01",
+        "conditions": "Read permission; single tenant.",
+        "client": { "name": "example-client", "version": "1.0" }
+      }
+    }
+  ]
+}
