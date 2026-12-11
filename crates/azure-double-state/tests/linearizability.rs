@@ -1,8 +1,14 @@
 //! Concurrent operations under thread schedules that `shuttle` explores. Each test records when
 //! every operation starts and returns, then checks that the recorded history is linearizable
 //! against the reference model: some order of the operations, consistent with their start and
-//! return times, gives every recorded outcome. The schedules come from a fixed seed unless
-//! `SHUTTLE_RANDOM_SEED` sets another, and a failure prints the schedule that reproduces it.
+//! return times, gives every recorded outcome. A save records the keys, values, and versions in
+//! the snapshot it took, so a snapshot that disagrees with the model fails the check.
+//!
+//! Each test runs a series of schedules from a fixed seed, and `SHUTTLE_RANDOM_SEED` sets
+//! another seed, which reruns a whole different series. A failure prints the one schedule that
+//! failed. Setting `LINEARIZABILITY_SCHEDULE` to that schedule replays exactly it, once, in
+//! place of the series. Each test has its own schedules, so name the failing test when you
+//! replay one.
 
 #[path = "support/model.rs"]
 mod model;
@@ -18,6 +24,9 @@ use shuttle::{Config, Runner, thread};
 const ITERATIONS: usize = 2000;
 const PCT_DEPTH: usize = 3;
 const SEED: u64 = 0x5EED_0002;
+
+/// Names the variable that holds one failing schedule to replay in place of the series.
+const SCHEDULE: &str = "LINEARIZABILITY_SCHEDULE";
 
 #[derive(Debug)]
 struct Event {
@@ -109,7 +118,13 @@ fn run(setup: &[Op], programs: &[&[Op]]) {
     );
 }
 
+/// Runs the random and the PCT series of schedules, or replays only the schedule that
+/// `LINEARIZABILITY_SCHEDULE` holds.
 fn check(setup: &'static [Op], programs: &'static [&'static [Op]]) {
+    if let Ok(schedule) = std::env::var(SCHEDULE) {
+        shuttle::replay(move || run(setup, programs), schedule.trim());
+        return;
+    }
     shuttle::check_random_with_seed(move || run(setup, programs), SEED, ITERATIONS);
     let pct = PctScheduler::new_from_seed(SEED, PCT_DEPTH, ITERATIONS);
     Runner::new(pct, Config::new()).run(move || run(setup, programs));
