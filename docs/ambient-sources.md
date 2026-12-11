@@ -4,7 +4,7 @@ The `azure-double-ambient` crate in [`crates/azure-double-ambient`](../crates/az
 
 ## Environments and sources
 
-Each named environment owns one value of each source. A source follows the host by default, and an override in one environment changes neither the host nor another environment. The sources hold no global state and no locks, as [No locks](design/principles.md#p9-no-locks) requires. The code that owns an environment holds its sources and passes them, or the values they produce, to the code that reads them.
+Each named environment owns one value of each source. By default, the clock and the location follow the host, and the network address follows the caller's connection. The region has no host value, so it starts unset, and each environment draws its own seed. An override in one environment changes neither the host nor another environment. The sources hold no global state and no locks, as [No locks](design/principles.md#p9-no-locks) requires. The code that owns an environment holds its sources and passes them, or the values they produce, to the code that reads them.
 
 The crate has one module for each source.
 
@@ -109,3 +109,50 @@ These steps reproduce the generated identifiers of a scenario.
 1. Run the scenario and record the environment's `seed()`.
 2. Rerun the scenario with `Randomness::from_seed` or `set_seed` and the recorded seed, and send the same requests in the same order.
 3. Check that the rerun generates the same identifiers as the first run.
+
+## Test the sources
+
+The crate's integration tests in [`tests`](../crates/azure-double-ambient/tests) check that each source follows the host by default, that an override stays in one environment, and that a seed reproduces its identifiers. The doc examples in the crate's source run as tests too.
+
+1. Open a terminal at the repository root.
+2. Run the crate's tests:
+
+   ```shell
+   cargo test --locked -p azure-double-ambient
+   ```
+
+3. Check that every test target reports `test result: ok` and that the command exits with status 0.
+
+The output of a passing run, shortened at the `...` line, ends with the seeded-randomness tests and the doc examples:
+
+```console
+$ cargo test --locked -p azure-double-ambient
+   Compiling azure-double-ambient v0.1.0 (/tmp/work/crates/azure-double-ambient)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+...
+     Running tests/seeded_randomness.rs (target/debug/build/azure-double-ambient/b8f2da52262b1088/out/seeded_randomness-b8f2da52262b1088)
+
+running 6 tests
+test different_seeds_give_different_identifiers ... ok
+test identifiers_match_reference_values ... ok
+test new_environments_draw_different_seeds ... ok
+test recorded_seed_reproduces_identifiers ... ok
+test same_seed_gives_same_identifiers ... ok
+test identifiers_are_version_4_guids ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests azure_double_ambient
+
+running 4 tests
+test crates/azure-double-ambient/src/space.rs - space::Space (line 52) ... ok
+test crates/azure-double-ambient/src/randomness.rs - randomness::Randomness (line 13) ... ok
+test crates/azure-double-ambient/src/time.rs - time::Clock (line 69) ... ok
+test crates/azure-double-ambient/src/time.rs - time::Deadline (line 185) ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.22s; merged doctests compilation took 0.21s
+$ echo "exit $?"
+exit 0
+```
