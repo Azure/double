@@ -1,0 +1,9 @@
+**
+!THIRD-PARTY-NOTICES.txt
+!portal
+portal/*
+!portal/package*.json
+!portal/build.mjs
+!portal/shell.*
+!portal/tests
+!portal/tests/*.mjs
