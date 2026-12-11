@@ -86,10 +86,10 @@ impl Scratch {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    fn start(&self, run: &str, workflow: &str, inputs: &[&str]) {
+    fn start(&self, run: &str, workflow: &str, budget: &str, inputs: &[&str]) {
         let file = format!("{run}.yaml");
         fs::write(self.work.join(&file), workflow).unwrap();
-        let mut rest = vec!["--workflow", &file];
+        let mut rest = vec!["--workflow", &file, "--budget", budget];
         for input in inputs {
             rest.extend(["--input", input]);
         }
@@ -101,11 +101,15 @@ impl Scratch {
         serde_json::from_str(&out).unwrap_or_else(|_| Value::String(out.trim().to_owned()))
     }
 
-    fn submit(&self, run: &str, step: &str, output: &str) -> String {
+    fn submit(&self, run: &str, step: &str, output: &str, spent: &str) -> String {
         let file = self.root.join(format!("{run}-{step}-output.json"));
         fs::write(&file, output).unwrap();
         let file = file.to_str().unwrap();
-        self.ok(run, "submit", &["--step", step, "--output", file])
+        self.ok(
+            run,
+            "submit",
+            &["--step", step, "--output", file, "--spent", spent],
+        )
     }
 
     fn status(&self, run: &str) -> Value {
@@ -170,6 +174,8 @@ fn start_rejects_undefined_options() {
         "r",
         "--workflow",
         "r.yaml",
+        "--budget",
+        "9",
         "--input",
         "scope=scope.txt",
         "--workflw",
@@ -177,7 +183,7 @@ fn start_rejects_undefined_options() {
     ]);
     assert_usage_error(
         &out,
-        "runner start --state <dir> --run <id> --workflow <file> [--workdir <dir>] [--input <name>=<file>]...",
+        "runner start --state <dir> --run <id> --workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...",
     );
     assert!(s.state.read_dir().unwrap().next().is_none());
 }
@@ -185,7 +191,7 @@ fn start_rejects_undefined_options() {
 #[test]
 fn supply_rejects_undefined_options() {
     let s = Scratch::new("supply-option");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     let before = s.status("r");
     fs::write(s.work.join("changed.txt"), "gadgets\n").unwrap();
     let out = s.runner(&[
@@ -210,7 +216,7 @@ fn supply_rejects_undefined_options() {
 #[test]
 fn status_rejects_undefined_options() {
     let s = Scratch::new("status-option");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     let out = s.runner(&[
         "status",
         "--state",
@@ -235,6 +241,8 @@ fn start_rejects_repeated_workdir() {
         "r",
         "--workflow",
         "r.yaml",
+        "--budget",
+        "9",
         "--workdir",
         ".",
         "--workdir",
@@ -242,7 +250,7 @@ fn start_rejects_repeated_workdir() {
     ]);
     assert_usage_error(
         &out,
-        "runner start --state <dir> --run <id> --workflow <file> [--workdir <dir>] [--input <name>=<file>]...",
+        "runner start --state <dir> --run <id> --workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...",
     );
     assert!(s.state.read_dir().unwrap().next().is_none());
 }
@@ -250,7 +258,7 @@ fn start_rejects_repeated_workdir() {
 #[test]
 fn next_rejects_undefined_options() {
     let s = Scratch::new("next-option");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     let before = s.status("r");
     let state = s.state.to_str().unwrap();
     let out = s.runner(&["next", "--state", state, "--run", "r", "--step", "write"]);
@@ -261,7 +269,7 @@ fn next_rejects_undefined_options() {
 #[test]
 fn submit_rejects_undefined_options() {
     let s = Scratch::new("submit-option");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     s.next("r");
     let before = s.status("r");
     let state = s.state.to_str().unwrap();
@@ -275,10 +283,36 @@ fn submit_rejects_undefined_options() {
         "write",
         "--outptu",
         "expected.json",
+        "--spent",
+        "1",
     ]);
     assert_usage_error(
         &out,
-        "runner submit --state <dir> --run <id> --step <step> --output <file>",
+        "runner submit --state <dir> --run <id> --step <step> --output <file> --spent <units>",
+    );
+    assert_eq!(s.status("r"), before);
+}
+
+#[test]
+fn authorize_rejects_undefined_options() {
+    let s = Scratch::new("authorize-option");
+    s.start("r", SAMPLE, "1", &["scope=scope.txt"]);
+    let before = s.status("r");
+    let state = s.state.to_str().unwrap();
+    let out = s.runner(&[
+        "authorize",
+        "--state",
+        state,
+        "--run",
+        "r",
+        "--amount",
+        "3",
+        "--budget",
+        "3",
+    ]);
+    assert_usage_error(
+        &out,
+        "runner authorize --state <dir> --run <id> --amount <units>",
     );
     assert_eq!(s.status("r"), before);
 }
@@ -293,13 +327,13 @@ fn record_outside_repository() {
 
     let inside = s.work.join("state");
     let args = ["start", "--state", inside.to_str().unwrap(), "--run", "r"];
-    let refused = s.runner(&[&args[..], &["--workflow", "r.yaml"]].concat());
+    let refused = s.runner(&[&args[..], &["--workflow", "r.yaml", "--budget", "9"]].concat());
     assert_eq!(refused.status.code(), Some(1));
     assert!(!inside.exists());
 
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     s.next("r");
-    s.submit("r", "write", "{\"scenarios\": 1}\n");
+    s.submit("r", "write", "{\"scenarios\": 1}\n", "2");
     assert_eq!(s.next("r"), "run `r` is complete");
     assert!(s.state.join("runs/r/record").read_dir().unwrap().count() > 1);
     assert_eq!(git(&s.work, &["status", "--porcelain", "--ignored"]), "");
@@ -308,9 +342,9 @@ fn record_outside_repository() {
 #[test]
 fn outputs_stored_by_run() {
     let s = Scratch::new("outputs");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     s.next("r");
-    s.submit("r", "write", "{\"scenarios\": 1}\n");
+    s.submit("r", "write", "{\"scenarios\": 1}\n", "2");
     s.next("r");
     let write = fs::read_to_string(s.state.join("runs/r/steps/write/1")).unwrap();
     assert_eq!(write, "{\"scenarios\": 1}\n");
@@ -359,7 +393,7 @@ fn check_pack(pack: &Value) -> Value {
 #[test]
 fn agent_success_claim_does_not_advance() {
     let s = Scratch::new("claim");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     let order = s.next("r");
     assert_eq!(
         (order["step"].as_str(), order["agent"].as_str()),
@@ -369,6 +403,7 @@ fn agent_success_claim_does_not_advance() {
         "r",
         "write",
         r#"{"status":"success","summary":"all checks pass"}"#,
+        "2",
     );
     assert_eq!(verdict.trim(), "step `write` failed its check");
 
@@ -400,23 +435,23 @@ fn agent_success_claim_does_not_advance() {
 }
 
 #[test]
-fn blocked_run_records_cause() {
-    let s = Scratch::new("cause");
+fn decision_only_on_budget() {
+    let s = Scratch::new("decision");
     let failing = SAMPLE.replace(
         r#"[git, hash-object, "{input:write}"]"#,
         "[git, hash-object, absent.txt]",
     );
     let once = SAMPLE.replace("attempts: 2", "attempts: 1");
-    s.start("missing", SAMPLE, &[]);
-    s.start("attempts", &once, &["scope=scope.txt"]);
+    s.start("missing", SAMPLE, "9", &[]);
+    s.start("attempts", &once, "9", &["scope=scope.txt"]);
     s.next("attempts");
-    s.submit("attempts", "write", "{}");
-    s.start("failure", &failing, &["scope=scope.txt"]);
+    s.submit("attempts", "write", "{}", "1");
+    s.start("failure", &failing, "9", &["scope=scope.txt"]);
     s.next("failure");
-    s.submit("failure", "write", "{\"scenarios\": 1}\n");
+    s.submit("failure", "write", "{\"scenarios\": 1}\n", "1");
     // `start` refuses a definition with a path that skips a required check, so this run's
     // recorded workflow loses the check afterwards, as an edit to the state directory would.
-    s.start("checks", SAMPLE, &["scope=scope.txt"]);
+    s.start("checks", SAMPLE, "9", &["scope=scope.txt"]);
     let record = s.state.join("runs/checks/record");
     let latest = record.read_dir().unwrap().count();
     let saved = fs::read(record.join(format!("{latest}.json"))).unwrap();
@@ -426,19 +461,22 @@ fn blocked_run_records_cause() {
     let edited = serde_json::to_vec(&saved).unwrap();
     fs::write(record.join(format!("{}.json", latest + 1)), edited).unwrap();
     s.next("checks");
-    s.submit("checks", "write", "{\"scenarios\": 1}\n");
+    s.submit("checks", "write", "{\"scenarios\": 1}\n", "1");
+    s.start("budget", SAMPLE, "2", &["scope=scope.txt"]);
 
     let blocks = [
         ("missing", "write", "missing-input"),
         ("attempts", "write", "attempts"),
         ("failure", "record", "failure-transition"),
         ("checks", "record", "missing-checks"),
+        ("budget", "write", "spending"),
     ];
     let continues = [
         "`scope` has a checked value",
         "a corrected input after diagnosis",
         "a corrected input",
         "passing results for `scenarios`",
+        "an operator authorizes at least 1 more",
     ];
     for ((run, step, cause), when) in blocks.into_iter().zip(continues) {
         let block = &s.next(run)["blocked"];
@@ -447,6 +485,12 @@ fn blocked_run_records_cause() {
             (&json!(step), &json!(cause), &json!(when)),
             "{run}"
         );
+        let decision = &block["decision"];
+        if cause == "spending" {
+            assert_eq!(decision, &json!({ "needed": 3, "remaining": 2 }));
+        } else {
+            assert!(decision.is_null(), "{run} requested a decision");
+        }
     }
 }
 
@@ -481,17 +525,20 @@ steps:
 #[test]
 fn blocked_step_resumes_same_run() {
     let s = Scratch::new("resume");
-    s.start("blocked", PACKAGED, &["scope=scope.txt"]);
-    s.start("ready", SAMPLE, &["scope=scope.txt"]);
+    s.start("blocked", PACKAGED, "9", &["scope=scope.txt"]);
+    s.start("ready", SAMPLE, "9", &["scope=scope.txt"]);
     assert_eq!(s.next("blocked")["blocked"]["step"], "write");
     let before = s.status("blocked");
 
     s.next("ready");
-    s.submit("ready", "write", "{\"scenarios\": 1}\n");
+    s.submit("ready", "write", "{\"scenarios\": 1}\n", "2");
     assert_eq!(s.next("ready"), "run `ready` is complete");
     assert_eq!(s.next("blocked")["blocked"]["cause"], "missing-input");
     let after = s.status("blocked");
-    assert_eq!(after["results"], before["results"]);
+    assert_eq!(
+        (&after["budget"], &after["results"]),
+        (&before["budget"], &before["results"])
+    );
 
     fs::write(s.work.join("client.txt"), "example-client 1.0\n").unwrap();
     s.ok("blocked", "supply", &["--input", "client=client.txt"]);
@@ -501,14 +548,42 @@ fn blocked_step_resumes_same_run() {
         (Some("write"), Some(1))
     );
     assert_eq!(s.results("blocked", "prepare").len(), 1);
-    s.submit("blocked", "write", "{\"scenarios\": 1}\n");
+    s.submit("blocked", "write", "{\"scenarios\": 1}\n", "2");
     assert_eq!(s.next("blocked"), "run `blocked` is complete");
+}
+
+#[test]
+fn authorization_increase_keeps_spending() {
+    let s = Scratch::new("authorize");
+    let reviewed = SAMPLE
+        .replace(
+            "kind: command\n    command: [git, hash-object, \"{input:write}\"]",
+            "kind: agent\n    agent: Ellis",
+        )
+        .replace("spending: 0", "spending: 5");
+    s.start("r", &reviewed, "3", &["scope=scope.txt"]);
+    assert_eq!(s.next("r")["reserved"], 3);
+    s.submit("r", "write", "{\"scenarios\": 1}\n", "3");
+    let block = s.next("r")["blocked"].clone();
+    assert_eq!(block["decision"], json!({ "needed": 5, "remaining": 0 }));
+
+    let out = s.ok("r", "authorize", &["--amount", "5"]);
+    let budget: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        budget["budget"],
+        json!({ "authorized": 8, "spent": 3, "reserved": 0 })
+    );
+    let order = s.next("r");
+    assert_eq!(
+        (order["step"].as_str(), order["reserved"].as_u64()),
+        (Some("record"), Some(5))
+    );
 }
 
 #[test]
 fn failed_write_blocks_paid_dispatch() {
     let s = Scratch::new("write");
-    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
     let record = s.state.join("runs/r/record");
     let versions = record.read_dir().unwrap().count();
     let obstruction = record.join(format!("{}.json", versions + 1));
@@ -518,12 +593,20 @@ fn failed_write_blocks_paid_dispatch() {
     assert_eq!(failed.status.code(), Some(1));
     assert!(
         failed.stdout.is_empty(),
-        "dispatched without a durable attempt"
+        "dispatched without a durable reservation"
     );
 
     fs::remove_dir(&obstruction).unwrap();
-    assert_eq!(s.status("r")["pending"], Value::Null);
-    assert_eq!(s.next("r")["attempt"], 1);
+    let status = s.status("r");
+    assert_eq!(
+        (status["budget"]["reserved"].as_u64(), &status["pending"]),
+        (Some(0), &Value::Null)
+    );
+    let order = s.next("r");
+    assert_eq!(
+        (order["attempt"].as_u64(), order["reserved"].as_u64()),
+        (Some(1), Some(3))
+    );
 }
 
 /// Two command steps, each reading one input.
@@ -559,7 +642,12 @@ fn reuse_checks_inputs() {
     let s = Scratch::new("reuse");
     fs::write(s.work.join("first.txt"), "one\n").unwrap();
     fs::write(s.work.join("second.txt"), "two\n").unwrap();
-    s.start("r", TWO_INPUTS, &["first=first.txt", "second=second.txt"]);
+    s.start(
+        "r",
+        TWO_INPUTS,
+        "9",
+        &["first=first.txt", "second=second.txt"],
+    );
     assert_eq!(s.next("r"), "run `r` is complete");
 
     let same = s.ok("r", "supply", &["--input", "first=first.txt"]);
@@ -581,6 +669,7 @@ fn reuse_checks_inputs() {
         .map(|t| (t["from"].as_str().unwrap(), t["reused"].as_bool().unwrap()))
         .collect();
     assert_eq!(reused, [("one", true), ("two", false)]);
+    assert_eq!(status["budget"]["spent"], 3);
 }
 
 /// Acceptance failures go to Ellis for triage, which routes a wrong expectation to Sage.
@@ -637,9 +726,9 @@ steps:
 #[test]
 fn test_expectation_failure_goes_to_scenario_review() {
     let s = Scratch::new("expectation");
-    s.start("r", TRIAGE, &["scope=scope.txt"]);
+    s.start("r", TRIAGE, "9", &["scope=scope.txt"]);
     assert_eq!(s.next("r")["agent"], "Ellis");
-    s.submit("r", "triage", r#"{"expectation": true}"#);
+    s.submit("r", "triage", r#"{"expectation": true}"#, "1");
     let order = s.next("r");
     assert_eq!(
         (order["step"].as_str(), order["agent"].as_str()),
@@ -672,32 +761,93 @@ steps:
     validation: [git, hash-object, "{output}"]
     checks: [scenarios]
     transitions: { success: complete, failure: blocked }
-    limits: { attempts: 1, minutes: 5, spending: 1 }
+    limits: { attempts: 2, minutes: 1, spending: 1 }
     after_interruption: { mode: rerun }
 "#;
 
+/// Checks whether the interrupted command took effect: prints the scope and exits with the
+/// status written in `verdict`.
 #[cfg(unix)]
-#[test]
-fn interrupted_command_step_runs_again() {
+const VERIFY: &str =
+    r#"{ mode: verify, command: [sh, -c, 'cat "$0"; exit $(cat verdict)', "{input:scope}"] }"#;
+
+/// Starts a run of `CRASH` with `after_interruption` set to `after`, stops its runner during the
+/// command step, and returns the run's directories and what the next `next` printed.
+#[cfg(unix)]
+fn interrupted(test: &str, after: &str, verdict: &str) -> (Scratch, Value) {
     use std::os::unix::process::ExitStatusExt;
 
-    let s = Scratch::new("interrupted");
-    s.start("r", CRASH, &["scope=scope.txt"]);
+    let s = Scratch::new(&format!("interrupted-{test}"));
+    fs::write(s.work.join("verdict"), verdict).unwrap();
+    s.start(
+        "r",
+        &CRASH.replace("{ mode: rerun }", after),
+        "9",
+        &["scope=scope.txt"],
+    );
     let state = s.state.to_str().unwrap();
     let crashed = s.runner(&["next", "--state", state, "--run", "r"]);
-    assert_eq!(crashed.status.signal(), Some(9));
-    assert_eq!(s.status("r")["pending"]["step"], "record");
-
-    assert_eq!(s.next("r"), "run `r` is complete");
-    let results = s.results("r", "record");
+    assert_eq!(crashed.status.signal(), Some(9), "{test}");
+    let status = s.status("r");
     assert_eq!(
-        (results.len(), &results[0]["attempt"], &results[0]["passed"]),
-        (1, &json!(1), &json!(true))
+        (&status["pending"]["step"], &status["budget"]["reserved"]),
+        (&json!("record"), &json!(1)),
+        "{test}"
     );
+    let next = s.next("r");
+    (s, next)
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_command_step_follows_its_mode() {
+    let runs = |s: &Scratch| fs::read_to_string(s.work.join("runs.log")).unwrap();
+
+    // `rerun`, and a verification that finds the action didn't take effect, charge the
+    // interrupted attempt's reservation and run the command again as attempt 2.
+    for (test, after) in [("rerun", "{ mode: rerun }"), ("not-applied", VERIFY)] {
+        let (s, next) = interrupted(test, after, "1");
+        assert_eq!(next, "run `r` is complete", "{test}");
+        let attempts: Vec<(Value, Value)> = s
+            .results("r", "record")
+            .iter()
+            .map(|r| (r["attempt"].clone(), r["passed"].clone()))
+            .collect();
+        assert_eq!(
+            attempts,
+            [(json!(1), json!(false)), (json!(2), json!(true))],
+            "{test}"
+        );
+        assert_eq!(s.status("r")["budget"]["spent"], 2, "{test}");
+        assert_eq!(runs(&s), "run\nrun\n", "{test}");
+    }
+
+    // A verification that finds the action took effect supplies the step's output, which is
+    // checked like any other, and the command doesn't run again.
+    let (s, next) = interrupted("applied", VERIFY, "0");
+    assert_eq!(next, "run `r` is complete");
+    let results = s.results("r", "record");
+    assert_eq!((results.len(), &results[0]["passed"]), (1, &json!(true)));
     let output = fs::read_to_string(s.state.join("runs/r/steps/record/1")).unwrap();
     assert_eq!(output, "widgets\n");
-    let runs = fs::read_to_string(s.work.join("runs.log")).unwrap();
-    assert_eq!(runs, "run\nrun\n");
+    assert_eq!(s.status("r")["budget"]["spent"], 1);
+    assert_eq!(runs(&s), "run\n");
+
+    // Any other verification status leaves the outcome unknown, so the step blocks for
+    // diagnosis instead of running again.
+    let (s, next) = interrupted("unknown", VERIFY, "3");
+    let block = &next["blocked"];
+    assert_eq!(
+        (&block["cause"], &block["role"], &block["decision"]),
+        (&json!("unknown-outcome"), &json!("Noor"), &Value::Null)
+    );
+    let status = s.status("r");
+    assert_eq!(
+        (&status["pending"], &status["budget"]["spent"]),
+        (&Value::Null, &json!(1))
+    );
+    assert_eq!(s.results("r", "record"), Vec::<Value>::new());
+    assert_eq!(runs(&s), "run\n");
 }
 
 /// A command step that copies its input. `TICK` in its command or validation makes that program
@@ -730,6 +880,14 @@ const TICK: &str =
 fn step_stops_at_time_limit() {
     use std::{thread, time::Duration};
 
+    let ticks = |s: &Scratch| {
+        let ticks = fs::read_to_string(s.work.join("ticks")).unwrap();
+        ticks.lines().count()
+    };
+    // An interrupted step's verification command that runs past the limit leaves the outcome
+    // unknown.
+    let verify = VERIFY.replace("exit $(cat verdict)", TICK);
+    let verifying = thread::spawn(move || interrupted("slow-verify", &verify, "0"));
     let runs = [
         ("COMMAND", "VALIDATION", ""),
         ("VALIDATION", "COMMAND", "widgets\n"),
@@ -737,7 +895,7 @@ fn step_stops_at_time_limit() {
     .map(|(slow, quick, output)| {
         let s = Scratch::new(&format!("time-limit-{slow}"));
         let workflow = SLOW.replace(slow, TICK).replace(quick, "true");
-        s.start("r", &workflow, &["scope=scope.txt"]);
+        s.start("r", &workflow, "9", &["scope=scope.txt"]);
         let next = Command::new(env!("CARGO_BIN_EXE_runner"))
             .args(["next", "--state", s.state.to_str().unwrap(), "--run", "r"])
             .current_dir(&s.work)
@@ -747,16 +905,16 @@ fn step_stops_at_time_limit() {
             .unwrap();
         (s, next, output)
     });
+    let (verified, next) = verifying.join().unwrap();
+    assert_eq!(next["blocked"]["cause"], "unknown-outcome");
+    let verify_ticks = ticks(&verified);
+    assert!((30..120).contains(&verify_ticks), "{verify_ticks} ticks");
     for (s, mut next, output) in runs {
         assert!(next.wait().unwrap().success());
-        let ticks = || {
-            let ticks = fs::read_to_string(s.work.join("ticks")).unwrap();
-            ticks.lines().count()
-        };
-        let stopped = ticks();
+        let stopped = ticks(&s);
         assert!((30..120).contains(&stopped), "{stopped} ticks");
         thread::sleep(Duration::from_secs(3));
-        assert_eq!(ticks(), stopped);
+        assert_eq!(ticks(&s), stopped);
         let status = s.status("r");
         assert_eq!(
             (&status["status"], &status["blocked"]["cause"]),
@@ -769,4 +927,5 @@ fn step_stops_at_time_limit() {
         let retained = fs::read_to_string(s.state.join("runs/r/steps/record/1")).unwrap();
         assert_eq!(retained, output);
     }
+    assert_eq!(ticks(&verified), verify_ticks);
 }
