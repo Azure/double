@@ -9,7 +9,7 @@ Use the SVG directly in documentation or an image editor. Preserve its aspect ra
 For a small version in the repository README:
 
 ```html
-<img src="assets/azure-double.svg" alt="Azure Double: a tilted blue cube with a half-filled circle for the real service and its open-sided test double" width="180">
+<img src="assets/azure-double.svg" alt="Azure Double mark: a blue tilted cube with a half-filled white circle" width="180">
 ```
 
 In another directory, adjust the relative path. For a raster export, open the SVG in an SVG-capable image editor and export as PNG at the required width, preserving the aspect ratio and transparency.
@@ -25,7 +25,7 @@ The canvas is `64 x 64` SVG units. The artwork is one group rotated `-25` degree
 5. Scale with the `viewBox`; do not stretch, crop, mirror, or change the proportions.
 6. After edits, preview at both the intrinsic size and the README's `180`-pixel width. Check that the shapes are unclipped and the open half of the circle stays legible.
 
-The SVG is the source of truth. Regenerate any raster exports from it rather than editing them separately.
+The SVG is the file the others are made from. Regenerate any raster exports from it rather than editing them separately.
 
 ## Source and brand usage
 
