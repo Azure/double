@@ -42,6 +42,8 @@ If `script` isn't on the `PATH`, each of these tests fails with a panic message 
 
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
 
+To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
+
 ## Continuous integration
 
 The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.

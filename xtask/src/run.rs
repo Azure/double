@@ -1,6 +1,7 @@
 //! Worktree-scoped resource lifecycle. The manifest is written before side effects.
 
 mod engine;
+mod isolated;
 mod manifest;
 mod types;
 
@@ -12,6 +13,8 @@ use std::path::Path;
 
 use manifest::{Manifest, Resource};
 use types::{Kind, Port, Runtime, State};
+
+pub(super) use isolated::acceptance;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

@@ -10,8 +10,9 @@
 //! every Cargo command because each step runs with `CARGO_BUILD_WARNINGS=deny`.
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::process::Command;
+use std::process::{Command, ExitCode};
 
 use crate::{cargo, workspace_root};
 
@@ -67,8 +68,14 @@ const STEPS: [Step; 7] = [
 /// # Errors
 ///
 /// Returns an error that names each failed step.
-pub fn run() -> Result<(), Box<dyn Error>> {
-    run_steps(&STEPS, &mut io::stdout())
+pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, Box<dyn Error>> {
+    match (args.next(), args.next(), args.next()) {
+        (None, None, None) => run_steps(&STEPS, &mut io::stdout()).map(|()| ExitCode::SUCCESS),
+        (Some(flag), Some(runtime), None) if flag == "--runtime" => {
+            crate::run::acceptance(runtime.to_str().ok_or("expected --runtime podman")?)
+        }
+        _ => Err("Usage: cargo xtask ci [--runtime podman]".into()),
+    }
 }
 
 fn command(step: &Step) -> Command {

@@ -16,6 +16,10 @@ name = "hermetic_engine"
 path = "tests/hermetic_engine.rs"
 required-features = ["engine"]
 
+[[test]]
+name = "ci_runtime"
+required-features = ["engine"]
+
 [dependencies]
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }

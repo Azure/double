@@ -1,0 +1,243 @@
+//! Provision from the committed checkout, then run the ordinary CI command offline.
+
+use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use super::{Kind, Manifest, Resource, Result, Runtime, cleanup, engine, record};
+
+const BASE: &str = include_str!("../../ci/azure-linux-image");
+const LABEL: &str = "org.azure.double.run";
+
+fn checked(command: &mut Command) -> Result<()> {
+    let status = command.status()?;
+    if !status.success() {
+        return Err(format!("{} failed: {status}", command.get_program().display()).into());
+    }
+    Ok(())
+}
+
+fn revision(root: &Path, rev: &str) -> Result<String> {
+    Ok(crate::succeeded(
+        Command::new("git")
+            .current_dir(root)
+            .args(["rev-parse", rev])
+            .output()?,
+        "git rev-parse",
+    )?
+    .trim()
+    .to_owned())
+}
+
+fn copy(runtime: Runtime, source: &OsStr, dest: &str) -> Result<()> {
+    checked(Command::new(runtime.name()).arg("cp").arg(source).arg(dest))
+}
+
+fn execute(runtime: Runtime, args: &[&str]) -> Result<()> {
+    checked(Command::new(runtime.name()).args(args))
+}
+
+fn inspect(run: &Manifest, resource: &Resource) -> Result<()> {
+    if !engine::owned(run.runtime, &run.id, resource)? {
+        return Err(format!("missing recorded container: {}", resource.name).into());
+    }
+    let info = crate::succeeded(Command::new(run.runtime.name()).args([
+        "container", "inspect", "--format",
+        "{{.Id}} {{.Name}} {{.Created}} {{index .Config.Labels \"org.azure.double.run\"}} {{.HostConfig.NetworkMode}}",
+        &resource.name,
+    ]).output()?, "container inspect")?;
+    writeln!(io::stdout(), "Run inspection: {}", info.trim())?;
+    Ok(())
+}
+
+fn checkout(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Result<PathBuf> {
+    let scratch = record(run, Kind::Directory, "checkout", true)?;
+    let clone = run.dir.join(scratch.name);
+    fs::create_dir(&clone)?;
+    checked(
+        Command::new("git")
+            .args([
+                "-c",
+                "core.autocrlf=false",
+                "clone",
+                "--no-local",
+                "--depth",
+                "1",
+                "--no-tags",
+            ])
+            .arg(root)
+            .arg(&clone),
+    )?;
+    checked(
+        Command::new("git")
+            .current_dir(&clone)
+            .args(["remote", "remove", "origin"]),
+    )?;
+    if revision(&clone, "HEAD")? != commit || revision(&clone, "HEAD^{tree}")? != tree {
+        return Err("checkout does not match the requested HEAD and tree".into());
+    }
+    Ok(clone)
+}
+
+fn provision(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Result<Resource> {
+    let runtime = run.runtime;
+    let base = BASE.trim();
+    if !Command::new(runtime.name())
+        .args(["image", "inspect", base])
+        .output()?
+        .status
+        .success()
+    {
+        execute(runtime, &["pull", base])?;
+    }
+    let clone = checkout(root, run, commit, tree)?;
+    let prep = record(run, Kind::Container, "provision", true)?;
+    let name = &prep.name;
+    let label = format!("{LABEL}={}", run.id);
+    execute(
+        runtime,
+        &[
+            "run",
+            "--pull=never",
+            "--detach",
+            "--name",
+            name,
+            "--label",
+            &label,
+            base,
+            "sleep",
+            "infinity",
+        ],
+    )?;
+    inspect(run, &prep)?;
+    copy(runtime, clone.as_os_str(), &format!("{name}:/build"))?;
+    execute(
+        runtime,
+        &[
+            "exec",
+            name,
+            "bash",
+            "/build/xtask/ci/provision.sh",
+            "system",
+        ],
+    )?;
+    if let Some(config) = env::var_os("DOUBLE_CARGO_CONFIG") {
+        copy(
+            runtime,
+            &config,
+            &format!("{name}:/home/dev/.cargo/config.toml"),
+        )?;
+        execute(
+            runtime,
+            &[
+                "exec",
+                name,
+                "chown",
+                "dev:dev",
+                "/home/dev/.cargo/config.toml",
+            ],
+        )?;
+    }
+    execute(
+        runtime,
+        &[
+            "exec",
+            "--user",
+            "dev",
+            "--env",
+            "HOME=/home/dev",
+            "--workdir",
+            "/build",
+            name,
+            "bash",
+            "xtask/ci/provision.sh",
+            "packages",
+            commit,
+            tree,
+        ],
+    )?;
+    let image = record(run, Kind::Image, "prepared", true)?;
+    execute(
+        runtime,
+        &[
+            "commit",
+            "--change",
+            &format!("LABEL {label}"),
+            name,
+            &image.name,
+        ],
+    )?;
+    engine::remove(runtime, &run.id, &prep)?;
+    Ok(image)
+}
+
+fn check(root: &Path, run: &mut Manifest) -> Result<ExitCode> {
+    let commit = revision(root, "HEAD")?;
+    let tree = revision(root, "HEAD^{tree}")?;
+    let image = provision(root, run, &commit, &tree)?;
+    let container = record(run, Kind::Container, "accept", true)?;
+    let name = &container.name;
+    let runtime = run.runtime;
+    execute(
+        runtime,
+        &[
+            "run",
+            "--detach",
+            "--pull=never",
+            "--network",
+            "none",
+            "--user",
+            "dev",
+            "--env",
+            "HOME=/home/dev",
+            "--env",
+            "PATH=/home/dev/.cargo/bin:/usr/bin:/bin",
+            "--env",
+            "CARGO_NET_OFFLINE=true",
+            "--env",
+            "CARGO_BUILD_JOBS=1",
+            "--env",
+            "CARGO_INCREMENTAL=0",
+            "--env",
+            "CARGO_PROFILE_DEV_DEBUG=0",
+            "--workdir",
+            "/build",
+            "--name",
+            name,
+            "--label",
+            &format!("{LABEL}={}", run.id),
+            &image.name,
+            "bash",
+            "-ec",
+            "test \"$(git rev-parse HEAD)\" = \"$1\" && test \"$(git rev-parse 'HEAD^{tree}')\" = \"$2\" && exec cargo xtask ci",
+            "ci",
+            &commit,
+            &tree,
+        ],
+    )?;
+    inspect(run, &container)?;
+    execute(runtime, &["logs", "--follow", name])?;
+    let status = crate::succeeded(
+        Command::new(runtime.name()).args(["wait", name]).output()?,
+        "container wait",
+    )?;
+    Ok(ExitCode::from(status.trim().parse::<u8>()?))
+}
+
+pub(crate) fn acceptance(runtime: &str) -> Result<ExitCode> {
+    let runtime = Runtime::parse(runtime)?;
+    let root = crate::workspace_root().canonicalize()?;
+    let mut run = Manifest::start(&root, runtime)?;
+    writeln!(io::stdout(), "Run ID: {}", run.id)?;
+    let result = check(&root, &mut run);
+    if let Err(error) = cleanup(&run) {
+        writeln!(io::stderr(), "Cleanup failed for {}: {error}", run.id)?;
+        if matches!(&result, Ok(code) if *code == ExitCode::SUCCESS) {
+            return Err(error);
+        }
+    }
+    result
+}
