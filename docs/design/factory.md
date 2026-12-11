@@ -239,7 +239,7 @@ Each factory check writes machine-readable results. It returns zero only when al
 The implementation also runs these checks:
 
 - Each contract in the table has an executable command, with tests of its exit status and output and documented prerequisites.
-- `cargo xtask ci` runs the standard CI suite, whose commands are listed in `STEPS` in [xtask/src/ci.rs](../../xtask/src/ci.rs). The suite checks Rust formatting, builds and tests the workspace with its locked dependency versions, and fails on any compiler, Clippy, or rustdoc warning. Its `deny` step checks dependency licenses, banned crates, sources, and security advisories against a reviewed `deny.toml` and a recorded advisory database revision.
+- `cargo xtask ci` runs the standard CI suite that the [development tasks page](../xtask.md#cargo-xtask-ci) describes. Its `deny` step checks the [dependency policy](../dependency-policy.md) against a recorded advisory database revision.
 - Configured GitHub secret scanning and security review provide separate evidence about secrets. No agent decides whether a suspected secret is real.
 - A `factory/checks/source-similarity` finding starts a maintainer review and does not prove copying.
 - The [AI-Scan CLI](https://github.com/microsoft/accessibility-insights-service/blob/main/packages/cli/README.md) checks each portal page, and the run records its version and results.

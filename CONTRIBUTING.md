@@ -10,11 +10,7 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 ## Build and check the Rust workspace
 
-Run `cargo xtask ci` from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite: the checks listed in `STEPS` in [xtask/src/ci.rs](xtask/src/ci.rs), in that order. The [CI workflow](.github/workflows/ci.yml) runs the same command, so a local run checks what continuous integration checks.
-
-The task runs every check even after one fails, so a single run reports every failure. It prints `==> <step>: <command>` before each check, then the check's own output, then `ok <step>` or `FAILED <step>`. A Clippy failure names its lint in that output. When any check fails, the task exits with a nonzero status and its last line names each failed step. Every check runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. To run one check alone, run the command the task prints for it. The suite doesn't run the real-engine lane: the `hermetic_engine` test target in `xtask` needs a container engine and the `engine` feature. Clippy runs with `--all-features` so it lints that target. `cargo test` runs without the feature, so the task skips it. The [xtask README](xtask/README.md#check-cleanup-scope-with-podman) explains how to run the lane.
-
-To add a check, add a step to `STEPS`.
+Run `cargo xtask ci` from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
 
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
