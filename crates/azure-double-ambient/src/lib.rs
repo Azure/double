@@ -1,6 +1,6 @@
 //! Test-controlled sources for the time, space, and randomness that Azure Double services read.
 //!
-//! Each named environment owns one source per condition. The clock and the location follow the
+//! Each named environment holds one source per condition. The clock and the location follow the
 //! host by default, and the network address follows the caller's connection. The region starts
 //! unset, and each environment draws its own seed. A test overrides a source for one environment
 //! without changing the host or other environments, as
