@@ -22,6 +22,8 @@ cargo xtask lint-fixtures
 
 The version test starts the built executable and checks its output against the package version. The last command runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
+See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
+
 ## Submitting a pull request
 
 1. Fork the repository and create a branch for your change.
