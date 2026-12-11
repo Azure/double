@@ -38,4 +38,4 @@ Use the applicable rows below. Report a problem only if you can identify the cod
 
 ## Report Rust results
 
-List each check, its command, its revision, and its result or the reason it did not run. For each finding, give the path and line, convention or lint, consequence, public source link, and smallest idiomatic correction. Distinguish failures of a required check or project rule from advisory improvements. If inspection finds no issues but a tool result is missing, report both facts.
+Use the report format in the [contribution review](../SKILL.md#return-the-report). Put each check in the Checks table with its command, its revision, who ran it, and its result or the reason it did not run. Put each finding in the What to fix table with the path and line, convention or lint, consequence, public source link, and smallest idiomatic correction. Use the needs-a-change icon for a failure of a required check or project rule, and the needs-attention icon for an advisory improvement. If inspection finds no issues but a tool result is missing, report both facts.
