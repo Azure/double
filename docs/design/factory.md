@@ -108,7 +108,7 @@ Tests vary resource names, values, tenant, principal, and operation order where 
 
 Coverage distinguishes inventoried operations, implemented stateful behavior, reference comparison, and successful released-client execution under [Support only proven behavior](principles.md#p3-support-only-proven-behavior). The report states the suite version, required scenario count, passes, failures, skips, errors, and exclusions. A missing result, a skipped required scenario, or unsupported required behavior makes the run incomplete under [Evidence decides](principles.md#p13-evidence-decides).
 
-### Delivering services in a pull request stack
+## Delivering services in a pull request stack
 
 The factory builds services in parallel and publishes them in dependency order. Each agent has its own Git branch and worktree outside the main checkout. A pull request normally covers one service. If a service is too large to review at once, each pull request covers a set of operations a client can use and test together. A change that several services need gets its own pull request below them. Every code change includes its tests and documentation in the same pull request (see [contributor instructions](../../AGENTS.md#evidence)).
 
