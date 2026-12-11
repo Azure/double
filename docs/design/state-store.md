@@ -208,4 +208,5 @@ A snapshot loads the current map and shares it, so later writes leave the snapsh
 
 The tests run the engine itself:
 
+- The example in the `Store` documentation runs as a doc test. It creates a store, writes with `Absent` and then `Matches`, reads the entry back, and checks that a write at the earlier version fails.
 - [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks that a write with a stale version fails with `PreconditionFailed` and leaves every entry and the version unchanged, so the next successful put gets the previous put's version plus one. It also checks that `Absent`, `Exists`, and `Matches` fail when they should, that a version discarded by a restore or reset never matches a later write, that a saved version matches immediately after its restore, that a store rejects another store's snapshot and stays unchanged, and that eight threads writing against one version produce exactly one winner.

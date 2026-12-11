@@ -43,7 +43,14 @@ The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml
 
 The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). No other crate depends on it. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
 
-The [state store design](design/state-store.md) explains why the store keeps its state in memory, measures that choice against SQLite, and describes the engine's versions, preconditions, concurrency, and tests. The crate's API documentation is in its source, and `cargo doc -p azure-double-state --open` renders it.
+This section is the starting point for the state engine. The [state store design](design/state-store.md) covers the rest:
+
+- [Why the store keeps its state in memory](design/state-store.md#decision), measured against SQLite.
+- [Versions and preconditions](design/state-store.md#versions-and-preconditions), with the HTTP header each precondition matches.
+- [Concurrency](design/state-store.md#concurrency): how a write proceeds without locks.
+- [Tests](design/state-store.md#tests): what each test checks.
+
+The crate's API documentation is in its source, and `cargo doc -p azure-double-state --open` renders it. The `Store` documentation has an example that creates a store, writes with a precondition, and reads the entry back. The example runs as a doc test.
 
 ## Test the state engine
 
@@ -52,7 +59,7 @@ Run the crate's tests from the repository root. [state_conditional_write.rs](../
 ```console
 $ cargo test --locked -p azure-double-state
    Compiling azure-double-state v0.1.0 (crates/azure-double-state)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.64s
      Running unittests src/lib.rs (target/debug/build/azure-double-state/d6922e228e26f76e/out/azure_double_state-d6922e228e26f76e)
 
 running 0 tests
@@ -64,21 +71,23 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 8 tests
 test absent_precondition_fails_when_the_entry_exists ... ok
 test exists_and_matches_fail_when_the_entry_is_absent ... ok
-test matching_version_writes_and_issues_a_new_version ... ok
 test saved_version_matches_immediately_after_restore ... ok
+test stale_version_fails_and_leaves_state_unchanged ... ok
+test matching_version_writes_and_issues_a_new_version ... ok
 test store_rejects_a_snapshot_of_another_store ... ok
 test version_discarded_by_a_restore_never_matches_a_later_write ... ok
-test stale_version_fails_and_leaves_state_unchanged ... ok
 test concurrent_writers_with_one_version_have_one_winner ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
    Doc-tests azure_double_state
 
-running 0 tests
+running 1 test
+test crates/azure-double-state/src/lib.rs - Store (line 195) ... ok
 
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
+all doctests ran in 0.32s; merged doctests compilation took 0.32s
 $ echo "exit $?"
 exit 0
 ```
