@@ -28,7 +28,7 @@ exit 1
 
 ## cargo xtask ci
 
-This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`.
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run.
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
