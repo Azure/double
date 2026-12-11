@@ -868,6 +868,17 @@ const CASES: &[(&str, &str, Edit)] = &[
             w["start"] = "discover-behavior".into();
         },
     ),
+    (
+        "read before its step passes",
+        "step `discover-behavior` reads the output of `check-and-repair`, but a path from the start \
+         step reaches `discover-behavior` before `check-and-repair` passes",
+        |w| {
+            push(
+                &mut step(w, "discover-behavior")["inputs"],
+                "check-and-repair",
+            );
+        },
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -892,6 +903,7 @@ const CHECKER_ONLY: &[&str] = &[
     "shorter of two skipping paths",
     "no path to complete",
     "unreachable step",
+    "read before its step passes",
 ];
 
 #[test]

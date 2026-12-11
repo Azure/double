@@ -29,6 +29,7 @@ pub(crate) fn validate(path: &Path) -> Result<String, Vec<String>> {
     }
     if findings.is_empty() {
         findings = paths(&workflow);
+        findings.extend(reads(&workflow));
     }
     if findings.is_empty() {
         Ok(format!(
@@ -343,6 +344,46 @@ fn reachable(graph: &[Vec<Edge>], start: usize, omit: u64) -> Vec<Option<Parent>
         }
     }
     parents
+}
+
+/// Reports each step that reads another step's output on a path where that step hasn't passed,
+/// because the run can't produce that output before the reader needs it.
+fn reads(workflow: &Workflow) -> Vec<String> {
+    let mut findings = Vec::new();
+    for reader in &workflow.steps {
+        let sources = reader.inputs.iter().flatten();
+        for source in sources.filter(|input| !workflow.inputs.contains(input)) {
+            if reaches_before_pass(workflow, source, &reader.id) {
+                findings.push(format!(
+                    "step `{id}` reads the output of `{source}`, but a path from the start step \
+                     reaches `{id}` before `{source}` passes",
+                    id = reader.id
+                ));
+            }
+        }
+    }
+    findings
+}
+
+/// Whether a path from the start step reaches `reader` without leaving `source` through `success`
+/// or a branch.
+fn reaches_before_pass(workflow: &Workflow, source: &str, reader: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::from([workflow.start.as_str()]);
+    while let Some(id) = queue.pop_front() {
+        if id == reader {
+            return true;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(step) = workflow.steps.iter().find(|step| step.id == id) else {
+            continue;
+        };
+        let edges = edges(step).filter(|&(_, success)| !(success && id == source));
+        queue.extend(edges.map(|(to, _)| to));
+    }
+    false
 }
 
 fn check_bits(workflow: &Workflow, checks: &[String]) -> u64 {
