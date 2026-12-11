@@ -1,0 +1,12 @@
+[package]
+name = "alternate-registry"
+version = "0.1.0"
+description = "Depends on a crate from another registry"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+alternate-dependency = { version = "0.1.0", registry = "alternate" }
+
+[workspace]

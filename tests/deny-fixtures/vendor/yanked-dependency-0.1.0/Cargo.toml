@@ -1,0 +1,6 @@
+[package]
+name = "yanked-dependency"
+version = "0.1.0"
+description = "Stands in for a yanked crates.io release"
+edition = "2024"
+license = "MIT"

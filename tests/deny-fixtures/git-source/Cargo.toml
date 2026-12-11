@@ -1,0 +1,12 @@
+[package]
+name = "git-source"
+version = "0.1.0"
+description = "Depends on a crate from a Git repository"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+git-dependency = { git = "https://example.invalid/git-dependency.git", rev = "0123456789abcdef0123456789abcdef01234567" }
+
+[workspace]
