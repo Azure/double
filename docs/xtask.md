@@ -13,12 +13,18 @@ $ cargo xtask
 Usage: cargo xtask <task>
 
 Tasks:
+  deny           Check dependency licenses, bans, sources, and advisories
+                 against deny.toml and print the advisory database commit
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   portal-assets  Build the static portal in portal/dist
 $ echo "exit $?"
 exit 1
 ```
+
+## cargo xtask deny
+
+This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). The policy page shows its output and the tests that cover it.
 
 ## cargo xtask lint-fixtures
 
