@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::{fs::File, path::Path, process::Command};
 
 impl Source {
-    fn remote_head(&self, branch: &str) -> Result<Value> {
+    pub(crate) fn remote_head(&self, branch: &str) -> Result<Value> {
         self.get(
             &format!("ref-{}.json", branch.replace('/', "~")),
             &format!("git/ref/heads/{branch}"),
@@ -65,12 +65,16 @@ pub(crate) fn open(
         }
     }
     if let Some(pr) = r.layers[name].pr {
+        if intent["lease"] != sha {
+            return Err("use transport and confirm to update an open layer".into());
+        }
         return Ok(json!({"pr":pr}));
     }
     let pr = find_or_open(r, dir, name, base, base_sha, sha)?;
     gate::verify_pr(r, name, &r.layers[name], sha, pr)?;
     let l = r.layers.get_mut(name).ok_or("unknown layer")?;
     l.pr = Some(pr);
+    l.published = Some(sha.into());
     l.opening = None;
     r.save(dir)?;
     r.poll(dir, name)?;

@@ -12,19 +12,24 @@ pub(crate) fn clean(tree: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn artifacts(tree: &Path, base: &str, sha: &str, scope: &str) -> Result<()> {
-    let paths = git(
-        tree,
-        &[
-            "diff",
-            "--name-status",
-            "--no-renames",
-            "-z",
-            base,
-            sha,
-            "--",
-        ],
-    )?;
+pub(crate) fn artifacts(
+    tree: &Path,
+    base: &str,
+    sha: &str,
+    scope: &str,
+    selection: &[&str],
+) -> Result<()> {
+    let mut args = vec![
+        "diff",
+        "--name-status",
+        "--no-renames",
+        "-z",
+        base,
+        sha,
+        "--",
+    ];
+    args.extend_from_slice(selection);
+    let paths = git(tree, &args)?;
     let prefix = format!("{scope}/");
     let (mut code, mut test, mut docs) = (false, false, false);
     let mut fields = paths.split_terminator('\0');
@@ -99,7 +104,17 @@ pub(crate) fn prepare(record: &Record, dir: &Path, name: &str) -> Result<Value> 
         git(&tree, &["merge-base", "--is-ancestor", &base, &sha])
             .map_err(|e| format!("reconcile dependent worktree with parent: {e}"))?;
         if let Some(pr) = layer.pr {
-            verify_pr(record, &key, layer, &sha, pr)?;
+            if layer.handoff.is_some() {
+                return Err(format!("confirm outstanding transport for {key}").into());
+            }
+            let published = layer
+                .published
+                .as_deref()
+                .ok_or("missing published lease; verify and attach the published head")?;
+            verify_pr(record, &key, layer, published, pr)?;
+            if key != name && sha != published {
+                return Err(format!("parent {key} has unpublished corrections").into());
+            }
         } else if key != name {
             return Err("parent is unpublished".into());
         }
@@ -110,13 +125,13 @@ pub(crate) fn prepare(record: &Record, dir: &Path, name: &str) -> Result<Value> 
         {
             return Err(format!("unresolved feedback on {key}").into());
         }
-        artifacts(&tree, &base, &sha, &layer.scope)?;
+        artifacts(&tree, &base, &sha, &layer.scope, &[])?;
         if layer.check.as_ref().is_none_or(|(s, _)| *s != sha) {
             return Err(format!("check required on {key}").into());
         }
         if key == name {
             return Ok(
-                json!({"base":layer.parent,"base_sha":base,"head":name,"sha":sha,"scope":layer.scope,"pr":layer.pr}),
+                json!({"base":layer.parent,"base_sha":base,"head":name,"sha":sha,"scope":layer.scope,"pr":layer.pr,"lease":layer.published}),
             );
         }
     }

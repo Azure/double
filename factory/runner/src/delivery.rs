@@ -3,6 +3,7 @@ mod feedback;
 mod gate;
 mod publication;
 mod record;
+mod transport;
 
 use feedback::Source;
 use record::{Decision, Layer, Record, head};
@@ -116,6 +117,8 @@ fn layer(r: &mut Record, dir: &Path, name: &str, parent: &str, scope: &str) -> R
             parent: parent.into(),
             scope: scope.into(),
             pr: None,
+            published: None,
+            handoff: None,
             opening: None,
             check: None,
             feedback: BTreeMap::new(),
@@ -165,7 +168,13 @@ fn decide(record: &mut Record, dir: &Path, args: &[String]) -> Result<()> {
         return Err("record a reason".into());
     }
     match outcome.as_str() {
-        "applied" => gate::artifacts(&tree, &entry.observed_head, &sha, &layer.scope)?,
+        "applied" => gate::artifacts(
+            &tree,
+            &entry.observed_head,
+            &sha,
+            &layer.scope,
+            &[&layer.scope],
+        )?,
         "no-change" => (),
         _ => return Err("expected applied or no-change".into()),
     }
@@ -182,8 +191,15 @@ fn attach(record: &mut Record, dir: &Path, name: &str, pr: u64) -> Result<()> {
     if layer.pr.is_some_and(|old| old != pr) {
         return Err("layer already attached".into());
     }
-    gate::verify_pr(record, name, layer, &head(&dir.join(name), name)?, pr)?;
-    record.layers.get_mut(name).ok_or("unknown layer")?.pr = Some(pr);
+    if layer.handoff.is_some() {
+        return Err("confirm outstanding transport before attaching".into());
+    }
+    let local = head(&dir.join(name), name)?;
+    let lease = layer.published.as_deref().unwrap_or(&local);
+    gate::verify_pr(record, name, layer, lease, pr)?;
+    let attached = record.layers.get_mut(name).ok_or("unknown layer")?;
+    attached.pr = Some(pr);
+    attached.published.get_or_insert(local);
     record.poll(dir, name)
 }
 
@@ -220,7 +236,7 @@ fn run_step(dir: &Path, op: &str, rest: &[String]) -> Result<Value> {
             };
         }
         ("decide", args) => decide(&mut r, dir, args)?,
-        _ => return Err("unknown delivery step or invalid arguments".into()),
+        _ => return transport::run(&mut r, dir, op, rest),
     }
     Ok(Value::Null)
 }

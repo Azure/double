@@ -21,9 +21,18 @@ pub(crate) struct Layer {
     pub parent: String,
     pub scope: String,
     pub pr: Option<u64>,
+    pub published: Option<String>,
+    pub handoff: Option<Handoff>,
     pub opening: Option<(String, String)>,
     pub check: Option<(String, Vec<String>)>,
     pub feedback: BTreeMap<String, Observation>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Handoff {
+    pub base: String,
+    pub head: String,
+    pub lease: String,
 }
 
 #[derive(Serialize, Deserialize)]
