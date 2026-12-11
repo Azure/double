@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use crate::banner;
 
 mod directory;
+mod portal;
 
 const HELP: &str = "\
 Azure Double is a test double. It never stands in for Azure in production.
@@ -14,6 +15,7 @@ Usage: azure-double [--help | --version]
 
 Command groups:
   directory  Check directory configuration.
+  portal     Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -31,6 +33,7 @@ pub(super) fn run() -> io::Result<ExitCode> {
             concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n")
         }
         Some(group) if group == "directory" => return directory::run(args),
+        Some(group) if group == "portal" => return portal::run(args),
         Some(other) => return usage_error("Unknown command or option", other),
     };
     if let Some(extra) = args.next() {
@@ -56,10 +59,18 @@ fn show_banner() -> io::Result<()> {
 }
 
 fn usage_error(problem: &str, argument: &OsStr) -> io::Result<ExitCode> {
+    usage_error_with_help(problem, argument, "azure-double --help")
+}
+
+pub(super) fn usage_error_with_help(
+    problem: &str,
+    argument: &OsStr,
+    help: &str,
+) -> io::Result<ExitCode> {
     let argument = argument.to_string_lossy();
     writeln!(
         io::stderr().lock(),
-        "{problem} \"{}\". Run 'azure-double --help' for usage.",
+        "{problem} \"{}\". Run '{help}' for usage.",
         argument.escape_debug()
     )?;
     Ok(ExitCode::from(2))

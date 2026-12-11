@@ -1,6 +1,6 @@
 # Emulator architecture
 
-This page describes the code of the Azure Double emulators as it exists in the repository: the Rust workspace, its crates, and how they relate. The [factory design](design/factory.md) describes the factory that builds the emulators. The [documentation overview](overview.md) links to every other page.
+This page describes the code of the Azure Double emulators and Portal as it exists in the repository: the Rust workspace, its crates, and how they relate. The [factory design](design/factory.md) describes the factory that builds the emulators. The [documentation overview](overview.md) links to every other page.
 
 ## Workspace
 
@@ -12,6 +12,8 @@ The graph shows the workspace members, the code outside the workspace, and how t
 graph LR
     subgraph workspace["Cargo workspace"]
         cli["azure-double<br/>command-line program"]
+        server["Portal HTTP server<br/>loopback only"]
+        embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
         ambient["azure-double-ambient<br/>time, space, and randomness sources"]
@@ -22,6 +24,9 @@ graph LR
     policy["Cargo.toml and clippy.toml<br/>lint policy"]
     xtask -- "runs Clippy on" --> fixtures
     xtask -- "builds" --> portal
+    cli --> server
+    server --> embedded
+    portal -- "build output embedded in" --> embedded
     xtask -- "reads workspace lints from" --> policy
     policy -- "applies to" --> cli
     policy -- "applies to" --> xtask
@@ -32,13 +37,13 @@ graph LR
 
 | Crate | Path | Role |
 |---|---|---|
-| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses the arguments and writes help, the version, or a usage error, and passes the `directory` command group to [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs), which checks a directory configuration file and reports each field to fix. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above the help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
+| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses arguments and dispatches the `directory` and `portal` groups. [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs) checks a directory configuration file; [src/cli/portal.rs](../crates/azure-double/src/cli/portal.rs) starts the Portal; and [src/portal.rs](../crates/azure-double/src/portal.rs) serves its embedded assets and live status over loopback HTTP. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 
-The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs` renders static pages that identify the local test environment and bundles the [Fluent UI](https://github.com/microsoft/fluentui) link component into one local script. The [portal page](portal.md) shows the pages, and the [portal README](../portal/README.md) describes building and checking them.
+The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs` renders static pages and bundles the [Fluent UI](https://github.com/microsoft/fluentui) link component; the tracked `portal/dist` output is embedded in the executable. The Portal server in [src/portal.rs](../crates/azure-double/src/portal.rs) binds to `127.0.0.1`, serves its fixed asset table, and reports the active version, address, and capabilities at `/api/status`. It uses [Hyper](https://hyper.rs/) for HTTP and [Tokio](https://tokio.rs/) for the runtime, signals, and loopback listener instead of implementing HTTP parsing itself. The [Portal guide](portal.md) describes the user experience, and the [portal README](../portal/README.md) describes building and checking its assets.
 
 The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml) and its formatting in [rustfmt.toml](../rustfmt.toml).
 
