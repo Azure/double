@@ -1,0 +1,47 @@
+# The Azure Double development environment on Azure Linux 4, run as the dev account.
+#
+# Building this image is the provisioning step: it downloads the system packages
+# from the Azure Linux package repositories, the Rust toolchain, and cargo-deny.
+# Fetching crates and the advisory database into Cargo's home is the only other
+# step that uses the network. The workspace checks then run with the network off.
+FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+# Matches the channel in rust-toolchain.toml. When they differ, the offline checks
+# fail because rustup can't download the other toolchain.
+ARG RUST_TOOLCHAIN=1.100.1
+ARG CARGO_DENY_VERSION=0.22.3
+# A sparse index URL, such as sparse+https://example.com/index/, of a crates.io
+# mirror. When set, Cargo downloads crates through the mirror.
+ARG CARGO_REGISTRY_MIRROR=
+
+# The base image defines no PATH, so the image sets the whole search path.
+ENV PATH=/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# The workspace directory belongs to dev, so a volume mounted there does too.
+RUN tdnf install -y ca-certificates curl gcc git glibc-devel shadow-utils util-linux-script \
+    && tdnf clean all \
+    && useradd --create-home --uid 1000 --shell /bin/bash dev \
+    && install -d -o dev -g dev /workspaces /workspaces/double
+
+USER dev
+WORKDIR /home/dev
+
+# The registry and advisory database directories exist so that volumes mounted
+# there take the dev account as their owner.
+RUN mkdir -p .cargo/registry .cargo/advisory-dbs \
+    && if [ -n "$CARGO_REGISTRY_MIRROR" ]; then \
+        printf '[source.mirror]\nregistry = "%s"\n\n[source.crates-io]\nreplace-with = "mirror"\n' \
+            "$CARGO_REGISTRY_MIRROR" > .cargo/config.toml; \
+    fi \
+    && curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_SHA256}  rustup-init" | sha256sum --check --strict \
+    && chmod +x rustup-init \
+    && ./rustup-init -y --no-modify-path --profile minimal \
+        --default-toolchain "$RUST_TOOLCHAIN" --component clippy --component rustfmt \
+    && rm rustup-init \
+    && cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked \
+    && rm -rf .cargo/registry/* \
+    && rustc --version && cargo clippy --version && cargo fmt --version && cargo deny --version
