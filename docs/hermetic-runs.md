@@ -1,9 +1,9 @@
 # Hermetic runs
 
-A check that starts containers, networks, or scratch directories must not touch anything another check or person owns. `cargo xtask run` gives each check a hermetic run: a run ID, names that include that ID, and a manifest in `target/hermetic/<run>/manifest/` that records each resource before the run makes it. Cleanup reads the manifest and removes only what the run recorded and labeled, so two runs in one workspace never remove each other's resources. The code is in [xtask/src/run.rs](../xtask/src/run.rs) and the [xtask/src/run](../xtask/src/run) folder, and the [development tasks page](xtask.md#cargo-xtask-run) shows the task's usage.
+A check that starts containers, networks, or scratch directories must not touch anything another check created or another person owns. `cargo xtask run` gives each check a hermetic run: a run ID, names that include that ID, and a manifest in `target/hermetic/<run>/manifest/` that records each resource before the run makes it. Cleanup reads the manifest and removes only what the run recorded and labeled, so two runs in one workspace never remove each other's resources. The code is in [xtask/src/run.rs](../xtask/src/run.rs) and the [xtask/src/run](../xtask/src/run) folder, and the [development tasks page](xtask.md#cargo-xtask-run) shows the task's usage.
 
 ## Start a run and create resources
-Start a run in the workspace that owns the check. Even two runs in the same workspace get separate IDs, names, and manifests. Azure Double uses Podman as its container runtime. Pass `--runtime podman` once per command, before any `--`; any other runtime, including `docker`, is rejected before the run changes. Use the same workspace and runtime for cleanup.
+Start a run from the worktree that contains the check's code. Even two runs in the same workspace get separate IDs, names, and manifests. Azure Double uses Podman as its container runtime. Pass `--runtime podman` once per command, before any `--`; any other runtime, including `docker`, is rejected before the run changes. Use the same workspace and runtime for cleanup.
 
 A `run` argument that is not valid UTF-8 produces an error on standard error and exit status 1.
 
