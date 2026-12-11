@@ -1,6 +1,6 @@
 //! Measures the two candidate stores for the shared state engine: SQLite, and in-memory state
-//! behind an atomic pointer with snapshots. The [state store design](../../docs/design/state-store.md)
-//! records the method and the results.
+//! behind an atomic pointer with snapshots. The
+//! [state store design](../../../docs/design/state-store.md) records the method and the results.
 //!
 //! Each line of output is `option<TAB>criterion<TAB>metric<TAB>value`.
 
