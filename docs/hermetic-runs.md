@@ -45,6 +45,22 @@ host_port=$(cargo xtask run --runtime podman publish "$run" listener 8080 "$imag
 curl --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://127.0.0.1:$host_port/"
 ```
 
+The `publish` command prints only the host port, which the script keeps in `host_port`. `curl` then gets the directory listing that the server in the container returns. In this run, the commands print the port and the first lines of the listing. While the server starts, `curl` can report a reset connection before a retry succeeds:
+
+```console
+$ echo "$host_port"
+42625
+$ curl --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://127.0.0.1:$host_port/" | head -n 5
+curl: (56) Recv failure: Connection reset by peer
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Directory listing for /</title>
+$ echo "exit $?"
+exit 0
+```
+
 Arguments after `--` replace the image's default command and reach it unchanged, including arguments such as `--runtime`. The container can reach other containers on its network, and the host can reach it through the published port. It can't connect to any address outside its network.
 
 The container is recorded before it starts, so cleanup can still remove it if the process stops before the port reaches the manifest.
