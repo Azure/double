@@ -1,6 +1,6 @@
 # How the factory chooses a workflow
 
-Loading the plugin makes the factory available in a contributor's session. It does not start a build. A request or a named command supplies the intent. The plugin identifies the matching entry below; the runner starts it with the requested scope and the permissions already granted. A question about how the factory works does not start a run.
+Loading the plugin makes the factory available in a contributor's session. It does not start a build. A request or a named command supplies the intent. The plugin identifies the matching entry below; the runner starts it with the requested scope and the permissions already granted. A question about how the factory works does not start a run. The workflow pages describe the intended design of the [factory](../factory.md).
 
 ## Entry points
 
