@@ -150,7 +150,7 @@ Every fact, rule, and behavior has one home, and everything else links to it. Th
 
 **Why:** A repeated rule drifts. After the next edit the copies disagree, and a reader or an agent can't tell which one is right. Repeated text also costs tokens on every read.
 
-**When it may bend:** Two pieces of code or text that look alike but change for different reasons stay separate, because the wrong shared abstraction costs more than a copy.
+**When it may bend:** Two pieces of code or text that look alike but change for different reasons stay separate, because the wrong shared abstraction costs more than a copy. For example, two service fakes keep separate behavior and state models even when their code looks alike, because each changes when its own service changes. Code for a contract that several services share, such as the Azure Resource Manager error format, has one home.
 
 **Test:** If this fact, rule, or behavior changes, how many places change with it?
 
