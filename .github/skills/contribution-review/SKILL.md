@@ -81,7 +81,7 @@ Fill in the format as follows:
 - **Revision line.** Give both full SHAs. For a local change, name the base and say whether the review covers commits, staged changes, or new files. For a feature request, name the request. For selected Rust files, name the files and the revision.
 - **Maintainer line.** Include it only for the changes in step 4. Omit it otherwise.
 - **Area table.** Keep the rows Scope, Description, Tests, and Docs in that order. Without a description, mark Description with the needs-attention icon and say it is unverified. For a feature request, say in Scope whether the request fits and which principle decides it, and mark the other rows not affected.
-- **What to fix.** Write one row per finding. Use a path and line in backticks, or "PR description". End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. Omit the section when there are no findings.
+- **What to fix.** Write one row per finding. In the Where cell, put a repository path with forward slashes and a line in backticks, such as `docs/overview.md:5`, or "PR description". End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. Omit the section when there are no findings.
 - **Design principles.** List each principle in the [principles](../../../docs/design/principles.md) exactly once, by its plain name, without links. Use exactly one row per status, so at most four rows. Separate the names with commas and add no reasons. Explain a failing or unclear principle in What to fix or the area table. Put fails first, then unclear, then holds, then the not-affected row. Omit an empty row.
 - **Rust results.** Put Rust findings in What to fix and Rust tool results in Checks. Use the needs-a-change icon for a failed required check or project rule, and the needs-attention icon for an advisory improvement.
 - **Checks.** List passed checks first, then checks that didn't run or couldn't finish, then failed checks. Say who ran each one: the reviewer, or the source of results supplied by others. Give the reason for every check that didn't run. A deliberate failing run the author reports, such as a red test before a fix, is evidence. List it as passed evidence or leave it out. Don't list it as a failed check.
@@ -102,3 +102,5 @@ Write for a new contributor:
 - Put code, paths, commands, and SHAs in backticks. Write repository paths with forward slashes.
 - State each finding once, without filler or hedging.
 - Leave out local paths, user names, and machine names.
+
+Before you return the report, check that every repository path in it, including each Where cell, uses forward slashes.
