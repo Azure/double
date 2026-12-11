@@ -1,0 +1,95 @@
+name: service-build
+inputs: [service, use-case, target-base, versions]
+required_checks: [scenarios, package, acceptance]
+start: select-scope
+steps:
+  - id: select-scope
+    kind: agent
+    agent: Linden
+    inputs: [service, use-case, versions]
+    output_schema: schemas/scope.schema.json
+    validation: [factory/checks/scope, --scope, scope.json]
+    transitions:
+      success: discover-behavior
+      failure: blocked
+      branches:
+        - when: /official_implementation
+          to: official-integration
+    limits: { attempts: 2, minutes: 30, spending: 5 }
+    after_interruption: { mode: rerun }
+
+  - id: official-integration
+    kind: workflow
+    workflow: official-integration
+    inputs: [select-scope, target-base]
+    output_schema: schemas/result.schema.json
+    validation: [factory/checks/acceptance, --report, official-integration.json]
+    checks: [scenarios, package, acceptance]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 480, spending: 60 }
+    after_interruption: { mode: rerun }
+
+  - id: discover-behavior
+    kind: agent
+    agent: Marin
+    inputs: [select-scope]
+    output_schema: schemas/result.schema.json
+    validation: [factory-schemas, validate]
+    transitions: { success: write-and-validate-scenarios, failure: discover-behavior }
+    limits: { attempts: 3, minutes: 60, spending: 20 }
+    after_interruption: { mode: rerun }
+
+  - id: write-and-validate-scenarios
+    kind: agent
+    agent: Sage
+    inputs: [discover-behavior]
+    output_schema: schemas/result.schema.json
+    validation: [factory-schemas, validate]
+    checks: [scenarios]
+    transitions: { success: build-the-fake, failure: blocked }
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  - id: build-the-fake
+    kind: agent
+    agent: Rowan
+    inputs: [write-and-validate-scenarios, target-base]
+    output_schema: schemas/result.schema.json
+    validation: [cargo, build, --workspace, --locked]
+    transitions: { success: check-and-repair, failure: build-the-fake }
+    limits: { attempts: 4, minutes: 240, spending: 60 }
+    after_interruption: { mode: rerun }
+
+  - id: check-and-repair
+    kind: command
+    command: [cargo, test, --workspace, --locked]
+    inputs: [build-the-fake]
+    output_schema: schemas/result.schema.json
+    validation: [factory/checks/workflows, --workflow, service-build]
+    checks: [package]
+    transitions: { success: run-acceptance, failure: build-the-fake }
+    limits: { attempts: 5, minutes: 60, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  - id: run-acceptance
+    kind: command
+    command: [factory/checks/acceptance, --suite, required, --report, acceptance.json]
+    inputs: [check-and-repair, versions]
+    output_schema: schemas/result.schema.json
+    validation: [factory/checks/acceptance, --report, acceptance.json]
+    checks: [acceptance]
+    transitions: { success: publish-results, failure: check-and-repair }
+    limits: { attempts: 3, minutes: 90, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  - id: publish-results
+    kind: command
+    command: [factory-schemas, table]
+    inputs: [run-acceptance]
+    output_schema: schemas/result.schema.json
+    validation: [factory-schemas, validate]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 2, minutes: 15, spending: 0 }
+    after_interruption:
+      mode: verify
+      command: [factory-schemas, validate]

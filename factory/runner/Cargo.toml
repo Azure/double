@@ -12,9 +12,17 @@ publish.workspace = true
 name = "delivery"
 path = "src/delivery.rs"
 
+[[bin]]
+name = "runner"
+path = "src/runner.rs"
+
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+yaml-rust2 = { version = "0.13.2", default-features = false }
+
+[dev-dependencies]
+boon = "0.6.1"
 
 [lints]
 workspace = true
