@@ -52,7 +52,31 @@ A directory configuration is a JSON file that describes tenants and the users, g
 
 Check a file after you write or change it, and in a script before you rely on it. The exit status says whether the file is valid, and the report names the field to fix. Use fictional data only; never put production credentials in the file.
 
-The root object has a non-empty `tenants` array. Every tenant has a GUID `id`, non-empty `domain` and `displayName` strings, and `users`, `groups`, and `applications` arrays. Every user has a GUID `id` and non-empty `userPrincipalName`, `displayName`, and `password` strings. Every group has a GUID `id`, non-empty `displayName` and `mailNickname` strings, a Boolean `securityEnabled` value, and a `members` array of GUIDs that identify users or groups in the same tenant. Every application has a GUID `appId`, a non-empty `displayName`, and `redirectUris`, `certificates`, and `graphApplicationPermissions` arrays of non-empty strings. Tenant IDs and domains are unique in the file. In each tenant, user and group IDs are unique, and application IDs are unique. These comparisons ignore case. Unrecognized fields do not affect validation.
+The following table lists every field the file can hold. Every field is required, and a field the table doesn't list is an error, so a misspelled name fails instead of being ignored. A GUID is 32 hexadecimal digits in the form `8-4-4-4-12`, such as `784a16c7-f35a-4302-aea4-6f8c3619f42c`. A string that must not be empty also can't contain only spaces. Comparisons of IDs and domains ignore case.
+
+| Object | Field | Type | Rule |
+|---|---|---|---|
+| Root | `tenants` | Array of tenants | Holds at least one tenant. |
+| Tenant | `id` | GUID | Unique among the file's tenants. |
+| Tenant | `domain` | String | Not empty, and unique among the file's tenants. |
+| Tenant | `displayName` | String | Not empty. |
+| Tenant | `users` | Array of users | Can be empty. |
+| Tenant | `groups` | Array of groups | Can be empty. |
+| Tenant | `applications` | Array of applications | Can be empty. |
+| User | `id` | GUID | Unique among the users and groups in its tenant. |
+| User | `userPrincipalName` | String | Not empty. |
+| User | `displayName` | String | Not empty. |
+| User | `password` | String | Not empty. Use a fictional value. |
+| Group | `id` | GUID | Unique among the users and groups in its tenant. |
+| Group | `displayName` | String | Not empty. |
+| Group | `mailNickname` | String | Not empty. |
+| Group | `securityEnabled` | Boolean | `true` or `false`. |
+| Group | `members` | Array of GUIDs | Each GUID is the `id` of a user or group in the same tenant. Can be empty. |
+| Application | `appId` | GUID | Unique among the applications in its tenant. |
+| Application | `displayName` | String | Not empty. |
+| Application | `redirectUris` | Array of strings | Can be empty, but no string in it can be. |
+| Application | `certificates` | Array of strings | Can be empty, but no string in it can be. |
+| Application | `graphApplicationPermissions` | Array of strings | Can be empty, but no string in it can be. |
 
 1. Save this fictional configuration as `directory.json`:
 
@@ -103,7 +127,16 @@ The root object has a non-empty `tenants` array. Every tenant has a GUID `id`, n
    exit 0
    ```
 
-On success, the command writes one JSON object to standard output with `valid: true` and total `tenants`, `users`, `groups`, and `applications` counts, then exits with status `0`. If the file cannot be read, contains invalid JSON, or does not match the directory shape, it writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. Validation errors identify the field path without echoing supplied values. Invalid JSON errors include the line and column. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
+On success, the command writes one JSON object to standard output with `valid: true` and total `tenants`, `users`, `groups`, and `applications` counts, then exits with status `0`. If the file cannot be read, contains invalid JSON, or does not match the directory shape, it writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. The array lists each unknown field it reached, then the first rule the file breaks. Each error names the field path without echoing supplied values. Invalid JSON errors include the line and column. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
+
+In this run, `misspelled.json` is a copy of `directory.json` whose user also has a misspelled `acountEnabled` field. The report names that field and the command exits with status `1`:
+
+```console
+$ ./target/debug/azure-double directory check misspelled.json
+{"errors":["tenants[0].users[0].acountEnabled: unknown field"],"valid":false}
+$ echo "exit $?"
+exit 1
+```
 
 In this run, the file doesn't exist, so the report on standard error names the file as the problem:
 
@@ -255,29 +288,37 @@ $ cargo test --locked -p azure-double --test cli
    Compiling serde_core v1.0.230
    Compiling serde_json v1.0.157
    Compiling azure-double v0.1.0 (/tmp/work/crates/azure-double)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.11s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.70s
      Running tests/cli.rs (target/debug/build/azure-double/e626f6747754ff35/out/cli-e626f6747754ff35)
 
-running 17 tests
-test directory_check_reports_counts_for_valid_configuration ... ok
+running 25 tests
+test directory_check_rejects_a_misspelled_field ... ok
+test directory_check_accepts_ids_that_differ_only_across_tenants ... ok
 test directory_check_rejects_malformed_json_without_echoing_input ... ok
-test directory_check_rejects_broken_membership_without_leaking_password ... ok
-test version_output_is_machine_readable ... ok
+test directory_check_reports_counts_for_valid_configuration ... ok
+test directory_check_rejects_broken_membership_without_leaking_values ... ok
+test directory_check_names_every_unknown_field_without_its_value ... ok
 test directory_check_usage_errors_show_the_command_syntax ... ok
 test directory_help_lists_the_check_command ... ok
-test help_lists_groups_and_notice ... ok
 test unknown_command_is_actionable ... ok
-test terminal::no_color_respected ... ok
+test help_lists_groups_and_notice ... ok
+test version_output_is_machine_readable ... ok
+test directory_check_rejects_each_root_rule_by_field_path ... ok
 test terminal::empty_no_color_keeps_color ... ok
-test terminal::no_color_keeps_banner ... ok
 test terminal::banner_precedes_help ... ok
-test terminal::help_redirected_to_file_stays_plain ... ok
-test terminal::version_on_terminal_has_no_banner ... ok
 test closed_stdin_does_not_block ... ok
+test terminal::no_color_respected ... ok
+test directory_check_rejects_each_application_rule_by_field_path ... ok
+test terminal::version_on_terminal_has_no_banner ... ok
+test directory_check_rejects_each_user_rule_by_field_path ... ok
+test terminal::help_redirected_to_file_stays_plain ... ok
 test terminal::banner_only_on_terminal ... ok
+test terminal::no_color_keeps_banner ... ok
 test terminal::usage_errors_on_terminal_show_only_the_error ... ok
+test directory_check_rejects_each_group_rule_by_field_path ... ok
+test directory_check_rejects_each_tenant_rule_by_field_path ... ok
 
-test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 
 $ echo "exit $?"
 exit 0
