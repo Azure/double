@@ -52,13 +52,13 @@ An application uses released Azure SDKs, MSAL, and Azure CLI exactly as publishe
 
 ## P5: No environment setup beyond install
 
-Installing Azure Double is the only change to a developer's environment except where [P4 Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) requires certificate setup. It runs as one container, or as a native process inside a container a team already uses, with no nested Docker or Podman. Traffic uses plain HTTP where the client's security checks allow it and HTTPS where required. The host trusts no new certificate unless a person runs the certificate command. No cloud account, subscription, or companion service is required.
+Installing Azure Double is the only change to a developer's environment except where [Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) requires certificate setup. It runs as one container, or as a native process inside a container a team already uses, with no nested Docker or Podman. Traffic uses plain HTTP where the client's security checks allow it and HTTPS where required. The host trusts no new certificate unless a person runs the certificate command. No cloud account, subscription, or companion service is required.
 
-Loading test data is separate from setup. App registrations, users, groups, resources, and imported Azure exports, such as an app registration manifest downloaded from the Azure portal, are inputs that a test or a person loads through a command, a file, or the portal ([P7 Tests control every input](#p7-tests-control-every-input)). Loading them never changes the machine.
+Loading test data is separate from setup. App registrations, users, groups, resources, and imported Azure exports, such as an app registration manifest downloaded from the Azure portal, are inputs that a test or a person loads through a command, a file, or the portal ([Tests control every input](#p7-tests-control-every-input)). Loading them never changes the machine.
 
 **Why:** Azure is huge and complex. Every setup step is a reason for a developer or an agent to stop.
 
-**When it may bend:** Only where [P4 Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) requires it for a specific released client. The person opts in with the certificate command in the environment where the client or browser runs. That connection uses HTTPS with certificate validation enabled.
+**When it may bend:** Only where [Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) requires it for a specific released client. The person opts in with the certificate command in the environment where the client or browser runs. That connection uses HTTPS with certificate validation enabled.
 
 **Test:** After installing, does anything on the machine, or in any account, have to change before a scenario runs?
 
@@ -84,17 +84,17 @@ A test controls every input that can change its outcome: its requests, the servi
 
 ## P8: Fake only what tests need
 
-The scope comes from real test scenarios, starting with the customers who use Azure Double. A service that already has an official Microsoft emulator, such as Azurite for Storage, isn't rebuilt. Azure Double manages that emulator through a CLI command group instead, with only the commands that the emulator's documented controls support. A feature request that conflicts with these principles gets a thank-you, the principle it conflicts with, and an invitation to fork.
+The scope comes from real test scenarios, starting with the customers who use Azure Double. When Microsoft provides an emulator or local runtime, Azure Double integrates it through its documented controls. For example, it uses Azurite for Storage and the [local runtimes for workflows and functions](workflows/official-integration.md) rather than reimplementing them. A feature request that conflicts with these principles gets a thank-you, the principle it conflicts with, and an invitation to fork.
 
 **Why:** Azure is enormous. Trying to copy all of it produces a large, slow, partly accurate clone, and saying no consistently keeps the project coherent.
 
 **When it may bend:** Request volume doesn't change scope. A maintainer changes scope by changing this file through a reviewed pull request.
 
-**Test:** Which real test scenario needs this, and if an official emulator covers the service, which of its documented controls does each command use?
+**Test:** Which real test scenario needs this? If an official emulator or local runtime exists, which of its documented controls does each command use?
 
 ## P9: No locks
 
-The shared state changes through optimistic concurrency, or through one short storage-engine transaction per operation. Azure Double's own code never takes, holds, or waits on a lock, lease, or owner election. Azure concurrency features, such as ETags and blob leases, are emulated as state with Azure's semantics.
+The shared state changes through optimistic concurrency, or through one short storage-engine transaction per operation. Azure Double's own code never takes, holds, or waits on a lock, lease, or owner election. Clients see Azure's ETag and blob lease behavior for supported operations; the fake need not use Azure's internal architecture or match its scale.
 
 **Why:** Tests run in parallel. A lock held by a crashed or paused process stalls every test behind it, and the failure looks like a hang instead of an error.
 
@@ -104,21 +104,21 @@ The shared state changes through optimistic concurrency, or through one short st
 
 ## P10: Fast
 
-Startup, requests, reset, and restore are fast enough that nobody waits on Azure Double. Each has a numeric budget set by experiment, and the build measures it.
+Startup, requests, reset, and restore each have a numeric budget set by experiment. The build benchmarks the local package against those budgets.
 
 **Why:** Developers skip slow tests. A test double that keeps the feedback loop short gets used.
 
-**When it may bend:** Fidelity required by [P3 Support only proven behavior](#p3-support-only-proven-behavior) or [P4 Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) may cost time, with the measurement and the reason stated in the change.
+**When it may bend:** Fidelity required by [Support only proven behavior](#p3-support-only-proven-behavior) or [Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) may cost time, with the measurement and the reason stated in the change.
 
 **Test:** Do measured startup and response times stay within budget after this change?
 
 ## P11: Maintainable code
 
-The code is easy to read, test, and change. Units are short and simple, interfaces are small, concerns are separate, components are loosely coupled, and the codebase is as small as the goal allows, which is sometimes not small. The SOLID principles apply. Duplication falls under [P14 Don't repeat yourself (DRY)](#p14-dont-repeat-yourself-dry), and automated tests under [P13 Evidence decides](#p13-evidence-decides). Each dependency costs build, restore, maintenance, licensing, and security effort, so Azure Double has few of them. Mechanical conventions belong in the [agent instructions](../../AGENTS.md).
+The code is easy to read, test, and change. Units are short and simple, interfaces are small, concerns are separate, components are loosely coupled, and the codebase is as small as the goal allows, which is sometimes not small. The SOLID principles apply. Duplication falls under [Don't repeat yourself (DRY)](#p14-dont-repeat-yourself-dry), and automated tests under [Evidence decides](#p13-evidence-decides). Each dependency costs build, restore, maintenance, licensing, and security effort, so Azure Double has few of them. Mechanical conventions belong in the [agent instructions](../../AGENTS.md).
 
 **Why:** Maintainable code is easier to review and extend. Every dependency is something to restore, patch, and audit.
 
-**When it may bend:** Fidelity required by [P3 Support only proven behavior](#p3-support-only-proven-behavior) or [P4 Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) may add code, with the reason stated in the change.
+**When it may bend:** Fidelity required by [Support only proven behavior](#p3-support-only-proven-behavior) or [Work with the clients customers ship](#p4-work-with-the-clients-customers-ship) may add code, with the reason stated in the change.
 
 **Test:** Can a maintainer explain why each dependency and abstraction is there, and are the units short, simple, and loosely coupled?
 
@@ -160,7 +160,7 @@ Azure Double follows the [principle of least astonishment](https://en.wikipedia.
 
 **Why:** A surprise costs attention and leads to wrong conclusions. People and agents bring expectations from Azure, the Azure CLI, and the Azure portal, and behavior that matches those expectations needs no explanation.
 
-**When it may bend:** When the expected behavior would break a higher principle, such as a fake success that [P3 Support only proven behavior](#p3-support-only-proven-behavior) forbids, the higher principle wins, and the error or documentation states the difference.
+**When it may bend:** When the expected behavior would break a higher principle, such as a fake success that [Support only proven behavior](#p3-support-only-proven-behavior) forbids, the higher principle wins, and the error or documentation states the difference.
 
 **Test:** Would a person or agent who knows Azure predict this behavior without reading its documentation?
 
