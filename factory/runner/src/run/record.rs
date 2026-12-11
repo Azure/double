@@ -23,6 +23,7 @@ pub(crate) struct Record {
     pub(crate) blocked: Option<Block>,
     pub(crate) results: Vec<StepResult>,
     pub(crate) transitions: Vec<Transition>,
+    pub(crate) repairs: Vec<Repair>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +59,7 @@ pub(crate) struct Transition {
     pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) passed: bool,
+    pub(crate) reused: bool,
 }
 
 /// Why the run can't take its next step, and what lets the same run continue.
@@ -77,6 +79,18 @@ pub(crate) enum Cause {
     UnknownOutcome,
     FailureTransition,
     MissingChecks,
+}
+
+/// Work for the role that can fix a failed check.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Repair {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    pub(crate) inputs: BTreeMap<String, String>,
+    pub(crate) expected: String,
+    pub(crate) actual: String,
+    pub(crate) artifacts: Vec<String>,
+    pub(crate) role: String,
 }
 
 /// One run's directory, `runs/<run-id>` under the state directory.
