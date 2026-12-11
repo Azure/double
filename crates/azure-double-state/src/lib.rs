@@ -11,8 +11,11 @@
 //! state, so a paused or crashed caller never blocks another caller.
 //!
 //! A [`Snapshot`] shares the map it captures, so taking one copies no entries. Restoring a
-//! snapshot or resetting the store replaces the map in one step and keeps the version counter, so
-//! a version issued before a restore or reset never matches a later write.
+//! snapshot brings back its entries with the versions they had, so a version saved in the
+//! snapshot matches again after the restore. Restoring or resetting replaces the map in one step
+//! and keeps the version counter, so a later write never reissues a version that an earlier write
+//! in the same store used. A store restores only its own snapshots, because another store's
+//! versions come from another counter.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -22,7 +25,7 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
-/// Identifies one write of one entry.
+/// Identifies one write of one entry in one store.
 ///
 /// Each successful [`Store::put`] increments the store's version by exactly one, across all
 /// keys, and the first gets version 1. A put whose precondition fails, a delete, a restore, and
@@ -97,6 +100,18 @@ impl fmt::Display for PreconditionFailed {
 
 impl Error for PreconditionFailed {}
 
+/// A store was asked to restore a snapshot of another store, and the store is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForeignSnapshot;
+
+impl fmt::Display for ForeignSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the snapshot belongs to another store")
+    }
+}
+
+impl Error for ForeignSnapshot {}
+
 /// A stored value and the version of the write that stored it.
 #[derive(Debug)]
 pub struct Versioned<V> {
@@ -117,6 +132,10 @@ impl<V> Clone for Versioned<V> {
 
 type Entries<V> = BTreeMap<Arc<str>, Versioned<V>>;
 
+/// The identity of one store. Each store allocates its own, and its snapshots share it.
+#[derive(Debug)]
+struct Origin;
+
 #[derive(Debug)]
 struct State<V> {
     entries: Arc<Entries<V>>,
@@ -129,12 +148,14 @@ struct State<V> {
 #[derive(Debug)]
 pub struct Snapshot<V> {
     entries: Arc<Entries<V>>,
+    origin: Arc<Origin>,
 }
 
 impl<V> Clone for Snapshot<V> {
     fn clone(&self) -> Self {
         Self {
             entries: Arc::clone(&self.entries),
+            origin: Arc::clone(&self.origin),
         }
     }
 }
@@ -168,6 +189,7 @@ impl<V> Snapshot<V> {
 #[derive(Debug)]
 pub struct Store<V> {
     state: ArcSwap<State<V>>,
+    origin: Arc<Origin>,
 }
 
 impl<V> Default for Store<V> {
@@ -186,6 +208,7 @@ impl<V> Store<V> {
         };
         Self {
             state: ArcSwap::from_pointee(state),
+            origin: Arc::new(Origin),
         }
     }
 
@@ -261,14 +284,25 @@ impl<V> Store<V> {
     pub fn snapshot(&self) -> Snapshot<V> {
         Snapshot {
             entries: Arc::clone(&self.state.load().entries),
+            origin: Arc::clone(&self.origin),
         }
     }
 
-    /// Replaces every entry with the entries of `snapshot`.
+    /// Replaces every entry with the entries of `snapshot`, each at the version it had when the
+    /// snapshot was taken.
     ///
-    /// The next write gets a version that no earlier write has used.
-    pub fn restore(&self, snapshot: &Snapshot<V>) {
+    /// A version saved in the snapshot matches its entry again. The next write gets a version
+    /// that no earlier write to this store has used.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForeignSnapshot`] if another store took `snapshot`. The store is then unchanged.
+    pub fn restore(&self, snapshot: &Snapshot<V>) -> Result<(), ForeignSnapshot> {
+        if !Arc::ptr_eq(&snapshot.origin, &self.origin) {
+            return Err(ForeignSnapshot);
+        }
         self.replace(&snapshot.entries);
+        Ok(())
     }
 
     /// Removes every entry.
