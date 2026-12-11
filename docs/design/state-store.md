@@ -1,6 +1,30 @@
 # State store
 
-Each Azure Double environment keeps its service state in a state store. An experiment compares two candidate stores, in memory and SQLite, on five criteria: atomic snapshot consistency, reset cost, portability, isolation, and startup.
+Each Azure Double environment keeps its service state in a state store. An experiment compares two candidate stores, in memory and SQLite, on five criteria: atomic snapshot consistency, reset cost, portability, isolation, and startup. Its measurements decide between them.
+
+## Decision
+
+The chosen store keeps each environment's state in process memory, as an immutable map behind an atomic pointer. A write publishes a new map with a compare-and-swap, and a snapshot shares the map it captures. The [`arc-swap`](https://docs.rs/arc-swap) crate provides the atomic pointer.
+
+The in-memory store does as well as SQLite or better on all five criteria:
+
+| Criterion | In memory | SQLite |
+|---|---|---|
+| Atomic snapshot consistency | No inconsistent snapshot in 6 runs. A snapshot takes 0.1 µs. | No inconsistent snapshot in 6 runs. A snapshot takes 7 to 66 µs under write load. |
+| Reset cost | Resets 1,000 entries in 51 to 80 µs, and restores them in 13 to 18 µs. | Resets 1,000 entries in 231 to 605 µs, and restores them in 3.3 to 10 ms. |
+| Portability | Compiles no C code; links with the system `cc`. Checks for every target tried. 3 crates. | Needs a C compiler for every target. 15 crates. |
+| Isolation | No leaked keys. No files or file descriptors per environment. | No leaked keys. 3 files and 5 file descriptors per environment. |
+| Startup | Creates an environment and serves a request in 0.7 to 1.0 µs. | Creates an environment and serves a request in 0.48 to 2.4 ms. |
+
+Each criterion's [results](#results) lead to the decision this way:
+
+- **Atomic snapshot consistency.** Neither store produces an inconsistent snapshot in any run, so consistency alone leaves both in. An in-memory snapshot takes 0.1 µs, and a SQLite snapshot takes 7 to 66 µs under write load, so the snapshot cost favors memory.
+- **Reset cost.** At every measured size, an in-memory restore is 250 to 1,000 times faster than a SQLite restore, and an in-memory reset is 1.7 to 9 times faster than a SQLite reset. This criterion favors memory.
+- **Portability.** The in-memory store compiles no C code and needs only the system `cc` as its linker, and its check for every other target tried succeeds without a cross compiler. SQLite compiles its bundled C source, so it needs a C compiler for each target, and every check for another target fails without one. This criterion favors memory.
+- **Isolation.** Neither store leaks a key between environments, so leaks leave both in. An in-memory environment holds no files or file descriptors, and a SQLite environment holds 3 files and 5 file descriptors, which parallel environments have to keep on separate paths. This criterion favors memory.
+- **Startup.** An in-memory environment creates and serves its first request in 0.7 to 1.0 µs, and a SQLite environment takes 0.48 to 2.4 ms. This criterion favors memory.
+
+Request cost isn't one of the five criteria, and it's the one measurement where SQLite does better. From 10,000 entries, a SQLite write is faster than an in-memory write, which copies the map. This cost is the in-memory store's main limit, and [Limits](#limits) describes how a persistent map reduces it.
 
 ## Candidates
 
@@ -131,3 +155,11 @@ Request cost isn't one of the five criteria, but [Fast](principles.md#p10-fast) 
 | Load 100,000 entries | 104,490.5 / 249,912.4 / 482,936.8 | 122,424.1 / 123,604.3 / 182,807.0 | 6,424,282.9 / 6,490,911.2 / 27,108,588.9 | 3,917,638.5 / 4,928,651.7 / 14,905,519.8 |
 
 In-memory reads are faster at every size. In-memory writes are faster at 100 entries on both filesystems and at 1,000 entries on the overlay filesystem. At 1,000 entries on tmpfs, SQLite writes are faster: the in-memory median is 34.7 µs and SQLite's is 27.0 µs. From 10,000 entries, SQLite writes are faster on both filesystems, because each in-memory write copies the map.
+## Limits
+
+- **Write cost grows with the environment.** An in-memory write copies the map, so its median cost is about 3.5 µs at 100 entries, 35 µs at 1,000, 340 µs at 10,000, and 4.9 to 6.3 ms at 100,000. A persistent map, which shares unchanged nodes between versions, makes a write's cost grow with the logarithm of the size instead.
+- **State lives in the process.** The store holds an environment's live state in memory. An environment that outlives its process needs a saved snapshot written to disk, which the store itself doesn't write.
+
+## Budget inputs
+
+[Fast](principles.md#p10-fast) sets each budget by experiment. For an environment of up to 1,000 entries, the in-memory medians in these runs are at most 0.1 µs for a snapshot, 18.2 µs for a restore, 79.9 µs for a reset, 45.1 µs for a write, 0.6 µs for a read, and 1.0 µs to create an environment and serve its first request.
