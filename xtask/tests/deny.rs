@@ -1,9 +1,17 @@
 //! Runs `cargo xtask deny` on the workspace and on fixtures that break the
 //! dependency policy in `deny.toml`.
 //!
-//! Every run gets a Cargo home in a new directory of its own, so runs that
-//! overlap, in one test process or in several, never share or delete each
-//! other's inputs. Each Cargo home holds a Git repository built from
+//! Every run gets a new directory of its own under the system temporary
+//! directory, so runs that overlap, in one test process or in several, never
+//! share or delete each other's inputs. A fixture run copies
+//! `tests/deny-fixtures` there and runs cargo-deny on its copy. Cargo
+//! and cargo-deny read `.cargo/config.toml` in every directory above the one
+//! they run in, and the temporary directory keeps the checkout's parent
+//! directories out of that walk. A test fails with a message naming the file
+//! if such a file remains above its run. The tests also remove
+//! `CARGO_REGISTRIES_CRATES_IO_PROTOCOL`, which chooses the crates.io index.
+//!
+//! Each run's Cargo home holds a Git repository built from
 //! `tests/deny-fixtures/advisory-db` in place of the advisory database that
 //! `cargo deny fetch` downloads. Its advisories are byte-for-byte copies of
 //! the same files in `rustsec/advisory-db` at commit
@@ -60,12 +68,32 @@ fn fixtures() -> PathBuf {
     workspace_root().join("tests").join("deny-fixtures")
 }
 
-fn fixture(name: &str) -> PathBuf {
-    fixtures().join(name).join("Cargo.toml")
+/// Panics if a directory at or above `directory` holds a `.cargo/config.toml`.
+/// Cargo, and cargo-deny when it looks up the crates.io index, read every such
+/// file above the directory they run in, so one that points crates.io at a
+/// mirror would replace the inputs a test builds.
+fn assert_no_cargo_config_above(directory: &Path) {
+    for ancestor in directory.ancestors() {
+        let config = ancestor.join(".cargo").join("config.toml");
+        assert!(
+            !config.exists(),
+            "{} would change the deny test run in {}, because Cargo and cargo-deny read \
+             .cargo/config.toml in every directory above the one they run in. Point the \
+             temporary directory (TMPDIR, or TMP on Windows) at a directory with no \
+             .cargo/config.toml above it, or move the checkout to such a directory.",
+            config.display(),
+            directory.display()
+        );
+    }
 }
 
-/// A Cargo home that belongs to one run. Dropping it removes its directory.
+/// The inputs of one run, in a new directory of its own under the system
+/// temporary directory: a Cargo home and, for a fixture run, copies of the
+/// fixture and the stub crates it uses. The temporary directory sits outside
+/// the checkout, so no Cargo configuration above the checkout applies.
+/// Dropping it removes the directory.
 struct CargoHome {
+    root: PathBuf,
     path: PathBuf,
 }
 
@@ -74,17 +102,33 @@ impl CargoHome {
     /// `name`. Creating a directory that already exists fails, so the next
     /// number is tried, and no two runs ever get the same directory.
     fn empty(name: &str) -> Self {
-        let parent = Path::new(env!("CARGO_TARGET_TMPDIR")).join("deny-cargo-home");
-        fs::create_dir_all(&parent).expect("the parent of the Cargo homes is created");
+        let parent = std::env::temp_dir().join("azure-double-deny-tests");
+        fs::create_dir_all(&parent).expect("the parent of the test runs is created");
         let mut number = 0_u32;
         loop {
-            let path = parent.join(format!("{name}-{number}"));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self { path },
+            let root = parent.join(format!("{name}-{number}"));
+            match fs::create_dir(&root) {
+                Ok(()) => {
+                    let path = root.join("cargo-home");
+                    fs::create_dir(&path).expect("the Cargo home is created");
+                    return Self { root, path };
+                }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
-                Err(error) => panic!("{} isn't created: {error}", path.display()),
+                Err(error) => panic!("{} isn't created: {error}", root.display()),
             }
         }
+    }
+
+    /// Copies `tests/deny-fixtures` into this run's directory, because
+    /// fixtures name the stub crates in `vendor` and each other's crates by
+    /// relative path, and returns the copied manifest of the fixture `name`.
+    fn copy_fixture(&self, name: &str) -> PathBuf {
+        let copies = self.root.join("deny-fixtures");
+        if !copies.exists() {
+            copy_dir(&fixtures(), &copies);
+        }
+        assert_no_cargo_config_above(&copies);
+        copies.join(name).join("Cargo.toml")
     }
 
     /// Creates a Cargo home for a fixture, with the fixture advisory database
@@ -104,6 +148,13 @@ impl CargoHome {
     /// `cargo vendor` copies the crates from the Cargo home that runs the
     /// tests, so it needs the crates that `cargo fetch` downloads.
     fn workspace() -> Self {
+        // The workspace test runs cargo-deny in the checkout, so only the
+        // checkout's own Cargo configuration may apply.
+        assert_no_cargo_config_above(
+            workspace_root()
+                .parent()
+                .expect("the workspace has a parent directory"),
+        );
         let home = Self::empty("workspace");
         home.add_advisory_database();
         let vendor = home.path.join("vendor");
@@ -224,7 +275,7 @@ impl CargoHome {
 impl Drop for CargoHome {
     fn drop(&mut self) {
         // A directory left behind changes no later run, which gets its own.
-        let _ = fs::remove_dir_all(&self.path);
+        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -269,9 +320,14 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// Builds the task's command. cargo-deny reads
+/// `CARGO_REGISTRIES_CRATES_IO_PROTOCOL` to choose which crates.io index to
+/// read, so the variable is removed to keep the index the test builds.
 fn xtask_deny() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-    command.arg("deny");
+    command
+        .arg("deny")
+        .env_remove("CARGO_REGISTRIES_CRATES_IO_PROTOCOL");
     command
 }
 
@@ -289,14 +345,10 @@ fn run(command: &mut Command) -> (Output, String) {
     (output, text)
 }
 
-/// Runs the task on a fixture manifest with a Cargo home built for this run.
-fn deny(manifest: &Path) -> (Output, String) {
-    let name = manifest
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .expect("the fixture has a name");
+/// Runs the task on a copy of a fixture with a Cargo home built for this run.
+fn deny(name: &str) -> (Output, String) {
     let home = CargoHome::fixture(name);
+    let manifest = home.copy_fixture(name);
     run(xtask_deny()
         .arg("--manifest-path")
         .arg(manifest)
@@ -361,7 +413,7 @@ fn deny_passes_on_workspace() {
 
 #[test]
 fn deny_rejects_disallowed_license() {
-    let (output, text) = deny(&fixture("disallowed-license"));
+    let (output, text) = deny("disallowed-license");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("licenses FAILED"), "{text}");
@@ -371,7 +423,7 @@ fn deny_rejects_disallowed_license() {
 
 #[test]
 fn deny_rejects_git_source() {
-    let (output, text) = deny(&fixture("git-source"));
+    let (output, text) = deny("git-source");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("sources FAILED"), "{text}");
@@ -383,7 +435,7 @@ fn deny_rejects_git_source() {
 
 #[test]
 fn deny_rejects_advisory() {
-    let (output, text) = deny(&fixture("advisory"));
+    let (output, text) = deny("advisory");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("advisories FAILED"), "{text}");
@@ -399,7 +451,7 @@ fn deny_rejects_advisory() {
 
 #[test]
 fn deny_rejects_transitive_advisory() {
-    let (output, text) = deny(&fixture("transitive-advisory"));
+    let (output, text) = deny("transitive-advisory");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("advisories FAILED"), "{text}");
@@ -409,7 +461,7 @@ fn deny_rejects_transitive_advisory() {
 
 #[test]
 fn deny_checks_optional_features() {
-    let (output, text) = deny(&fixture("optional-feature"));
+    let (output, text) = deny("optional-feature");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("licenses FAILED"), "{text}");
@@ -419,7 +471,7 @@ fn deny_checks_optional_features() {
 
 #[test]
 fn deny_rejects_yanked_version() {
-    let (output, text) = deny(&fixture("yanked-version"));
+    let (output, text) = deny("yanked-version");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("advisories FAILED"), "{text}");
@@ -429,7 +481,7 @@ fn deny_rejects_yanked_version() {
 
 #[test]
 fn deny_rejects_alternate_registry() {
-    let (output, text) = deny(&fixture("alternate-registry"));
+    let (output, text) = deny("alternate-registry");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("sources FAILED"), "{text}");
@@ -441,7 +493,7 @@ fn deny_rejects_alternate_registry() {
 
 #[test]
 fn deny_rejects_wildcard() {
-    let (output, text) = deny(&fixture("wildcard"));
+    let (output, text) = deny("wildcard");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("bans FAILED"), "{text}");
@@ -454,7 +506,7 @@ fn deny_rejects_wildcard() {
 
 #[test]
 fn deny_rejects_duplicate_versions() {
-    let (output, text) = deny(&fixture("duplicate-versions"));
+    let (output, text) = deny("duplicate-versions");
 
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("error[duplicate]"), "{text}");
@@ -466,12 +518,13 @@ fn deny_rejects_duplicate_versions() {
 #[test]
 fn deny_accepts_relative_manifest_path() {
     let home = CargoHome::fixture("relative-manifest-path");
+    home.copy_fixture("disallowed-license");
     let (output, text) = run(xtask_deny()
         .args([
             "--manifest-path",
-            "tests/deny-fixtures/disallowed-license/Cargo.toml",
+            "deny-fixtures/disallowed-license/Cargo.toml",
         ])
-        .current_dir(workspace_root())
+        .current_dir(&home.root)
         .env("CARGO_HOME", &home.path));
 
     assert!(!output.status.success(), "{text}");
@@ -484,7 +537,7 @@ fn deny_reports_missing_advisory_database() {
     let home = CargoHome::empty("missing-advisory-database");
     let (output, text) = run(xtask_deny()
         .arg("--manifest-path")
-        .arg(fixture("disallowed-license"))
+        .arg(home.copy_fixture("disallowed-license"))
         .env("CARGO_HOME", &home.path));
 
     assert!(!output.status.success(), "{text}");
@@ -531,8 +584,8 @@ fn overlapping_runs_of_one_fixture_both_complete() {
     use std::io::{BufRead as _, BufReader, Read as _};
     use std::process::Stdio;
 
-    let manifest = fixture("advisory");
     let first_home = CargoHome::fixture("advisory");
+    let manifest = first_home.copy_fixture("advisory");
     let cargo = stand_in_cargo(&first_home, "pausing-cargo", PAUSING_CARGO);
     let mut first = xtask_deny()
         .arg("--manifest-path")
@@ -555,7 +608,7 @@ fn overlapping_runs_of_one_fixture_both_complete() {
         assert_ne!(read, 0, "the first run ended before its check started");
     }
 
-    let (second, second_text) = deny(&manifest);
+    let (second, second_text) = deny("advisory");
     drop(first.stdin.take());
     let mut first_text = String::new();
     first_stderr
@@ -602,7 +655,7 @@ fn deny_with_refreshes(home: &CargoHome, refreshes: u32) -> (Output, String) {
     fs::write(&remaining, refreshes.to_string()).expect("the refresh count is written");
     run(xtask_deny()
         .arg("--manifest-path")
-        .arg(fixture("disallowed-license"))
+        .arg(home.copy_fixture("disallowed-license"))
         .env("CARGO_HOME", &home.path)
         .env("CARGO", &cargo)
         .env("REAL_CARGO", env!("CARGO"))

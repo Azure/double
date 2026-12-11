@@ -65,29 +65,33 @@ When the advisory database is missing, the task stops before the check and asks 
 
 ## Test the check
 
-The tests in [xtask/tests/deny.rs](../xtask/tests/deny.rs) run the task on the workspace and on fixtures in [tests/deny-fixtures](../tests/deny-fixtures), one for each way a crate can break the policy. Each fixture run gets its own Cargo home with a small advisory database and index built by the test, so the results don't depend on the database on your machine.
+The tests in [xtask/tests/deny.rs](../xtask/tests/deny.rs) run the task on the workspace and on fixtures in [tests/deny-fixtures](../tests/deny-fixtures), one for each way a crate can break the policy. Each run gets a new directory under the system temporary directory, with its own Cargo home and a small advisory database and index built by the test, so the results don't depend on the database on your machine. Each fixture run copies `tests/deny-fixtures` into that directory and checks its copy of the fixture.
+
+Cargo and cargo-deny read `.cargo/config.toml` in every directory above the one they run in, so a file there can point crates.io at a mirror the test didn't build. When a directory above a run holds a `.cargo/config.toml`, the test fails with a message that names the file. Move the temporary directory with `TMPDIR`, or `TMP` on Windows, or move the checkout, so that no such file sits above it.
 
 ```console
 $ cargo test --locked -p xtask --test deny
-   Compiling xtask v0.1.0 (/tmp/work/xtask)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
      Running tests/deny.rs (target/debug/build/xtask/5d8a803e6381f4b2/out/deny-5d8a803e6381f4b2)
 
-running 12 tests
+running 15 tests
 test deny_reports_missing_advisory_database ... ok
-test deny_passes_on_workspace ... ok
-test deny_rejects_git_source ... ok
-test deny_checks_optional_features ... ok
 test deny_accepts_relative_manifest_path ... ok
-test deny_rejects_advisory ... ok
-test deny_rejects_alternate_registry ... ok
-test deny_rejects_disallowed_license ... ok
-test deny_rejects_transitive_advisory ... ok
-test deny_rejects_duplicate_versions ... ok
 test deny_rejects_yanked_version ... ok
+test deny_rejects_git_source ... ok
 test deny_rejects_wildcard ... ok
+test deny_rejects_duplicate_versions ... ok
+test deny_checks_optional_features ... ok
+test deny_rejects_transitive_advisory ... ok
+test deny_rejects_alternate_registry ... ok
+test deny_rejects_advisory ... ok
+test deny_rejects_disallowed_license ... ok
+test deny_passes_on_workspace ... ok
+test deny_prints_the_commit_its_check_read_after_a_refresh ... ok
+test deny_stops_when_the_database_changes_during_every_check ... ok
+test overlapping_runs_of_one_fixture_both_complete ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
 
 $ echo "exit $?"
 exit 0
