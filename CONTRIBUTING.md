@@ -13,7 +13,7 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 1. Fork the repository and create a branch for your change.
 2. Keep the change focused and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
-4. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
+4. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 
 No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
