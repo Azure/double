@@ -19,12 +19,12 @@ const USAGE: &str = "\
 Usage: cargo xtask run --runtime podman <operation>
   start                              Print a new run ID
   create ID directory|network|volume ROLE
-                                     Create and print a run-owned name
+                                     Create and print a run-created name
   reserve ID container|image ROLE    Record and print a name before create or build
   publish ID ROLE PORT IMAGE [-- COMMAND ...]
                                      Start a container on its own internal network
                                      and print its loopback TCP port
-  cleanup ID                         Remove only resources the run owns";
+  cleanup ID                         Remove only resources the run created";
 
 struct Arguments<'a> {
     runtime: Runtime,
