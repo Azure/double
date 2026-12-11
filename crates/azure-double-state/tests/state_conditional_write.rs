@@ -4,7 +4,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use azure_double_state::{Precondition, PreconditionFailed, Snapshot, Store, Version};
+use azure_double_state::{
+    ForeignSnapshot, Precondition, PreconditionFailed, Snapshot, Store, Version,
+};
 
 fn entries(snapshot: &Snapshot<&'static str>) -> Vec<(String, &'static str, Version)> {
     snapshot
@@ -95,7 +97,7 @@ fn exists_and_matches_fail_when_the_entry_is_absent() {
 }
 
 #[test]
-fn version_from_before_a_restore_never_matches_a_later_write() {
+fn version_discarded_by_a_restore_never_matches_a_later_write() {
     let store = Store::new();
     let saved = store.put("account", "saved", Precondition::None).unwrap();
     let snapshot = store.snapshot();
@@ -103,7 +105,7 @@ fn version_from_before_a_restore_never_matches_a_later_write() {
         .put("account", "discarded", Precondition::Matches(saved))
         .unwrap();
 
-    store.restore(&snapshot);
+    store.restore(&snapshot).unwrap();
     assert_eq!(read(&store, "account"), Some(("saved", saved)));
     let rewritten = store
         .put("account", "rewritten", Precondition::None)
@@ -123,6 +125,50 @@ fn version_from_before_a_restore_never_matches_a_later_write() {
         .put("account", "recreated", Precondition::None)
         .unwrap();
     assert!(recreated > rewritten);
+}
+
+#[test]
+fn saved_version_matches_immediately_after_restore() {
+    let store = Store::new();
+    let saved = store.put("account", "saved", Precondition::None).unwrap();
+    let snapshot = store.snapshot();
+    let discarded = store
+        .put("account", "discarded", Precondition::Matches(saved))
+        .unwrap();
+
+    store.restore(&snapshot).unwrap();
+
+    assert_eq!(
+        store.put("account", "late", Precondition::Matches(discarded)),
+        Err(PreconditionFailed {
+            current: Some(saved)
+        })
+    );
+    assert_eq!(
+        store.put("account", "kept", Precondition::Matches(saved)),
+        Ok(Version::new(discarded.get() + 1))
+    );
+}
+
+#[test]
+fn store_rejects_a_snapshot_of_another_store() {
+    let source = Store::new();
+    let first = source.put("account", "first", Precondition::None).unwrap();
+    source
+        .put("account", "second", Precondition::Matches(first))
+        .unwrap();
+    let foreign = source.snapshot();
+    let store = Store::new();
+    let kept = store.put("account", "kept", Precondition::None).unwrap();
+    let before = entries(&store.snapshot());
+
+    assert_eq!(store.restore(&foreign), Err(ForeignSnapshot));
+
+    assert_eq!(entries(&store.snapshot()), before);
+    assert_eq!(
+        store.put("account", "next", Precondition::Matches(kept)),
+        Ok(Version::new(kept.get() + 1))
+    );
 }
 
 #[test]
