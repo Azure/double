@@ -15,8 +15,10 @@ graph LR
         xtask["xtask<br/>development tasks"]
     end
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
+    portal["portal<br/>static pages, built with Node.js"]
     policy["Cargo.toml and clippy.toml<br/>lint policy"]
     xtask -- "runs Clippy on" --> fixtures
+    xtask -- "builds" --> portal
     xtask -- "reads workspace lints from" --> policy
     policy -- "applies to" --> cli
     policy -- "applies to" --> xtask
@@ -27,6 +29,8 @@ graph LR
 | `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses the arguments and writes help, the version, or a usage error. The [CLI guide](cli.md) shows its output. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
+
+The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs` renders static pages that identify the local test environment and bundles the [Fluent UI](https://github.com/microsoft/fluentui) link component into one local script. The [portal page](portal.md) shows the pages, and the [portal README](../portal/README.md) describes building and checking them.
 
 The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml) and its formatting in [rustfmt.toml](../rustfmt.toml).
 
