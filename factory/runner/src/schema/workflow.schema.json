@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Factory workflow",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "inputs", "required_checks", "start", "steps"],
+  "properties": {
+    "name": { "$ref": "#/$defs/identifier" },
+    "inputs": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } },
+    "required_checks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/identifier" }
+    },
+    "start": { "$ref": "#/$defs/identifier" },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "text": { "type": "string", "pattern": "\\S" },
+    "argv": { "type": "array", "minItems": 1, "prefixItems": [{ "$ref": "#/$defs/text" }], "items": { "type": "string" } },
+    "target": { "$ref": "#/$defs/identifier", "description": "A step identifier, `complete`, or `blocked`." },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "inputs",
+        "output_schema",
+        "validation",
+        "transitions",
+        "limits",
+        "after_interruption"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier", "not": { "enum": ["complete", "blocked"] } },
+        "kind": { "enum": ["command", "agent", "workflow"] },
+        "command": { "$ref": "#/$defs/argv" },
+        "agent": { "$ref": "#/$defs/text" },
+        "workflow": { "$ref": "#/$defs/identifier" },
+        "inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "output_schema": { "$ref": "#/$defs/text", "description": "A JSON Schema file, relative to the workflow file." },
+        "validation": { "$ref": "#/$defs/argv" },
+        "checks": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "transitions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["success", "failure"],
+          "properties": {
+            "success": { "$ref": "#/$defs/target" },
+            "failure": { "$ref": "#/$defs/target", "not": { "const": "complete" } },
+            "branches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["when", "to"],
+                "properties": {
+                  "when": { "type": "string", "pattern": "^/", "description": "A JSON pointer to a boolean in the checked output." },
+                  "to": { "$ref": "#/$defs/target" }
+                }
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["attempts", "minutes", "spending"],
+          "properties": {
+            "attempts": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+            "minutes": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+            "spending": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 }
+          }
+        },
+        "after_interruption": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["mode"],
+              "properties": { "mode": { "const": "rerun" } }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["mode", "command"],
+              "properties": { "mode": { "const": "verify" }, "command": { "$ref": "#/$defs/argv" } }
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }] } },
+        { "properties": { "kind": { "const": "agent" } }, "required": ["agent"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["workflow"] }] } },
+        { "properties": { "kind": { "const": "workflow" } }, "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["agent"] }] } }
+      ]
+    }
+  }
+}

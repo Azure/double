@@ -1,0 +1,829 @@
+//! The workflow validator accepts the service build and rejects each broken contract.
+#![cfg(test)]
+
+use boon::{Compiler, Schemas};
+use serde_json::{Map, Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+    time::Duration,
+};
+use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+/// A private copy of the fixture directory, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("validate-{test}-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        fs::create_dir_all(root.join("schemas")).unwrap();
+        for entry in fs::read_dir(Path::new(FIXTURES).join("schemas")).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), root.join("schemas").join(entry.file_name())).unwrap();
+        }
+        Self(root)
+    }
+
+    fn validate(&self, workflow: &Value) -> Output {
+        let mut text = String::new();
+        YamlEmitter::new(&mut text)
+            .dump(&to_yaml(workflow))
+            .unwrap();
+        self.validate_text(&text)
+    }
+
+    fn validate_text(&self, text: &str) -> Output {
+        let path = self.0.join("workflow.yaml");
+        fs::write(&path, text).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_runner"))
+            .args(["validate", "--workflow"])
+            .arg(&path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A search that never ends would otherwise hang the test run: poll for about 10 seconds.
+        let mut polls = 0;
+        while child.try_wait().unwrap().is_none() {
+            polls += 1;
+            if polls > 2000 {
+                child.kill().unwrap();
+                panic!("the validator ran for more than 10 seconds");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        child.wait_with_output().unwrap()
+    }
+}
+
+fn service_build_text() -> String {
+    fs::read_to_string(Path::new(FIXTURES).join("service-build.yaml")).unwrap()
+}
+
+fn service_build() -> Value {
+    let documents = YamlLoader::load_from_str(&service_build_text()).unwrap();
+    to_value(&documents[0])
+}
+
+/// Converts the fixture's YAML into JSON values that a test can edit.
+fn to_value(node: &Yaml) -> Value {
+    match node {
+        Yaml::String(text) => text.as_str().into(),
+        Yaml::Integer(number) => (*number).into(),
+        Yaml::Boolean(flag) => (*flag).into(),
+        Yaml::Array(items) => items.iter().map(to_value).collect(),
+        Yaml::Hash(entries) => entries
+            .iter()
+            .map(|(key, value)| (key.as_str().unwrap().to_owned(), to_value(value)))
+            .collect::<Map<_, _>>()
+            .into(),
+        other => panic!("unexpected fixture value {other:?}"),
+    }
+}
+
+fn to_yaml(value: &Value) -> Yaml {
+    match value {
+        Value::Null => Yaml::Null,
+        Value::Bool(flag) => Yaml::Boolean(*flag),
+        Value::Number(number) => number
+            .as_i64()
+            .map_or_else(|| Yaml::Real(number.to_string()), Yaml::Integer),
+        Value::String(text) => Yaml::String(text.clone()),
+        Value::Array(items) => Yaml::Array(items.iter().map(to_yaml).collect()),
+        Value::Object(entries) => Yaml::Hash(
+            entries
+                .iter()
+                .map(|(key, value)| (Yaml::String(key.clone()), to_yaml(value)))
+                .collect(),
+        ),
+    }
+}
+
+fn step<'a>(workflow: &'a mut Value, id: &str) -> &'a mut Value {
+    workflow["steps"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|step| step["id"] == id)
+        .unwrap()
+}
+
+fn rejected(output: &Output) -> String {
+    assert!(
+        !output.status.success(),
+        "expected a nonzero exit, got {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout)
+    );
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+#[test]
+fn validate_accepts_valid_workflow() {
+    let output = Scratch::new("valid").validate_text(&service_build_text());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
+
+#[test]
+fn validate_rejects_missing_transition() {
+    let mut workflow = service_build();
+    step(&mut workflow, "build-the-fake")["transitions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("failure")
+        .unwrap();
+    let error = rejected(&Scratch::new("transition").validate(&workflow));
+    assert!(
+        error.contains("step `build-the-fake`") && error.contains("failure transition"),
+        "{error}"
+    );
+}
+
+#[test]
+fn validate_rejects_unbounded_step() {
+    let mut workflow = service_build();
+    step(&mut workflow, "run-acceptance")["limits"]
+        .as_object_mut()
+        .unwrap()
+        .remove("attempts")
+        .unwrap();
+    let error = rejected(&Scratch::new("unbounded").validate(&workflow));
+    assert!(
+        error.contains("step `run-acceptance`") && error.contains("attempt limit"),
+        "{error}"
+    );
+}
+
+#[test]
+fn validate_rejects_unreachable_complete() {
+    let mut workflow = service_build();
+    step(&mut workflow, "build-the-fake")["transitions"]["success"] = "publish-results".into();
+    let error = rejected(&Scratch::new("skipped-check").validate(&workflow));
+    let path = "select-scope -> discover-behavior -> write-and-validate-scenarios \
+                -> build-the-fake -> publish-results -> complete";
+    assert!(error.contains(path), "{error}");
+    assert!(
+        error.contains("package") && error.contains("acceptance"),
+        "{error}"
+    );
+}
+
+/// Runs the validator on edited fixture text and returns the findings it must report.
+fn text_rejected(label: &str, text: &str) -> String {
+    rejected(&Scratch::new(label).validate_text(text))
+}
+
+#[test]
+fn validate_rejects_ambiguous_yaml() {
+    let fixture = service_build_text();
+    let edit = |from: &str, to: &str| {
+        assert!(fixture.contains(from), "{from}");
+        fixture.replacen(from, to, 1)
+    };
+    let cases = [
+        (
+            "repeated key",
+            edit(
+                "start: select-scope\n",
+                "start: select-scope\nstart: publish-results\n",
+            ),
+            "line 5 column 1: key `start` appears more than once",
+        ),
+        (
+            "repeated nested key",
+            edit("spending: 5 }", "spending: 5, attempts: 3 }"),
+            "key `attempts` appears more than once",
+        ),
+        (
+            "anchor and alias",
+            edit(
+                "limits: { attempts: 2, minutes: 30, spending: 5 }",
+                "limits: &bounds { attempts: 2, minutes: 30, spending: 5 }",
+            )
+            .replacen(
+                "limits: { attempts: 1, minutes: 480, spending: 60 }",
+                "limits: *bounds",
+                1,
+            ),
+            "anchors and aliases are not supported",
+        ),
+        (
+            "anchored scalar",
+            edit("agent: Linden\n", "agent: &who Linden\n"),
+            "line 8 column 17: anchors and aliases are not supported",
+        ),
+        (
+            "anchored sequence",
+            edit(
+                "inputs: [service, use-case, versions]",
+                "inputs: &i [service, use-case, versions]",
+            ),
+            "line 9 column 16: anchors and aliases are not supported",
+        ),
+        (
+            "second document",
+            format!("{fixture}---\nname: other\n"),
+            "more than one YAML document",
+        ),
+        ("no document", String::new(), "contains no YAML document"),
+        (
+            "collection key",
+            format!("? [name]\n: other\n{fixture}"),
+            "line 1 column 3: a mapping key is not a string",
+        ),
+        (
+            "number key",
+            format!("1: other\n{fixture}"),
+            "the document has a key that is not a string",
+        ),
+        (
+            "empty value",
+            edit("agent: Linden\n", "agent:\n"),
+            "`/steps/0/agent` is null; no workflow field accepts null",
+        ),
+        (
+            "spending of 2^63",
+            edit("spending: 5 }", "spending: 9223372036854775808 }"),
+            "`/steps/0/limits/spending` is `9223372036854775808`, not a 64-bit signed integer",
+        ),
+        (
+            "fraction",
+            edit("spending: 5 }", "spending: 5.5 }"),
+            "`/steps/0/limits/spending` is `5.5`, not a 64-bit signed integer",
+        ),
+    ];
+    for (name, text, finding) in cases {
+        let error = text_rejected("yaml", &text);
+        assert!(error.contains(finding), "{name}: {error}");
+    }
+}
+
+#[test]
+fn validate_rejects_misspelled_field() {
+    let text = service_build_text().replacen("after_interruption:", "after_interuption:", 1);
+    let error = text_rejected("misspelled", &text);
+    assert!(
+        error.contains("unknown field `after_interuption`"),
+        "{error}"
+    );
+}
+
+type Edit = fn(&mut Value);
+
+/// Edited copies that are still valid, because they spell the same values differently or sit at
+/// a bound.
+const VALID: [(&str, Edit); 3] = [
+    ("service build", |_| {}),
+    ("whole number written as a float", |w| {
+        step(w, "select-scope")["limits"]["spending"] = 5.0.into();
+    }),
+    ("largest spending limit", |w| {
+        step(w, "select-scope")["limits"]["spending"] = i64::MAX.into();
+    }),
+];
+
+fn remove(workflow: &mut Value, id: &str, object: &str, field: &str) {
+    let step = step(workflow, id);
+    let target = if object.is_empty() {
+        step
+    } else {
+        &mut step[object]
+    };
+    target.as_object_mut().unwrap().remove(field).unwrap();
+}
+
+fn push(list: &mut Value, item: impl Into<Value>) {
+    list.as_array_mut().unwrap().push(item.into());
+}
+
+/// Edited copies of the fixture, each broken in one way, with the finding the validator reports.
+const CASES: &[(&str, &str, Edit)] = &[
+    ("extra top-level field", "unknown field `owner`", |w| {
+        w["owner"] = "factory".into();
+    }),
+    (
+        "uppercase workflow name",
+        "workflow `Service-Build` must start with a lowercase letter",
+        |w| {
+            w["name"] = "Service-Build".into();
+        },
+    ),
+    (
+        "repeated workflow input",
+        "input `service` is declared more than once",
+        |w| {
+            push(&mut w["inputs"], "service");
+        },
+    ),
+    (
+        "repeated required check",
+        "required check `package` is declared more than once",
+        |w| {
+            push(&mut w["required_checks"], "package");
+        },
+    ),
+    (
+        "no required checks",
+        "between 1 and 64 required checks",
+        |w| {
+            w["required_checks"] = json!([]);
+        },
+    ),
+    (
+        "65 required checks",
+        "between 1 and 64 required checks",
+        |w| {
+            w["required_checks"] = (0..65).map(|n| format!("check-{n}")).collect();
+        },
+    ),
+    (
+        "no steps",
+        "start step `select-scope` does not exist",
+        |w| {
+            w["steps"] = json!([]);
+        },
+    ),
+    ("no start", "missing field `start`", |w| {
+        w.as_object_mut().unwrap().remove("start");
+    }),
+    (
+        "missing start step",
+        "start step `begin` does not exist",
+        |w| {
+            w["start"] = "begin".into();
+        },
+    ),
+    (
+        "repeated step",
+        "step `publish-results` is declared more than once",
+        |w| {
+            let copy = step(w, "publish-results").clone();
+            push(&mut w["steps"], copy);
+        },
+    ),
+    (
+        "step named complete",
+        "step `complete` uses a reserved target name",
+        |w| {
+            step(w, "publish-results")["id"] = "complete".into();
+        },
+    ),
+    (
+        "step named blocked",
+        "step `blocked` uses a reserved target name",
+        |w| {
+            step(w, "publish-results")["id"] = "blocked".into();
+        },
+    ),
+    (
+        "step id with a leading digit",
+        "step `9publish` must start with a lowercase letter",
+        |w| {
+            step(w, "publish-results")["id"] = "9publish".into();
+        },
+    ),
+    (
+        "step named like an input",
+        "step `publish-results` has the same name as an input",
+        |w| {
+            push(&mut w["inputs"], "publish-results");
+        },
+    ),
+    (
+        "required check that no step passes",
+        "no step passes required check `review`",
+        |w| {
+            push(&mut w["required_checks"], "review");
+        },
+    ),
+    ("extra step field", "unknown field `notes`", |w| {
+        step(w, "build-the-fake")["notes"] = "extra".into();
+    }),
+    ("no kind", "step `build-the-fake`: no kind", |w| {
+        remove(w, "build-the-fake", "", "kind");
+    }),
+    (
+        "agent field on a command step",
+        "a command step has an `agent` field",
+        |w| {
+            step(w, "check-and-repair")["agent"] = "Rowan".into();
+        },
+    ),
+    (
+        "null agent on a command step",
+        "`/steps/5/agent` is null",
+        |w| {
+            step(w, "check-and-repair")["agent"] = Value::Null;
+        },
+    ),
+    (
+        "null workflow on an agent step",
+        "`/steps/4/workflow` is null",
+        |w| {
+            step(w, "build-the-fake")["workflow"] = Value::Null;
+        },
+    ),
+    (
+        "blank command program",
+        "a command step needs its `command` field",
+        |w| {
+            step(w, "check-and-repair")["command"] = json!([" ", "test"]);
+        },
+    ),
+    (
+        "command step without a command",
+        "step `check-and-repair`: a command step needs its `command` field",
+        |w| {
+            remove(w, "check-and-repair", "", "command");
+        },
+    ),
+    (
+        "blank agent",
+        "step `select-scope`: an agent step needs its `agent` field",
+        |w| {
+            step(w, "select-scope")["agent"] = " ".into();
+        },
+    ),
+    (
+        "malformed child workflow name",
+        "step `official-integration`: a workflow step needs its `workflow` field",
+        |w| {
+            step(w, "official-integration")["workflow"] = "Official_Integration".into();
+        },
+    ),
+    (
+        "no inputs list",
+        "step `build-the-fake`: no inputs list",
+        |w| {
+            remove(w, "build-the-fake", "", "inputs");
+        },
+    ),
+    (
+        "unknown input",
+        "input `scenarios` is neither a workflow input nor another step",
+        |w| {
+            step(w, "build-the-fake")["inputs"] = json!(["scenarios"]);
+        },
+    ),
+    (
+        "step that lists itself as an input",
+        "step `build-the-fake`: input `build-the-fake` is neither a workflow input nor another step",
+        |w| {
+            push(&mut step(w, "build-the-fake")["inputs"], "build-the-fake");
+        },
+    ),
+    (
+        "no output schema",
+        "step `build-the-fake`: no output schema",
+        |w| {
+            remove(w, "build-the-fake", "", "output_schema");
+        },
+    ),
+    (
+        "absent output schema file",
+        "output schema `schemas/absent.schema.json`:",
+        |w| {
+            step(w, "build-the-fake")["output_schema"] = "schemas/absent.schema.json".into();
+        },
+    ),
+    (
+        "absolute output schema",
+        "output schema `/schemas/result.schema.json` must be relative to the workflow",
+        |w| {
+            step(w, "build-the-fake")["output_schema"] = "/schemas/result.schema.json".into();
+        },
+    ),
+    (
+        "output schema that isn't an object",
+        "output schema `schemas/not-an-object.json` is not a JSON object",
+        |w| {
+            step(w, "build-the-fake")["output_schema"] = "schemas/not-an-object.json".into();
+        },
+    ),
+    (
+        "no validation command",
+        "step `discover-behavior`: no validation command",
+        |w| {
+            remove(w, "discover-behavior", "", "validation");
+        },
+    ),
+    (
+        "blank validation program",
+        "the validation command has no program",
+        |w| {
+            step(w, "discover-behavior")["validation"] = json!([" "]);
+        },
+    ),
+    (
+        "undeclared check",
+        "`review` is not a required check of the workflow",
+        |w| {
+            step(w, "build-the-fake")["checks"] = json!(["review"]);
+        },
+    ),
+    (
+        "no success transition",
+        "step `build-the-fake`: no success transition",
+        |w| {
+            remove(w, "build-the-fake", "transitions", "success");
+        },
+    ),
+    (
+        "no transitions",
+        "step `build-the-fake`: no success transition",
+        |w| {
+            remove(w, "build-the-fake", "", "transitions");
+        },
+    ),
+    (
+        "no failure transition",
+        "step `build-the-fake`: no failure transition",
+        |w| {
+            remove(w, "build-the-fake", "transitions", "failure");
+        },
+    ),
+    (
+        "failure completes",
+        "a failure transition cannot complete the workflow",
+        |w| {
+            step(w, "run-acceptance")["transitions"]["failure"] = "complete".into();
+        },
+    ),
+    ("extra transition field", "unknown field `retry`", |w| {
+        step(w, "build-the-fake")["transitions"]["retry"] = "build-the-fake".into();
+    }),
+    (
+        "unknown success target",
+        "step `run-acceptance`: transition to unknown step `publish`",
+        |w| {
+            step(w, "run-acceptance")["transitions"]["success"] = "publish".into();
+        },
+    ),
+    (
+        "unknown failure target",
+        "step `publish-results`: transition to unknown step `blokced`",
+        |w| {
+            step(w, "publish-results")["transitions"]["failure"] = "blokced".into();
+        },
+    ),
+    ("extra branch field", "unknown field `otherwise`", |w| {
+        step(w, "select-scope")["transitions"]["branches"][0]["otherwise"] = "blocked".into();
+    }),
+    (
+        "branch condition without a slash",
+        "branch condition `official_implementation` is not a boolean",
+        |w| {
+            step(w, "select-scope")["transitions"]["branches"][0]["when"] =
+                "official_implementation".into();
+        },
+    ),
+    (
+        "branch on a list",
+        "branch condition `/operations` is not a boolean",
+        |w| {
+            step(w, "select-scope")["transitions"]["branches"][0]["when"] = "/operations".into();
+        },
+    ),
+    (
+        "no attempt limit",
+        "step `run-acceptance`: no attempt limit",
+        |w| {
+            remove(w, "run-acceptance", "limits", "attempts");
+        },
+    ),
+    (
+        "no limits",
+        "step `run-acceptance`: no attempt limit",
+        |w| {
+            remove(w, "run-acceptance", "", "limits");
+        },
+    ),
+    (
+        "zero attempt limit",
+        "the attempt limit must be at least 1",
+        |w| {
+            step(w, "run-acceptance")["limits"]["attempts"] = 0.into();
+        },
+    ),
+    ("attempt limit beyond 32 bits", "expected u32", |w| {
+        step(w, "run-acceptance")["limits"]["attempts"] = 4_294_967_296_u64.into();
+    }),
+    (
+        "no time limit",
+        "step `run-acceptance`: no time limit",
+        |w| {
+            remove(w, "run-acceptance", "limits", "minutes");
+        },
+    ),
+    (
+        "zero time limit",
+        "the time limit must be at least 1 minute",
+        |w| {
+            step(w, "publish-results")["limits"]["minutes"] = 0.into();
+        },
+    ),
+    ("time limit beyond 32 bits", "expected u32", |w| {
+        step(w, "publish-results")["limits"]["minutes"] = 4_294_967_296_u64.into();
+    }),
+    (
+        "no spending limit",
+        "step `select-scope`: no spending limit",
+        |w| {
+            remove(w, "select-scope", "limits", "spending");
+        },
+    ),
+    (
+        "fractional spending limit",
+        "`/steps/0/limits/spending` is `5.5`, not a 64-bit signed integer",
+        |w| {
+            step(w, "select-scope")["limits"]["spending"] = 5.5.into();
+        },
+    ),
+    ("negative spending limit", "expected u64", |w| {
+        step(w, "select-scope")["limits"]["spending"] = (-1).into();
+    }),
+    (
+        "spending limit beyond 63 bits",
+        "is `18446744073709551615`, not a 64-bit signed integer",
+        |w| {
+            // The schema validator compares numbers as floats, so this case stays well past 2^63;
+            // `validate_rejects_ambiguous_yaml` checks the exact bound.
+            step(w, "select-scope")["limits"]["spending"] = u64::MAX.into();
+        },
+    ),
+    ("extra limit", "unknown field `retries`", |w| {
+        step(w, "run-acceptance")["limits"]["retries"] = 2.into();
+    }),
+    (
+        "no interruption behavior",
+        "step `build-the-fake`: no behavior after interruption",
+        |w| {
+            remove(w, "build-the-fake", "", "after_interruption");
+        },
+    ),
+    ("verify without a command", "missing field `command`", |w| {
+        step(w, "publish-results")["after_interruption"] = json!({ "mode": "verify" });
+    }),
+    (
+        "verify with a blank program",
+        "the interruption check command has no program",
+        |w| {
+            step(w, "publish-results")["after_interruption"]["command"] = json!([""]);
+        },
+    ),
+    (
+        "verify with an extra field",
+        "unknown field `retries`",
+        |w| {
+            step(w, "publish-results")["after_interruption"]["retries"] = 2.into();
+        },
+    ),
+    ("rerun with a command", "unknown field `command`", |w| {
+        step(w, "build-the-fake")["after_interruption"]["command"] = json!(["cargo", "build"]);
+    }),
+    (
+        "skipped check",
+        "path select-scope -> discover-behavior -> write-and-validate-scenarios -> build-the-fake -> publish-results -> complete reaches complete without passing required checks `package`, `acceptance`",
+        |w| {
+            step(w, "build-the-fake")["transitions"]["success"] = "publish-results".into();
+        },
+    ),
+    (
+        "repair loop skips a check",
+        "path select-scope -> discover-behavior -> write-and-validate-scenarios -> build-the-fake -> check-and-repair -> run-acceptance -> publish-results -> complete reaches complete without passing required checks `package`",
+        |w| {
+            step(w, "check-and-repair")["transitions"]["failure"] = "run-acceptance".into();
+        },
+    ),
+    (
+        "failure back to the start",
+        "path select-scope -> discover-behavior -> write-and-validate-scenarios -> build-the-fake -> publish-results -> complete reaches complete without passing required checks `package`, `acceptance`",
+        |w| {
+            step(w, "discover-behavior")["transitions"]["failure"] = "select-scope".into();
+            step(w, "build-the-fake")["transitions"]["success"] = "publish-results".into();
+        },
+    ),
+    (
+        "shorter of two skipping paths",
+        "path select-scope -> discover-behavior -> write-and-validate-scenarios -> run-acceptance -> publish-results -> complete reaches complete without passing required checks `scenarios`, `package`",
+        |w| {
+            step(w, "write-and-validate-scenarios")["transitions"]["failure"] =
+                "run-acceptance".into();
+        },
+    ),
+    (
+        "no path to complete",
+        "no path from `select-scope` reaches complete",
+        |w| {
+            step(w, "official-integration")["transitions"]["success"] = "blocked".into();
+            step(w, "publish-results")["transitions"]["success"] = "blocked".into();
+        },
+    ),
+    (
+        "unreachable step",
+        "step `select-scope` is unreachable from the start step",
+        |w| {
+            w["start"] = "discover-behavior".into();
+        },
+    ),
+];
+
+/// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
+/// match a name in one field against the names declared in another.
+const CHECKER_ONLY: &[&str] = &[
+    "missing start step",
+    "absolute output schema",
+    "output schema that isn't an object",
+    "repeated step",
+    "step named like an input",
+    "required check that no step passes",
+    "unknown input",
+    "step that lists itself as an input",
+    "absent output schema file",
+    "undeclared check",
+    "unknown success target",
+    "unknown failure target",
+    "branch on a list",
+    "skipped check",
+    "repair loop skips a check",
+    "failure back to the start",
+    "shorter of two skipping paths",
+    "no path to complete",
+    "unreachable step",
+];
+
+#[test]
+fn validate_reports_each_broken_contract() {
+    let scratch = Scratch::new("contract");
+    for (name, edit) in VALID {
+        let mut workflow = service_build();
+        edit(&mut workflow);
+        let output = scratch.validate(&workflow);
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    for (name, finding, edit) in CASES {
+        let mut workflow = service_build();
+        edit(&mut workflow);
+        let error = rejected(&scratch.validate(&workflow));
+        assert!(error.contains(finding), "{name}: {error}");
+    }
+}
+
+const SCHEMA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/schema/workflow.schema.json"
+);
+
+fn schema_accepts(workflow: &Value) -> bool {
+    let mut schemas = Schemas::new();
+    let schema = Compiler::new()
+        .compile(SCHEMA, &mut schemas)
+        .expect("compile the workflow schema");
+    schemas.validate(workflow, schema).is_ok()
+}
+
+/// The schema accepts every copy the validator accepts and rejects every copy the validator
+/// rejects, except the ones listed in `CHECKER_ONLY`.
+#[test]
+fn schema_and_checker_agree_on_fixtures() {
+    for (name, edit) in VALID {
+        let mut workflow = service_build();
+        edit(&mut workflow);
+        assert!(schema_accepts(&workflow), "{name}");
+    }
+    for &name in CHECKER_ONLY {
+        assert!(CASES.iter().any(|case| case.0 == name), "{name}");
+    }
+    for (name, _, edit) in CASES {
+        let mut workflow = service_build();
+        edit(&mut workflow);
+        assert_eq!(
+            schema_accepts(&workflow),
+            CHECKER_ONLY.contains(name),
+            "{name}: schema accepts"
+        );
+    }
+}
