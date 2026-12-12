@@ -53,6 +53,7 @@ These changes are waiting for the next release.
 - A service-build run records an operation or a request that another emulated service provides, instead of implementing it. The service registry, `docs/services/services.yaml`, names the services a run can point to. ([#83](https://github.com/Azure/double/pull/83) by [@nihaue](https://github.com/nihaue))
 - Under step contract 3, select-scope quotes or sets aside every block of the use case, and the scenarios cover each quoted requirement or list it as unsupported with a source. ([#84](https://github.com/Azure/double/pull/84) by [@nihaue](https://github.com/nihaue))
 - The service-build step checks fail a test that several implemented scenarios cite and a locked or required scenario that names no client release, and they judge only locked scenarios in the evaluation. ([#85](https://github.com/Azure/double/pull/85) by [@nihaue](https://github.com/nihaue))
+- The service build ends by writing the service's page under `docs/services/`, with a coverage matrix that `prompts --coverage-matrix` generates and Portal screenshots in light and dark themes. ([#86](https://github.com/Azure/double/pull/86) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
