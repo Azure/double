@@ -35,7 +35,7 @@ const ENDPOINTS: [(&str, u16); 5] = [
     ("graph", 7403),
     ("keyVault", 7404),
 ];
-const CHECKS: usize = 25;
+const CHECKS: usize = 27;
 /// A path that no Azure service API uses, so no provider route serves it.
 const UNROUTED: &str = "azure-double-artifact-check/unrouted";
 /// The first port Linux lets every program listen on, as it is on a host. The check sets it, since
@@ -66,6 +66,9 @@ const NO_NAMES: &str = "Azure Double lists no host names, because every listener
 /// What the installer says, in place of the question, when `azure-double hosts apply` would add
 /// nothing and only take out entries that the running instance doesn't use. The entries follow.
 const UNUSED: &str = "Name resolution needs nothing added for the Azure Double running now, so the installer leaves /etc/hosts as it is. That Azure Double doesn't use these entries, and 'azure-double hosts apply' would take them out while it runs:";
+/// What the installer says, as root, when the installed program has the port permission and
+/// installing would take it away without giving it back.
+const KEPT: &str = "azure-double: /usr/local/bin/azure-double has the permission to listen on ports below 1024 that 'azure-double hosts apply' gave it, and installing replaces that file, which takes the permission away. The installer gives the permission back only when it points Azure's host names at Azure Double, which it didn't, so ";
 
 type Check = Result<(), String>;
 
@@ -320,9 +323,15 @@ fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
         }),
         ("install-root-yes", &|| target.install_root_yes(release)),
         ("install-root-again", &|| target.install_root_again(release)),
+        ("install-root-upgrade-kept", &|| {
+            target.install_root_upgrade_kept(release)
+        }),
         ("install-root-set-up", &|| open.install_root_set_up(release)),
         ("install-root-unused-names", &|| {
             open.install_root_unused_names(release)
+        }),
+        ("install-root-yes-unused-names", &|| {
+            open.install_root_yes_unused_names(release)
         }),
         ("version", &|| target.version(&release.version)),
         ("help", &|| target.help()),
@@ -394,6 +403,28 @@ fn undo_set_up() -> String {
 /// The line after [`UNUSED`] and its entries as root.
 fn undo_unused() -> String {
     format!("To undo the setup, run: {PACKAGE} hosts remove")
+}
+
+/// [`UNUSED`], the block's entries, and [`undo_unused`], as the installer prints them as root.
+fn unused_entries() -> String {
+    format!(
+        "{UNUSED}\n\
+         - 127.0.0.1 management.azure.com\n\
+         - 127.0.0.1 login.microsoftonline.com\n\
+         - 127.0.0.1 graph.microsoft.com\n\
+         {}\n",
+        undo_unused()
+    )
+}
+
+/// The lines after [`KEPT`] and its ending as root, which say how to upgrade.
+fn upgrade(release: &Release) -> String {
+    format!(
+        "To install {PACKAGE} {} and give it the permission, run: sh {} --name-resolution yes\n\
+         To install it without the permission, first undo the change with: {PACKAGE} hosts remove\n",
+        release.version,
+        release.installer()
+    )
 }
 
 fn describe(output: &Output) -> String {
@@ -568,6 +599,85 @@ impl Target<'_> {
                 "{after}, {program} has the file capabilities {held:?}, not {expected:?}"
             ))
         }
+    }
+
+    /// The inode number of `file`, which a rename keeps and a new file doesn't.
+    fn inode(&self, file: &str) -> Result<String, String> {
+        let output = self.root("stat -c %i \"$1\"", &[file])?;
+        expect(
+            output.status.success(),
+            &format!("stat {file} failed"),
+            &output,
+        )?;
+        Ok(text(&output.stdout).trim().to_owned())
+    }
+
+    /// Checks that no hidden file, such as one the installer set aside or staged, is left beside
+    /// the files the installer installs as root.
+    fn no_hidden_files(&self, after: &str) -> Check {
+        let output = self.root(
+            "for file in /usr/local/bin/.* /usr/local/share/doc/azure-double/.*; do \
+             case \"$file\" in */. | */..) ;; *) [ ! -e \"$file\" ] || echo \"$file\" ;; esac; \
+             done",
+            &[],
+        )?;
+        expect(
+            output.status.success() && output.stdout.is_empty(),
+            &format!("{after}, the installer left hidden files beside the installed files"),
+            &output,
+        )
+    }
+
+    /// Puts name resolution in place from a known start, so a check doesn't depend on the checks
+    /// before it: copies in the release, puts `/etc/hosts` back as the container started, and
+    /// installs as root with `--name-resolution yes`, which writes the block.
+    fn set_up_name_resolution(&self, release: &Release) -> Check {
+        self.archive(release)?;
+        let reset = self.root("cat \"$1\" > /etc/hosts", &[ORIGINAL_HOSTS])?;
+        expect(
+            reset.status.success(),
+            "could not put /etc/hosts back as the container started",
+            &reset,
+        )?;
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.root("sh \"$1\" --name-resolution yes", &[&installer])?;
+        expect(
+            output.status.success(),
+            "--name-resolution yes as root failed while setting up the check",
+            &output,
+        )?;
+        self.hosts_have_the_block("after --name-resolution yes while setting up the check")
+    }
+
+    /// Checks that `dev` can start `program` with a listener on port 443 and no other step, which
+    /// needs the port permission where Linux keeps that port for privileged programs.
+    fn starts_on_443(&self, program: &str, after: &str) -> Check {
+        let (pid, _, ready) = self
+            .launch_program(
+                "port-443",
+                program,
+                &[
+                    "start",
+                    "--graph-origin",
+                    "https://localhost",
+                    "--output",
+                    "json",
+                ],
+            )
+            .map_err(|error| {
+                format!(
+                    "{after}, dev could not start {program} with a listener on port 443: {error}"
+                )
+            })?;
+        let result =
+            if ready["ready"] == true && ready["endpoints"]["graph"] == "https://localhost/" {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{after}, the readiness line {ready} doesn't report graph at https://localhost/"
+                ))
+            };
+        self.stopping("port-443", &pid, result)
     }
 
     /// Adds the `dev` account, with a home directory copied from `/etc/skel`, and keeps a copy of
@@ -1009,7 +1119,77 @@ impl Target<'_> {
             ROOT_PROGRAM,
             PORT_PERMISSION,
             "after installing again and answering y",
-        )
+        )?;
+        self.no_hidden_files("after installing again and answering y")
+    }
+
+    /// With name resolution set up where port 443 needs the port permission, installing again
+    /// replaces the program, which takes the permission away. When the installer doesn't give it
+    /// back, because the person answers `n` on a terminal, passes `--name-resolution no`, or
+    /// runs it without a terminal, it keeps the program that was installed, which still has the
+    /// permission, exits with status 1, and says how to upgrade. `dev` can then start Azure
+    /// Double on port 443 with no other step.
+    fn install_root_upgrade_kept(&self, release: &Release) -> Check {
+        self.set_up_name_resolution(release)?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            PORT_PERMISSION,
+            "after --name-resolution yes while setting up the check",
+        )?;
+        let inode = self.inode(ROOT_PROGRAM)?;
+        let installer = format!("{HOME}/{}", release.installer());
+        let upgrade = upgrade(release);
+        let declined = self.terminal("root", "sh \"$1\"", &[&installer], "n\n")?;
+        let after = "after answering n to installing again";
+        self.starts_on_443(ROOT_PROGRAM, after)?;
+        let stdout = text(&declined.stdout);
+        expect(
+            declined.status.code() == Some(1)
+                && stdout.contains(&format!("+ {PORT_PERMISSION}"))
+                && stdout.contains(
+                    "The azure-double that was installed before has the permission to listen on ports below 1024. If you don't make the change, the installer puts that azure-double back, so it keeps the permission.\n",
+                )
+                && stdout.contains("Make this change now? [y/N] ")
+                && stdout.contains(&format!(
+                    "{KEPT}it put back the {PACKAGE} that was installed before.\n{upgrade}"
+                )),
+            "answering n to installing again did not put back the program with the permission and say how to upgrade",
+            &declined,
+        )?;
+        self.unchanged_install(&inode, after)?;
+        for (option, after) in [
+            (
+                "--name-resolution no",
+                "after installing again with --name-resolution no",
+            ),
+            ("", "after installing again without a terminal"),
+        ] {
+            let output = self.root(&format!("sh \"$1\" {option}"), &[&installer])?;
+            self.starts_on_443(ROOT_PROGRAM, after)?;
+            expect(
+                output.status.code() == Some(1)
+                    && output.stdout.is_empty()
+                    && text(&output.stderr) == format!("{KEPT}it installed nothing.\n{upgrade}"),
+                &format!("{after}, the installer did not install nothing and say how to upgrade"),
+                &output,
+            )?;
+            self.unchanged_install(&inode, after)?;
+        }
+        Ok(())
+    }
+
+    /// Checks that the program the installer installs as root is the file `inode` names, with
+    /// the port permission, that `/etc/hosts` has the block, and that no hidden file is left.
+    fn unchanged_install(&self, inode: &str, after: &str) -> Check {
+        let now = self.inode(ROOT_PROGRAM)?;
+        if now != inode {
+            return Err(format!(
+                "{after}, {ROOT_PROGRAM} is a new file, inode {now}, not the one installed before, inode {inode}"
+            ));
+        }
+        self.capabilities_are(ROOT_PROGRAM, PORT_PERMISSION, after)?;
+        self.hosts_have_the_block(after)?;
+        self.no_hidden_files(after)
     }
 
     /// Where every program may listen on port 443, the program needs no port permission, so
@@ -1084,18 +1264,7 @@ impl Target<'_> {
     /// that instance doesn't use, names the command that undoes the setup, and leaves
     /// `/etc/hosts` as it was.
     fn install_root_unused_names(&self, release: &Release) -> Check {
-        let before = self.root("cat /etc/hosts", &[])?;
-        expect(
-            before.status.success(),
-            "could not read /etc/hosts",
-            &before,
-        )?;
-        if !text(&before.stdout).contains(BLOCK) {
-            return Err(format!(
-                "/etc/hosts lacks the block before installing again; {}",
-                describe(&before)
-            ));
-        }
+        self.set_up_name_resolution(release)?;
         let (pid, _, ready) = self.launch("unused-names", &["start", "--output", "json"])?;
         let result = (|| {
             if ready["ready"] != true {
@@ -1106,28 +1275,47 @@ impl Target<'_> {
             let stdout = text(&output.stdout);
             expect(
                 output.status.success()
-                    && stdout.contains(&format!(
-                        "{UNUSED}\n\
-                         - 127.0.0.1 management.azure.com\n\
-                         - 127.0.0.1 login.microsoftonline.com\n\
-                         - 127.0.0.1 graph.microsoft.com\n\
-                         {}\n",
-                        undo_unused()
-                    ))
+                    && stdout.contains(&unused_entries())
                     && !stdout.contains("[y/N]")
                     && !stdout.contains("Hosts file:")
                     && !stdout.contains(&later(PACKAGE)),
                 "installing again with the block in place, while an instance without host names runs, asked, or did not list the entries that instance doesn't use",
                 &output,
             )?;
-            let after = self.root("cat /etc/hosts", &[])?;
-            expect(
-                after.status.success() && after.stdout == before.stdout,
-                "installing again while an instance without host names runs changed /etc/hosts",
-                &after,
+            self.hosts_have_the_block(
+                "after installing again while an instance without host names runs",
             )
         })();
         self.stopping("unused-names", &pid, result)
+    }
+
+    /// The same case without a question: with the block in place, while an instance runs whose
+    /// listeners name no host, `--name-resolution yes` doesn't run `hosts apply`, which would
+    /// only take the block's entries out. It says so, as on a terminal, and leaves `/etc/hosts`
+    /// byte for byte as it was.
+    fn install_root_yes_unused_names(&self, release: &Release) -> Check {
+        self.set_up_name_resolution(release)?;
+        let (pid, _, ready) = self.launch("yes-unused-names", &["start", "--output", "json"])?;
+        let result = (|| {
+            if ready["ready"] != true {
+                return Err(format!("readiness line {ready} lacks ready: true"));
+            }
+            let installer = format!("{HOME}/{}", release.installer());
+            let output = self.root("sh \"$1\" --name-resolution yes", &[&installer])?;
+            self.hosts_have_the_block(&format!(
+                "after --name-resolution yes while an instance without host names runs ({})",
+                describe(&output)
+            ))?;
+            let stdout = text(&output.stdout);
+            expect(
+                output.status.success()
+                    && stdout.contains(&unused_entries())
+                    && !stdout.contains("Removed the Azure Double block"),
+                "--name-resolution yes with the block in place, while an instance without host names runs, did not leave the block and list the entries that instance doesn't use",
+                &output,
+            )
+        })();
+        self.stopping("yes-unused-names", &pid, result)
     }
 
     /// While an instance runs whose listeners name no host, `hosts apply` has no entry to write
@@ -1315,10 +1503,20 @@ impl Target<'_> {
     /// line of standard output. Returns the process ID, the time from launch to that line in
     /// milliseconds, and the line.
     fn launch(&self, name: &str, args: &[&str]) -> Result<(String, u64, Value), String> {
+        self.launch_program(name, PACKAGE, args)
+    }
+
+    /// [`Self::launch`] with `program`, which can be a path, in place of `azure-double`.
+    fn launch_program(
+        &self,
+        name: &str,
+        program: &str,
+        args: &[&str],
+    ) -> Result<(String, u64, Value), String> {
         let script = "name=$1; shift
             rm -f \"$name\".*
             start=$(date +%s%N)
-            sh -c 'name=$1; shift; azure-double \"$@\" >\"$name.out\" 2>\"$name.err\" & \
+            sh -c 'name=$1; shift; \"$@\" >\"$name.out\" 2>\"$name.err\" & \
                    echo $! >\"$name.pid\"; wait $!; echo $? >\"$name.status\"' sh \"$name\" \"$@\" \
                    >/dev/null 2>&1 &
             i=0
@@ -1335,7 +1533,7 @@ impl Target<'_> {
             cat \"$name.pid\"
             echo $(( (ready - start) / 1000000 ))
             head -n 1 \"$name.out\"";
-        let mut all = vec![name];
+        let mut all = vec![name, program];
         all.extend_from_slice(args);
         let output = self.login(script, &all)?;
         expect(
