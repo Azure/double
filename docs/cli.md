@@ -206,7 +206,11 @@ $ echo "exit $?"
 exit 1
 ```
 
-An unknown option, a missing value, an invalid port, or an output format other than `json` exits with status `2`, as other [usage errors](#usage-errors) do. Run `azure-double start --help` to list the options.
+An unknown option, a missing value, an invalid port, two listeners given the same port other than `0`, or an output format other than `json` exits with status `2`, as other [usage errors](#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
+
+```text
+--portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
+```
 
 ## Start the portal
 

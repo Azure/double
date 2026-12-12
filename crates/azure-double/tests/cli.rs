@@ -221,6 +221,20 @@ fn start_rejects_invalid_arguments_with_its_help() {
             &["start", "--output", "xml"],
             "Unsupported output format \"xml\"",
         ),
+        (
+            &[
+                "start",
+                "--portal-port",
+                "7411",
+                "--resource-manager-port",
+                "7411",
+            ],
+            "--portal-port and --resource-manager-port both choose port \"7411\"",
+        ),
+        (
+            &["start", "--graph-port", "7400"],
+            "--portal-port and --graph-port both choose port \"7400\"",
+        ),
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
