@@ -45,6 +45,11 @@ azure-double listen on port 443. Until the change is undone, the real Azure endp
 names are unreachable from this machine. On a terminal, the installer shows the change and
 asks, or says why there's nothing to add. Otherwise, it doesn't make the change.
 
+Installing replaces @PACKAGE@, which takes away the permission to listen on ports below 1024,
+such as 443, that '@PACKAGE@ hosts apply' gave it. When the installed @PACKAGE@ has that
+permission and the installer doesn't give it back, the installer keeps that @PACKAGE@ and says
+how to upgrade.
+
 Options:
   --name-resolution yes  Make the change without asking. Needs the root user or sudo.
   --name-resolution no   Don't make the change, and don't ask.
@@ -149,76 +154,86 @@ case ":$PATH:" in
     exit 1
     ;;
 esac
+# The permission to listen on ports below 1024 is on the program file, so installing, which
+# replaces the file, takes it away. The installer reads it as azure-double does, with the first
+# getcap in these directories, and gives it back only by running 'hosts apply'. When it doesn't,
+# it keeps the program that has it.
+held=
+if [ -f "$bin" ]; then
+  for getcap in /usr/sbin/getcap /usr/bin/getcap /sbin/getcap /bin/getcap; do
+    [ -x "$getcap" ] || continue
+    case "$("$getcap" "$bin" 2>/dev/null || true)" in
+      "$bin cap_net_bind_service=ep" | "$bin = cap_net_bind_service+ep") held=yes ;;
+    esac
+    break
+  done
+fi
+# Where the installer sets aside the installed file $1, beside it. A rename keeps the file, and
+# with it the permission.
+previous() {
+  printf '%s\n' "${1%/*}/.${1##*/}.previous.$$"
+}
+set_aside=
+put_back() {
+  for file in @INSTALLED@; do
+    old=$(previous "$file")
+    [ ! -e "$old" ] || mv -f "$old" "$file"
+  done
+  set_aside=
+}
+drop_previous() {
+  for file in @INSTALLED@; do
+    rm -f "$(previous "$file")"
+  done
+  set_aside=
+}
+# Exits with the program that has the permission in place, and says how to upgrade. $1, when
+# given, says why the change wouldn't give the permission back.
+kept() {
+  if [ -n "$set_aside" ]; then
+    put_back
+    outcome="it put back the @PACKAGE@ that was installed before."
+  else
+    outcome="it installed nothing."
+  fi
+  {
+    printf '%s\n' "@PACKAGE@: $bin has the permission to listen on ports below 1024 that '@PACKAGE@ hosts apply' gave it, and installing replaces that file, which takes the permission away. The installer gives the permission back only when it points Azure's host names at Azure Double, which it didn't, so $outcome"
+    [ $# -eq 0 ] || printf '%s\n' "$1"
+    if [ "$sudo" = none ]; then
+      printf '%s\n' "To install @PACKAGE@ @VERSION@, first undo the change as the root user with: $remove" "Then run this installer again, and to point Azure's host names at Azure Double again, run as the root user: $apply"
+    else
+      printf '%s\n' "To install @PACKAGE@ @VERSION@ and give it the permission, run: sh @INSTALLER@ --name-resolution yes" "To install it without the permission, first undo the change with: $remove"
+    fi
+  } >&2
+  exit 1
+}
+# Without a question or sudo, the installer can't give the permission back, so it installs
+# nothing.
+if [ -n "$held" ]; then
+  case "$answer" in
+    no) kept ;;
+    '') { [ -t 0 ] && [ "$sudo" != none ]; } || kept ;;
+  esac
+  [ "$sudo" != none ] || kept
+fi
 mkdir -p "$prefix/bin" "$prefix/share/doc/@PACKAGE@"
-trap 'rm -f @STAGING@' EXIT
+trap 'rm -f @STAGING@; [ -z "$set_aside" ] || put_back' EXIT
+trap 'exit 1' HUP INT TERM
 @COPIES@
+if [ -n "$held" ]; then
+  set_aside=yes
+  for file in @INSTALLED@; do
+    [ ! -e "$file" ] || mv -f "$file" "$(previous "$file")"
+  done
+fi
 @MOVES@
 echo "Installed @PACKAGE@ @VERSION@ in $bin."
+ask=
 if [ -z "$answer" ]; then
-  answer=no
   if [ -t 0 ] && [ "$sudo" != none ]; then
-    if ! plan=$("$bin" hosts show 2>&1); then
-      echo
-      printf '%s\n' "$plan" >&2
-      printf '%s\n' "@PACKAGE@ is installed and works. The installer made no other change." "$later"
-      exit 0
-    fi
-    # The plan's last line says whether apply would change anything. Without a question, the
-    # installer still prints the plan's warnings about lines outside the block.
-    nl='
-'
-    lines() {
-      printf '%s\n' "$plan" | while IFS= read -r line; do
-        case "$line" in
-          "$1"*) printf '%s\n' "$line" ;;
-        esac
-      done
-    }
-    warnings() {
-      lines 'Warning: ' >&2
-    }
-    case "${plan##*"$nl"}" in
-      'This only shows the change.'*)
-        plan=${plan%"$nl"*}
-        # A plan that adds nothing only takes out entries that the running instance doesn't
-        # use, which isn't what the question offers.
-        case "$nl$plan" in
-          *"$nl+ "*) ;;
-          *)
-            warnings
-            echo "Name resolution needs nothing added for the Azure Double running now, so the installer leaves /etc/hosts as it is. That Azure Double doesn't use these entries, and '@PACKAGE@ hosts apply' would take them out while it runs:"
-            lines '- '
-            printf '%s\n' "To undo the setup, run: $remove"
-            exit 0
-            ;;
-        esac
-        ;;
-      'The hosts file has these entries already.'*)
-        warnings
-        printf '%s\n' "Name resolution is already set up: /etc/hosts has the entries Azure Double needs, and '@PACKAGE@ hosts apply' would change nothing." "To undo it, run: $remove"
-        exit 0
-        ;;
-      *)
-        warnings
-        printf '%s\n' "${plan##*"$nl"}" "$later"
-        exit 0
-        ;;
-    esac
-    echo
-    echo "Released Azure clients have Azure's host names built in, such as graph.microsoft.com. To make those names reach Azure Double on this machine, the installer can add entries for them to /etc/hosts, the file the system reads before it asks a DNS server, and let @PACKAGE@ listen on port 443, where the clients send them. This is the change, as '@PACKAGE@ hosts show' prints it:"
-    printf '%s\n' "$plan"
-    echo
-    printf '%s\n' "After this change, the real Azure endpoints at these names are unreachable from this machine until you undo it. To undo it, run: $remove" "Uninstalling with 'sh @INSTALLER@ --uninstall' undoes it too."
-    if [ -z "$sudo" ]; then
-      printf 'Make this change now? [y/N] '
-    else
-      printf 'Make this change now? sudo may ask for your password. [y/N] '
-    fi
-    reply=
-    read -r reply || true
-    case "$reply" in
-      [Yy] | [Yy][Ee][Ss]) answer=yes ;;
-    esac
+    ask=yes
+  else
+    answer=no
   fi
 fi
 if [ "$answer" = no ]; then
@@ -229,10 +244,97 @@ if [ "$sudo" = none ]; then
   printf '%s\n' "@PACKAGE@: $cannot, so it can't point Azure's host names at Azure Double. @PACKAGE@ is installed and works. As the root user, run: $apply" >&2
   exit 1
 fi
+if ! plan=$("$bin" hosts show 2>&1); then
+  [ -z "$ask" ] || echo
+  printf '%s\n' "$plan" >&2
+  [ -z "$set_aside" ] || kept
+  if [ -n "$ask" ]; then
+    printf '%s\n' "@PACKAGE@ is installed and works. The installer made no other change." "$later"
+    exit 0
+  fi
+  printf '%s\n' "@PACKAGE@ is installed and works, but the installer couldn't point Azure's host names at Azure Double, for the reason above, and made no other change." "$later" >&2
+  exit 1
+fi
+nl='
+'
+# The plan's last line says whether apply would change anything.
+last=${plan##*"$nl"}
+lines() {
+  printf '%s\n' "$plan" | while IFS= read -r line; do
+    case "$line" in
+      "$1"*) printf '%s\n' "$line" ;;
+    esac
+  done
+}
+warnings() {
+  lines 'Warning: ' >&2
+}
+if [ -n "$set_aside" ]; then
+  case "$nl$plan" in
+    *"$nl+ cap_net_bind_service=ep "*) ;;
+    *) kept "'@PACKAGE@ hosts apply' wouldn't give the new @PACKAGE@ the permission now, as when the Azure Double running now has no host name on a port below 1024, so stop that Azure Double before you install with --name-resolution yes." ;;
+  esac
+fi
+case "$last" in
+  'This only shows the change.'*)
+    plan=${plan%"$nl"*}
+    # A plan that adds nothing only takes out entries that the running instance doesn't use,
+    # which isn't what the question or --name-resolution yes offers.
+    case "$nl$plan" in
+      *"$nl+ "*) ;;
+      *)
+        warnings
+        echo "Name resolution needs nothing added for the Azure Double running now, so the installer leaves /etc/hosts as it is. That Azure Double doesn't use these entries, and '@PACKAGE@ hosts apply' would take them out while it runs:"
+        lines '- '
+        printf '%s\n' "To undo the setup, run: $remove"
+        exit 0
+        ;;
+    esac
+    ;;
+  *)
+    # Without a question, the installer runs apply, which says the same. With one, it still
+    # prints the plan's warnings about lines outside the block.
+    if [ -n "$ask" ]; then
+      warnings
+      case "$last" in
+        'The hosts file has these entries already.'*)
+          printf '%s\n' "Name resolution is already set up: /etc/hosts has the entries Azure Double needs, and '@PACKAGE@ hosts apply' would change nothing." "To undo it, run: $remove"
+          ;;
+        *) printf '%s\n' "$last" "$later" ;;
+      esac
+      exit 0
+    fi
+    ;;
+esac
+if [ -n "$ask" ]; then
+  echo
+  echo "Released Azure clients have Azure's host names built in, such as graph.microsoft.com. To make those names reach Azure Double on this machine, the installer can add entries for them to /etc/hosts, the file the system reads before it asks a DNS server, and let @PACKAGE@ listen on port 443, where the clients send them. This is the change, as '@PACKAGE@ hosts show' prints it:"
+  printf '%s\n' "$plan"
+  echo
+  printf '%s\n' "After this change, the real Azure endpoints at these names are unreachable from this machine until you undo it. To undo it, run: $remove" "Uninstalling with 'sh @INSTALLER@ --uninstall' undoes it too."
+  [ -z "$set_aside" ] || echo "The @PACKAGE@ that was installed before has the permission to listen on ports below 1024. If you don't make the change, the installer puts that @PACKAGE@ back, so it keeps the permission."
+  if [ -z "$sudo" ]; then
+    printf 'Make this change now? [y/N] '
+  else
+    printf 'Make this change now? sudo may ask for your password. [y/N] '
+  fi
+  reply=
+  read -r reply || true
+  case "$reply" in
+    [Yy] | [Yy][Ee][Ss]) ;;
+    *)
+      [ -z "$set_aside" ] || kept
+      printf '%s\n' "$later"
+      exit 0
+      ;;
+  esac
+fi
 # The person answered already, or passed --name-resolution yes, so apply doesn't ask again.
 if $sudo "$bin" hosts apply --yes; then
+  [ -z "$set_aside" ] || drop_previous
   printf '%s\n' "To undo this, run: $remove"
   exit 0
 fi
+[ -z "$set_aside" ] || kept
 printf '%s\n' "@PACKAGE@ is installed and works, but the installer couldn't make the whole change, for the reason above." "If any part of the change was made, undo it with: $remove" "$later" >&2
 exit 1
