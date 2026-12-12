@@ -12,6 +12,10 @@ publish.workspace = true
 name = "acceptance"
 path = "src/main.rs"
 
+[[bin]]
+name = "acceptance-tools"
+path = "src/tools.rs"
+
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

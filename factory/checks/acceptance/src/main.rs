@@ -27,9 +27,10 @@ use verdict::Case;
 
 const USAGE: &str =
     "usage: acceptance --image IMAGE --suite FILE --report FILE [--timeout SECONDS]";
-const PROBE: &str = include_str!("probe.py");
-const RECORDER: &str = include_str!("recorder.py");
-/// The name the boundary probe looks up last, as `MARKER` in `probe.py`.
+/// The program in the `tools` image that runs the name recorder and the probes, built from
+/// `tools.rs`.
+const TOOLS: &str = "/usr/local/bin/acceptance-tools";
+/// The name the boundary probe looks up last, as `MARKER` in `tools.rs`.
 const MARKER: &str = "boundary.acceptance.invalid";
 /// Environment names that hand a container the engine or host credentials.
 const CREDENTIALS: [&str; 8] = [
@@ -190,19 +191,17 @@ fn exercise(
     )?;
     let shared = format!("container:{}", run.started[0]);
     let tools = images[&suite.tools].as_str();
-    let script = RECORDER.replace('\r', "");
     let mut recorder = run.container("recorder", &shared, &none)?;
     output(
         recorder
-            .args(["-d", tools, "python3", "-c", &script])
+            .args(["-d", tools, TOOLS, "recorder"])
             .args(&suite.hosts),
     )?;
 
     let wait = suite.ready_seconds.to_string();
-    let script = PROBE.replace('\r', "");
     let mut probe = |run: &mut Run, mode: &str, ports: &[u16]| -> Result<bool, String> {
         let mut command = run.container(mode, &shared, &none)?;
-        command.args([tools, "python3", "-c", &script, mode, &wait]);
+        command.args([tools, TOOLS, mode, &wait]);
         let found = output(command.args(ports.iter().map(u16::to_string)))?;
         let found: Value = serde_json::from_str(&found).map_err(|e| format!("{mode}: {e}"))?;
         let findings = found["findings"].as_array().cloned().unwrap_or_default();

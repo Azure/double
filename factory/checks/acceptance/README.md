@@ -66,7 +66,7 @@ A suite is a TOML file. [pass.toml](tests/fixtures/pass.toml) is a complete exam
 |---|---|---|
 | `name`, `version` | Yes | The suite's name and version, recorded in the report. |
 | `pack` | Yes | The specification pack, relative to the suite file. See [Specification pack](#specification-pack). |
-| `tools` | Yes | An image with Python 3 that runs the probes and the name recorder. |
+| `tools` | Yes | The image that runs the probes and the name recorder, built from [Containerfile](Containerfile). See [Run the tests](#run-the-tests) for the build command. |
 | `hosts` | No | Host names that resolve to `127.0.0.1`, such as the names clients use for the product. |
 | `ready_seconds` | No | How long the product and service clients have to start listening. Default `60`. |
 | `required` | Yes | Scenario IDs that must each pass. List each ID once. |
@@ -150,10 +150,17 @@ The scoring tests and the specification pack tests start no containers, and they
 cargo test --locked -p factory-acceptance-check --bin acceptance --test trace
 ```
 
-The other tests start real containers, so they need a running Podman engine and the pinned image that the fixtures name. They run only with the `engine` feature.
+The unit tests of the probes and the name recorder in [tools.rs](src/tools.rs) also start no containers:
+
+```console
+cargo test --locked -p factory-acceptance-check --bin acceptance-tools
+```
+
+The other tests start real containers, so they need a running Podman engine, the pinned image that the fixtures name, and the tools image built from [Containerfile](Containerfile). They run only with the `engine` feature.
 
 ```console
 podman pull mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
+podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 

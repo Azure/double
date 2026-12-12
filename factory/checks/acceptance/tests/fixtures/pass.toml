@@ -1,9 +1,10 @@
 # A neutral sample suite. Python's standard HTTP server stands in for the product and a sample
-# app, and a Python client is the test runner. Every image is the same pinned Azure Linux image.
+# app, and a Python client is the test runner. Each of them uses the same pinned Azure Linux image.
+# The tools image is built from the check's Containerfile.
 name = "sample"
 version = "1"
 pack = "pass-pack.json"
-tools = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+tools = "localhost/acceptance-check-tools"
 hosts = ["status.sample.test"]
 ready_seconds = 60
 required = ["product-answers", "app-answers", "name-resolves-locally"]
