@@ -9,3 +9,7 @@ publish = false
 
 [dependencies]
 transitive-dependency = { path = "../transitive-dependency" }
+feature-only-dependency = { path = "../feature-only-dependency", optional = true }
+
+[features]
+extra = ["dep:feature-only-dependency"]

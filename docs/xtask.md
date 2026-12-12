@@ -20,8 +20,9 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
-  notices        Write THIRD-PARTY-NOTICES.txt from the dependency graph.
-                 --check fails when the committed file is stale
+  notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
+                 from the portal's notices and the dependency graph.
+                 --check fails when either committed file is stale
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
 $ echo "exit $?"
@@ -52,7 +53,7 @@ ok deny
 ==> notices: cargo xtask notices --check
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask notices --check`
-THIRD-PARTY-NOTICES.txt is current: 54 Rust crates listed.
+THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt are current: 23 Rust crates listed.
 ok notices
 all 8 steps passed
 $ echo "exit $?"
@@ -85,7 +86,7 @@ ok deny
 ==> notices: cargo xtask notices --check
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask notices --check`
-THIRD-PARTY-NOTICES.txt is current: 54 Rust crates listed.
+THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt are current: 23 Rust crates listed.
 ok notices
 1 of 8 steps failed: fmt
 $ echo "exit $?"
@@ -145,14 +146,15 @@ To add a lint to the policy:
 
 ## cargo xtask notices
 
-This task writes [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt) from the dependency graph, so the file lists the license and notice texts of every Rust crate a release ships. Run it after any change to `Cargo.lock`, and commit the result. With `--check`, the task changes nothing and fails when the committed file differs from what it would write, naming each crate entry that was added, removed, or changed. `cargo xtask ci` runs the check. The [dependency policy](dependency-policy.md#release-notices) says which crates the file lists and what to do when a crate ships no license text. Add `--manifest-path <path to Cargo.toml>` to write or check the notices of another workspace.
+This task writes [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt), which a release carries, and the same text to `portal/dist/notices.txt`, which the executable embeds. The text starts with the notices of the portal's web assets from [portal/THIRD-PARTY-NOTICES.txt](../portal/THIRD-PARTY-NOTICES.txt), then lists the license and notice texts of every Rust crate a release ships, read from the dependency graph. Run it after any change to `Cargo.lock` or to the portal's notices, and commit both files. With `--check`, the task changes nothing and fails when either file differs from what it would write, naming the file and each crate entry that was added, removed, or changed. `cargo xtask ci` runs the check. The [dependency policy](dependency-policy.md#release-notices) says which crates the file lists and what to do when a crate ships no license text. Add `--manifest-path <path to Cargo.toml>` to write or check the notices of another workspace.
 
 ```console
 $ cargo xtask notices
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask notices`
-Wrote THIRD-PARTY-NOTICES.txt: 54 Rust crates listed.
+Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed.
 ```
+
 ## cargo xtask portal-assets
 
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. When the build fails, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
