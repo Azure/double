@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 #[test]
 fn a_settled_attempt_shows_as_the_summary_prints_it() {
     let case = Case::new("settle");
-    let settled = "3. Settled attempt 1 of step `build-the-fake`, charging 120 units at 2026-12-14T09:48:40Z:\n   `runner settle --state \"~/factory state\" --run queue-messages-1`";
+    let settled = "3. Settled attempt 1 of step `build-the-fake`, charging 120 units at 2026-12-14T09:48:40Z:\n   `runner settle --state STATE --run queue-messages-1`";
     assert!(case.body().contains(settled));
 
     fails_with(
@@ -20,11 +20,12 @@ fn a_settled_attempt_shows_as_the_summary_prints_it() {
     );
 }
 
-/// An absolute path outside the home directory shows as `<path>`, whether it is a whole argument
-/// or the value after an argument's `=`, so a description never names a folder on the machine
-/// that ran the factory. A description that shows the path fails.
+/// The state directory shows as `STATE`, the working directory and each path under it as
+/// `WORKDIR`, and any other absolute path as `<path>`, whether it is a whole argument or the
+/// value after an argument's `=`, so a description never names a folder on the machine that ran
+/// the factory. A description that shows one of those paths fails.
 #[test]
-fn a_path_outside_home_shows_as_a_placeholder() {
+fn paths_show_as_state_workdir_or_a_placeholder() {
     let case = Case::new("placeholder");
     case.save(11, &serde_json::from_str(BLOCKED_RECORD).unwrap());
     let (code, report) = case.check(BLOCKED_BODY, "base", "HEAD");
@@ -34,14 +35,40 @@ fn a_path_outside_home_shows_as_a_placeholder() {
         (&json!("blocked"), &json!(2), &json!(0))
     );
 
-    let named = BLOCKED_BODY.replace("-- <path>", "-- /opt/factory/bin/dispatch");
-    assert_ne!(named, BLOCKED_BODY);
-    fails_with(
-        &case.check(&named, "base", "HEAD"),
-        "command",
-        "command 2",
-        &["`runner run --state <path> --run queue-messages-1 -- <path> (2 arguments not shown)`"],
-    );
+    let started = "`runner start --state STATE --run queue-messages-1 --workflow WORKDIR/factory/workflows/service-build.yaml --budget 600 --input service=<path> --input use-case=<path>`";
+    let resumed =
+        "`runner run --state STATE --run queue-messages-1 -- <path> (2 arguments not shown)`";
+    let named = [
+        (
+            "-- <path>",
+            "-- /opt/factory/bin/dispatch",
+            "command 2",
+            resumed,
+        ),
+        (
+            "run --state STATE",
+            "run --state /srv/factory/state",
+            "command 2",
+            resumed,
+        ),
+        ("WORKDIR/", "/srv/factory/double/", "command 1", started),
+        (
+            "service=<path>",
+            "service=/srv/factory/inputs/queue-messages-1/service.md",
+            "command 1",
+            started,
+        ),
+    ];
+    for (shown, path, subject, line) in named {
+        let body = BLOCKED_BODY.replace(shown, path);
+        assert_ne!(body, BLOCKED_BODY);
+        fails_with(
+            &case.check(&body, "base", "HEAD"),
+            "command",
+            subject,
+            &[line],
+        );
+    }
 }
 /// The runner command `name` with `args`, as the record keeps it.
 fn runner(name: &str, at: &str, args: &[&str], changed: &Value) -> Value {
@@ -128,20 +155,20 @@ fn pin_and_revalidate_commands_show_as_the_summary_prints_them() {
     let c = "c".repeat(64);
     let back = "   - Back to pending: `build-the-fake`\n";
     let blocked = format!(
-        "   - `build-the-fake`, attempt 1: failed with `scope-check` at `~/bin/scope-check`, SHA-256 `{c}`, and blocked the run\n"
+        "   - `build-the-fake`, attempt 1: failed with `scope-check` at `<path>`, SHA-256 `{c}`, and blocked the run\n"
     );
     let shown = format!(
         "8. Pinned `prompts` to SHA-256 `{b}`, `scope-check` to SHA-256 `{c}` at 2026-12-14T11:41:40Z:\n   \
-         `runner pin --state \"~/factory state\" --run queue-messages-1`\n\
+         `runner pin --state STATE --run queue-messages-1`\n\
          9. Checked 1 passing step again at 2026-12-14T11:41:45Z:\n   \
-         `runner revalidate --state \"~/factory state\" --run queue-messages-1`\n   \
-         - `select-scope`, attempt 1: failed with `prompts` at `~/bin/prompts`, SHA-256 `{b}`, and went back to `select-scope`\n\
+         `runner revalidate --state STATE --run queue-messages-1`\n   \
+         - `select-scope`, attempt 1: failed with `prompts` at `<path>`, SHA-256 `{b}`, and went back to `select-scope`\n\
          {back}\
          10. Kept every check program's pin at 2026-12-14T11:41:50Z:\n   \
-         `runner pin --state \"~/factory state\" --run queue-messages-1`\n\
+         `runner pin --state STATE --run queue-messages-1`\n\
          11. Checked 2 passing steps again at 2026-12-14T11:41:55Z:\n   \
-         `runner revalidate --state \"~/factory state\" --run queue-messages-1 --step build-the-fake`\n   \
-         - `select-scope`, attempt 2: passed with `prompts` at `~/bin/prompts`, SHA-256 `{b}`\n\
+         `runner revalidate --state STATE --run queue-messages-1 --step build-the-fake`\n   \
+         - `select-scope`, attempt 2: passed with `prompts` at `<path>`, SHA-256 `{b}`\n\
          {blocked}"
     );
     let body = case.body().replace(

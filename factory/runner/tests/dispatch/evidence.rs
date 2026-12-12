@@ -6,7 +6,7 @@ use crate::support::{
     BUILD, CLOCK, FLOW, PLAN, Scratch, commit_all, git_command, start_args, text,
 };
 use serde_json::{Value, json};
-use std::{fs, path::MAIN_SEPARATOR};
+use std::fs;
 
 /// The times the tests give the runner's clock, one for each recorded command.
 const TIMES: [&str; 7] = [
@@ -110,19 +110,17 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
 }
 
 /// The summary `summary_lists_commands_state_and_actions` expects, with each command's time from
-/// `at` and the two actions' commits. It shows the runner by name, the scratch root, the runner's
-/// home directory there, as `~`, and the stand-in dispatch program, which is outside it, as
-/// `<path>`. The record keeps the exact command lines.
+/// `at` and the two actions' commits. It shows the runner by name, the state directory as
+/// `STATE`, and the stand-in dispatch program as `<path>`, followed by a count of the arguments
+/// it was given, which the summary doesn't show. The record keeps the exact command lines.
 fn evidence_summary(at: &[&str], narrowed: &str, noted: &str) -> String {
-    let sep = MAIN_SEPARATOR;
     let dispatch = "-- <path> (2 arguments not shown)";
     let started = format!(
-        "runner run --state ~{sep}state --run evidence --workflow flow.yaml --budget 20 --input scope=scope.txt {dispatch}"
+        "runner run --state STATE --run evidence --workflow flow.yaml --budget 20 --input scope=scope.txt {dispatch}"
     );
-    let supplied =
-        format!("runner supply --state ~{sep}state --run evidence --input scope=scope.txt");
-    let resumed = format!("runner run --state ~{sep}state --run evidence {dispatch}");
-    let act = format!("runner act --state ~{sep}state --run evidence");
+    let supplied = "runner supply --state STATE --run evidence --input scope=scope.txt";
+    let resumed = format!("runner run --state STATE --run evidence {dispatch}");
+    let act = "runner act --state STATE --run evidence";
     let narrowing = format!(
         "{act} --by Operator --action \"Narrowed the scope to gadgets\" --reason \"The plan step used all its attempts\" --commit HEAD"
     );
@@ -445,8 +443,7 @@ pub(crate) fn supply_and_authorize_are_recorded() {
         ])
     );
 
-    let sep = MAIN_SEPARATOR;
-    let base = format!("--state ~{sep}state --run inputs");
+    let base = "--state STATE --run inputs";
     let dispatch = "-- <path> (2 arguments not shown)";
     let expected = format!(
         "### Workflow run `inputs`

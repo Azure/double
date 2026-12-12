@@ -67,7 +67,7 @@
         "--run",
         "queue-messages-1",
         "--workflow",
-        "factory/workflows/service-build.yaml",
+        "/srv/factory/double/factory/workflows/service-build.yaml",
         "--budget",
         "600",
         "--input",

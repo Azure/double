@@ -2,11 +2,7 @@
 //! search path now, and sends a step whose check fails back to repair.
 use crate::support::{BUILD, PLAN, Scratch, text};
 use serde_json::{Value, json};
-use std::{
-    env, fs,
-    path::{MAIN_SEPARATOR, Path},
-    process::Command,
-};
+use std::{env, fs, path::Path, process::Command};
 
 /// The flow from `support`, with the agent steps checked by `judge`, a program on the search path.
 pub(crate) const JUDGED: &str = r#"
@@ -272,11 +268,10 @@ pub(crate) fn revalidate_records_each_check_and_its_hash() {
     );
 
     let at = status["invocations"][2]["at"].as_str().unwrap();
-    let sep = MAIN_SEPARATOR;
     let expected = format!(
         "3. Checked 1 passing step again at {at}:
-   `runner revalidate --state ~{sep}state --run recheck-hash --step build`
-   - `build`, attempt 1: passed with `judge` at `~{sep}new{sep}{name}`, SHA-256 `{sha}`
+   `runner revalidate --state STATE --run recheck-hash --step build`
+   - `build`, attempt 1: passed with `judge` at `<path>`, SHA-256 `{sha}`
 "
     );
     let summary = scratch.ok("recheck-hash", "summary", &[]);

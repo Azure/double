@@ -73,7 +73,7 @@ fn a_missing_authorize_command_fails() {
         "command 5",
         &[
             "5. Raised the spending authorization from 600 to 900 units at 2026-12-14T11:41:27Z:",
-            "`runner authorize --state \"~/factory state\" --run queue-messages-1 --amount 300`",
+            "`runner authorize --state STATE --run queue-messages-1 --amount 300`",
         ],
     );
 }
@@ -83,14 +83,14 @@ fn a_missing_authorize_command_fails() {
 #[test]
 fn a_changed_supply_command_fails() {
     let case = Case::new("supply");
-    let body = case.body().replace("use-case-2.md\"`", "use-case.md\"`");
+    let body = case.body().replace("use-case-2.md`", "use-case.md`");
     fails_with(
         &case.check(&body, "base", "HEAD"),
         "command",
         "command 4",
         &[
             "4. Changed input `use-case` from version 1 to version 2 at 2026-12-14T11:40:03Z:",
-            "--input \"use-case=~/factory state/inputs/queue-messages-1/use-case-2.md\"`",
+            "--input use-case=STATE/inputs/queue-messages-1/use-case-2.md`",
         ],
     );
 }
@@ -229,7 +229,7 @@ fn a_run_without_actions_says_none() {
 #[test]
 fn commands_out_of_order_fail() {
     let case = Case::new("command-order");
-    let resumed = "8. Resumed the run at 2026-12-14T11:42:05Z:\n   `runner run --state \"~/factory state\" --run queue-messages-1 -- ~/bin/dispatch`\n";
+    let resumed = "8. Resumed the run at 2026-12-14T11:42:05Z:\n   `runner run --state STATE --run queue-messages-1 -- <path>`\n";
     let body = case.body().replace(resumed, "").replace(
         "1. Started the run",
         &format!("{resumed}1. Started the run"),

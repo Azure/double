@@ -22,7 +22,8 @@ const FIXTURES: [(&str, &str, &str); 2] = [
 /// The run each fixture records.
 const RUN: &str = "queue-messages-1";
 
-/// The home directory the fixtures write as `~`.
+/// The home directory of the user the completed fixture's run belongs to. The summary runs with
+/// it as its home directory and still shows no folder under it.
 const HOME: &str = "/home/operator";
 
 /// The commits the completed run's two actions produced, in place of the fixtures' placeholders.

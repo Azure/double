@@ -15,8 +15,9 @@ pub(crate) const RECORD: &str = include_str!("../fixtures/record.json");
 /// A pull request description with the run's summary, as `runner summary` prints it.
 pub(crate) const BODY: &str = include_str!("../fixtures/body.md");
 
-/// A run blocked because its `prompts` check program changed, started from folders outside the
-/// home directory, with no actions.
+/// A run blocked because its `prompts` check program changed, with no actions. Its state
+/// directory, working directory, inputs, and dispatch program are in separate folders outside the
+/// home directory, and it names its workflow by a path in the working directory.
 pub(crate) const BLOCKED_RECORD: &str = include_str!("../fixtures/blocked-record.json");
 
 /// A pull request description with the blocked run's summary, as `runner summary` prints it.
@@ -24,7 +25,8 @@ pub(crate) const BLOCKED_BODY: &str = include_str!("../fixtures/blocked-body.md"
 
 pub(crate) const RUN: &str = "queue-messages-1";
 
-/// The home directory the check runs with, so the summary writes it as `~` on every platform.
+/// The home directory the check runs with. The completed run's folders are under it, and the
+/// summary still shows none of them.
 pub(crate) const HOME: &str = "/home/operator";
 
 /// A Git repository whose last two commits are the run's actions, and a state directory.

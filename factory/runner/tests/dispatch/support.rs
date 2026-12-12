@@ -175,8 +175,8 @@ impl Scratch {
         fs::write(dir.join(format!("{step}.md")), text).unwrap();
     }
 
-    /// `runner` with the scratch root as its home directory, so what it shows from the home
-    /// directory doesn't depend on who runs the tests, and with the clock `clock` set.
+    /// `runner` with the scratch root as its home directory, so nothing it shows can come from the
+    /// home directory of whoever runs the tests, and with the clock `clock` set.
     fn runner(&self) -> Command {
         let mut runner = match self.binary.borrow().as_ref() {
             Some(binary) => Command::new(binary),

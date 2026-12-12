@@ -15,9 +15,9 @@ The factory run is blocked until an operator confirms the new `prompts` program.
 Commands, in the order they ran:
 
 1. Started the run at 2026-12-15T08:30:02Z:
-   `runner start --state <path> --run queue-messages-1 --workflow factory/workflows/service-build.yaml --budget 600 --input service=<path> --input use-case=<path>`
+   `runner start --state STATE --run queue-messages-1 --workflow WORKDIR/factory/workflows/service-build.yaml --budget 600 --input service=<path> --input use-case=<path>`
 2. Resumed the run at 2026-12-15T08:30:06Z:
-   `runner run --state <path> --run queue-messages-1 -- <path> (2 arguments not shown)`
+   `runner run --state STATE --run queue-messages-1 -- <path> (2 arguments not shown)`
 
 Terminal state: blocked at step `build-the-fake` (`check-binary-changed`). The run continues after an operator confirms the `prompts` found now and runs `runner pin`.
 

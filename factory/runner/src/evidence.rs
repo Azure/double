@@ -9,12 +9,21 @@ use crate::{
     },
     schema::workflow::BLOCKED,
 };
-use std::{env, fmt::Write as _, path::Path};
+use paths::{Roots, owners};
+use std::{fmt::Write as _, path::Path};
+
+mod paths;
 
 /// The line the summary prints when the run keeps no actions after it ended.
 pub const NO_ACTIONS: &str = "Actions after the run ended: none.";
 
-/// What the summary shows in place of an absolute path outside the home directory.
+/// What the summary shows in place of the run's state directory.
+pub const STATE: &str = "STATE";
+
+/// What the summary shows in place of the run's working directory.
+pub const WORKDIR: &str = "WORKDIR";
+
+/// What the summary shows in place of any other absolute path.
 pub const PLACEHOLDER: &str = "<path>";
 
 /// A run's evidence, read from the newest version of its record.
@@ -66,8 +75,7 @@ pub fn read(state: &Path, run: &str) -> Result<Evidence, String> {
 impl Evidence {
     /// The evidence of `record`, version `version` of the run's record.
     pub(crate) fn of(version: u64, record: &Record) -> Self {
-        let home = env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
-        let home = home.filter(|home| home.trim_end_matches(['/', '\\']).len() > 1);
+        let roots = Roots::of(record);
         let ended = ending(record);
         let (state, _) = words(ended);
         let running = (record.status == Status::Running).then(|| {
@@ -86,7 +94,7 @@ impl Evidence {
                 .invocations
                 .iter()
                 .enumerate()
-                .map(|(number, invocation)| command(number, invocation, home.as_deref()))
+                .map(|(number, invocation)| command(number, invocation, &roots))
                 .collect(),
             terminal: terminal(record, ended, running.as_deref()),
             running,
@@ -169,27 +177,8 @@ fn cause(cause: Cause) -> String {
 }
 
 /// Command `number` as its list item. A pull request description is public, so the program is
-/// shown by its name, each other argument as [`shown`] gives it, and the arguments after the
-/// dispatch program, which can hold a token, are counted and not shown.
-fn command(number: usize, invocation: &Invocation, home: Option<&str>) -> String {
-    let command = &invocation.command;
-    let end = command
-        .iter()
-        .position(|arg| arg == "--")
-        .map_or(command.len(), |split| (split + 2).min(command.len()));
-    let mut line: Vec<String> = command[..end]
-        .iter()
-        .enumerate()
-        .map(|(index, arg)| match index {
-            0 => quoted(&program(arg)),
-            _ => quoted(&shown(arg, home)),
-        })
-        .collect();
-    match command.len() - end {
-        0 => {}
-        1 => line.push("(1 argument not shown)".to_owned()),
-        hidden => line.push(format!("({hidden} arguments not shown)")),
-    }
+/// shown by its name, and the rest of the line as [`line`] gives it.
+fn command(number: usize, invocation: &Invocation, roots: &Roots) -> String {
     let at = invocation
         .at
         .as_ref()
@@ -198,20 +187,49 @@ fn command(number: usize, invocation: &Invocation, home: Option<&str>) -> String
     let mut item = format!(
         "{}. {}{at}:\n   {}",
         number + 1,
-        did(command, invocation.changed.as_ref()),
-        code(&line.join(" ")),
+        did(&invocation.command, invocation.changed.as_ref()),
+        code(&line(&invocation.command, roots)),
     );
     if let Some(Change::Revalidate { steps, reset }) = &invocation.changed {
-        rechecks(&mut item, steps, reset, home);
+        rechecks(&mut item, steps, reset, roots);
     }
     item
 }
 
+/// A recorded command line as the summary shows it: the program by its name, the value of
+/// `--state` as [`STATE`], the value of `--workdir` as [`WORKDIR`], and each other argument as
+/// [`Roots::shown`] gives it. The arguments after the dispatch program, which can hold a token,
+/// are counted and not shown.
+fn line(command: &[String], roots: &Roots) -> String {
+    let owners = owners(command);
+    let end = command
+        .iter()
+        .position(|arg| arg == "--")
+        .map_or(command.len(), |split| (split + 2).min(command.len()));
+    let mut shown: Vec<String> = command[..end]
+        .iter()
+        .zip(owners)
+        .enumerate()
+        .map(|(index, (arg, owner))| match (index, owner) {
+            (0, _) => quoted(&program(arg)),
+            (_, Some("--state")) => STATE.to_owned(),
+            (_, Some("--workdir")) => WORKDIR.to_owned(),
+            _ => quoted(&roots.shown(arg)),
+        })
+        .collect();
+    match command.len() - end {
+        0 => {}
+        1 => shown.push("(1 argument not shown)".to_owned()),
+        hidden => shown.push(format!("({hidden} arguments not shown)")),
+    }
+    shown.join(" ")
+}
+
 /// One line for each step `revalidate` checked, naming the check program's file and its
 /// SHA-256, then the steps that went back to pending.
-fn rechecks(item: &mut String, steps: &[Recheck], reset: &[String], home: Option<&str>) {
+fn rechecks(item: &mut String, steps: &[Recheck], reset: &[String], roots: &Roots) {
     for recheck in steps {
-        let path = shown(&recheck.check.path.display().to_string(), home);
+        let path = roots.shown(&recheck.check.path.display().to_string());
         let verdict = if recheck.passed { "passed" } else { "failed" };
         let sent = match recheck.next.as_deref() {
             None => String::new(),
@@ -338,46 +356,6 @@ fn program(arg: &str) -> String {
         .to_owned()
 }
 
-/// An argument as the summary shows it. Each path under `home` starts with `~`. An absolute path
-/// anywhere else, as the whole argument or as the value after the argument's first `=`, is
-/// [`PLACEHOLDER`], so the description never names a folder on the machine that ran the factory.
-/// Text inside a longer argument stays as written.
-fn shown(arg: &str, home: Option<&str>) -> String {
-    let arg = home.map_or_else(|| arg.to_owned(), |home| homed(arg, home));
-    match arg.split_once('=') {
-        _ if absolute(&arg) => PLACEHOLDER.to_owned(),
-        Some((name, value)) if absolute(value) => format!("{name}={PLACEHOLDER}"),
-        _ => arg,
-    }
-}
-
-/// Whether `text` is an absolute path on some platform: it starts with `/` or `\`, or with a
-/// drive such as `C:\` or `C:/`. A switch such as `/c` reads as one too.
-fn absolute(text: &str) -> bool {
-    match text.as_bytes() {
-        [b'/' | b'\\', ..] => true,
-        [drive, b':', b'/' | b'\\', ..] => drive.is_ascii_alphabetic(),
-        _ => false,
-    }
-}
-
-/// `arg` with each `home` that begins a path replaced by `~`. A longer name that only starts
-/// the same way, such as a sibling directory, stays as written.
-fn homed(arg: &str, home: &str) -> String {
-    let home = home.trim_end_matches(['/', '\\']);
-    let mut shown = String::new();
-    let mut rest = arg;
-    while let Some(at) = rest.find(home) {
-        let after = &rest[at + home.len()..];
-        let whole = after.is_empty() || after.starts_with(['/', '\\']);
-        shown.push_str(&rest[..at]);
-        shown.push_str(if whole { "~" } else { home });
-        rest = after;
-    }
-    shown.push_str(rest);
-    shown
-}
-
 /// An argument for one line of code: in double quotes when it is empty or has whitespace, a
 /// quote, or a control character, with a backslash before each quote and backslash inside, and
 /// a line break, tab, or other control character spelled out, so it can't end the line.
@@ -416,7 +394,7 @@ fn flat(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invocation, code, command, homed, quoted, shown};
+    use super::{Invocation, Roots, code, command, line, quoted};
 
     fn rendered(args: &[&str]) -> String {
         let invocation = Invocation {
@@ -424,7 +402,7 @@ mod tests {
             at: None,
             changed: None,
         };
-        command(0, &invocation, None)
+        command(0, &invocation, &Roots::default())
     }
 
     /// An argument with a backtick, a pipe, a quote, and blank lines stays on its command's one
@@ -466,46 +444,30 @@ mod tests {
         assert_eq!(code("`a``"), "``` `a`` ```");
     }
 
-    /// Only the home directory itself, or a path under it, becomes `~`.
+    /// The value of the runner's own `--state` and `--workdir` shows by role, even when it is
+    /// relative. After `--`, the dispatch program's arguments, even one named `--state`, are counted and\n    /// not shown.
     #[test]
-    fn only_whole_home_paths_become_tilde() {
-        let home = "/home/operator/";
-        assert_eq!(homed("/home/operator", home), "~");
-        assert_eq!(homed("/home/operator/bin/x", home), "~/bin/x");
-        assert_eq!(homed("x=/home/operator\\a", home), "x=~\\a");
-        assert_eq!(homed("/home/operator2/bin", home), "/home/operator2/bin");
-    }
-
-    /// An absolute path outside the home directory, as a whole argument or after the first `=`,
-    /// becomes `<path>` on every platform. A path under the home directory, a relative path, and
-    /// text inside a longer argument stay as they are.
-    #[test]
-    fn paths_outside_home_become_a_placeholder() {
-        let home = Some("/home/operator");
-        let cases = [
-            ("/opt/factory/bin/dispatch", "<path>"),
-            ("C:\\Program Files\\Git\\cmd\\git.exe", "<path>"),
-            ("d:/factory/state", "<path>"),
-            ("\\\\server\\share\\inputs", "<path>"),
-            ("service=/srv/specs/service.md", "service=<path>"),
-            ("use-case=C:\\specs\\use-case.md", "use-case=<path>"),
-            ("/opt/a=b", "<path>"),
-            ("/c", "<path>"),
-            ("/home/operator/bin/dispatch", "~/bin/dispatch"),
-            ("service=/home/operator/service.md", "service=~/service.md"),
-            (
-                "factory/workflows/service-build.yaml",
-                "factory/workflows/service-build.yaml",
-            ),
-            ("scope=scope.txt", "scope=scope.txt"),
-            ("see /opt/notes", "see /opt/notes"),
-            ("x:y", "x:y"),
-            ("--", "--"),
-        ];
-        for (arg, expected) in cases {
-            assert_eq!(shown(arg, home), expected, "{arg}");
-        }
-        assert_eq!(shown("/home/operator/bin", None), "<path>");
+    fn state_and_workdir_values_show_by_role() {
+        let command: Vec<String> = [
+            "/home/operator/src/double/target/release/runner",
+            "run",
+            "--state",
+            "state",
+            "--run",
+            "r",
+            "--workdir",
+            ".",
+            "--",
+            "/usr/local/bin/dispatch",
+            "--state",
+            "/srv/elsewhere",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert_eq!(
+            line(&command, &Roots::default()),
+            "runner run --state STATE --run r --workdir WORKDIR -- <path> (2 arguments not shown)"
+        );
     }
 
     /// An empty argument or one with whitespace is quoted; others aren't.
