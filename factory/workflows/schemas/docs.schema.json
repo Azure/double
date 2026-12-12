@@ -89,7 +89,8 @@
         }
       }
     },
-    "links": {      "description": "Every link in the page, each checked.",
+    "links": {
+      "description": "Every link in the page, each checked.",
       "type": "array",
       "items": {
         "type": "object",
