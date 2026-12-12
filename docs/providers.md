@@ -111,6 +111,6 @@ Unknown example command or option "nonesuch". Run 'azure-double example --help' 
 
 ## Management operations
 
-A provider whose data a person or an agent changes, such as the example provider's items, declares each change once as a management `Operation` from `management`, and runs it in `manage`. From that one declaration, Azure Double serves an HTTP request under `/api/management` on the portal listener, an `azure-double <noun> <verb>` command, and the request the portal sends, so the command line, the portal, and scripts make the same change and see the same state. A provider writes no command-line or HTTP code for an operation.
+A provider whose data a person or an agent changes, such as the users in a tenant, declares each change once as a management `Operation` from `management`, and runs it in `manage`. From that one declaration, Azure Double serves an HTTP request under `/api/management` on the portal listener, an `azure-double <noun> <verb>` command, and the request the portal sends, so the command line, the portal, and scripts make the same change and see the same state. A provider writes no command-line or HTTP code for an operation.
 
 [Manage Azure Double](management.md#declare-management-operations-in-a-provider) lists the fields of an operation, the kinds of input, the checks Azure Double runs on every declaration when it starts, and how to regenerate the [management reference](management-reference.md).
