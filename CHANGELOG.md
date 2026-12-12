@@ -52,6 +52,8 @@ These changes are waiting for the next release.
 - A failed check adds a repair task to the run record, and supplying a changed input reruns only the steps that depend on it. `runner start --budget` and `runner authorize` set a run's spending limit; `runner next` reserves a step's authorized spending before it acts, and only a step the remaining budget can't cover asks for a decision. An interrupted command step is charged its reservation, then runs again or is verified. ([#53](https://github.com/Azure/double/pull/53) by [@nihaue](https://github.com/nihaue))
 - The contributor plugin's session-start table says how to start a factory run: how to build the runner, the `runner start` usage line and what each placeholder means, where the run record is kept, and the commands that take the run's steps and print its record. ([#55](https://github.com/Azure/double/pull/55) by [@nihaue](https://github.com/nihaue))
 
+- `factory-runner-model` checks the factory runner's crash, restart, retry, and spending protocol with `stateright` within fixed bounds: five properties hold in every reachable state, and the hard recovery states are reached. ([#61](https://github.com/Azure/double/pull/61) by [@nihaue](https://github.com/nihaue))
+
 ### Changed
 
 - The README explains the project's purpose, scope, and tech stack. ([#9](https://github.com/Azure/double/pull/9) by [@nihaue](https://github.com/nihaue))
