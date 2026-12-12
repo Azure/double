@@ -420,12 +420,25 @@ fn spawn(suite: &Path, name: &str) -> Running {
     }
 }
 
+/// The names of the resources a run recorded, read from its current manifest: the
+/// highest-numbered version the run saved under `target/hermetic/<id>/manifest`.
 fn manifest_names(id: &str) -> BTreeSet<String> {
-    let file = root()
-        .join("target/hermetic")
-        .join(id)
-        .join("manifest.json");
-    let manifest = fs::read(file).expect("the run keeps its manifest");
+    let versions = root().join("target/hermetic").join(id).join("manifest");
+    let latest = fs::read_dir(&versions)
+        .expect("the run keeps its manifest versions")
+        .filter_map(|entry| {
+            entry
+                .expect("a manifest version is listed")
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")?
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .expect("the run saved a manifest");
+    let manifest =
+        fs::read(versions.join(format!("{latest}.json"))).expect("the run keeps its manifest");
     let manifest: Value = serde_json::from_slice(&manifest).expect("the manifest is JSON");
     manifest["resources"]
         .as_array()
