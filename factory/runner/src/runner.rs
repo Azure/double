@@ -238,7 +238,12 @@ fn validate_workflow(flags: &Flags<'_>) -> Result<String, String> {
 fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> {
     let id = flags.one(RUN);
     let mut run = match flags.optional(WORKFLOW) {
-        Some(_) => begin(flags)?,
+        Some(workflow) => {
+            if let Some(step) = flags.optional(STOP_BEFORE) {
+                Run::defines(Path::new(workflow), step)?;
+            }
+            begin(flags)?
+        }
         None => Run::open(Path::new(flags.one(STATE)), id)?,
     };
     if let Some(step) = flags.optional(STOP_BEFORE) {
