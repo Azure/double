@@ -5,7 +5,40 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use serde_json::{Value, json};
+use serde_json::Value;
+
+/// The management operations this build declares, as the HTTP route and the command each one
+/// produces. Today these are the directory's.
+const DECLARED: [(&str, &str, &str); 8] = [
+    ("POST", "/api/management/tenants", "tenant import"),
+    ("GET", "/api/management/tenants", "tenant list"),
+    ("GET", "/api/management/tenants/{tenant}", "tenant show"),
+    (
+        "DELETE",
+        "/api/management/tenants/{tenant}",
+        "tenant delete",
+    ),
+    (
+        "GET",
+        "/api/management/tenants/{tenant}/{collection}",
+        "tenant resource list",
+    ),
+    (
+        "GET",
+        "/api/management/tenants/{tenant}/{collection}/{id}",
+        "tenant resource show",
+    ),
+    (
+        "PUT",
+        "/api/management/tenants/{tenant}/{collection}/{id}",
+        "tenant resource set",
+    ),
+    (
+        "DELETE",
+        "/api/management/tenants/{tenant}/{collection}/{id}",
+        "tenant resource delete",
+    ),
+];
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_azure-double"))
@@ -42,7 +75,29 @@ fn reference_page() {
     let output = run(&["management", "reference", "--output", "json"]);
     assert_eq!(output.status.code(), Some(0));
     let listing: Value = serde_json::from_slice(&output.stdout).expect("JSON");
-    assert_eq!(listing, json!({ "operations": [] }));
+    let routes: Vec<(&str, &str, String)> = listing["operations"]
+        .as_array()
+        .expect("an operations array")
+        .iter()
+        .map(|operation| {
+            (
+                operation["method"].as_str().unwrap_or_default(),
+                operation["path"].as_str().unwrap_or_default(),
+                operation["command"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let expected: Vec<(&str, &str, String)> = DECLARED
+        .iter()
+        .map(|(method, path, command)| (*method, *path, format!("azure-double {command}")))
+        .collect();
+    assert_eq!(routes, expected);
+    for (_, _, command) in DECLARED {
+        assert!(
+            generated.contains(&format!("azure-double {command}")),
+            "the reference page shows {command}"
+        );
+    }
 }
 
 /// The group explains itself and rejects what it doesn't know, the way every group does.
@@ -86,15 +141,25 @@ fn management_group_help_and_usage_errors() {
     }
 }
 
-/// Without declared operations, the help lists the `management` group and no management
-/// commands.
+/// The help lists the `management` group and every management command this build declares.
 #[test]
-fn help_without_operations_lists_no_management_commands() {
+fn help_lists_the_declared_management_commands() {
     let help = String::from_utf8(run(&["--help"]).stdout).expect("UTF-8");
     assert!(
         help.lines()
             .any(|line| line.trim_start().starts_with("management ")),
         "{help}"
     );
-    assert!(!help.contains("Management commands:"), "{help}");
+    let commands = help
+        .split("Management commands:\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("the help has a Management commands section: {help}"));
+    for (_, _, command) in DECLARED {
+        assert!(
+            commands
+                .lines()
+                .any(|line| line.trim_start().starts_with(&format!("{command}  "))),
+            "{command}: {help}"
+        );
+    }
 }
