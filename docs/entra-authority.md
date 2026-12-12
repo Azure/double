@@ -83,7 +83,7 @@ The resource, not the endpoint the client calls, selects the [access token forma
 
 Signing keys, codes, refresh records, and browser sessions stay in provider memory, isolated by tenant. Restarting discards them. The service clock controls credential dates, grant expiry, token times, and error timestamps. `Entra::with_clock` accepts an explicit clock for embedded hosts; the executable follows host time.
 
-Token errors contain `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`, and `correlation_id`. An incorrect client secret returns HTTP 401 with `invalid_client` and code `7000215`. An invalid client-credentials scope returns HTTP 400 with `invalid_scope` and code `70011`. Register valid synthetic credentials and request one imported resource's `/.default` scope before retrying.
+Token errors contain `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`, and `correlation_id`. An incorrect client secret returns HTTP 401 with `invalid_client` and code `7000215`. A confidential client that sends neither `client_assertion` nor `client_secret` returns HTTP 401 with `invalid_client` and code `7000218`, which the [error code reference](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes) describes as "The request body must contain the following parameter: 'client_assertion' or 'client_secret'." An invalid client-credentials scope returns HTTP 400 with `invalid_scope` and code `70011`. Register valid synthetic credentials and request one imported resource's `/.default` scope before retrying.
 
 ## Run the behavior tests
 

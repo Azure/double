@@ -351,6 +351,52 @@ fn grants_are_tenant_bound_and_refresh_requires_registered_credentials() {
     );
 }
 
+// The error code reference gives AADSTS7000218 this description.
+const NO_CREDENTIAL: &str =
+    "The request body must contain the following parameter: 'client_assertion' or 'client_secret'.";
+
+#[test]
+fn a_confidential_client_without_a_credential_is_told_which_parameter_is_missing() {
+    let server = Server::start();
+    let refused = |fields: &[(&str, &str)]| {
+        let answer = server.token(TENANT, fields);
+        assert_eq!(answer.status, 401, "{}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "invalid_client");
+        assert_eq!(body["error_codes"], json!([7_000_218]));
+        let description = body["error_description"].as_str().expect("description");
+        assert!(description.contains(NO_CREDENTIAL), "{description}");
+        no_tokens(&body);
+    };
+    let login = server.login(TENANT, SCOPE);
+    let code = parameter(login.header("location").expect("callback"), "code");
+    refused(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", CLIENT),
+        ("redirect_uri", CALLBACK),
+        ("code", &code),
+        ("code_verifier", VERIFIER),
+    ]);
+    refused(&[
+        ("grant_type", "client_credentials"),
+        ("client_id", CLIENT),
+        ("scope", "api://synthetic/.default"),
+    ]);
+    let login = server.login(TENANT, &format!("{SCOPE} offline_access"));
+    let code = parameter(login.header("location").expect("callback"), "code");
+    let tokens = server
+        .redeem(TENANT, &code, VERIFIER, &server.secret)
+        .json();
+    refused(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", CLIENT),
+        (
+            "refresh_token",
+            tokens["refresh_token"].as_str().expect("refresh"),
+        ),
+    ]);
+}
+
 #[test]
 fn logout_returns_encoded_state_without_client_id_and_clears_session() {
     let server = Server::start();

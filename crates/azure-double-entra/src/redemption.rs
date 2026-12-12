@@ -41,18 +41,14 @@ impl<D: DirectoryRead> Entra<D> {
             Err(refused) => return Ok(refused),
         };
         let client = value(&fields, "client_id");
-        let authenticated = match tenancy::registration(&*self.directory, tenant, client) {
+        let authentication = match tenancy::registration(&*self.directory, tenant, client) {
             Some(registration) => {
                 assertions::authenticate(registration.holder(tenant), &fields, call, now)?
             }
-            None => false,
+            None => assertions::Authentication::Refused,
         };
-        if !authenticated {
-            return Ok(error(
-                "invalid_client",
-                "The client credential is invalid.",
-                now,
-            ));
+        if let Some(refused) = authentication.refusal(now) {
+            return Ok(refused);
         }
         if let Some(refused) = claims_refused(&fields, now) {
             return Ok(refused);
