@@ -23,10 +23,11 @@
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --coverage-matrix --input NAME FILE...` prints a service page's coverage matrix,
-//!   generated from the `select-scope`, `write-and-validate-scenarios`, `build-the-fake`, and
-//!   `run-acceptance` outputs. A provider resolves through `docs/services/services.yaml` in the
-//!   working directory; an unregistered one prints `write-service-docs: provider-unregistered:
-//!   OPERATION: PROVIDER` on standard error and exits 1. Exit status 2 is a usage or file error.
+//!   generated from the `select-scope`, `discover-behavior`, `write-and-validate-scenarios`,
+//!   `build-the-fake`, and `run-acceptance` outputs. A provider resolves through
+//!   `docs/services/services.yaml` in the working directory; an unregistered one prints
+//!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
+//!   exits 1. Exit status 2 is a usage or file error.
 //! - `prompts --service-links DIR` checks the service pages in `DIR`, normally `docs/services`
 //!   at the top of a published stack: the registry `DIR/services.yaml` names no service twice,
 //!   each page is a registered service's, and every relative link resolves. Exit status 1
