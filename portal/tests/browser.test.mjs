@@ -174,7 +174,7 @@ test("local_files_navigate_offline", async (t) => {
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
   await page.goto(new URL("index.html", dist).href);
-  await page.getByRole("link", { name: "About", exact: true }).click();
+  await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
   assert.equal(page.url(), new URL("about.html", dist).href);
   assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
   const notice = page.getByRole("note", { name: "Test double" });
