@@ -23,7 +23,7 @@ use std::{
 };
 
 const USAGE: &str = "usage: runner validate --workflow <file>
-       runner run --state <dir> --run <id> [--workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...] -- <program> [<arg>...]
+       runner run --state <dir> --run <id> [--workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...] [--stop-before <step>] -- <program> [<arg>...]
        runner start --state <dir> --run <id> --workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...
        runner next --state <dir> --run <id>
        runner submit --state <dir> --run <id> --step <step> --output <file> --spent <units>
@@ -35,6 +35,9 @@ const USAGE: &str = "usage: runner validate --workflow <file>
 
 /// `runner run`'s exit status when the run stops at a block.
 const BLOCKED: u8 = 3;
+
+/// `runner run`'s exit status when it stops before the step `--stop-before` names.
+const PAUSED: u8 = 4;
 
 fn main() -> ExitCode {
     let line: Vec<String> = env::args().collect();
@@ -71,8 +74,9 @@ fn main() -> ExitCode {
 }
 
 /// Starts or resumes a run and dispatches its work to `program` until it completes or is
-/// blocked. Progress goes to standard error; the final line and status say where it stopped.
-/// The record keeps line, the whole command line, as the command that started or resumed it.
+/// blocked, or until the step `--stop-before` names would begin a new attempt. Progress goes to
+/// standard error; the final line and status say where it stopped. The record keeps line, the
+/// whole command line, as the command that started or resumed it.
 fn drive(
     flags: &Flags,
     program: &[String],
@@ -81,14 +85,23 @@ fn drive(
     let (Some(state), Some(id)) = (flags.one("--state"), flags.one("--run")) else {
         return Ok(None);
     };
+    let pause = flags.one("--stop-before");
     let state = Path::new(state);
     let mut run = if flags.one("--workflow").is_some() {
         match start(state, id, flags, line)? {
-            Some(run) => run,
+            Some(mut run) => {
+                if let Some(step) = pause {
+                    run.stop_before(step)?;
+                }
+                run
+            }
             None => return Ok(None),
         }
-    } else if flags.len() == 2 {
+    } else if flags.len() == 2 + usize::from(pause.is_some()) {
         let mut run = Run::open(state, id)?;
+        if let Some(step) = pause {
+            run.stop_before(step)?;
+        }
         run.resumed(line.to_vec())?;
         run
     } else {
@@ -100,6 +113,10 @@ fn drive(
             Outcome::Blocked(block) => {
                 let line = serde_json::json!({ "blocked": block }).to_string();
                 (line, BLOCKED)
+            }
+            Outcome::Paused(step) => {
+                let line = serde_json::json!({ "stopped": { "before": step } }).to_string();
+                (line, PAUSED)
             }
         },
     ))
@@ -146,6 +163,7 @@ fn execute(command: &str, flags: &Flags, line: &[String]) -> Result<Option<Strin
             Stop::Dispatch(order) => order.to_string(),
             Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
             Stop::Complete => format!("run `{id}` is complete"),
+            Stop::Paused(step) => serde_json::json!({ "stopped": { "before": step } }).to_string(),
         },
         "submit" => {
             let (Some(step), Some(output), Some(spent)) = (

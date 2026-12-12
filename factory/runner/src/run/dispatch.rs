@@ -30,6 +30,8 @@ const POLL: Duration = Duration::from_millis(200);
 pub(crate) enum Outcome {
     Complete,
     Blocked(Block),
+    /// Stopped where the named step would begin a new attempt, as `--stop-before` asked.
+    Paused(String),
 }
 
 /// Runs `run` to completion or a block. Work left pending by a runner process that stopped
@@ -49,6 +51,7 @@ pub(crate) fn drive(
         match run.next()? {
             Stop::Complete => return Ok(Outcome::Complete),
             Stop::Blocked(block) => return Ok(Outcome::Blocked(block)),
+            Stop::Paused(step) => return Ok(Outcome::Paused(step)),
             Stop::Dispatch(order) => dispatch(run, program, &order, log)?,
         }
     }

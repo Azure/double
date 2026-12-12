@@ -25,6 +25,9 @@ pub(crate) enum Stop {
     Dispatch(Value),
     Blocked(Block),
     Complete,
+    /// The step the caller asked to stop before would begin a new attempt. Nothing is reserved
+    /// for it and the run stays running.
+    Paused(String),
 }
 
 /// A loaded run: the store, the record's version, and the workflow it was started with.
@@ -34,6 +37,8 @@ pub(crate) struct Run {
     version: u64,
     pub(crate) record: Record,
     workflow: Workflow,
+    /// The step this process stops before, for `runner run --stop-before`. Not recorded.
+    stop_before: Option<String>,
 }
 
 impl Run {
@@ -46,7 +51,15 @@ impl Run {
             version,
             record,
             workflow,
+            stop_before: None,
         })
+    }
+
+    /// Makes `next` stop where step `id` would begin a new attempt.
+    pub(crate) fn stop_before(&mut self, id: &str) -> Result<(), String> {
+        self.step(id)?;
+        self.stop_before = Some(id.to_owned());
+        Ok(())
     }
 
     /// Starts a run from a valid workflow, recording command as the command that started it.
@@ -99,6 +112,7 @@ impl Run {
                 actions: Vec::new(),
             },
             workflow,
+            stop_before: None,
         };
         for (name, file) in inputs {
             run.retain_input(name, file)?;
@@ -159,6 +173,9 @@ impl Run {
                 let next = result.next.clone();
                 self.advance(&id, next, true, true)?;
                 continue;
+            }
+            if self.stop_before.as_deref() == Some(id.as_str()) {
+                return Ok(Stop::Paused(id));
             }
             self.begin(&id, inputs)?;
         }
