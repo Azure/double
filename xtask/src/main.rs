@@ -6,6 +6,7 @@ mod dev_container;
 mod lint_fixtures;
 mod lint_map;
 mod notices;
+mod package;
 mod portal_assets;
 mod release;
 mod run;
@@ -40,6 +41,8 @@ Tasks:
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
+  package        Build the release installer, archive, and SHA256SUMS in
+                 target/package, or in --out-dir <directory>
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -63,6 +66,7 @@ fn main() -> ExitCode {
             (_, Some(_)) => Err(USAGE.into()),
         },
         Some("notices") => notices::run(args),
+        Some("package") => package::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

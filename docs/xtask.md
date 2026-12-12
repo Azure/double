@@ -30,6 +30,8 @@ Tasks:
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
+  package        Build the release installer, archive, and SHA256SUMS in
+                 target/package, or in --out-dir <directory>
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -174,6 +176,22 @@ $ cargo xtask notices
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask notices`
 Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed.
+```
+
+## cargo xtask package
+
+This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and target that [xtask/src/release.rs](../xtask/src/release.rs) names, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
+
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task prints `SHA256SUMS`, then the output directory:
+
+```console
+$ cargo xtask package --out-dir target/package
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.74s
+     Running `target/debug/xtask package --out-dir target/package`
+    Finished `release` profile [optimized] target(s) in 13.98s
+466731fc65b28db72c7190486b01d83c371bc23126f7e97eaaa61ab5cdbda960  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+target/package
 ```
 
 ## cargo xtask portal-assets
