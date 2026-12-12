@@ -80,6 +80,9 @@ impl Run {
     /// The dispatched work awaiting a result for step `id`.
     fn dispatched(&self, id: &str) -> Result<Pending, String> {
         match &self.record.pending {
+            Some(pending) if pending.step == id && pending.checking.is_some() => Err(format!(
+                "step `{id}`'s result is recorded and waits for `runner pin` to check it"
+            )),
             Some(pending) if pending.step == id && self.step(id)?.kind != Some(Kind::Command) => {
                 Ok(pending.clone())
             }
@@ -134,8 +137,8 @@ impl Run {
     /// no other process can still submit the work's result.
     pub(crate) fn recover(&mut self, spent: Option<u64>) -> Result<(), String> {
         match self.record.pending.clone() {
-            Some(pending) => self.interrupted(pending, spent),
-            None => Ok(()),
+            Some(pending) if pending.checking.is_none() => self.interrupted(pending, spent),
+            _ => Ok(()),
         }
     }
 

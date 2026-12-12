@@ -9,7 +9,7 @@ use std::{
 };
 
 /// The flow from `support`, with the agent steps checked by `judge`, a program on the search path.
-const JUDGED: &str = r#"
+pub(crate) const JUDGED: &str = r#"
 name: flow
 inputs: [scope]
 required_checks: [scenarios]
@@ -49,7 +49,7 @@ steps:
 const SENT_TO_REPAIR: i32 = 5;
 
 /// Completes run `run` of the judged flow with the old `judge`, then puts the new one first on
-/// the search path.
+/// the search path and pins it, as an operator does when a newer check ships.
 fn completed(run: &str) -> Scratch {
     completed_with(run, JUDGED)
 }
@@ -67,6 +67,7 @@ fn completed_with(run: &str, workflow: &str) -> Scratch {
     let out = scratch.start(run, "20");
     assert!(out.status.success(), "{}", text(&out.stderr));
     scratch.use_checks(&new);
+    scratch.ok(run, "pin", &[]);
     scratch
 }
 
@@ -270,10 +271,10 @@ pub(crate) fn revalidate_records_each_check_and_its_hash() {
         json!({ "program": "judge", "path": new.to_str().unwrap(), "sha256": sha })
     );
 
-    let at = status["invocations"][1]["at"].as_str().unwrap();
+    let at = status["invocations"][2]["at"].as_str().unwrap();
     let sep = MAIN_SEPARATOR;
     let expected = format!(
-        "2. Checked 1 passing step again at {at}:
+        "3. Checked 1 passing step again at {at}:
    `runner revalidate --state ~{sep}state --run recheck-hash --step build`
    - `build`, attempt 1: passed with `judge` at `~{sep}new{sep}{name}`, SHA-256 `{sha}`
 "
@@ -355,7 +356,7 @@ pub(crate) fn revalidate_reports_a_block_when_the_failure_has_no_repair() {
 }
 
 /// The file's SHA-256 in lowercase hex, from the platform's own tool rather than the runner.
-fn sha256(file: &Path) -> String {
+pub(crate) fn sha256(file: &Path) -> String {
     let path = file.to_str().unwrap();
     let out = if cfg!(windows) {
         Command::new("certutil")

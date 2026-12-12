@@ -89,6 +89,7 @@ runner supply --state STATE --run RUN --input NAME=FILE
 runner authorize --state STATE --run RUN --amount UNITS
 runner settle --state STATE --run RUN
 runner revalidate --state STATE --run RUN [--step STEP]
+runner pin --state STATE --run RUN
 runner status --state STATE --run RUN
 runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit COMMIT
 runner summary --state STATE --run RUN
@@ -98,6 +99,8 @@ runner summary --state STATE --run RUN
 
 The runner finds each command, validator, and verification program the way the platform does, then starts that file in `--workdir`. A program with a directory part, such as `./check` or an absolute path, is that file, relative to `--workdir`; on Windows the runner tries the name with `.exe` added first. A bare name such as `prompts` is searched for: on Windows in the runner's own directory, the Windows system directories, and then each `PATH` entry, with `.exe` added when the name has no extension; on Linux and macOS in each `PATH` entry, for an executable file, with an empty or relative entry taken from `--workdir`. On Windows a program beside `runner.exe` comes before one on `PATH`.
 
+`start` also pins each check program: the record's `checks` keeps, for the program named first in each step's `validation` command, the `path` of the file found and its `sha256`. Before a step begins an attempt, and before its result is checked, the runner finds that program again. When the file's SHA-256 differs from the pin, such as a stale `prompts.exe` left beside `runner.exe`, the run blocks with cause `check-binary-changed` and runs nothing; the block's `check` gives the `pinned` file and the file `found`, each with its path and SHA-256. The same contents at another path count as unchanged. A program that isn't found when the run starts is pinned when a step first needs it. To use a changed program on purpose, see [Upgrade a check program](#upgrade-a-check-program).
+
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
 - A `command` step runs its program, and its standard output becomes the step's output.
@@ -105,7 +108,7 @@ The runner finds each command, validator, and verification program the way the p
 - A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
 - A complete run prints ``run `RUN` is complete``.
 
-`submit` records the output of a dispatched step and what it spent. The runner then runs the step's validation command with the retained output on standard input. In command arguments, `{output}` becomes the retained output's path and `{input:NAME}` the path of the step's input `NAME`. Exit status 0 takes the `success` transition, or the first branch whose `when` pointer is `true` in the output. Any other status takes the `failure` transition. Nothing in the output itself, such as `"status": "success"`, advances a step.
+`submit` records the output of a dispatched step and what it spent. The runner then runs the step's validation command with the retained output on standard input. In command arguments, `{output}` becomes the retained output's path and `{input:NAME}` the path of the step's input `NAME`. Exit status 0 takes the `success` transition, or the first branch whose `when` pointer is `true` in the output. Any other status takes the `failure` transition. Nothing in the output itself, such as `"status": "success"`, advances a step. When the step's check program differs from its pin, `submit` keeps the result unchecked, prints `{"blocked": ...}` with cause `check-binary-changed`, and exits 3.
 
 A step's `minutes` limit bounds each program the runner starts for the step: its command and its validation command. A program runs until it exits and its standard output closes, so a background process that keeps that output open is part of it. The runner stops a program that is still running at the limit, and the step takes its `failure` transition. On Unix each program starts in its own process group, and stopping it stops every process in the group.
 
@@ -135,6 +138,7 @@ A run blocks for one of these causes:
 | `unknown-outcome` | An interrupted step's verification command exited with a status other than 0 or 1, or ran past the step's time limit. | A corrected input after diagnosis by Noor. |
 | `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |
 | `spending` | The step's authorized spending is more than the remaining budget. | `authorize`. Only this cause carries a `decision` for the operator. |
+| `check-binary-changed` | The step's check program is no longer the file the run pinned. | `pin`, after confirming that the file found now is the one to use. |
 
 A blocked run consumes no attempts or spending while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt or charge, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result; submit the result, or end the work with `settle` if no process will submit it.
 
@@ -188,10 +192,22 @@ It takes each step's latest result that passed, in the order the results were re
 | `0` | Every check passed. |
 | `5` | A check failed and its step went to repair. Run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` to carry out the repair. |
 | `3` | A check failed and its step's `failure` transition is `blocked`, so the run is blocked with cause `failure-transition`, as after a first failed check, and nothing goes to repair. |
-| `1` | An error, and the record is unchanged: `STEP` isn't a step of the workflow or has no passed result, a check program can't be found, or a dispatched step awaits its result. |
+| `1` | An error, and the record is unchanged: `STEP` isn't a step of the workflow or has no passed result, a check program can't be found or differs from its pin, or a dispatched step awaits its result. |
 | `2` | A usage error. |
 
 The record keeps the command in `invocations` with `changed.revalidate`: in `steps`, each step checked, with its `attempt`, the checked `output`, and `check`, the program's name in the workflow, the `path` of the file the runner found, and that file's `sha256`; whether it `passed`; and for a failure, `next`, where its `failure` transition sent the run. `reset` lists the steps that went back to pending.
+
+### Upgrade a check program
+
+A run checks its steps only with the check program files it pinned. To check a run with a newer program, put it where the runner finds it, then pin it:
+
+```text
+runner pin --state STATE --run RUN
+```
+
+`pin` finds each check program again and pins each one whose file now differs from its pin, or that has no pin, to the file found now. A program that can't be found keeps its pin. It lifts a `check-binary-changed` block and prints `{"pin":{"checks":[...]}}`, each entry with the earlier pin as `from` and the new one as `to`, each a `program`, `path`, and `sha256`; an empty list means every pin already matched.
+
+When the block came from finished work, the run keeps that attempt's result and reported spending, and holds its reservation. The next `runner run` or `next` checks the kept result with the newly pinned program, without dispatching the step again. Until then `settle` and `supply` refuse. Steps that passed under the earlier program keep their results; `revalidate` checks them with the new one, and it refuses a program that differs from its pin, so pin first.
 
 ### Dispatch agent steps to Copilot
 
@@ -228,11 +244,11 @@ Set each step's `spending` limit and the run's `--budget` in the same units as `
 
 A pull request for a workflow's result shows how the workflow ran: the exact command, the state the run ended in, and each change made after it ended. The record keeps all three.
 
-- Every command that starts, resumes, or changes the run is recorded in `invocations`, in the order the runner received it: `start` and `run`, and `supply`, `authorize`, `settle`, and `revalidate`, which change the run from outside it. Each entry keeps the whole command line, every argument as the runner received it, and `at`, the time in UTC to the second. The first entry started the run. A `supply` entry also keeps `changed.input`: the input's `name`, its latest version before the command as `from` (absent when it had none), and after it as `to`; `from` equals `to` when the file matched the latest version. An `authorize` entry keeps `changed.budget`, the authorized total before and after. A `settle` entry keeps `changed.settled`: the `step`, the `attempt` it ended, and what it charged as `spent`. A `revalidate` entry keeps `changed.revalidate`, described in [Check passed steps again](#check-passed-steps-again). A command the runner rejects isn't recorded. `next`, `submit`, `status`, and `summary` aren't listed, and `act` is recorded in `actions`.
+- Every command that starts, resumes, or changes the run is recorded in `invocations`, in the order the runner received it: `start` and `run`, and `supply`, `authorize`, `settle`, `revalidate`, and `pin`, which change the run from outside it. Each entry keeps the whole command line, every argument as the runner received it, and `at`, the time in UTC to the second. The first entry started the run. A `supply` entry also keeps `changed.input`: the input's `name`, its latest version before the command as `from` (absent when it had none), and after it as `to`; `from` equals `to` when the file matched the latest version. An `authorize` entry keeps `changed.budget`, the authorized total before and after. A `settle` entry keeps `changed.settled`: the `step`, the `attempt` it ended, and what it charged as `spent`. A `revalidate` entry keeps `changed.revalidate`, described in [Check passed steps again](#check-passed-steps-again). A `pin` entry keeps `changed.pin`, described in [Upgrade a check program](#upgrade-a-check-program). A command the runner rejects isn't recorded. `next`, `submit`, `status`, and `summary` aren't listed, and `act` is recorded in `actions`.
 - The run's terminal state is `completed`; `failed`, when a step's check failed and its transition is `blocked`, or the step used its attempt limit; `stopped over budget`; `blocked`, for any other cause in the table above; or `interrupted`, when the runner stopped before the run completed or was blocked.
 - `act` adds an entry to `actions` for something done after the run ended, such as a recovery or a service-specific addition the workflow didn't anticipate: who did it, what they did, why, and the commit it produced in `--workdir`, which must be a Git repository. The runner keeps the commit's full ID and the state the run was in. Entries are only added, never changed.
 
-`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled an attempt, or checked passing steps again. Under a `revalidate` command, a line for each step checked gives its attempt, whether its check passed, the check program, the file the runner ran, and that file's SHA-256, and where a failure sent the run; a last line names the steps that went back to pending. A record written before the runner kept times shows its commands without one.
+`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled an attempt, checked passing steps again, or pinned check programs. Under a `revalidate` command, a line for each step checked gives its attempt, whether its check passed, the check program, the file the runner ran, and that file's SHA-256, and where a failure sent the run; a last line names the steps that went back to pending. A record written before the runner kept times shows its commands without one.
 
 ````markdown
 ### Workflow run `RUN`
@@ -267,4 +283,4 @@ Actions after the run ended:
 
 The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
 
-Run `cargo test --locked -p factory-runner --test run --test conductor --test copilot` to check the record, the transitions, `run`, `revalidate`, the summary, and `copilot-dispatch`. The `conductor` tests use their own binary as a scripted dispatch program and, for `revalidate`, as two versions of a check program on `PATH`; the `copilot` tests use theirs in place of Copilot.
+Run `cargo test --locked -p factory-runner --test run --test conductor --test copilot` to check the record, the transitions, `run`, `revalidate`, `pin`, the summary, and `copilot-dispatch`. The `conductor` tests use their own binary as a scripted dispatch program and, for `revalidate` and `pin`, as two versions of a check program on `PATH`; the `copilot` tests use theirs in place of Copilot.

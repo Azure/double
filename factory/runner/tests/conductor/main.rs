@@ -15,6 +15,7 @@ mod evidence;
 mod folder;
 mod interruption;
 mod pinned;
+mod pins;
 mod repair;
 mod revalidate;
 mod run;
@@ -122,6 +123,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "revalidate_reports_a_block_when_the_failure_has_no_repair",
         revalidate::revalidate_reports_a_block_when_the_failure_has_no_repair,
+    ),
+    (
+        "changed_check_blocks_before_its_step_runs",
+        pins::changed_check_blocks_before_its_step_runs,
+    ),
+    (
+        "changed_check_does_not_judge_finished_work",
+        pins::changed_check_does_not_judge_finished_work,
+    ),
+    (
+        "revalidate_refuses_a_changed_check",
+        pins::revalidate_refuses_a_changed_check,
     ),
 ];
 

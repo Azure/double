@@ -16,6 +16,7 @@ mod validate;
 use run::{
     dispatch::{self, Outcome},
     machine::{Run, Stop},
+    record::Cause,
 };
 use std::{
     env, fmt,
@@ -131,7 +132,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "submit",
         options: &[STATE, RUN, STEP, OUTPUT, SPENT],
-        execute: Execute::Record(submit),
+        execute: Execute::Judge(submit),
     },
     Command {
         name: "supply",
@@ -152,6 +153,11 @@ const COMMANDS: &[Command] = &[
         name: "revalidate",
         options: &[STATE, RUN, ONLY],
         execute: Execute::Judge(revalidate),
+    },
+    Command {
+        name: "pin",
+        options: &[STATE, RUN],
+        execute: Execute::Record(pin),
     },
     Command {
         name: "status",
@@ -341,17 +347,26 @@ fn next(flags: &Flags<'_>) -> Result<String, String> {
     })
 }
 
-fn submit(flags: &Flags<'_>) -> Result<String, String> {
+/// Records and checks a dispatched step's result. When the step's check program is no longer the
+/// file the run pinned, the result is kept unchecked, and the line names the block and the
+/// status is `BLOCKED`.
+fn submit(flags: &Flags<'_>) -> Exit {
     let step = flags.one(STEP);
     let output = Path::new(flags.one(OUTPUT));
     let spent = units(flags.one(SPENT))?;
-    let passed = open(flags)?.submit(step, output, spent)?;
+    let mut run = open(flags)?;
+    let passed = run.submit(step, output, spent)?;
+    let changed = run.record.blocked.as_ref();
+    if let Some(block) = changed.filter(|block| block.cause == Cause::CheckBinaryChanged) {
+        let line = serde_json::json!({ "blocked": block }).to_string();
+        return Ok((line, BLOCKED));
+    }
     let verdict = if passed {
         "passed its check"
     } else {
         "failed its check"
     };
-    Ok(format!("step `{step}` {verdict}"))
+    Ok((format!("step `{step}` {verdict}"), 0))
 }
 
 fn supply(flags: &Flags<'_>) -> Result<String, String> {
@@ -382,6 +397,13 @@ fn revalidate(flags: &Flags<'_>) -> Exit {
         Some(_) => SENT_TO_REPAIR,
     };
     Ok((printed, status))
+}
+
+/// Pins each check program to the file found now and lifts a block that waited for it. The
+/// line printed is what the record keeps.
+fn pin(flags: &Flags<'_>) -> Result<String, String> {
+    let change = open(flags)?.pin(flags.line.to_vec())?;
+    serde_json::to_string(&change).map_err(|error| error.to_string())
 }
 
 fn settle(flags: &Flags<'_>) -> Result<String, String> {
