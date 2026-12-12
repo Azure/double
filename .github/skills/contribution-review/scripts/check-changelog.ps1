@@ -1,9 +1,36 @@
 param(
   [string]$Commit = 'HEAD',
-  [string]$Base
+  [string]$Base,
+  [ValidatePattern('^[1-9][0-9]*$')]
+  [string]$PullRequestNumber
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PullRequestNumber -and -not $Base) {
+  throw 'Use -Base when specifying -PullRequestNumber.'
+}
+
+function Read-Unreleased {
+  param([string[]]$Lines)
+
+  $found = $false
+  $entries = [System.Collections.Generic.List[object]]::new()
+  for ($i = 0; $i -lt $Lines.Count; $i++) {
+    $line = $Lines[$i]
+    if (-not $found) {
+      $found = $line -ceq '## [Unreleased]'
+      continue
+    }
+    if ($line.StartsWith('## ')) {
+      break
+    }
+    if ($line -match '^\s*(?:[-*+]|\d+[.)])[ \t]+(.*)$') {
+      $entries.Add([pscustomobject]@{ Text = $Matches[1]; Number = $i + 1 })
+    }
+  }
+  [pscustomobject]@{ Found = $found; Entries = $entries }
+}
+
 $root = git rev-parse --show-toplevel
 if ($LASTEXITCODE -ne 0) {
   throw 'Cannot find a Git repository in the current directory.'
@@ -23,7 +50,7 @@ if ($Base) {
   if ($LASTEXITCODE -ne 0) {
     throw "Commits $baseRevision and $revision have no common ancestor."
   }
-  $changed = @(git -C $root diff --name-only $mergeBase $revision -- CHANGELOG.md)
+  $changed = @(git -C $root diff --no-renames --name-status $mergeBase $revision -- CHANGELOG.md)
   $scope = "from merge base $mergeBase to commit $revision"
 } else {
   $parents = git -C $root rev-list --parents -n 1 $revision
@@ -51,42 +78,59 @@ if ($LASTEXITCODE -ne 0) {
   throw "Cannot read CHANGELOG.md at commit $revision."
 }
 
-$foundUnreleased = $false
+$pullRequestLink = '\[#(?<number>[0-9]+)\]\(https://github\.com/Azure/double/pull/\k<number>\)'
+$contributorLink = '\[@(?<handle>[A-Za-z0-9][A-Za-z0-9-]*)\]\(https://github\.com/\k<handle>\)'
+$credit = "\($pullRequestLink by $contributorLink\)\s*$"
+$unreleased = Read-Unreleased $lines
+$headNumbers = [System.Collections.Generic.HashSet[string]]::new()
 $findings = [System.Collections.Generic.List[string]]::new()
-for ($i = 0; $i -lt $lines.Count; $i++) {
-  $line = $lines[$i]
-  if (-not $foundUnreleased) {
-    if ($line -ceq '## [Unreleased]') {
-      $foundUnreleased = $true
-    }
+foreach ($item in $unreleased.Entries) {
+  $entry = $item.Text
+  $number = $item.Number
+  if ($entry -cmatch '^Merge (?:pull request |branch |remote-tracking branch |tag |commit )') {
+    $findings.Add("line ${number}: the entry records a merge commit")
     continue
   }
-  if ($line.StartsWith('## ')) {
-    break
+  $hasPullRequest = $entry -cmatch $pullRequestLink
+  $hasContributor = $entry -cmatch $contributorLink
+  if (-not $hasPullRequest) {
+    $findings.Add("line ${number}: the entry has no matching Azure/double pull request link")
   }
-  if ($line -match '^\s*(?:[-*+]|\d+[.)])[ \t]+(.*)$') {
-    $entry = $Matches[1]
-    $number = $i + 1
-    if ($entry -cmatch '^Merge (?:pull request |branch |remote-tracking branch |tag |commit )') {
-      $findings.Add("line ${number}: the entry records a merge commit")
-      continue
-    }
-    $hasPullRequest = $entry -cmatch '\[#(?<number>[0-9]+)\]\(https://github\.com/Azure/double/pull/\k<number>\)'
-    $hasContributor = $entry -cmatch '\[@(?<handle>[A-Za-z0-9][A-Za-z0-9-]*)\]\(https://github\.com/\k<handle>\)'
-    if (-not $hasPullRequest) {
-      $findings.Add("line ${number}: the entry has no matching Azure/double pull request link")
-    }
-    if (-not $hasContributor) {
-      $findings.Add("line ${number}: the entry has no matching contributor link")
-    }
-    if ($hasPullRequest -and $hasContributor -and $entry -cnotmatch '\(\[#(?<number>[0-9]+)\]\(https://github\.com/Azure/double/pull/\k<number>\) by \[@(?<handle>[A-Za-z0-9][A-Za-z0-9-]*)\]\(https://github\.com/\k<handle>\)\)\s*$') {
+  if (-not $hasContributor) {
+    $findings.Add("line ${number}: the entry has no matching contributor link")
+  }
+  if ($hasPullRequest -and $hasContributor) {
+    if ($entry -cmatch $credit) {
+      $null = $headNumbers.Add($Matches['number'])
+    } else {
       $findings.Add("line ${number}: the entry must end with the pull request and contributor links")
     }
   }
 }
 
-if (-not $foundUnreleased) {
+if (-not $unreleased.Found) {
   $findings.Add('no ## [Unreleased] section')
+}
+if ($Base -and $findings.Count -eq 0) {
+  # Compare credits by PR number so edits or copies of an existing entry do not count.
+  if ($changed[0] -cnotmatch '^A\t') {
+    $baseLines = @(git -C $root show "${mergeBase}:CHANGELOG.md")
+    if ($LASTEXITCODE -ne 0) {
+      throw "Cannot read CHANGELOG.md at merge base $mergeBase."
+    }
+    foreach ($item in (Read-Unreleased $baseLines).Entries) {
+      if ($item.Text -cmatch $credit) {
+        $null = $headNumbers.Remove($Matches['number'])
+      }
+    }
+  }
+  if ($PullRequestNumber) {
+    if (-not $headNumbers.Contains($PullRequestNumber)) {
+      $findings.Add("Add a new changelog entry for pull request #$PullRequestNumber under ## [Unreleased].")
+    }
+  } elseif ($headNumbers.Count -eq 0) {
+    $findings.Add('Add a new changelog entry under ## [Unreleased].')
+  }
 }
 if ($findings.Count -gt 0) {
   $findings | ForEach-Object { Write-Output $_ }
