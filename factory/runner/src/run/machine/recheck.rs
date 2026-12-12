@@ -2,6 +2,7 @@
 //! a step whose check fails to repair as if its first check had failed.
 use super::{
     Run,
+    pins::Started,
     process::{limit, locate, outcome},
 };
 use crate::{
@@ -24,7 +25,8 @@ impl Run {
     /// that read the rejected output, directly or through another such result, failing too, so
     /// those steps run again. Earlier steps and the budget don't change. The record keeps
     /// `command` with what it checked either way. Returns what changed and, when a check failed,
-    /// where its failure transition sent the run. Nothing is recorded when a step can't be checked.
+    /// where its failure transition sent the run. Nothing is recorded when a step can't be
+    /// checked, or when a check program's file changed after it was read.
     pub(crate) fn revalidate(
         &mut self,
         only: Option<&str>,
@@ -64,7 +66,23 @@ impl Run {
             let result = &self.record.results[index];
             let step = self.step(&result.step)?;
             let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
-            let failure = outcome(&argv, self.spawn(&argv, Some(&bytes), limit(step))).1;
+            let ended = match self.run_check(&check, &argv, Some(&bytes), limit(step)) {
+                Started::Ran(ended) => ended,
+                Started::Changed(now) => {
+                    return Err(format!(
+                        "check-binary-changed: the check program `{}` for step `{}` changed \
+                         after `revalidate` read it: `{}` had SHA-256 {} and now has {}. \
+                         Nothing was recorded; confirm the new file and run `runner pin`, then \
+                         run `revalidate` again.",
+                        check.program,
+                        result.step,
+                        check.path.display(),
+                        check.sha256,
+                        now.sha256,
+                    ));
+                }
+            };
+            let failure = outcome(&argv, ended).1;
             let next = failure.as_ref().map(|_| {
                 step.transitions
                     .failure

@@ -5,6 +5,7 @@ use crate::schema::workflow::Step;
 use std::{
     collections::BTreeMap,
     env,
+    fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -67,18 +68,6 @@ impl Run {
             .collect()
     }
 
-    fn command(&self, argv: &[String]) -> Command {
-        let program = argv.first().map_or("", String::as_str);
-        let mut command = match locate(program, &self.record.workdir) {
-            Some(found) => Command::new(found),
-            None => Command::new(program),
-        };
-        command
-            .args(argv.iter().skip(1))
-            .current_dir(&self.record.workdir);
-        command
-    }
-
     /// Runs a program, feeding `stdin` when given, and stops it when it runs past `limit`. On
     /// Unix the program starts a process group, and stopping it stops every process in the group.
     pub(super) fn spawn(
@@ -87,7 +76,26 @@ impl Run {
         stdin: Option<&[u8]>,
         limit: Duration,
     ) -> Result<Ended, String> {
-        let mut command = self.command(argv);
+        let program = argv.first().map_or("", String::as_str);
+        let found = locate(program, &self.record.workdir);
+        let file = found.as_deref().unwrap_or_else(|| Path::new(program));
+        self.spawn_at(file, argv, stdin, limit, None)
+    }
+
+    /// Runs `argv` as `spawn` does, starting the file `program` without looking it up again.
+    /// `held`, the program's open file, is closed as soon as the program has started.
+    pub(super) fn spawn_at(
+        &self,
+        program: &Path,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        limit: Duration,
+        held: Option<File>,
+    ) -> Result<Ended, String> {
+        let mut command = Command::new(program);
+        command
+            .args(argv.iter().skip(1))
+            .current_dir(&self.record.workdir);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
@@ -100,6 +108,7 @@ impl Run {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("{CANNOT_START}{}`: {error}", argv.join(" ")))?;
+        drop(held);
         if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
             let bytes = bytes.to_vec();
             // A validator may exit without reading its input; its exit status still decides.

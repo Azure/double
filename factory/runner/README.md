@@ -100,7 +100,7 @@ runner summary --state STATE --run RUN
 
 The runner finds each command, validator, and verification program the way the platform does, then starts that file in `--workdir`. A program with a folder part, such as `./check`, is found from `--workdir`. An absolute path is used as given. On Windows the runner tries either with `.exe` added first. A bare name such as `prompts` is searched for: on Windows in the runner's own directory, the Windows system directories, and then each `PATH` entry, with `.exe` added when the name has no extension; on Linux and macOS in each `PATH` entry, for an executable file, with an empty or relative entry taken from `--workdir`.
 
-`start` also pins each check program: the record's `checks` keeps, for the program named first in each step's `validation` command, the `path` of the file found and its `sha256`. Before a step begins an attempt, and before its result is checked, the runner finds that program again. When the file's SHA-256 differs from the pin, such as a stale `prompts.exe` left beside `runner.exe`, the run blocks with cause `check-binary-changed` and runs nothing; the block's `check` gives the `pinned` file and the file `found`, each with its path and SHA-256. The same contents at another path count as unchanged. A program that isn't found when the run starts is pinned when a step first needs it. To use a changed program on purpose, see [Upgrade a check program](#upgrade-a-check-program).
+`start` also pins each check program. A step's check program is the first word of its `validation` command. The record's `checks` keeps the `path` of the file the runner found and that file's `sha256`. A first word that is an input placeholder, such as `{input:NAME}`, isn't pinned: it names one of the run's kept inputs, which the runner never replaces, and only `supply` adds a new version of it. Before a step begins an attempt, and before its result is checked, the runner finds the program again. When the file's SHA-256 differs from the pin, such as a stale `prompts.exe` left beside `runner.exe`, the run blocks with cause `check-binary-changed` and runs nothing; the block's `check` gives the `pinned` file and the file `found`, each with its path and SHA-256. The same contents at another path count as unchanged. The runner starts the check from the file it compared with the pin, not from a file it finds again by name. On Windows it keeps that file open, so no other program can change it, until the check has started. On Linux and macOS a file replaced between that read and the start isn't detected. A program that isn't found when the run starts is pinned when a step first needs it. To use a changed program on purpose, see [Upgrade a check program](#upgrade-a-check-program).
 
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
@@ -176,13 +176,13 @@ To continue after `run` stops for any reason, run `runner run --state STATE --ru
 
 ### Check passed steps again
 
-When a check program changes, such as a stricter `prompts`, `revalidate` runs the checks of a run's passed steps again with the programs found now, without repeating any work:
+When a check program changes, such as a stricter `prompts`, `revalidate` runs the checks of a run's passed steps again with the pinned programs, without repeating any work. Pin the changed program first, as described in [Upgrade a check program](#upgrade-a-check-program); until then `revalidate` refuses it:
 
 ```text
 runner revalidate --state STATE --run RUN [--step STEP]
 ```
 
-It takes each step's latest result that passed, in the order the results were recorded, or only `STEP`'s. For each, it runs the step's validation command from the run's workflow on the retained output, as `submit` does, with the program found as described above. It stops at the first check that fails.
+It takes each step's latest result that passed, in the order the results were recorded, or only `STEP`'s. For each, it runs the step's validation command from the run's workflow on the retained output, as `submit` does, with the pinned program file. It reads that file again as it starts the check. When the file changed after `revalidate` read it, for example because an earlier check replaced it, `revalidate` stops without recording anything and names `runner pin`. It stops at the first check that fails.
 
 - A step whose check passes stays passed, and nothing in the run changes except the record of the command.
 - A step whose check fails goes to repair exactly as if its first check had failed:
@@ -201,7 +201,7 @@ It takes each step's latest result that passed, in the order the results were re
 | `0` | Every check passed. |
 | `5` | A check failed and its step went to repair. Run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` to carry out the repair. |
 | `3` | A check failed and its step's `failure` transition is `blocked`, so the run is blocked with cause `failure-transition`, as after a first failed check, and nothing goes to repair. |
-| `1` | An error, and the record is unchanged: `STEP` isn't a step of the workflow or has no passed result, a check program can't be found or differs from its pin, or a dispatched step awaits its result. |
+| `1` | An error, and the record is unchanged: `STEP` isn't a step of the workflow or has no passed result, a check program can't be found, differs from its pin, or changes before its check starts, or a dispatched step awaits its result. |
 | `2` | A usage error. |
 
 The record keeps the command in `invocations` with `changed.revalidate`. Its `steps` list has one entry for each step checked, with these fields:
@@ -212,7 +212,7 @@ The record keeps the command in `invocations` with `changed.revalidate`. Its `st
 | `attempt` | The attempt whose result was checked. |
 | `output` | The retained output that was checked. |
 | `check.program` | The program's name in the workflow. |
-| `check.path` | The file the runner found for it. |
+| `check.path` | The file the runner started for it. |
 | `check.sha256` | That file's SHA-256. |
 | `passed` | Whether the check passed. |
 | `next` | For a failure, where the step's `failure` transition sent the run. |

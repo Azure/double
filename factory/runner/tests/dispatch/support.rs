@@ -108,8 +108,13 @@ impl Scratch {
 
     /// Puts `dir` first on the search path of every later runner command.
     pub(crate) fn use_checks(&self, dir: &Path) {
+        self.use_checks_from(&[dir]);
+    }
+
+    /// Puts `dirs`, in order, first on the search path of every later runner command.
+    pub(crate) fn use_checks_from(&self, dirs: &[&Path]) {
         let inherited = env::var_os("PATH").unwrap_or_default();
-        let mut search = vec![dir.to_owned()];
+        let mut search: Vec<PathBuf> = dirs.iter().map(|dir| dir.to_path_buf()).collect();
         search.extend(env::split_paths(&inherited));
         *self.search.borrow_mut() = Some(env::join_paths(search).unwrap());
     }

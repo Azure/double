@@ -1,5 +1,6 @@
 //! Settling a step's work: the check on its retained output, the transition it takes, and the
 //! repair task a failure records.
+use super::pins::Program;
 use super::process::{limit, outcome};
 use super::{CANNOT_START, Run};
 use crate::run::record::{Checking, Pending, Repair, StepResult};
@@ -12,7 +13,8 @@ impl Run {
     /// success or failure transition. A failure also records a repair task. `failure` names the
     /// step's own command and what went wrong when that command failed. When the check program
     /// is no longer the pinned file, the result is kept unchecked with the reservation still
-    /// held, and the run blocks until `runner pin`.
+    /// held, and the run blocks until `runner pin`. Otherwise the check starts from the pinned
+    /// program's file as it was read to compare it with the pin.
     pub(super) fn finish(
         &mut self,
         pending: &Pending,
@@ -20,17 +22,23 @@ impl Run {
         spent: u64,
         failure: Option<(Vec<String>, String)>,
     ) -> Result<(), String> {
+        let mut held = None;
         if failure.is_none()
             && let Some(cited) = &output
-            && let Some(changed) = self.changed(&pending.step)?
         {
-            let mut kept = pending.clone();
-            kept.checking = Some(Checking {
-                output: cited.clone(),
-                spent,
-            });
-            self.record.pending = Some(kept);
-            return self.block_changed(&pending.step, changed);
+            match self.check_program(&pending.step)? {
+                Program::Changed(changed) => {
+                    let mut kept = pending.clone();
+                    kept.checking = Some(Checking {
+                        output: cited.clone(),
+                        spent,
+                    });
+                    self.record.pending = Some(kept);
+                    return self.block_changed(&pending.step, changed);
+                }
+                Program::Pinned(check, file) => held = Some((check, file)),
+                Program::Unpinned => {}
+            }
         }
         let step = self.step(&pending.step)?;
         let validation = self.expand(
@@ -46,12 +54,18 @@ impl Run {
         let failure = match (failure, &output) {
             (Some(failure), _) => Some(failure),
             (None, None) => Some((validation.clone(), "no output was retained".to_owned())),
-            (None, Some(_)) => outcome(
-                &validation,
-                self.spawn(&validation, Some(&bytes), limit(step)),
-            )
-            .1
-            .map(|detail| (validation.clone(), detail)),
+            (None, Some(_)) => {
+                let ended = match held {
+                    Some((check, file)) => {
+                        let stdin = Some(bytes.as_slice());
+                        self.spawn_at(&check.path, &validation, stdin, limit(step), Some(file))
+                    }
+                    None => self.spawn(&validation, Some(&bytes), limit(step)),
+                };
+                outcome(&validation, ended)
+                    .1
+                    .map(|detail| (validation.clone(), detail))
+            }
         };
         let rules = &step.transitions;
         let next = if failure.is_some() {

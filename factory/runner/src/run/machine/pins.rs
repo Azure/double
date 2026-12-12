@@ -2,8 +2,12 @@
 //! file's SHA-256 when the run starts. A check runs only the file it is pinned to: when the file
 //! found later differs, the run blocks before the check, and `runner pin` accepts the file found
 //! now. A program the run has no pin for, such as in a run started before pins, is pinned to
-//! the file found when it is first needed.
-use super::{Run, process::locate};
+//! the file found when it is first needed. The runner starts that exact file, not one found
+//! again by name, and reads its SHA-256 again as it starts it.
+use super::{
+    CANNOT_START, Run,
+    process::{Ended, locate},
+};
 use crate::{
     run::{
         digest,
@@ -11,7 +15,36 @@ use crate::{
     },
     schema::workflow::Step,
 };
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs::{File, OpenOptions},
+    io::{self, Read},
+    path::Path,
+    time::Duration,
+};
+
+/// Lets other programs read a file the runner holds open, and nothing else.
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 1;
+
+/// A step's check program found now, against its pin.
+pub(super) enum Program {
+    /// The step's check has no program with a fixed name, or none is found, so nothing pins it.
+    Unpinned,
+    /// The file found now is the pinned one, or the program had no pin and is pinned to it now.
+    /// The file is still open from the read that took its SHA-256.
+    Pinned(Check, File),
+    /// The file found now differs from the pin.
+    Changed(Changed),
+}
+
+/// How starting a check from the file the runner read went.
+pub(super) enum Started {
+    /// The file was unchanged, and the check ran, or failed to start, as `spawn` reports.
+    Ran(Result<Ended, String>),
+    /// The file's SHA-256 changed, so the check didn't start. Names the file as found now.
+    Changed(Check),
+}
 
 /// The program a step's check starts, as the workflow names it. `None` for a step without a
 /// check, or whose program is a placeholder that the step's inputs fill in.
@@ -23,13 +56,19 @@ pub(super) fn program(step: &Step) -> Option<&str> {
 /// The file the runner would start for `program` now and its SHA-256. `None` when there is no
 /// such file or it can't be read, so starting the check fails as it would without a pin.
 pub(super) fn found(program: &str, workdir: &Path) -> Option<Check> {
+    opened(program, workdir).map(|(check, _)| check)
+}
+
+/// The file `found` gives for `program`, still open from the read that took its SHA-256.
+fn opened(program: &str, workdir: &Path) -> Option<(Check, File)> {
     let path = locate(program, workdir)?;
-    let bytes = fs::read(&path).ok()?;
-    Some(Check {
+    let (file, sha256) = read(&path).ok()?;
+    let check = Check {
         program: program.to_owned(),
-        sha256: digest::sha256(&bytes),
+        sha256,
         path,
-    })
+    };
+    Some((check, file))
 }
 
 impl Run {
@@ -54,27 +93,65 @@ impl Run {
         }
     }
 
-    /// The pinned and found files when step `id`'s check program is now a different file from
-    /// its pin. A program without a pin is pinned to the file found now, and the caller saves
-    /// the record.
-    pub(super) fn changed(&mut self, id: &str) -> Result<Option<Changed>, String> {
+    /// Step `id`'s check program found now, against its pin. A program without a pin is pinned
+    /// to the file found now, and the caller saves the record.
+    pub(super) fn check_program(&mut self, id: &str) -> Result<Program, String> {
         let Some(program) = program(self.step(id)?).map(str::to_owned) else {
-            return Ok(None);
+            return Ok(Program::Unpinned);
         };
-        let Some(now) = found(&program, &self.record.workdir) else {
-            return Ok(None);
+        let Some((now, file)) = opened(&program, &self.record.workdir) else {
+            return Ok(Program::Unpinned);
         };
         Ok(match self.record.checks.get(&program) {
-            Some(pinned) if pinned.sha256 != now.sha256 => Some(Changed {
+            Some(pinned) if pinned.sha256 != now.sha256 => Program::Changed(Changed {
                 pinned: pinned.clone(),
                 found: now,
             }),
-            Some(_) => None,
+            Some(_) => Program::Pinned(now, file),
             None => {
-                self.record.checks.insert(program, now);
-                None
+                self.record.checks.insert(program, now.clone());
+                Program::Pinned(now, file)
             }
         })
+    }
+
+    /// The pinned and found files when step `id`'s check program is now a different file from
+    /// its pin, as `check_program` finds it.
+    pub(super) fn changed(&mut self, id: &str) -> Result<Option<Changed>, String> {
+        Ok(match self.check_program(id)? {
+            Program::Changed(changed) => Some(changed),
+            Program::Unpinned | Program::Pinned(..) => None,
+        })
+    }
+
+    /// Runs the check `argv` from the file `check` names, not a file found again by name. The
+    /// runner reads the file again as it starts the check, and the check doesn't start when the
+    /// file's SHA-256 is no longer `check`'s. On Windows the file stays open from that read until
+    /// the check has started, so nothing can change it in between.
+    pub(super) fn run_check(
+        &self,
+        check: &Check,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        limit: Duration,
+    ) -> Started {
+        let (file, sha256) = match read(&check.path) {
+            Ok(read) => read,
+            Err(error) => {
+                let path = check.path.display();
+                let argv = argv.join(" ");
+                return Started::Ran(Err(format!(
+                    "{CANNOT_START}{argv}`: can't read `{path}`: {error}"
+                )));
+            }
+        };
+        if sha256 != check.sha256 {
+            return Started::Changed(Check {
+                sha256,
+                ..check.clone()
+            });
+        }
+        Started::Ran(self.spawn_at(&check.path, argv, stdin, limit, Some(file)))
     }
 
     /// Blocks the run at step `id` until an operator accepts the changed check program.
@@ -137,4 +214,17 @@ impl Run {
             _ => Ok(()),
         }
     }
+}
+
+/// Opens the file at `path` and reads its SHA-256, keeping it open. On Windows no other program
+/// can write, rename, or delete the file while it is open.
+fn read(path: &Path) -> io::Result<(File, String)> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, FILE_SHARE_READ);
+    let mut file = options.open(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((file, digest::sha256(&bytes)))
 }
