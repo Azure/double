@@ -1,0 +1,58 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "product-answers",
+        "kind": "positive",
+        "initial_state": "The product serves a directory on 127.0.0.1:8080.",
+        "action": "GET http://127.0.0.1:8080/.",
+        "expected_result": "Status 200 with a directory listing.",
+        "source": {
+          "location": "https://docs.python.org/3.12/library/http.server.html#http.server.SimpleHTTPRequestHandler.do_GET",
+          "license": "PSF-2.0",
+          "version": "3.12"
+        },
+        "comparison_rules": "Compare the status code exactly.",
+        "api_version": "HTTP/1.0",
+        "conditions": "No external network.",
+        "client": { "name": "python", "version": "3.12.16" }
+      }
+    },
+    {
+      "case": {
+        "id": "app-answers",
+        "kind": "positive",
+        "initial_state": "The sample app serves a directory on 127.0.0.1:5080.",
+        "action": "GET http://127.0.0.1:5080/.",
+        "expected_result": "Status 200 with a directory listing.",
+        "source": {
+          "location": "https://docs.python.org/3.12/library/http.server.html#http.server.SimpleHTTPRequestHandler.do_GET",
+          "license": "PSF-2.0",
+          "version": "3.12"
+        },
+        "comparison_rules": "Compare the status code exactly.",
+        "api_version": "HTTP/1.0",
+        "conditions": "No external network.",
+        "client": { "name": "python", "version": "3.12.16" }
+      }
+    },
+    {
+      "case": {
+        "id": "name-resolves-locally",
+        "kind": "positive",
+        "initial_state": "The name status.sample.test resolves to 127.0.0.1, where the product listens on port 8080.",
+        "action": "GET http://status.sample.test:8080/.",
+        "expected_result": "Status 200 with a directory listing.",
+        "source": {
+          "location": "https://docs.python.org/3.12/library/urllib.request.html#urllib.request.urlopen",
+          "license": "PSF-2.0",
+          "version": "3.12"
+        },
+        "comparison_rules": "Compare the status code exactly.",
+        "api_version": "HTTP/1.0",
+        "conditions": "No external network; the suite lists status.sample.test in hosts.",
+        "client": { "name": "python", "version": "3.12.16" }
+      }
+    }
+  ]
+}

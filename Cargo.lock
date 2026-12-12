@@ -402,6 +402,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-acceptance-check"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "factory-agent-routing"
 version = "0.1.0"
 dependencies = [

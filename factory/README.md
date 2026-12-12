@@ -102,3 +102,7 @@ $env:AZURE_DOUBLE_PLUGIN_SCHEMA = (Resolve-Path plugin.schema.json).Path
 ```
 
 Return to the checkout root in the same shell and run `cargo test --locked -p factory-plugin-checks --features engine --test plugin`. The schema check verifies the file digest. Each install check uses an offline container with a fresh profile. One check repeats the documented installation from a detached worktree at `HEAD`.
+
+## Check a packaged service
+
+The [acceptance check](checks/acceptance/README.md) runs a suite's released clients, unchanged, against a packaged product with no external network, and reports each required scenario's outcome. Each required scenario must first trace to a case in the [specification pack](schemas/README.md) that cites its public source and names the client release it targets.
