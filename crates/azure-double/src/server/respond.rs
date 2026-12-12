@@ -1,5 +1,5 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
-//! portal, an embedded file or the status report does, or it gets an error.
+//! portal, the management API, an embedded file, or the status report does, or it gets an error.
 
 use azure_double_provider::{Call, Host, Origins};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -7,10 +7,12 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 
-use super::assets;
 use super::routes::{Found, Routes};
+use super::{assets, manage};
+use crate::management::Catalog;
 
-/// The largest request body a provider receives. A larger body gets 413.
+/// The largest request body a provider or a management operation receives. A larger body gets
+/// 413.
 ///
 /// The limit only bounds the memory a request can take. It is above the request sizes that
 /// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
@@ -19,7 +21,7 @@ use super::routes::{Found, Routes};
 /// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
 /// to 4 MB. A route whose service accepts a larger body, such as a Microsoft Graph file upload of
 /// up to 250 MB, gets this 413 above 16 MiB.
-const BODY_LIMIT: usize = 16 * 1024 * 1024;
+pub(super) const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the
@@ -29,12 +31,17 @@ const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
     routes: Routes,
+    catalog: Catalog,
     origins: Origins,
 }
 
 impl Served {
-    pub(super) fn new(routes: Routes, origins: Origins) -> Self {
-        Self { routes, origins }
+    pub(super) fn new(routes: Routes, catalog: Catalog, origins: Origins) -> Self {
+        Self {
+            routes,
+            catalog,
+            origins,
+        }
     }
 
     pub(super) fn origins(&self) -> &Origins {
@@ -47,6 +54,10 @@ impl Served {
         host: Host,
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
+        if host == Host::Portal && manage::is_management(request.uri().path()) {
+            let portal = self.origins.get(Host::Portal).unwrap_or_default();
+            return manage::respond(&self.catalog, portal, request).await;
+        }
         let (provider, id, params) =
             match self
                 .routes
@@ -146,7 +157,7 @@ fn method_not_allowed(methods: &[&Method]) -> Response<Full<Bytes>> {
 
 /// Reports whether the request announces a body over [`BODY_LIMIT`] and waits for
 /// `100 Continue` before it sends it.
-fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
+pub(super) fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
     let expects_continue = headers
         .get(EXPECT)
         .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
@@ -158,7 +169,7 @@ fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
 }
 
 /// Reads and discards the rest of a body, up to [`DISCARD_LIMIT`] bytes.
-async fn discard(mut body: Incoming) {
+pub(super) async fn discard(mut body: Incoming) {
     let mut discarded = 0;
     while discarded < DISCARD_LIMIT {
         match body.frame().await {
