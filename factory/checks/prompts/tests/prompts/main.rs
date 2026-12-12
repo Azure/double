@@ -65,8 +65,8 @@ const TESTS: &[(&str, fn())] = &[
         late::build_never_changes_an_expectation,
     ),
     (
-        "evaluation_lists_no_faulty_examples",
-        late::evaluation_lists_no_faulty_examples,
+        "evaluation_refuses_an_unlisted_field",
+        late::evaluation_refuses_an_unlisted_field,
     ),
     (
         "failed_scenario_fails_the_evaluation",
