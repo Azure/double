@@ -4,6 +4,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request"],
+  "x-required-from-contract": { "2": ["pull_request"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "commit": { "$ref": "common.schema.json#/$defs/sha" },

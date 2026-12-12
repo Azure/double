@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 /// The suite the evaluation fixture names, relative to the service worktree.
-pub(crate) const SUITE: &str = "services/resource-groups/acceptance/suite.toml";
+pub(crate) const SUITE: &str = "tests/acceptance/resource-groups/suite.toml";
 
 /// Puts the `acceptance` stand-in on the tree's `PATH`, writes the suite file, and scripts the
 /// stand-in to exit with `exit` and report `report`. Returns the suite's path.

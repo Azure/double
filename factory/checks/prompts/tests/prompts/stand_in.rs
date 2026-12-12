@@ -3,7 +3,7 @@
 //! - Copied to a directory on `PATH` as `acceptance`, this binary answers the acceptance check:
 //!   it reads `<suite>.stand-in.json`, `{"exit": N, "report": {...}}`, sets the report's
 //!   `product` to `--image`, writes it to `--report`, prints it, records the report path in
-//!   `<suite>.report-path`, and exits with N.
+//!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N.
 //! - Started as `<this binary> dispatch <script> <order>`, it is the runner's dispatch program:
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
@@ -49,6 +49,7 @@ pub(crate) fn acceptance() -> ExitCode {
     report["product"] = json!(image);
     fs::write(report_path, report.to_string()).unwrap();
     fs::write(format!("{suite}.report-path"), report_path).unwrap();
+    fs::write(format!("{suite}.args"), json!(args).to_string()).unwrap();
     println!("{report}");
     let mut stderr = std::io::stderr().lock();
     writeln!(stderr, "Run ID: stand-in").unwrap();

@@ -4,6 +4,8 @@
   "operations": [
     {
       "name": "ResourceGroups_CreateOrUpdate",
+      "method": "PUT",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
       "plane": "control",
       "api_version": "2022-09-01",
       "source": {
@@ -14,6 +16,8 @@
     },
     {
       "name": "ResourceGroups_CheckExistence",
+      "method": "HEAD",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
       "plane": "control",
       "api_version": "2022-09-01",
       "source": {
@@ -24,6 +28,8 @@
     },
     {
       "name": "ResourceGroups_List",
+      "method": "GET",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups",
       "plane": "control",
       "api_version": "2022-09-01",
       "source": {
@@ -34,6 +40,8 @@
     },
     {
       "name": "ResourceGroups_Delete",
+      "method": "DELETE",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
       "plane": "control",
       "api_version": "2022-09-01",
       "source": {

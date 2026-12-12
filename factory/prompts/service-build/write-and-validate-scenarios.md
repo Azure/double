@@ -4,6 +4,7 @@ You are Sage. You write scenarios and identify missing reference evidence. This 
 
 ## Inputs
 
+- The selected scope, with its operations and the experiences it chose to emulate: `{input:select-scope}`
 - The discovered behavior, with the contract, client analysis, and recordings: `{input:discover-behavior}`
 - The reference-run authorizations for this service: `{input:references}`. A reference run is a check against real Azure. Only an operator can authorize one, with a target and spending. An empty `authorizations` list means no reference run is authorized.
 
@@ -11,7 +12,13 @@ You are Sage. You write scenarios and identify missing reference evidence. This 
 
 Write positive, negative, and state-transition cases for the selected operations. Each `case` uses the specification pack format in `factory/schemas/pack.schema.json`: an ID, kind, initial state, action, expected result, source, comparison rules, API version, conditions, and client. Give generated identifiers, times, and other variable fields explicit comparison rules. Mark each case `required` when the use case depends on it.
 
-Every case cites a source that `{input:discover-behavior}` recorded: the documentation, the published contract, a released client's source, or a recording. A case without one is invalid. A format or behavior that no recorded source shows is never an expectation.
+Every case cites a source that `{input:discover-behavior}` recorded: the documentation, the published contract, a released client's source, or a recording. A case without one is invalid. A format or behavior that no recorded source shows is never an expectation. To cite a released client's file, compose its URL from the client's recorded repository and commit: `https://github.com/<owner>/<name>/blob/<commit>/<path>`.
+
+## Cover the whole scope
+
+Every operation in `{input:select-scope}`, and every experience whose choice is `emulate`, `local-runtime`, or `review-surface`, needs at least one scenario. Record in each scenario's `covers` the operations and experiences it exercises, written exactly as `{input:select-scope}` writes the operation's `name` or the experience's `experience` text.
+
+When the build won't serve an in-scope item, for example because the sources show the service rejects it for the pinned clients, add it to `unsupported` with the `item`, the `reason`, and the `sources` that `{input:discover-behavior}` read that show it. An in-scope item with neither a scenario nor an `unsupported` entry fails the step, and so does a `covers` or `unsupported` item that `{input:select-scope}` doesn't name.
 
 ## Validate each case
 
@@ -37,4 +44,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, and `scenarios`.
+Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, and `scenarios` with each one's `covers`.

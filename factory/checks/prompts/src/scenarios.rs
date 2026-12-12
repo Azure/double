@@ -2,6 +2,7 @@
 use crate::{
     Defect, defect,
     scope::{items, text},
+    sources::{self, normalize},
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -49,43 +50,6 @@ fn expected<'r>(id: &str, references: Option<&'r Value>) -> Expected<'r> {
     }
 }
 
-/// A location reduced to the file it names: lower case, without a fragment, line suffix, or
-/// trailing slash.
-fn normalize(location: &str) -> String {
-    let mut location = location.trim().to_lowercase();
-    if let Some(at) = location.find('#') {
-        location.truncate(at);
-    }
-    if let Some((head, tail)) = location.rsplit_once(':')
-        && !tail.is_empty()
-        && tail.chars().all(|c| c.is_ascii_digit() || c == '-')
-        && tail.starts_with(|c: char| c.is_ascii_digit())
-    {
-        location = head.to_owned();
-    }
-    location.trim_end_matches('/').to_owned()
-}
-
-/// Every location the discovery output names, normalized.
-fn locations(discovery: &Value, found: &mut BTreeSet<String>) {
-    match discovery {
-        Value::String(text) => {
-            for token in text.split_whitespace() {
-                let token = token.trim_matches(|c: char| {
-                    !(c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '#' | '.' | ':' | '~'))
-                });
-                let token = token.trim_end_matches(['.', ':']);
-                if token.len() >= 8 && (token.contains("http") || token.contains('/')) {
-                    found.insert(normalize(token));
-                }
-            }
-        }
-        Value::Array(entries) => entries.iter().for_each(|entry| locations(entry, found)),
-        Value::Object(fields) => fields.values().for_each(|entry| locations(entry, found)),
-        _ => {}
-    }
-}
-
 /// The scenarios follow the references input, and every case cites a location discovery read.
 pub(crate) fn check(
     scenarios: &Value,
@@ -93,10 +57,7 @@ pub(crate) fn check(
     discovery: Option<&Value>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
-    let mut read = BTreeSet::new();
-    if let Some(discovery) = discovery {
-        locations(discovery, &mut read);
-    }
+    let read = discovery.map(sources::read).unwrap_or_default();
     let mut seen = BTreeSet::new();
     let mut awaiting = false;
     for entry in items(scenarios, "scenarios") {

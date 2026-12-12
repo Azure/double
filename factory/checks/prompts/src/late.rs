@@ -20,8 +20,17 @@ fn locked(entry: &Value) -> bool {
     entry["locked"].as_bool() == Some(true)
 }
 
-/// The build implements every locked scenario as written and nothing that isn't locked.
-pub(crate) fn build(build: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
+/// Whether `test` names one test: `<file>::<test name>`, with no spaces, rather than a command.
+fn named_test(test: &str) -> bool {
+    test.split_once("::")
+        .is_some_and(|(file, name)| !file.is_empty() && !name.is_empty())
+        && !test.contains(char::is_whitespace)
+}
+
+/// The build implements every locked scenario as written and nothing that isn't locked. Under
+/// the current contract, every scenario left unimplemented says why, and every implemented one
+/// names its own tests.
+pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     let Some(scenarios) = scenarios else {
         return defects;
@@ -45,8 +54,15 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
             ));
         }
         let implemented = text(entry, "status") == "implemented";
-        if !implemented && text(entry, "reason").trim().is_empty() {
+        if current && !implemented && text(entry, "reason").trim().is_empty() {
             defects.push(defect("reason-missing", id));
+        }
+        if current && implemented {
+            for test in items(entry, "tests").iter().filter_map(Value::as_str) {
+                if !named_test(test) {
+                    defects.push(defect("test-unnamed", format!("{id}: {test}")));
+                }
+            }
         }
         if locked(case) && !implemented && !reviewed(id) {
             defects.push(defect("locked-not-implemented", id));
