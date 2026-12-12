@@ -42,7 +42,8 @@ pub struct Operation {
     /// The path template after [`MANAGEMENT_PREFIX`], such as `/example/items/{name}`. A segment
     /// written `{name}` captures the input field of that name.
     pub path: &'static str,
-    /// The input fields: those named in the path, then those sent in the JSON body.
+    /// The input fields: those named in the path, then those sent in the JSON body, or for a
+    /// `GET`, in the query string.
     pub input: &'static [Field],
     /// What a successful call returns.
     pub output: Output,
@@ -65,6 +66,13 @@ impl Operation {
                 .and_then(|rest| rest.strip_suffix('}'))
                 == Some(name)
         })
+    }
+
+    /// Reports whether the input field `name` is sent in the query string. A `GET` sends no body,
+    /// so each of its fields that the path doesn't capture goes in the query.
+    #[must_use]
+    pub fn in_query(&self, name: &str) -> bool {
+        !self.changes_state() && !self.in_path(name)
     }
 
     /// Matches `path`, the part of a request path after [`MANAGEMENT_PREFIX`], against the
@@ -372,6 +380,10 @@ mod tests {
         assert!(!set.in_path("displayName"));
         assert!(set.changes_state());
         assert!(!operation(Method::GET).changes_state());
+        assert!(!set.in_query("displayName"));
+        let get = operation(Method::GET);
+        assert!(get.in_query("displayName"));
+        assert!(!get.in_query("name"));
         assert_eq!(
             set.capture("/example/things/a%20b"),
             Some(vec![("name", "a%20b")])

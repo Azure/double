@@ -159,11 +159,11 @@ const REFERENCE_HEAD: &str = "\
 const REFERENCE_INTRO: &str = "
 Each operation below is one HTTP request to a running Azure Double's portal listener, at
 `http://127.0.0.1:7400` unless `azure-double start` printed another address, and one command that
-sends the same request. A request that changes state sends its fields as a JSON body with
-`Content-Type: application/json`. To change something that already exists, it sends the `etag` it
-last read in the `If-Match` header. A command takes each field as an option, prints text by
-default, and prints the API's JSON with `--output json`. `docs/management.md` explains how to use
-them.
+sends the same request. A request that reads sends its fields in the path and the query string. A
+request that changes state sends them as a JSON body with `Content-Type: application/json`. To
+change something that already exists, it sends the `etag` it last read in the `If-Match` header. A
+command takes each field as an option, prints text by default, and prints the API's JSON with
+`--output json`. `docs/management.md` explains how to use them.
 ";
 /// Describes one operation in the management reference.
 fn section(operation: &Operation) -> String {
@@ -182,11 +182,7 @@ fn section(operation: &Operation) -> String {
                 .to_owned(),
         );
         for field in operation.input {
-            let place = if operation.in_path(field.name) {
-                "path"
-            } else {
-                "body"
-            };
+            let place = place(operation, field);
             section.push(format!(
                 "| `{}` | `{}` | {place} | {} | {} | {} |\n",
                 usage(field),
@@ -200,7 +196,7 @@ fn section(operation: &Operation) -> String {
     let (returns, fields) = match operation.output {
         Output::Item(fields) => ("one JSON object with these fields, and its `etag`", fields),
         Output::List(fields) => (
-            "a JSON array of objects with these fields, each with its `etag`",
+            "a JSON array of objects with these fields, each with its `etag` if it has a version",
             fields,
         ),
         Output::Nothing => ("nothing (`204 No Content`)", &[][..]),
@@ -222,6 +218,17 @@ fn section(operation: &Operation) -> String {
     }
     section.concat()
 }
+/// Where a request sends an input field: `path`, `query`, or `body`.
+fn place(operation: &Operation, field: &Field) -> &'static str {
+    if operation.in_path(field.name) {
+        "path"
+    } else if operation.in_query(field.name) {
+        "query"
+    } else {
+        "body"
+    }
+}
+
 /// An operation's HTTP request, such as `PUT /api/management/example/items/{name}`.
 fn request(operation: &Operation) -> String {
     format!("{} {MANAGEMENT_PREFIX}{}", operation.method, operation.path)
@@ -257,7 +264,7 @@ fn describe(operation: &Operation) -> Value {
             json!({
                 "name": field.name,
                 "option": field.option(),
-                "in": if operation.in_path(field.name) { "path" } else { "body" },
+                "in": place(operation, field),
                 "kind": field.kind.name(),
                 "required": field.required,
                 "summary": field.summary,
@@ -384,9 +391,9 @@ fn check_fields(operation: &Operation) -> Result<(), String> {
                 field.option()
             ));
         }
-        if operation.method == Method::GET && !operation.in_path(field.name) {
+        if operation.in_query(field.name) && matches!(field.kind, Kind::Document | Kind::Pairs) {
             return Err(format!(
-                "it reads with GET, which sends no body, so its input field '{}' must be in its path.",
+                "it reads with GET, which sends no body, so its input field '{}' must be in its path or be text, an integer, or a Boolean in its query.",
                 field.name
             ));
         }
@@ -577,7 +584,7 @@ mod tests {
             verb: "list",
             method: Method::GET,
             path: "/sample/things",
-            input: &[],
+            input: &[COLOR],
             output: Output::List(&[NAME]),
             ..set()
         };
@@ -591,6 +598,7 @@ mod tests {
             listing["operations"][1]["path"],
             "/api/management/sample/things/{name}"
         );
+        assert_eq!(listing["operations"][0]["input"][0]["in"], "query");
         assert_eq!(listing["operations"][1]["changesState"], true);
         assert_eq!(listing["operations"][1]["input"][0]["in"], "path");
         assert_eq!(listing["operations"][1]["input"][1]["in"], "body");
@@ -707,6 +715,13 @@ mod tests {
                 verb: "f",
                 method: Method::GET,
                 path: "/s/{name}",
+                input: &[
+                    NAME,
+                    Field {
+                        kind: Kind::Document,
+                        ..COLOR
+                    },
+                ],
                 ..set()
             },
             "GET",

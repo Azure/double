@@ -108,6 +108,7 @@ Management commands:
   fault show              Show one fault rule and how many more requests it answers.
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
+  request list            List the requests the listeners answered, oldest first, with what answered each.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
@@ -211,6 +212,8 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Key Vault | Azure Key Vault, which stores secrets, keys, and certificates. A client reaches each vault at its own host name, as [Register with the Azure CLI](#register-with-the-azure-cli) describes | 7404 | `--key-vault-port <port>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
+
+Every listener records each request it answers in a log that `azure-double request list` shows, keeping the newest 1,000 in memory. `--request-log <path>` also appends each entry to a file as JSON Lines. [Request log](management.md#request-log) describes the entries and how to read them when a client fails.
 
 In this run, `timeout` sends SIGINT after two seconds, as Ctrl+C does:
 
@@ -541,6 +544,7 @@ Management commands:
   fault show              Show one fault rule and how many more requests it answers.
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
+  request list            List the requests the listeners answered, oldest first, with what answered each.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
@@ -636,7 +640,7 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [HTTPS tests](../crates/azure-double-provider-example/tests/https.rs) run it with HTTPS origins and connect with TLS clients that trust only the exported installation root or an operator's own root. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [HTTPS tests](../crates/azure-double-provider-example/tests/https.rs) run it with HTTPS origins and connect with TLS clients that trust only the exported installation root or an operator's own root. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs), [fault tests](../crates/azure-double/tests/fault.rs), and [request log tests](../crates/azure-double/tests/request.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli

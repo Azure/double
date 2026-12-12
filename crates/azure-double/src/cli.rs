@@ -9,6 +9,7 @@ use azure_double_provider::{CommandGroup, Provider, usage_error};
 use crate::banner;
 use crate::faults::Faults;
 use crate::management::Catalog;
+use crate::requests::Requests;
 
 mod certificate;
 mod directory;
@@ -59,11 +60,16 @@ const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
     let faults = Arc::new(Faults::default());
-    // Fault rules are part of every instance, and their operations list after the providers'.
+    let requests = Arc::new(Requests::default());
+    // Fault rules and the request log are part of every instance, and their operations list after
+    // the providers'.
     let providers: Vec<Arc<dyn Provider>> = providers
         .into_iter()
         .map(Arc::from)
-        .chain([Arc::clone(&faults) as Arc<dyn Provider>])
+        .chain([
+            Arc::clone(&faults) as Arc<dyn Provider>,
+            Arc::clone(&requests) as Arc<dyn Provider>,
+        ])
         .collect();
     let catalog = match Catalog::new(&providers) {
         Ok(catalog) => catalog,
@@ -83,11 +89,13 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
         Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog, faults);
+            return start::run(args, &providers, catalog, faults, requests);
         }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args, &providers, catalog, faults),
+        Some(group) if group == "portal" => {
+            return portal::run(args, &providers, catalog, faults, requests);
+        }
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
         }
