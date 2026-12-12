@@ -21,6 +21,10 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use crate::{Host, Origins, Response};
 
+mod pinned;
+
+use pinned::Pinned;
+
 /// The largest response body [`Origins::fetch`] reads. A discovery document or a key set is a few
 /// kilobytes, so a larger body is an error rather than something to hold in memory.
 pub const FETCH_LIMIT: usize = 1024 * 1024;
@@ -182,7 +186,9 @@ impl Origins {
     ///
     /// Over HTTPS it trusts only the roots that Azure Double recorded with [`Origins::with_roots`],
     /// which `azure-double start` sets to the installation root, so the listener's certificate
-    /// needs no entry in a system trust store and the provider needs no setting of its own. Over
+    /// needs no entry in a system trust store and the provider needs no setting of its own. For a
+    /// name that an operator gave a certificate for, recorded with [`Origins::with_certificates`],
+    /// it trusts exactly that certificate instead, the one the listener presents for the name. Over
     /// plain HTTP it sends the request as it is. Either way it connects to the address the host
     /// recorded for the listener, so the URL's host needs no hosts file entry.
     ///
@@ -213,7 +219,7 @@ impl Origins {
             .ok_or_else(|| failed(Problem::NoAddress(host)))?;
         // The TLS client comes first, so a fetch that can't trust the listener never connects.
         let tls = if target.https {
-            let config = self.client_config().map_err(failed)?;
+            let config = self.client_config(target.name).map_err(failed)?;
             let name = server_name(target.name).map_err(|problem| failed(Problem::Url(problem)))?;
             let connection =
                 ClientConnection::new(config, name).map_err(|error| failed(Problem::Tls(error)))?;
@@ -235,8 +241,28 @@ impl Origins {
         parse(&received.map_err(failed)?).map_err(failed)
     }
 
-    /// A TLS client configuration that trusts only the recorded roots.
-    fn client_config(&self) -> Result<Arc<ClientConfig>, Problem> {
+    /// A TLS client configuration for `name`: one that trusts only the certificate an operator
+    /// gave for it, if there is one, or else one that trusts only the recorded roots.
+    fn client_config(&self, name: &str) -> Result<Arc<ClientConfig>, Problem> {
+        let provider = Arc::new(ring_provider());
+        let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .map_err(Problem::Tls)?;
+        let pinned = self
+            .certificates
+            .iter()
+            .find(|(pattern, _)| covers(pattern, name));
+        if let Some((_, certificate)) = pinned {
+            let verifier = Pinned {
+                certificate: CertificateDer::from(certificate.clone()),
+                provider,
+            };
+            let config = builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(verifier))
+                .with_no_client_auth();
+            return Ok(Arc::new(config));
+        }
         if self.roots.is_empty() {
             return Err(Problem::NoRoots);
         }
@@ -246,12 +272,19 @@ impl Origins {
                 .add(CertificateDer::from(root.clone()))
                 .map_err(Problem::Tls)?;
         }
-        let config = ClientConfig::builder_with_provider(Arc::new(ring_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(Problem::Tls)?
-            .with_root_certificates(store)
-            .with_no_client_auth();
+        let config = builder.with_root_certificates(store).with_no_client_auth();
         Ok(Arc::new(config))
+    }
+}
+
+/// Whether the certificate name `pattern`, such as `graph.microsoft.com` or `*.vault.azure.net`,
+/// covers the host `name`. A wildcard covers a name one label under it.
+fn covers(pattern: &str, name: &str) -> bool {
+    match pattern.strip_prefix("*.") {
+        Some(suffix) => name
+            .split_once('.')
+            .is_some_and(|(label, rest)| !label.is_empty() && rest.eq_ignore_ascii_case(suffix)),
+        None => pattern.eq_ignore_ascii_case(name),
     }
 }
 
@@ -392,116 +425,4 @@ fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, Problem> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::net::Ipv4Addr;
-
-    use super::{FETCH_LIMIT, Problem, dechunk, parse, split};
-    use crate::{Host, Origins};
-
-    fn origins() -> Origins {
-        Origins::new(vec![
-            (Host::Authority, "https://localhost:7402/".to_owned()),
-            (Host::KeyVault, "https://*.vault.localhost:7404/".to_owned()),
-            (Host::Graph, "http://127.0.0.1:7403/".to_owned()),
-        ])
-    }
-
-    #[test]
-    fn a_url_splits_into_what_the_request_needs() {
-        let target = split("https://LocalHost:7402/contoso/v2.0?x=1#top").expect("a URL");
-        assert!(target.https);
-        assert_eq!(target.authority, "LocalHost:7402");
-        assert_eq!(target.port, 7402);
-        assert_eq!(target.request_path(), "/contoso/v2.0?x=1");
-        let target = split("http://[::1]?a=b").expect("a URL");
-        assert_eq!((target.name, target.port), ("[::1]", 80));
-        assert_eq!(target.request_path(), "/?a=b");
-        assert_eq!(
-            split("https://graph.microsoft.com").map(|t| t.port),
-            Ok(443)
-        );
-        for url in [
-            "ftp://localhost/",
-            "https://user@localhost:7402/",
-            "https://:7402/",
-            "https://localhost:99999/",
-        ] {
-            assert!(split(url).is_err(), "{url}");
-        }
-    }
-
-    #[test]
-    fn only_an_origin_with_the_same_scheme_host_and_port_is_fetched() {
-        let target = |url| split(url).expect("a URL");
-        let origins = origins();
-        let at = |url| {
-            origins
-                .entries
-                .iter()
-                .find(|(_, origin)| target(url).is_at(origin))
-                .map(|&(host, _)| host)
-        };
-        assert_eq!(
-            at("https://localhost:7402/common/discovery/keys"),
-            Some(Host::Authority)
-        );
-        assert_eq!(
-            at("https://contoso.vault.localhost:7404/keys"),
-            Some(Host::KeyVault)
-        );
-        assert_eq!(at("http://127.0.0.1:7403/v1.0/me"), Some(Host::Graph));
-        // Another scheme, port, or host, or a name more than one label under a wildcard.
-        assert_eq!(at("http://localhost:7402/"), None);
-        assert_eq!(at("https://localhost:7403/"), None);
-        assert_eq!(at("https://login.microsoftonline.com:7402/"), None);
-        assert_eq!(at("https://a.b.vault.localhost:7404/"), None);
-        assert_eq!(at("https://vault.localhost:7404/"), None);
-    }
-
-    #[test]
-    fn a_url_that_isnt_a_running_listener_is_refused_without_a_connection() {
-        let origins = origins().with_addresses(vec![(Host::Authority, Ipv4Addr::LOCALHOST.into())]);
-        let error = origins
-            .fetch("https://example.com/keys")
-            .expect_err("no listener is at example.com");
-        assert!(matches!(error.problem, Problem::NotAzureDouble), "{error}");
-        assert_eq!(
-            error.to_string(),
-            "can't fetch https://example.com/keys: its scheme, host, and port aren't the origin \
-             of a running Azure Double listener"
-        );
-        let error = origins
-            .fetch("https://localhost:7402/keys")
-            .expect_err("HTTPS needs a root");
-        assert!(matches!(error.problem, Problem::NoRoots), "{error}");
-        let error = origins
-            .fetch("http://127.0.0.1:7403/keys")
-            .expect_err("Graph has no address");
-        assert!(
-            matches!(error.problem, Problem::NoAddress(Host::Graph)),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_response_is_read_by_length_by_chunks_or_to_the_end() {
-        let response = parse(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}extra")
-            .expect("a response");
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["content-type"], "application/json");
-        assert_eq!(response.body().as_ref(), b"{}");
-        let response = parse(b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n")
-            .expect("a response");
-        assert_eq!(response.status(), 404);
-        assert_eq!(response.body().as_ref(), b"abcde");
-        let response = parse(b"HTTP/1.1 200 OK\r\n\r\nto the end").expect("a response");
-        assert_eq!(response.body().as_ref(), b"to the end");
-        parse(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort").unwrap_err();
-        parse(b"not http\r\n\r\n").unwrap_err();
-        let oversized = format!("{:x}\r\n", FETCH_LIMIT + 1);
-        assert!(matches!(
-            dechunk(oversized.as_bytes()),
-            Err(Problem::TooLarge)
-        ));
-    }
-}
+mod tests;
