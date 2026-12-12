@@ -316,9 +316,12 @@ fn open(flags: &Flags<'_>) -> Result<Run, String> {
     Run::open(Path::new(flags.one(STATE)), flags.one(RUN))
 }
 
+/// Dispatches the run's next work, recording the command as resuming the run first.
 fn next(flags: &Flags<'_>) -> Result<String, String> {
     let id = flags.one(RUN);
-    Ok(match open(flags)?.next()? {
+    let mut run = open(flags)?;
+    run.resumed(flags.line.to_vec())?;
+    Ok(match run.next()? {
         Stop::Dispatch(order) => order.to_string(),
         Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
         Stop::Complete => format!("run `{id}` is complete"),
@@ -330,7 +333,7 @@ fn submit(flags: &Flags<'_>) -> Result<String, String> {
     let step = flags.one(STEP);
     let output = Path::new(flags.one(OUTPUT));
     let spent = units(flags.one(SPENT))?;
-    let passed = open(flags)?.submit(step, output, spent)?;
+    let passed = open(flags)?.submit(step, output, spent, flags.line.to_vec())?;
     let verdict = if passed {
         "passed its check"
     } else {
@@ -367,7 +370,7 @@ fn status(flags: &Flags<'_>) -> Result<String, String> {
 fn act(flags: &Flags<'_>) -> Result<String, String> {
     let (by, action) = (flags.one(BY), flags.one(ACTION));
     let (reason, commit) = (flags.one(REASON), flags.one(COMMIT));
-    let action = open(flags)?.act(by, action, reason, commit)?;
+    let action = open(flags)?.act(by, action, reason, commit, flags.line.to_vec())?;
     Ok(serde_json::json!({ "action": action }).to_string())
 }
 

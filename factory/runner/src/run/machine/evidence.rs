@@ -38,14 +38,16 @@ impl Run {
         self.save()
     }
 
-    /// Adds an action taken after the run ended. `commit` names a commit in the run's working
-    /// directory, and the record keeps its full ID. Recorded actions never change.
+    /// Adds an action taken after the run ended, and records `command` with the action's number.
+    /// `commit` names a commit in the run's working directory, and the record keeps its full ID.
+    /// Recorded actions never change.
     pub(crate) fn act(
         &mut self,
         by: &str,
         action: &str,
         reason: &str,
         commit: &str,
+        command: Vec<String>,
     ) -> Result<Followup, String> {
         let parts = [
             ("--by", by),
@@ -64,6 +66,11 @@ impl Run {
             after: ending(&self.record),
         };
         self.record.actions.push(action.clone());
+        let number = self.record.actions.len();
+        let changed = Change::Acted { action: number };
+        self.record
+            .invocations
+            .push(invocation(command, Some(changed)));
         self.save()?;
         Ok(action)
     }
@@ -218,6 +225,12 @@ fn did(number: usize, changed: Option<&Change>) -> String {
             attempt,
             spent,
         }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
+        Some(Change::Submitted {
+            step,
+            attempt,
+            spent,
+        }) => format!("Submitted attempt {attempt} of step `{step}`, reporting {spent} units"),
+        Some(Change::Acted { action }) => format!("Recorded action {action}"),
     }
 }
 
