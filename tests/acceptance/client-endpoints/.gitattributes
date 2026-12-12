@@ -1,0 +1,3 @@
+# The images build from these files, and their content hash tags each image.
+# LF on every platform keeps the Containerfiles valid and the tags identical.
+* text eol=lf

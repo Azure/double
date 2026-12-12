@@ -1,0 +1,643 @@
+{
+  "description": "Expected outcome of every client endpoint probe. A run passes when it reports exactly these probe IDs, each with the expected outcome and a detail that contains the expected text. <endpoint> is http://127.0.0.1:<port> for loopback probes and http://double.test:<port> for named probes.",
+  "fixtures": {
+    "tenant_id": "8a24108f-aa5a-4d6a-9342-789f1cf5404b",
+    "client_id": "591ae3b5-b0b1-4c18-b297-57ecbec63a15",
+    "subscription_id": "2a17a849-3771-46a6-8306-b500840992f4",
+    "user_id": "fb376b0e-b4d6-4ff0-affb-58bcd7e03f5d",
+    "named_host": "double.test"
+  },
+  "versions": {
+    "python": {
+      "msal": "1.40.0",
+      "azure-identity": "1.27.1",
+      "azure-core": "1.41.0",
+      "msgraph-sdk": "1.67.0",
+      "msgraph-core": "1.5.2",
+      "microsoft-kiota-authentication-azure": "1.19.1",
+      "azure-mgmt-resource": "26.0.0",
+      "azure-mgmt-core": "1.6.0",
+      "azure-keyvault-secrets": "4.12.0"
+    },
+    "dotnet": {
+      "Microsoft.Identity.Client": "4.93.0",
+      "Azure.Identity": "1.21.0",
+      "Azure.Core": "1.64.0",
+      "Microsoft.Graph": "6.12.0",
+      "Microsoft.Graph.Core": "4.0.1",
+      "Microsoft.Kiota.Authentication.Azure": "2.0.0",
+      "Azure.ResourceManager": "1.14.0",
+      "Azure.Security.KeyVault.Secrets": "4.12.0"
+    },
+    "azure-cli": {
+      "azure-cli": "2.94.1",
+      "msal": "1.39.0",
+      "azure-core": "1.39.0",
+      "azure-mgmt-core": "1.6.0",
+      "azure-mgmt-resource": "24.0.0",
+      "azure-keyvault-secrets": "4.7.0"
+    }
+  },
+  "cases": [
+    {
+      "id": "python-msal.authority.loopback",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "ConfidentialClientApplication(authority=<endpoint>/<tenant>, validate_authority=False, instance_discovery=False)",
+      "expect": "refused",
+      "detail": "should consist of an https url with hostname and a minimum of one segment in a path"
+    },
+    {
+      "id": "python-msal.authority.named",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "authority",
+      "variant": "named",
+      "configuration": "ConfidentialClientApplication(authority=<endpoint>/<tenant>, validate_authority=False, instance_discovery=False)",
+      "expect": "refused",
+      "detail": "should consist of an https url with hostname and a minimum of one segment in a path"
+    },
+    {
+      "id": "python-msal.oidc-authority.loopback",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "ConfidentialClientApplication(oidc_authority=<endpoint>/<tenant>/v2.0)",
+      "expect": "refused",
+      "detail": "should consist of an https url with hostname and a minimum of one segment in a path"
+    },
+    {
+      "id": "python-msal.managed-identity-app-service.loopback",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityClient(SystemAssignedManagedIdentity())",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-msal.managed-identity-app-service.named",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityClient(SystemAssignedManagedIdentity())",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-msal.managed-identity-imds.loopback",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityClient(SystemAssignedManagedIdentity())",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-msal.managed-identity-imds.named",
+      "suite": "python",
+      "package": "msal",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityClient(SystemAssignedManagedIdentity())",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-azure-identity.authority.loopback",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "ClientSecretCredential(authority=<endpoint>, disable_instance_discovery=True)",
+      "expect": "refused",
+      "detail": "is an invalid authority. The value must be a TLS protected (https) URL."
+    },
+    {
+      "id": "python-azure-identity.authority.named",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "authority",
+      "variant": "named",
+      "configuration": "ClientSecretCredential(authority=<endpoint>, disable_instance_discovery=True)",
+      "expect": "refused",
+      "detail": "is an invalid authority. The value must be a TLS protected (https) URL."
+    },
+    {
+      "id": "python-azure-identity.authority-host-variable.loopback",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "AZURE_AUTHORITY_HOST=<endpoint>; ClientSecretCredential(disable_instance_discovery=True)",
+      "expect": "refused",
+      "detail": "is an invalid authority. The value must be a TLS protected (https) URL."
+    },
+    {
+      "id": "python-azure-identity.managed-identity-app-service.loopback",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityCredential()",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-azure-identity.managed-identity-app-service.named",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityCredential()",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-azure-identity.managed-identity-imds.loopback",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityCredential()",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-azure-identity.managed-identity-imds.named",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityCredential()",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-azure-identity.managed-identity-cloud-shell.loopback",
+      "suite": "python",
+      "package": "azure-identity",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "MSI_ENDPOINT=<endpoint>/msi/cloudshell; ManagedIdentityCredential()",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "python-msgraph.graph.loopback",
+      "suite": "python",
+      "package": "msgraph-sdk",
+      "endpoint": "graph",
+      "variant": "loopback",
+      "configuration": "GraphRequestAdapter(AzureIdentityAuthenticationProvider(credential, scopes)), adapter.base_url=<endpoint>/v1.0",
+      "expect": "accepted",
+      "detail": "user Adele Vance"
+    },
+    {
+      "id": "python-msgraph.graph.named",
+      "suite": "python",
+      "package": "msgraph-sdk",
+      "endpoint": "graph",
+      "variant": "named",
+      "configuration": "GraphRequestAdapter(AzureIdentityAuthenticationProvider(credential, scopes)), adapter.base_url=<endpoint>/v1.0",
+      "expect": "refused",
+      "detail": "Only https is supported"
+    },
+    {
+      "id": "python-azure-mgmt-resource.resource-manager.loopback",
+      "suite": "python",
+      "package": "azure-mgmt-resource",
+      "endpoint": "resource-manager",
+      "variant": "loopback",
+      "configuration": "ResourceManagementClient(credential, subscription, base_url=<endpoint>, credential_scopes)",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "python-azure-mgmt-resource.resource-manager.named",
+      "suite": "python",
+      "package": "azure-mgmt-resource",
+      "endpoint": "resource-manager",
+      "variant": "named",
+      "configuration": "ResourceManagementClient(credential, subscription, base_url=<endpoint>, credential_scopes)",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "python-azure-mgmt-resource.resource-manager-enforce-https-off.loopback",
+      "suite": "python",
+      "package": "azure-mgmt-resource",
+      "endpoint": "resource-manager",
+      "variant": "loopback",
+      "configuration": "ResourceManagementClient(base_url=<endpoint>); resource_groups.get(..., enforce_https=False)",
+      "expect": "accepted",
+      "detail": "resource group stand-in-group"
+    },
+    {
+      "id": "python-azure-mgmt-resource.resource-manager-enforce-https-off.named",
+      "suite": "python",
+      "package": "azure-mgmt-resource",
+      "endpoint": "resource-manager",
+      "variant": "named",
+      "configuration": "ResourceManagementClient(base_url=<endpoint>); resource_groups.get(..., enforce_https=False)",
+      "expect": "accepted",
+      "detail": "resource group stand-in-group"
+    },
+    {
+      "id": "python-azure-keyvault-secrets.vault.loopback",
+      "suite": "python",
+      "package": "azure-keyvault-secrets",
+      "endpoint": "vault",
+      "variant": "loopback",
+      "configuration": "SecretClient(<endpoint>, credential, verify_challenge_resource=False)",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "python-azure-keyvault-secrets.vault.named",
+      "suite": "python",
+      "package": "azure-keyvault-secrets",
+      "endpoint": "vault",
+      "variant": "named",
+      "configuration": "SecretClient(<endpoint>, credential, verify_challenge_resource=False)",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "python-azure-keyvault-secrets.vault-enforce-https-off.loopback",
+      "suite": "python",
+      "package": "azure-keyvault-secrets",
+      "endpoint": "vault",
+      "variant": "loopback",
+      "configuration": "SecretClient(<endpoint>, verify_challenge_resource=False); get_secret(..., enforce_https=False)",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "dotnet-msal.authority.loopback",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "ConfidentialClientApplicationBuilder.WithAuthority(<endpoint>/<tenant>, validateAuthority: false).WithInstanceDiscovery(false)",
+      "expect": "refused",
+      "detail": "The authority must use HTTPS scheme."
+    },
+    {
+      "id": "dotnet-msal.authority.named",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "authority",
+      "variant": "named",
+      "configuration": "ConfidentialClientApplicationBuilder.WithAuthority(<endpoint>/<tenant>, validateAuthority: false).WithInstanceDiscovery(false)",
+      "expect": "refused",
+      "detail": "The authority must use HTTPS scheme."
+    },
+    {
+      "id": "dotnet-msal.oidc-authority.loopback",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "ConfidentialClientApplicationBuilder.WithOidcAuthority(<endpoint>/<tenant>/v2.0)",
+      "expect": "refused",
+      "detail": "The authority must use HTTPS scheme."
+    },
+    {
+      "id": "dotnet-msal.managed-identity-app-service.loopback",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityApplicationBuilder.Create(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-msal.managed-identity-app-service.named",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityApplicationBuilder.Create(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-msal.managed-identity-imds.loopback",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityApplicationBuilder.Create(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-msal.managed-identity-imds.named",
+      "suite": "dotnet",
+      "package": "Microsoft.Identity.Client",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityApplicationBuilder.Create(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-azure-identity.authority.loopback",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "ClientSecretCredentialOptions { AuthorityHost = <endpoint>, DisableInstanceDiscovery = true }",
+      "expect": "refused",
+      "detail": "Authority host must be a TLS protected (https) endpoint."
+    },
+    {
+      "id": "dotnet-azure-identity.authority.named",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "authority",
+      "variant": "named",
+      "configuration": "ClientSecretCredentialOptions { AuthorityHost = <endpoint>, DisableInstanceDiscovery = true }",
+      "expect": "refused",
+      "detail": "Authority host must be a TLS protected (https) endpoint."
+    },
+    {
+      "id": "dotnet-azure-identity.authority-host-variable.loopback",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "AZURE_AUTHORITY_HOST=<endpoint>; ClientSecretCredentialOptions { DisableInstanceDiscovery = true }",
+      "expect": "refused",
+      "detail": "Authority host must be a TLS protected (https) endpoint."
+    },
+    {
+      "id": "dotnet-azure-identity.managed-identity-app-service.loopback",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityCredential(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-azure-identity.managed-identity-app-service.named",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; ManagedIdentityCredential(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-azure-identity.managed-identity-imds.loopback",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityCredential(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-azure-identity.managed-identity-imds.named",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; ManagedIdentityCredential(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-azure-identity.managed-identity-cloud-shell.loopback",
+      "suite": "dotnet",
+      "package": "Azure.Identity",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "MSI_ENDPOINT=<endpoint>/msi/cloudshell; ManagedIdentityCredential(SystemAssigned)",
+      "expect": "accepted",
+      "detail": "token received"
+    },
+    {
+      "id": "dotnet-msgraph.graph.loopback",
+      "suite": "dotnet",
+      "package": "Microsoft.Graph",
+      "endpoint": "graph",
+      "variant": "loopback",
+      "configuration": "new GraphServiceClient(credential, scopes, baseUrl: <endpoint>/v1.0)",
+      "expect": "unauthenticated",
+      "detail": "Access token is empty."
+    },
+    {
+      "id": "dotnet-msgraph.graph.named",
+      "suite": "dotnet",
+      "package": "Microsoft.Graph",
+      "endpoint": "graph",
+      "variant": "named",
+      "configuration": "new GraphServiceClient(credential, scopes, baseUrl: <endpoint>/v1.0)",
+      "expect": "unauthenticated",
+      "detail": "Access token is empty."
+    },
+    {
+      "id": "dotnet-msgraph.graph-allowed-hosts.loopback",
+      "suite": "dotnet",
+      "package": "Microsoft.Graph",
+      "endpoint": "graph",
+      "variant": "loopback",
+      "configuration": "new GraphServiceClient(new AzureIdentityAuthenticationProvider(credential, allowedHosts: [<host>], ...), <endpoint>/v1.0)",
+      "expect": "accepted",
+      "detail": "user Adele Vance"
+    },
+    {
+      "id": "dotnet-msgraph.graph-allowed-hosts.named",
+      "suite": "dotnet",
+      "package": "Microsoft.Graph",
+      "endpoint": "graph",
+      "variant": "named",
+      "configuration": "new GraphServiceClient(new AzureIdentityAuthenticationProvider(credential, allowedHosts: [<host>], ...), <endpoint>/v1.0)",
+      "expect": "refused",
+      "detail": "Only https is supported"
+    },
+    {
+      "id": "dotnet-azure-resourcemanager.resource-manager.loopback",
+      "suite": "dotnet",
+      "package": "Azure.ResourceManager",
+      "endpoint": "resource-manager",
+      "variant": "loopback",
+      "configuration": "ArmClientOptions { Environment = new ArmEnvironment(<endpoint>, audience) }",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non TLS protected (https) endpoints."
+    },
+    {
+      "id": "dotnet-azure-resourcemanager.resource-manager.named",
+      "suite": "dotnet",
+      "package": "Azure.ResourceManager",
+      "endpoint": "resource-manager",
+      "variant": "named",
+      "configuration": "ArmClientOptions { Environment = new ArmEnvironment(<endpoint>, audience) }",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non TLS protected (https) endpoints."
+    },
+    {
+      "id": "dotnet-azure-keyvault-secrets.vault.loopback",
+      "suite": "dotnet",
+      "package": "Azure.Security.KeyVault.Secrets",
+      "endpoint": "vault",
+      "variant": "loopback",
+      "configuration": "new SecretClient(<endpoint>, credential, new SecretClientOptions { DisableChallengeResourceVerification = true })",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non TLS protected (https) endpoints."
+    },
+    {
+      "id": "dotnet-azure-keyvault-secrets.vault.named",
+      "suite": "dotnet",
+      "package": "Azure.Security.KeyVault.Secrets",
+      "endpoint": "vault",
+      "variant": "named",
+      "configuration": "new SecretClient(<endpoint>, credential, new SecretClientOptions { DisableChallengeResourceVerification = true })",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non TLS protected (https) endpoints."
+    },
+    {
+      "id": "azure-cli.cloud-register.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "cloud-metadata",
+      "variant": "loopback",
+      "configuration": "az cloud register --name StandIn --endpoint-resource-manager <endpoint>",
+      "expect": "accepted",
+      "detail": "cloud registered"
+    },
+    {
+      "id": "azure-cli.service-principal-login.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "authority",
+      "variant": "loopback",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; az login --service-principal",
+      "expect": "refused",
+      "detail": "should consist of an https url with hostname and a minimum of one segment in a path"
+    },
+    {
+      "id": "azure-cli.managed-identity-login-app-service.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; az login --identity",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "azure-cli.resource-manager-seeded-account.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "resource-manager",
+      "variant": "loopback",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; managed identity account already recorded; az group show",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "azure-cli.vault-seeded-account.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "vault",
+      "variant": "loopback",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; managed identity account already recorded; az keyvault secret show --id <endpoint>/secrets/stand-in",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "azure-cli.rest-seeded-account.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "resource-manager",
+      "variant": "loopback",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; managed identity account already recorded; az rest --url <endpoint>/subscriptions/...",
+      "expect": "unauthenticated",
+      "detail": "Authentication failed. The 'Authorization' header is missing."
+    },
+    {
+      "id": "azure-cli.cloud-register.named",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "cloud-metadata",
+      "variant": "named",
+      "configuration": "az cloud register --name StandIn --endpoint-resource-manager <endpoint>",
+      "expect": "accepted",
+      "detail": "cloud registered"
+    },
+    {
+      "id": "azure-cli.service-principal-login.named",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "authority",
+      "variant": "named",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; az login --service-principal",
+      "expect": "refused",
+      "detail": "should consist of an https url with hostname and a minimum of one segment in a path"
+    },
+    {
+      "id": "azure-cli.managed-identity-login-app-service.named",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "managed-identity",
+      "variant": "named",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; IDENTITY_ENDPOINT=<endpoint>/msi/token, IDENTITY_HEADER; az login --identity",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "azure-cli.resource-manager-seeded-account.named",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "resource-manager",
+      "variant": "named",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; managed identity account already recorded; az group show",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "azure-cli.vault-seeded-account.named",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "vault",
+      "variant": "named",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; managed identity account already recorded; az keyvault secret show --id <endpoint>/secrets/stand-in",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    },
+    {
+      "id": "azure-cli.rest-seeded-account.named",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "resource-manager",
+      "variant": "named",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; managed identity account already recorded; az rest --url <endpoint>/subscriptions/...",
+      "expect": "unauthenticated",
+      "detail": "Authentication failed. The 'Authorization' header is missing."
+    },
+    {
+      "id": "azure-cli.managed-identity-login-imds.loopback",
+      "suite": "azure-cli",
+      "package": "azure-cli",
+      "endpoint": "managed-identity",
+      "variant": "loopback",
+      "configuration": "az cloud register --endpoint-resource-manager <endpoint>; az cloud set; az config set core.instance_discovery=false; AZURE_POD_IDENTITY_AUTHORITY_HOST=<endpoint>; az login --identity",
+      "expect": "refused",
+      "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
+    }
+  ]
+}
