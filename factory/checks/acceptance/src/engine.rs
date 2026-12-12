@@ -1,4 +1,4 @@
-//! The stage one run harness and the container engine, driven as subprocesses.
+//! The hermetic run harness (`cargo xtask run`) and the container engine, driven as subprocesses.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -51,7 +51,7 @@ fn xtask(args: &[&str]) -> Result<String, String> {
     )
 }
 
-/// An acceptance run recorded by the stage one harness, and the containers started in it.
+/// An acceptance run recorded by the run harness, and the containers started in it.
 pub struct Run {
     /// The harness's run ID.
     pub id: String,

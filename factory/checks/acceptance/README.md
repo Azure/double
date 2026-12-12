@@ -2,7 +2,7 @@
 
 The acceptance check runs a suite's released clients, unchanged, against the packaged product with no external network. It exits 0 only when every required scenario passes. The factory's service-build workflow runs it as the last check, and a nonzero exit sends the run back to check-and-repair.
 
-Before it starts anything, the check confirms that each required scenario traces to its specification: a public source for the expected behavior, and the client release the scenario targets. A scenario that doesn't trace is never run, so an acceptance can't rest on behavior that nobody can point to in documentation, an API contract, or released client source.
+Before it starts anything, the check traces each required scenario to its specification pack case. A required scenario runs only when its case has a settled expected result, a source with a location, a license, and either a version or a retrieval date with the cited content, and a client release that a suite client declares. The check confirms that these fields are present. It doesn't open the source location or confirm what kind of document it is. If any required scenario doesn't trace, no scenario runs.
 
 ## Syntax
 
@@ -45,7 +45,7 @@ not accepted
 
 ## How a run works
 
-The check starts every container through the [stage 1 run harness](../../../xtask/src/run.rs) (`cargo xtask run`), which names and labels each one with the run ID and removes them at the end. Concurrent runs don't share or remove each other's containers.
+The check starts every container through the [run harness](../../../docs/hermetic-runs.md) (`cargo xtask run`), which names and labels each one with the run ID and removes them at the end. Concurrent runs don't share or remove each other's containers.
 
 1. The check validates the suite's specification pack with the factory's pack validator (`cargo run -p factory-schemas -- validate`) and traces each required scenario, as described in [Specification pack](#specification-pack). If a required scenario doesn't trace, the check stops here, before it starts a harness run.
 2. The check resolves each image reference to its local image ID and records it. It starts every container from that ID.
@@ -157,4 +157,4 @@ podman pull mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 
-The container tests check the network boundary, the inventory, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. They take several minutes.
+The container tests check the network boundary, the inventory, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. With the `engine` feature, one measured run took about 45 minutes (2,696 seconds) for `tests/acceptance.rs` and about 28 minutes (1,690 seconds) for `tests/trace.rs`.
