@@ -98,14 +98,24 @@ impl Scratch {
         fs::write(dir.join(format!("{step}.md")), text).unwrap();
     }
 
+    /// `runner` with the scratch root as its home directory, so what it shows from the home
+    /// directory doesn't depend on who runs the tests.
+    fn runner(&self) -> Command {
+        let mut runner = Command::new(env!("CARGO_BIN_EXE_runner"));
+        runner
+            .env("HOME", &self.root)
+            .env("USERPROFILE", &self.root)
+            .current_dir(&self.work)
+            .stdin(Stdio::null());
+        runner
+    }
+
     fn command(&self, run: &str, command: &str, rest: &[&str]) -> Command {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_runner"));
+        let mut child = self.runner();
         child
             .arg(command)
             .args(["--state", self.state.to_str().unwrap(), "--run", run])
-            .args(rest)
-            .current_dir(&self.work)
-            .stdin(Stdio::null());
+            .args(rest);
         child
     }
 
@@ -134,11 +144,8 @@ impl Scratch {
 
     /// `runner run` with the stand-in as its dispatch program.
     fn run_command(&self, run: &str, rest: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_runner"));
-        command
-            .args(self.run_args(run, rest))
-            .current_dir(&self.work)
-            .stdin(Stdio::null());
+        let mut command = self.runner();
+        command.args(self.run_args(run, rest));
         command
     }
 

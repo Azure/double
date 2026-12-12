@@ -3,21 +3,7 @@
 use crate::run::kill_during_build;
 use crate::support::{BUILD, PLAN, Scratch, commit_all, start_args, text};
 use serde_json::json;
-use std::fs;
-
-/// A command line as the summary shows it: arguments with spaces are quoted.
-fn shown(line: &[String]) -> String {
-    line.iter()
-        .map(|arg| {
-            if arg.contains(' ') {
-                format!("\"{arg}\"")
-            } else {
-                arg.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+use std::{env, fs, path::MAIN_SEPARATOR};
 
 /// A run that fails, gets a recovery commit, and then completes keeps the exact command that
 /// started it and the one that resumed it, and each action after it ended in order, tied to a
@@ -85,19 +71,27 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
         ])
     );
 
+    // The summary shows the runner by name and the scratch root, the runner's home directory
+    // here, as `~`. The record above keeps the exact command lines.
+    let (sep, stand_in) = (MAIN_SEPARATOR, env::current_exe().unwrap());
+    let dispatch = format!("-- {} stand-in ~{sep}script.json", stand_in.display());
+    let started = format!(
+        "runner run --state ~{sep}state --run evidence --workflow flow.yaml --budget 20 --input scope=scope.txt {dispatch}"
+    );
+    let resumed = format!("runner run --state ~{sep}state --run evidence {dispatch}");
     let expected = format!(
         "### Workflow run `evidence`
 
 Started with:
 
 ```text
-{}
+{started}
 ```
 
 Resumed with:
 
 ```text
-{}
+{resumed}
 ```
 
 Terminal state: completed.
@@ -112,9 +106,7 @@ Actions after the run ended:
    - Action: Added a note on regional rules
    - Why: The workflow has no step for regional rules
    - Commit: {noted}
-",
-        shown(&started),
-        shown(&resumed),
+"
     );
     assert_eq!(scratch.ok("evidence", "summary", &[]), expected);
 }
