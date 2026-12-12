@@ -8,6 +8,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::process::ExitCode;
 
 pub use bytes::Bytes;
@@ -37,6 +38,21 @@ pub trait Provider: Send + Sync {
     /// The command group this provider adds to the `azure-double` command line, if any.
     fn command_group(&self) -> Option<CommandGroup> {
         None
+    }
+
+    /// The host names, besides the names in the listeners' origins, at which clients reach this
+    /// provider's routes, each with the host whose listener serves it. A provider whose service
+    /// gives each resource its own host name, as Key Vault gives each vault one, lists a name for
+    /// each resource that exists now.
+    ///
+    /// Azure Double asks each time `azure-double host name list` runs, so the list follows the
+    /// provider's data. `azure-double hosts apply` writes each name into the hosts file, so that
+    /// clients on this machine resolve it to the listener. A name that isn't a valid DNS name,
+    /// `localhost` itself, a name for a host that isn't running, and a name listed before are left
+    /// out.
+    fn host_names(&self, origins: &Origins) -> Vec<(Host, String)> {
+        let _ = origins;
+        Vec::new()
     }
 
     /// The management operations this provider declares. Azure Double reads them once, when it
@@ -230,9 +246,14 @@ impl Host {
 /// listeners actually bound, rather than from a request's `Host` header. A wildcard origin keeps
 /// its wildcard, such as `https://*.vault.azure.net/`, and a provider puts a name such as the
 /// vault's in place of the `*`.
+///
+/// An origin can name a public host, such as `https://graph.microsoft.com/`, that this machine's
+/// resolver maps to a listener only through an entry in its hosts file. Each host's address is the
+/// one such an entry names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
+    addresses: Vec<(Host, IpAddr)>,
 }
 
 impl Origins {
@@ -240,7 +261,18 @@ impl Origins {
     /// with `/`.
     #[must_use]
     pub fn new(entries: Vec<(Host, String)>) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            addresses: Vec::new(),
+        }
+    }
+
+    /// Records the address at which a client on this machine connects to each running host's
+    /// listener, such as `127.0.0.1`.
+    #[must_use]
+    pub fn with_addresses(mut self, addresses: Vec<(Host, IpAddr)>) -> Self {
+        self.addresses = addresses;
+        self
     }
 
     /// Returns the origin of `host`, or `None` if that host isn't running.
@@ -250,6 +282,16 @@ impl Origins {
             .iter()
             .find(|(running, _)| *running == host)
             .map(|(_, origin)| origin.as_str())
+    }
+
+    /// Returns the address at which a client on this machine connects to `host`'s listener, or
+    /// `None` if none was recorded.
+    #[must_use]
+    pub fn address(&self, host: Host) -> Option<IpAddr> {
+        self.addresses
+            .iter()
+            .find(|(running, _)| *running == host)
+            .map(|&(_, address)| address)
     }
 }
 

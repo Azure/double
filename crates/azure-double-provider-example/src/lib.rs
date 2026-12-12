@@ -20,7 +20,10 @@
 //! `/{tenant}/discovery/instance`, the path of MSAL's instance discovery request, and each answers
 //! with its own service's name, so a test can see which of the two receives the request. It also
 //! adds the `example` command group, and five management operations that list, show, set, import,
-//! and delete items in its own store.
+//! and delete items in its own store. It gives each item a host name on the Key Vault listener, as
+//! Key Vault gives each vault one: `<item>.vault.azure.net` when the listener's origin is
+//! `https://*.vault.azure.net`, and `<item>.example.test` otherwise, so a test can see that the
+//! names `azure-double hosts apply` writes follow the provider's data.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -30,7 +33,7 @@ use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
-    ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
+    ManagementError, Operation, Origins, Provider, Reply, Response, Route, usage_error,
 };
 use azure_double_state::Store;
 use serde_json::{Map, Value, json};
@@ -209,6 +212,22 @@ impl Provider for Example {
 
     fn management(&self) -> Vec<Operation> {
         manage::operations()
+    }
+
+    /// Gives each item a host name on the Key Vault listener, the way Key Vault gives each vault
+    /// its own: the item's name in place of the `*` of a wildcard origin such as
+    /// `https://*.vault.azure.net/`, or `<item>.example.test` when the origin has no wildcard.
+    fn host_names(&self, origins: &Origins) -> Vec<(Host, String)> {
+        let domain = origins
+            .get(Host::KeyVault)
+            .and_then(|origin| origin.split_once("://*."))
+            .and_then(|(_, rest)| rest.split([':', '/']).next())
+            .unwrap_or("example.test");
+        self.items
+            .snapshot()
+            .iter()
+            .map(|(name, _)| (Host::KeyVault, format!("{name}.{domain}")))
+            .collect()
     }
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
