@@ -54,7 +54,16 @@ export async function send(method, path, body, ifMatch) {
   throw new Error(error ? `${error.code}: ${error.message}` : `Azure Double answered ${response.status} ${response.statusText}.`);
 }
 
-export const operations = async () => (await send("GET", PREFIX)).operations;
+// The command line repeats an option for each name and value of an input that takes pairs, and
+// fault set's header is the one such input. A listing that marks such inputs with `repeats` says
+// so itself; for a listing without the field, the header input is marked here.
+const REPEATING = { "azure-double fault set": "header" };
+const marked = (operation) => ({
+  ...operation,
+  input: operation.input.map((input) =>
+    (input.repeats === undefined && REPEATING[operation.command] === input.name ? { ...input, repeats: true } : input)),
+});
+export const operations = async () => (await send("GET", PREFIX)).operations.map(marked);
 
 // The If-Match value for a version as typed: bare digits, as `list` and `show` print a version,
 // become the quoted entity tag, as `--if-match` makes them. Anything else goes as typed.
@@ -68,6 +77,25 @@ function typed(input, text) {
   return text;
 }
 
+// The names and text values an input that repeats takes, such as a fault rule's headers, from its
+// JSON text or object. The command takes each pair as its own `name=value` option, so anything else
+// is refused before it is sent, with what the input needs.
+function pairs(input, value) {
+  const refuse = (reason) => new Error(`${input.option} needs a JSON object of ${input.name} names and text values (${reason}).`);
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value.replace(/^\uFEFF/, ""));
+    } catch (error) {
+      throw refuse(error.message);
+    }
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw refuse(`got ${JSON.stringify(parsed)}`);
+  const other = Object.entries(parsed).find(([, text]) => typeof text !== "string");
+  if (other) throw refuse(`${other[0]} has ${JSON.stringify(other[1])}`);
+  return parsed;
+}
+
 // The request an operation's command sends for `values`, keyed by input name: the path with each
 // path input encoded as one segment; for an operation that reads, the query string of the other
 // inputs given, as typed, in the order the operation declares them; and, for an operation that
@@ -78,6 +106,10 @@ export function request(operation, values, ifMatch) {
   const value = new Map();
   for (const input of given) {
     const text = values[input.name];
+    if (input.repeats === true) {
+      value.set(input.name, pairs(input, text));
+      continue;
+    }
     if (input.kind !== "object" || typeof text !== "string") {
       value.set(input.name, input.kind === "object" ? text : typed(input, text));
       continue;
@@ -108,7 +140,9 @@ export function call(operation, values, ifMatch) {
   return send(method, path, body, match);
 }
 
-// The command that sends the same request. A document input names the file that holds its JSON.
+// The command that sends the same request. A document input names the file that holds its JSON,
+// and an input that repeats gives each name and value as its own option, as in
+// `--header x-ms-a=1 --header x-ms-b=2`. Until its JSON is whole, it shows the text as typed.
 const SAFE = /^[A-Za-z0-9_\-.,/:@=+%]+$/;
 export const quote = (text) => (SAFE.test(text) ? text : `'${text.replaceAll("'", `'"'"'`)}'`);
 export function commandLine(operation, values, ifMatch, files = {}) {
@@ -116,6 +150,17 @@ export function commandLine(operation, values, ifMatch, files = {}) {
   for (const input of operation.input) {
     const value = values[input.name];
     if (value === undefined || value === "") continue;
+    if (input.repeats === true) {
+      let given;
+      try {
+        given = pairs(input, value);
+      } catch {
+        parts.push(input.option, quote(String(value)));
+        continue;
+      }
+      for (const [name, text] of Object.entries(given)) parts.push(input.option, quote(`${name}=${text}`));
+      continue;
+    }
     parts.push(input.option, quote(input.kind === "object" ? files[input.name] ?? `${input.name}.json` : String(value)));
   }
   if (ifMatch) parts.push("--if-match", quote(ifMatch));

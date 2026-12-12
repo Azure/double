@@ -1,5 +1,5 @@
 // The Faults page: rules that make a service answer the next matching requests with an error, such
-// as Microsoft Graph's 429 Too Many Requests (H9). Every action runs a declared fault operation,
+// as Microsoft Graph's 429 Too Many Requests. Every action runs a declared fault operation,
 // and the form shows the command that makes the same change. A refused request changes a rule's
 // version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
 // so saving keeps what the form doesn't change.
@@ -12,7 +12,10 @@ const SHOW = "azure-double fault show";
 const DELETE = "azure-double fault delete";
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-// The listeners a rule can answer, by the names azure-double start gives their endpoints.
+// The listeners a rule can answer, by the names azure-double start gives their endpoints. The server
+// lists them nowhere a page can read, so a listener added to Host::ALL in
+// crates/azure-double-provider/src/lib.rs is added here too. The test service_offers_every_listener
+// fails until it is.
 const HOSTS = [
   ["graph", "Microsoft Graph"], ["resourceManager", "Azure Resource Manager"], ["authority", "Microsoft Entra sign-in"],
   ["keyVault", "Azure Key Vault"], ["managedIdentity", "Managed identity"], ["portal", "Azure Double portal"],
@@ -29,7 +32,8 @@ const FIELDS = {
   principal: ["Caller object ID", () => text(), "Optional. Only requests whose access token has this object ID (oid) match."],
   status: ["Answer status", () => text("numeric"), "Optional. 400 to 599. Without it, 429 Too Many Requests."],
   body: ["Answer body (JSON)", () => json(), "Optional for Microsoft Graph's 429, which has a documented body. Required otherwise."],
-  header: ["Answer headers (JSON)", () => json(), "Optional. Header names with text values, such as {\"x-ms-failurecause\": \"client:rate-limiting\"}."],
+  header: ["Answer headers (JSON)", () => json(),
+    "Optional. Header names with text values, such as {\"x-ms-ratelimit-remaining-subscription-reads\": \"0\"}."],
   count: ["Requests to refuse", () => text("numeric"), "How many matching requests the rule answers before requests go through again."],
   retryAfter: ["Retry after (seconds)", () => text("numeric"), "Optional. The Retry-After value each answer carries."],
 };
