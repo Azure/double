@@ -27,13 +27,17 @@ The [Rust workspace](../CONTRIBUTING.md#build-and-check-the-rust-workspace) buil
 
 ## Show help
 
-The help starts with a notice that Azure Double never stands in for Azure in production. `Usage` lists the options, `Command groups` lists the groups and the syntax that each one uses, and `Options` describes each option.
+The help starts with a notice that Azure Double never stands in for Azure in production. `Usage` lists the options, `Commands` lists the commands that stand alone, `Command groups` lists the groups and the syntax that each one uses, and `Options` describes each option.
 
 ```console
 $ ./target/debug/azure-double --help
 Azure Double is a test double. It never stands in for Azure in production.
 
 Usage: azure-double [--help | --version]
+
+Commands:
+  start  Run Azure Double on this machine.
+  Run 'azure-double start --help' for its options.
 
 Command groups:
   directory  Check directory configuration.
@@ -148,9 +152,65 @@ $ echo "exit $?"
 exit 1
 ```
 
+## Start Azure Double
+
+`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener. A *listener* is one TCP port that accepts HTTP connections. Every listener binds only to `127.0.0.1`, the loopback address that only programs on the same machine can reach, and speaks plain HTTP, so no certificate is needed. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+
+The following table lists the listeners. Each one uses a fixed port by default, so a cloud registered with the Azure CLI keeps working each time Azure Double starts. Set a port to `0` to let the operating system choose a free one.
+
+| Listener | Serves | Default port | Option |
+|---|---|---|---|
+| Portal | The [portal](portal.md) pages and `/api/status` | 7400 | `--portal-port <port>` |
+| Resource Manager | Azure Resource Manager, the control plane that creates and manages resources | 7401 | `--resource-manager-port <port>` |
+| Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
+| Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
+
+Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `404` on every listener but the portal, which serves its own pages for it.
+
+In this run, `timeout` sends SIGINT after two seconds, as Ctrl+C does:
+
+```console
+$ timeout --preserve-status -s INT 2 ./target/debug/azure-double start
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://127.0.0.1:7401/
+  Sign-in authority  http://127.0.0.1:7402/
+  Microsoft Graph    http://127.0.0.1:7403/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory http://127.0.0.1:7402 --endpoint-active-directory-resource-id http://127.0.0.1:7401/ --endpoint-microsoft-graph-resource-id http://127.0.0.1:7403/ --skip-endpoint-discovery
+  az cloud set --name AzureDouble
+
+Press Ctrl+C to stop.
+$ echo "exit $?"
+exit 0
+```
+
+The `az cloud register` command names each endpoint with the option the Azure CLI uses for it. It writes the sign-in authority without a trailing slash, as the Azure CLI writes the public cloud's authority, and it uses the Resource Manager endpoint as the audience of the tokens that the Azure CLI requests for Resource Manager. `--skip-endpoint-discovery` keeps the Azure CLI from asking Resource Manager for the other endpoints. Registering a cloud only records the endpoints in the Azure CLI's configuration; `az cloud set --name AzureCloud` switches back to public Azure.
+
+For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner:
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --output json
+{"endpoints":{"authority":"http://127.0.0.1:39079/","graph":"http://127.0.0.1:42211/","portal":"http://127.0.0.1:34339/","resourceManager":"http://127.0.0.1:41941/"},"ready":true}
+```
+
+The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the option that moves that listener to standard error, and exits with status `1`. In this run, another `azure-double start` already uses the default ports:
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --authority-port 0 --graph-port 0
+Port 7401 is already in use, so the Resource Manager listener can't start. Stop the program that uses it, or choose another port with --resource-manager-port.
+$ echo "exit $?"
+exit 1
+```
+
+An unknown option, a missing value, an invalid port, or an output format other than `json` exits with status `2`, as other [usage errors](#usage-errors) do. Run `azure-double start --help` to list the options.
+
 ## Start the portal
 
-`azure-double portal start` runs the built Azure Double portal in the foreground. It binds only to `127.0.0.1`, chooses a free port by default, and prints its URL when the listener is ready. Open that URL in a browser. Press Ctrl+C to stop the server; the command then exits with status `0`.
+`azure-double portal start` runs only the portal listener, with no other Azure Double service. It binds only to `127.0.0.1`, chooses a free port by default, and prints its URL when the listener is ready. Open that URL in a browser. Press Ctrl+C to stop the server; the command then exits with status `0`.
 
 The command serves the portal pages and scripts embedded in the executable. It reads no portal files at run time, contacts no CDN, and makes no outbound calls. Browser navigation stays on the loopback origin.
 
@@ -204,6 +264,10 @@ $ NO_COLOR=1 script -qec './target/debug/azure-double --help' /dev/null | sed 's
 Azure Double is a test double. It never stands in for Azure in production.
 
 Usage: azure-double [--help | --version]
+
+Commands:
+  start  Run Azure Double on this machine.
+  Run 'azure-double start --help' for its options.
 
 Command groups:
   directory  Check directory configuration.
@@ -275,6 +339,7 @@ flowchart TD
     start["azure-double [arguments]"] --> first{"First argument"}
     first -- "none or --help" --> extra{"Another argument?"}
     first -- "--version" --> extra
+    first -- "start" --> startcmd["Start command<br/>see Start Azure Double"]
     first -- "directory" --> dircmd["Directory command<br/>see Check a directory configuration"]
     first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
     extra -- "yes" --> usage
@@ -285,8 +350,8 @@ flowchart TD
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output, or `directory check` found the file valid. |
-| `1` | `directory check` found the file unreadable or invalid and reported it on standard error, or the CLI couldn't write its output and printed no message. |
+| `0` | Help or version was written to standard output, `directory check` found the file valid, or `start` or `portal start` stopped after Ctrl+C. |
+| `1` | `directory check` found the file unreadable or invalid, or `start` or `portal start` couldn't bind a listener, and reported it on standard error, or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
@@ -299,44 +364,46 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
 
 ```console
 $ cargo test --locked -p azure-double --test cli
-   Compiling serde_core v1.0.230
-   Compiling serde_json v1.0.157
-   Compiling azure-double v0.1.0 (/tmp/work/crates/azure-double)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.70s
-     Running tests/cli.rs (target/debug/build/azure-double/e626f6747754ff35/out/cli-e626f6747754ff35)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.22s
+     Running tests/cli.rs (target/debug/build/azure-double/4a5682befa394a00/out/cli-4a5682befa394a00)
 
-running 25 tests
-test directory_check_rejects_a_misspelled_field ... ok
+running 30 tests
 test directory_check_accepts_ids_that_differ_only_across_tenants ... ok
-test directory_check_rejects_malformed_json_without_echoing_input ... ok
-test directory_check_reports_counts_for_valid_configuration ... ok
 test directory_check_rejects_broken_membership_without_leaking_values ... ok
+test directory_check_rejects_a_misspelled_field ... ok
+test directory_check_reports_counts_for_valid_configuration ... ok
 test directory_check_names_every_unknown_field_without_its_value ... ok
-test directory_check_usage_errors_show_the_command_syntax ... ok
-test directory_help_lists_the_check_command ... ok
-test unknown_command_is_actionable ... ok
 test help_lists_groups_and_notice ... ok
-test version_output_is_machine_readable ... ok
+test help_lists_the_start_command ... ok
+test directory_check_usage_errors_show_the_command_syntax ... ok
+test directory_check_rejects_malformed_json_without_echoing_input ... ok
+test start_help_lists_each_listener_option_and_its_default ... ok
 test directory_check_rejects_each_root_rule_by_field_path ... ok
-test terminal::empty_no_color_keeps_color ... ok
-test terminal::banner_precedes_help ... ok
-test closed_stdin_does_not_block ... ok
-test terminal::no_color_respected ... ok
+test directory_help_lists_the_check_command ... ok
+test portal_help_lists_start_options ... ok
+test portal_rejects_invalid_arguments_with_group_help ... ok
+test start_rejects_invalid_arguments_with_its_help ... ok
 test directory_check_rejects_each_application_rule_by_field_path ... ok
-test terminal::version_on_terminal_has_no_banner ... ok
+test version_output_is_machine_readable ... ok
+test unknown_command_is_actionable ... ok
 test directory_check_rejects_each_user_rule_by_field_path ... ok
-test terminal::help_redirected_to_file_stays_plain ... ok
-test terminal::banner_only_on_terminal ... ok
-test terminal::no_color_keeps_banner ... ok
-test terminal::usage_errors_on_terminal_show_only_the_error ... ok
 test directory_check_rejects_each_group_rule_by_field_path ... ok
+test closed_stdin_does_not_block ... ok
 test directory_check_rejects_each_tenant_rule_by_field_path ... ok
+test terminal::version_on_terminal_has_no_banner ... ok
+test terminal::empty_no_color_keeps_color ... ok
+test terminal::no_color_respected ... ok
+test terminal::no_color_keeps_banner ... ok
+test terminal::help_redirected_to_file_stays_plain ... ok
+test terminal::banner_precedes_help ... ok
+test terminal::banner_only_on_terminal ... ok
+test terminal::usage_errors_on_terminal_show_only_the_error ... ok
 
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 
 $ echo "exit $?"
 exit 0
