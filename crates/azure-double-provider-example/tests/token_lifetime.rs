@@ -170,6 +170,28 @@ fn a_token_is_not_valid_before_its_nbf() {
     assert_eq!(refused.status, 401, "{}", refused.text());
 }
 
+/// A lifetime past the latest instant the service clock can hold gets the same refusal as a token
+/// with no lifetime, rather than failing the request.
+#[test]
+fn a_lifetime_out_of_range_is_refused() {
+    let server = start();
+    for (nbf, exp) in [(0, u64::MAX), (u64::MAX, u64::MAX), (u64::MAX, 0)] {
+        let claims = serde_json::json!({ "aud": "https://graph.microsoft.com", "iat": 0, "nbf": nbf, "exp": exp });
+        let token = format!(
+            "{}.{}.",
+            URL_SAFE_NO_PAD.encode(r#"{"alg":"none","typ":"JWT"}"#),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let refused = call_protected(&server, &serde_json::json!({ "access_token": token }));
+        assert_eq!(refused.status, 401, "{claims}: {}", refused.text());
+        assert_eq!(
+            refused.header("www-authenticate"),
+            Some(r#"Bearer error="invalid_token", error_description="The token has no lifetime""#),
+            "{claims}"
+        );
+    }
+}
+
 /// Without a clock operation, tokens are dated in host time, as before the clock existed.
 #[test]
 fn tokens_follow_the_host_by_default() {

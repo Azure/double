@@ -57,7 +57,8 @@ pub(crate) fn issue(audience: &str, issued: u64) -> String {
 }
 
 /// Answers `200` when the request's bearer token is one the example issued and its lifetime
-/// holds at the service time, and `401` with an `invalid_token` challenge otherwise.
+/// holds at the service time, and `401` with an `invalid_token` challenge otherwise. A token whose
+/// `nbf` or `exp` isn't a whole number of seconds that the service clock can hold has no lifetime.
 pub(crate) fn protected(call: &Call<'_>, clock: &ServiceClock) -> Response {
     let Some(claims) = bearer_claims(call) else {
         return refuse("Bearer");
@@ -65,7 +66,7 @@ pub(crate) fn protected(call: &Call<'_>, clock: &ServiceClock) -> Response {
     let at = |name: &str| {
         claims[name]
             .as_u64()
-            .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
+            .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
     };
     let (Some(not_before), Some(expires)) = (at("nbf"), at("exp")) else {
         return refuse(
