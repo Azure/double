@@ -28,6 +28,7 @@ use hyper::http::uri::Authority;
 use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{Map, Value, json};
 
+use super::query::add_query;
 use super::respond::{BODY_LIMIT, answer_unread, waits_to_send_too_much};
 use crate::management::{Catalog, Lookup, usage};
 
@@ -97,6 +98,9 @@ async fn answer(
         input.insert(name.to_owned(), Value::String(value));
     }
     let mut if_match = None;
+    if !operation.changes_state() {
+        add_query(operation, parts.uri.query(), &mut input)?;
+    }
     if operation.changes_state() {
         check_content_type(&parts.headers)?;
         let body = read(&parts.headers, body).await?;
@@ -432,7 +436,7 @@ fn secure(headers: &mut HeaderMap) {
 
 /// Decodes a percent-encoded path segment, or returns `None` if it isn't valid UTF-8 once
 /// decoded.
-fn decode(segment: &str) -> Option<String> {
+pub(super) fn decode(segment: &str) -> Option<String> {
     let mut bytes = segment.bytes();
     let mut decoded = Vec::with_capacity(segment.len());
     while let Some(byte) = bytes.next() {
@@ -472,7 +476,7 @@ fn example_body(operation: &Operation) -> String {
 }
 
 /// The JSON a field of `kind` takes, for an error message, such as `an integer`.
-fn expected(kind: Kind) -> &'static str {
+pub(super) fn expected(kind: Kind) -> &'static str {
     match kind {
         Kind::Text => "a string",
         Kind::Integer => "an integer",

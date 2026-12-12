@@ -9,6 +9,7 @@ use azure_double_provider::{Host, Provider, usage_error};
 
 use crate::faults::Faults;
 use crate::management::Catalog;
+use crate::requests::Requests;
 use crate::server::{self, Failure, Listener, Transport};
 
 const HELP: &str = "\
@@ -32,9 +33,12 @@ pub(super) fn run(
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     faults: Arc<Faults>,
+    requests: Arc<Requests>,
 ) -> io::Result<ExitCode> {
     match args.next() {
-        Some(command) if command == "start" => return start(args, providers, catalog, faults),
+        Some(command) if command == "start" => {
+            return start(args, providers, catalog, faults, requests);
+        }
         Some(flag) if flag != "--help" => {
             return usage_error("Unknown portal command or option", &flag, HELP_COMMAND);
         }
@@ -56,6 +60,7 @@ fn start(
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     faults: Arc<Faults>,
+    requests: Arc<Requests>,
 ) -> io::Result<ExitCode> {
     let mut port = 0;
     let mut json = false;
@@ -86,17 +91,24 @@ fn start(
         port,
         transport: Transport::Http,
     };
-    let reported = server::run(vec![listener], providers, catalog, faults, |origins| {
-        let url = origins.get(Host::Portal).unwrap_or_default();
-        let line = if json {
-            format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
-        } else {
-            format!("Portal ready at {url} (press Ctrl+C to stop)\n")
-        };
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(line.as_bytes())?;
-        stdout.flush()
-    });
+    let reported = server::run(
+        vec![listener],
+        providers,
+        catalog,
+        faults,
+        requests,
+        |origins| {
+            let url = origins.get(Host::Portal).unwrap_or_default();
+            let line = if json {
+                format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
+            } else {
+                format!("Portal ready at {url} (press Ctrl+C to stop)\n")
+            };
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(line.as_bytes())?;
+            stdout.flush()
+        },
+    );
     match reported {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(Failure::Bind { source, .. }) if source.kind() == io::ErrorKind::AddrInUse => {
