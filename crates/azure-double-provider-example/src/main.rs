@@ -6,5 +6,5 @@ use std::process::ExitCode;
 use azure_double_provider_example::Example;
 
 fn main() -> ExitCode {
-    azure_double::run(vec![Box::new(Example)])
+    azure_double::run(vec![Box::new(Example::default())])
 }
