@@ -136,3 +136,18 @@ pub(crate) fn check(
     }
     defects
 }
+
+/// The step's cases pass the pack validator acceptance runs before any client starts, so a case
+/// acceptance would refuse fails here with the validator's own message.
+pub(crate) fn pack(scenarios: &Value) -> Vec<Defect> {
+    let cases: Vec<Value> = items(scenarios, "scenarios")
+        .iter()
+        .map(|entry| serde_json::json!({"case": entry["case"]}))
+        .collect();
+    let pack = serde_json::json!({"scenarios": cases}).to_string();
+    factory_schemas::check(&pack)
+        .err()
+        .map(|why| defect("pack-invalid", why))
+        .into_iter()
+        .collect()
+}

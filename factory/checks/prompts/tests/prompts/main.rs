@@ -20,6 +20,7 @@ mod early;
 mod external;
 mod forms;
 mod late;
+mod pack;
 mod proof;
 mod providers;
 mod stand_in;
@@ -179,6 +180,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "in_flight_runs_keep_their_credential_contract",
         forms::in_flight_runs_keep_their_credential_contract,
+    ),
+    (
+        "scenarios_pass_the_pack_validator",
+        pack::scenarios_pass_the_pack_validator,
+    ),
+    (
+        "locked_required_case_without_client_fails",
+        pack::locked_required_case_without_client_fails,
+    ),
+    (
+        "in_flight_runs_keep_their_pack_contract",
+        pack::in_flight_runs_keep_their_pack_contract,
     ),
     (
         "other_service_operation_is_recorded_as_provided",

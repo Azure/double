@@ -240,6 +240,9 @@ fn check_step(
                 input("references"),
                 input("discover-behavior"),
             ));
+            if contract >= 4 {
+                defects.extend(scenarios::pack(&output));
+            }
             defects.extend(forms::covered(&output, input("discover-behavior")));
             if let Some(scope) = input("select-scope") {
                 if current {
