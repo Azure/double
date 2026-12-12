@@ -19,6 +19,7 @@ const FILES: &[&str] = &[
     "factory/schemas/pack.schema.json",
     "docs/design/ambient-conditions.md",
     "docs/design/principles.md",
+    "docs/services/services.yaml",
 ];
 
 /// Directories copied whole, relative to the repository root.

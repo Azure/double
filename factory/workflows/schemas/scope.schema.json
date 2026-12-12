@@ -30,7 +30,7 @@
           "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
           "source": { "$ref": "common.schema.json#/$defs/source" },
           "provided_by": {
-            "description": "The other service that answers this operation when a released client calls it there, as the use case records it: for example Microsoft Entra ID for the token endpoint, or Azure Resource Manager for cloud metadata. Discovery records it under external_operations, and that service's run owns its scenarios and its implementation.",
+            "description": "The registered short name, from docs/services/services.yaml, of the other service that answers this operation: for example entra for the token endpoint a released client calls, or for the signing keys this service fetches to validate tokens, and arm for cloud metadata. Discovery records a request a released client sends under external_operations, and a request this service sends under dependencies. The providing service's run owns its scenarios and its implementation.",
             "$ref": "common.schema.json#/$defs/text"
           }
         }
