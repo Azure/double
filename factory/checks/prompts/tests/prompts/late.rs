@@ -48,6 +48,8 @@ pub(crate) fn evaluation_refuses_an_unlisted_field() {
     let evaluation = fixture("check-and-repair");
     tree.check("check-and-repair", &evaluation)
         .passes("check-and-repair");
+    tree.check_pinned("check-and-repair", &evaluation, &[])
+        .passes("check-and-repair");
 
     let mut listed = fixture("check-and-repair");
     listed["unlisted"] = json!({ "result": "failed" });

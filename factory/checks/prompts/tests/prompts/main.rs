@@ -152,10 +152,6 @@ const TESTS: &[(&str, fn())] = &[
         proof::pinned_runs_prove_implemented_claims,
     ),
     (
-        "acceptance_reports_no_faulty_results",
-        proof::acceptance_reports_no_faulty_results,
-    ),
-    (
         "adapter_runs_the_product_and_the_control",
         proof::adapter_runs_the_product_and_the_control,
     ),

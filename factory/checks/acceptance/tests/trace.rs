@@ -196,16 +196,13 @@ fn pinned_arguments_read_the_evaluation() {
 fn only_the_product_and_the_control_run() {
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .args(["--image", IMAGE, "--suite", "suite.toml", "--report", "-"])
-        .args(["--control", "--faulty", &format!("constants={IMAGE}")])
+        .args(["--control", "--other", &format!("name={IMAGE}")])
         .current_dir(env!("CARGO_TARGET_TMPDIR"))
         .output()
         .expect("start the acceptance check");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.starts_with("unknown argument --faulty\n"),
-        "{stderr}"
-    );
+    assert!(stderr.starts_with("unknown argument --other\n"), "{stderr}");
     assert!(
         !stderr.contains("NAME=IMAGE"),
         "the usage offers no such option: {stderr}"

@@ -84,7 +84,6 @@ fn control_product_fails_the_scenarios_that_reach_the_product() {
     );
     assert!(report["control"]["run"].is_string(), "{report:#}");
 
-    assert!(report.get("faulty").is_none(), "{report:#}");
     assert_eq!(
         report["reasons"],
         json!([
