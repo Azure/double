@@ -595,6 +595,8 @@ fn failed_write_blocks_paid_dispatch() {
         failed.stdout.is_empty(),
         "dispatched without a durable reservation"
     );
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("cannot write the run record"), "{stderr}");
 
     fs::remove_dir(&obstruction).unwrap();
     let status = s.status("r");
@@ -636,6 +638,17 @@ steps:
     limits: { attempts: 1, minutes: 5, spending: 1 }
     after_interruption: { mode: rerun }
 "#;
+
+/// Only files are versions of the record, so a stray directory with a version's name
+/// doesn't stop the run from being read or advanced.
+#[test]
+fn stray_directory_is_not_a_record_version() {
+    let s = Scratch::new("stray");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    fs::create_dir(s.state.join("runs/r/record/99.json")).unwrap();
+    assert_eq!(s.status("r")["run"], "r");
+    assert_eq!(s.next("r")["step"], "write");
+}
 
 #[test]
 fn reuse_checks_inputs() {
