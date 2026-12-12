@@ -25,7 +25,7 @@ use crate::management::Catalog;
 /// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
 /// to 4 MB. A route whose service accepts a larger body, such as a Microsoft Graph file upload of
 /// up to 250 MB, gets this 413 above 16 MiB.
-pub(super) const BODY_LIMIT: usize = 16 * 1024 * 1024;
+pub(crate) const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the
