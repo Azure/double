@@ -7,8 +7,19 @@
 //! - `{"hang": true}` creates `<script>.started`, waits for `<script>.release`, then exits 1
 //!   after creating `<script>.done`. It stands for agent work still running when the runner
 //!   process is killed.
+//! - `{"spawn": true}` starts a grandchild that appends to `<script>.heartbeat` about ten
+//!   times a second until its folder is removed, creates `<script>.started`, then waits about
+//!   three minutes and exits 1. It stands for an agent host that starts its own processes and
+//!   outlives a time limit.
 use serde_json::Value;
-use std::{env, fs, io::Write, path::Path, process::ExitCode, thread, time::Duration};
+use std::{
+    env, fs,
+    io::Write,
+    path::Path,
+    process::{Command, ExitCode, Stdio},
+    thread,
+    time::Duration,
+};
 
 pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     // Leave the runner's working directory so a test can remove it while this process waits.
@@ -33,6 +44,9 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     let answer = &answers[earlier.min(answers.len() - 1)];
     if answer["hang"] == true {
         return hang(script_path(&log));
+    }
+    if answer["spawn"] == true {
+        return spawn(script_path(&log));
     }
     if let Some(output) = answer["output"].as_str() {
         fs::write(order["output"].as_str().unwrap(), output).unwrap();
@@ -60,4 +74,39 @@ fn hang(script: &str) -> ExitCode {
     }
     let _ = fs::write(format!("{script}.done"), "");
     ExitCode::FAILURE
+}
+
+#[expect(
+    clippy::zombie_processes,
+    reason = "The grandchild must outlive this process; stopping it is the runner's job under test."
+)]
+fn spawn(script: &str) -> ExitCode {
+    Command::new(env::current_exe().unwrap())
+        .args(["heartbeat", &format!("{script}.heartbeat")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    fs::write(format!("{script}.started"), "").unwrap();
+    // About three minutes, past any one-minute limit, counted rather than read from a clock.
+    for _ in 0..1800 {
+        thread::sleep(Duration::from_millis(100));
+    }
+    ExitCode::FAILURE
+}
+
+/// The grandchild: appends a byte to ile about ten times a second for about three minutes.
+/// It stops early once the test removed its folder, so a failing test leaves nothing running.
+pub(crate) fn heartbeat(file: &str) -> ExitCode {
+    env::set_current_dir(env::temp_dir()).unwrap();
+    for _ in 0..1800 {
+        let Ok(mut beat) = fs::OpenOptions::new().create(true).append(true).open(file) else {
+            return ExitCode::SUCCESS;
+        };
+        let _ = beat.write_all(b".");
+        drop(beat);
+        thread::sleep(Duration::from_millis(100));
+    }
+    ExitCode::SUCCESS
 }
