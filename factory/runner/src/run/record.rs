@@ -43,6 +43,9 @@ pub(crate) struct Pending {
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
     pub(crate) reserved: u64,
+    /// The expanded prompt an agent step was dispatched with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<String>,
 }
 
 /// One checked attempt. `inputs` maps each input to the retained file the attempt read.
@@ -52,6 +55,8 @@ pub(crate) struct StepResult {
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
     pub(crate) output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<String>,
     pub(crate) validation: Vec<String>,
     pub(crate) passed: bool,
     pub(crate) next: String,
@@ -189,9 +194,14 @@ impl Store {
         }
     }
 
+    /// The citation, relative to the state directory, of a file under the run's directory.
+    pub(crate) fn cite(&self, relative: &str) -> String {
+        format!("runs/{}/{relative}", self.run)
+    }
+
     /// Retains a file at `runs/<run-id>/<relative>` and returns that cited location.
     pub(crate) fn retain(&self, relative: &str, bytes: &[u8]) -> Result<String, String> {
-        let cited = format!("runs/{}/{relative}", self.run);
+        let cited = self.cite(relative);
         let path = self.path(&cited);
         let temporary = path.with_extension(format!("{}.tmp", process::id()));
         path.parent()
