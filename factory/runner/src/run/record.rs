@@ -43,6 +43,9 @@ pub(crate) struct Pending {
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
     pub(crate) reserved: u64,
+    /// The expanded prompt an agent step was dispatched with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<String>,
 }
 
 /// One checked attempt. `inputs` maps each input to the retained file the attempt read.
@@ -52,6 +55,8 @@ pub(crate) struct StepResult {
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
     pub(crate) output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<String>,
     pub(crate) validation: Vec<String>,
     pub(crate) passed: bool,
     pub(crate) next: String,
@@ -226,6 +231,27 @@ impl Store {
         let number = claim(&self.path(&cited), first, bytes)
             .map_err(|error| format!("cannot retain an output of step `{step}`: {error}"))?;
         Ok(format!("{cited}/{number}"))
+    }
+
+    /// The citation, relative to the state directory, of a file under the run's directory.
+    pub(crate) fn cite(&self, relative: &str) -> String {
+        format!("runs/{}/{relative}", self.run)
+    }
+
+    /// Writes a file at `runs/<run-id>/<relative>`, replacing any file there, and returns that
+    /// cited location. It is for a file that a later dispatch of the same step writes again,
+    /// such as a dispatch's prompt; step outputs use [`Store::keep_output`] and are never
+    /// replaced.
+    pub(crate) fn retain(&self, relative: &str, bytes: &[u8]) -> Result<String, String> {
+        let cited = self.cite(relative);
+        let path = self.path(&cited);
+        let temporary = path.with_extension(format!("{}.tmp", process::id()));
+        path.parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| synced(&temporary, bytes))
+            .and_then(|()| fs::rename(&temporary, &path))
+            .map_err(|error| format!("cannot retain `{cited}`: {error}"))?;
+        Ok(cited)
     }
 
     /// Keeps `bytes` as input `name` at `runs/<run-id>/inputs/<name>/<version>` and returns the

@@ -1,0 +1,209 @@
+//! The programs a run starts itself: command steps, validators, and interruption checks. Each
+//! one is bounded by its step's time limit.
+use super::{CANNOT_START, Run};
+use crate::schema::workflow::Step;
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// How long the runner waits between checks on a program it started.
+const POLL: Duration = Duration::from_millis(10);
+
+/// The longest command or validator output kept in a repair task, in bytes.
+const DETAIL: usize = 4096;
+
+/// How a program that the runner started ended.
+#[derive(Debug)]
+pub(super) enum Ended {
+    /// It exited with this status, standard output, and standard error.
+    Exited(ExitStatus, Vec<u8>, Vec<u8>),
+    /// It ran past the step's time limit, and the runner stopped it.
+    Stopped,
+}
+
+impl Run {
+    /// Runs an interruption check. `Some(true)` with its output means the interrupted action
+    /// took effect, `Some(false)` that it did not, and `None` that the outcome is unknown.
+    pub(super) fn verify(&self, argv: &[String], limit: Duration) -> Option<(bool, Vec<u8>)> {
+        let Ok(Ended::Exited(status, stdout, _)) = self.spawn(argv, None, limit) else {
+            return None;
+        };
+        match status.code() {
+            Some(0) => Some((true, stdout)),
+            Some(1) => Some((false, stdout)),
+            _ => None,
+        }
+    }
+
+    /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations.
+    pub(super) fn expand(
+        &self,
+        argv: &[String],
+        inputs: &BTreeMap<String, String>,
+        output: Option<&str>,
+    ) -> Vec<String> {
+        argv.iter()
+            .map(|arg| {
+                let cited = match arg
+                    .strip_prefix("{input:")
+                    .and_then(|rest| rest.strip_suffix('}'))
+                {
+                    Some(name) => inputs.get(name).map(String::as_str),
+                    None if arg == "{output}" => output,
+                    None => None,
+                };
+                cited.map_or_else(
+                    || arg.clone(),
+                    |cited| self.store.path(cited).display().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn command(&self, argv: &[String]) -> Command {
+        let mut command = Command::new(argv.first().map_or("", String::as_str));
+        command
+            .args(argv.iter().skip(1))
+            .current_dir(&self.record.workdir);
+        command
+    }
+
+    /// Runs a program, feeding `stdin` when given, and stops it when it runs past `limit`. On
+    /// Unix the program starts a process group, and stopping it stops every process in the group.
+    pub(super) fn spawn(
+        &self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        limit: Duration,
+    ) -> Result<Ended, String> {
+        let mut command = self.command(argv);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("{CANNOT_START}{}`: {error}", argv.join(" ")))?;
+        if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            let bytes = bytes.to_vec();
+            // A validator may exit without reading its input; its exit status still decides.
+            thread::spawn(move || pipe.write_all(&bytes));
+        }
+        let streams = [
+            child.stdout.take().map(read_all),
+            child.stderr.take().map(read_all),
+        ];
+        let ended = wait(&mut child, streams.each_ref().map(Option::as_ref), limit);
+        if !matches!(ended, Ok(Ended::Exited(..))) {
+            stop(&mut child);
+        }
+        ended
+    }
+}
+/// The step's time limit, which bounds each program the runner starts for the step.
+pub(super) fn limit(step: &Step) -> Duration {
+    Duration::from_secs(u64::from(step.limits.minutes.unwrap_or(1)) * 60)
+}
+
+/// Reads a stream to its end on another thread.
+fn read_all(mut stream: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stream.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(read);
+    });
+    receiver
+}
+
+/// Waits up to `limit` for `child` to exit and for its standard output and error to close.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "A step's time limit bounds a real process, and P7 allows real elapsed time for \
+              process timeouts."
+)]
+fn wait(
+    child: &mut Child,
+    streams: [Option<&Receiver<io::Result<Vec<u8>>>>; 2],
+    limit: Duration,
+) -> Result<Ended, String> {
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            return Ok(Ended::Stopped);
+        }
+        thread::sleep(POLL);
+    };
+    // A process that the program left running can hold its output open.
+    let mut read = [Vec::new(), Vec::new()];
+    for (bytes, stream) in read.iter_mut().zip(streams) {
+        let Some(stream) = stream else { continue };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match stream.recv_timeout(remaining) {
+            Ok(result) => *bytes = result.map_err(|error| error.to_string())?,
+            Err(_) => return Ok(Ended::Stopped),
+        }
+    }
+    let [stdout, stderr] = read;
+    Ok(Ended::Exited(status, stdout, stderr))
+}
+
+/// A program's standard output and, unless it exited with status 0, a bounded description of
+/// how it ended for the repair task.
+pub(super) fn outcome(argv: &[String], ended: Result<Ended, String>) -> (Vec<u8>, Option<String>) {
+    let (status, stdout, stderr) = match ended {
+        Ok(Ended::Exited(status, stdout, stderr)) => (status, stdout, stderr),
+        Ok(Ended::Stopped) => {
+            let detail = format!(
+                "`{}` ran past the step's time limit and was stopped",
+                argv.join(" ")
+            );
+            return (Vec::new(), Some(detail));
+        }
+        Err(error) => return (Vec::new(), Some(error)),
+    };
+    if status.success() {
+        return (stdout, None);
+    }
+    let ended = status.code().map_or_else(
+        || format!("ended without an exit status ({status})"),
+        |code| format!("exited with status {code}"),
+    );
+    let mut detail = format!("`{}` {ended}", argv.join(" "));
+    for stream in [&stdout, &stderr] {
+        let text = String::from_utf8_lossy(stream);
+        let text = text.trim();
+        if !text.is_empty() {
+            let end = (0..=DETAIL.min(text.len()))
+                .rev()
+                .find(|&end| text.is_char_boundary(end))
+                .unwrap_or(0);
+            detail = format!("{detail}\n{}", &text[..end]);
+        }
+    }
+    (stdout, Some(detail))
+}
+
+/// Stops a program and reaps it. On Unix this also stops every other process in its group.
+fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    let _ = rustix::process::kill_process_group(
+        rustix::process::Pid::from_child(child),
+        rustix::process::Signal::KILL,
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
