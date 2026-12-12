@@ -57,6 +57,7 @@ These changes are waiting for the next release.
 - `runner start` and `runner run` can start a run in a folder that already exists, such as one with an operator's notes or prepared inputs, and keep what is there. They refuse a folder that holds the runner's own `steps`, `inputs`, or `dispatch` but no record. ([#96](https://github.com/Azure/double/pull/96) by [@nihaue](https://github.com/nihaue))
 - An agent step's work order lists its repair tasks, and its prompt ends with what each failed check expected, what happened instead, and the files it rejected, so a retried agent learns what to fix. ([#97](https://github.com/Azure/double/pull/97) by [@nihaue](https://github.com/nihaue))
 - `runner revalidate` runs the checks of a run's passed steps again with the check programs found now, without repeating any work. A step whose check now fails goes to repair as if its first check had failed, and later steps that read its output run again. ([#63](https://github.com/Azure/double/pull/63) by [@nihaue](https://github.com/nihaue))
+- `copilot-dispatch` carries out each agent step of `runner run` with one call to the Copilot command-line program, limited to the step's reservation, and reports the AI credits the call used as the step's spending. `--model-for` and `--repair-model` choose a model for each agent and for repairs, a long prompt goes to a file, and a reply that doesn't end in JSON fails the step at once. ([#64](https://github.com/Azure/double/pull/64) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
