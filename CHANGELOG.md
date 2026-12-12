@@ -50,5 +50,6 @@ These changes are waiting for the next release.
 ### Fixed
 
 - The runner's repair test passes on a machine whose git converts line endings: it checks the failed validator's status line instead of the whole repair text, and prints the whole text when it fails. ([#9901](https://github.com/Azure/double/pull/9901) by [@nihaue](https://github.com/nihaue))
+- A runner step's outputs are numbered across all of its inputs, so a new result after an input change gets an unused location, the result an earlier step cites stays in place, and the dependent step runs again. Two `runner submit` calls for one step never replace an output the other kept, and a stray directory under `record/` no longer stops the runner from reading the record. ([#9902](https://github.com/Azure/double/pull/9902) by [@nihaue](https://github.com/nihaue))
 
 [Unreleased]: https://github.com/Azure/double/commits/main
