@@ -448,19 +448,17 @@ fn the_command_the_api_and_the_plan_list_the_same_names() {
     assert_eq!(fs::read(&file).expect("readable"), LINUX_HOSTS);
 }
 
-/// Before the first start, no Azure Double answers. On Linux, `show` then plans the one change
-/// that needs no running instance: the permission to listen on ports below 1024, which Linux
-/// gives a program file as the capability `cap_net_bind_service`, and which `apply` gives before
-/// the first start. It leaves the hosts file alone. Other systems need no such permission, so
-/// there `show` says to start Azure Double and exits with status 1.
+/// Before the first start, no Azure Double answers to list its names. On Linux, `show` then plans
+/// the setup an installer offers: entries for the host names that released clients have built in
+/// for Azure Resource Manager, the sign-in authority, and Microsoft Graph, in the order a running
+/// instance lists them, and the permission to listen on ports below 1024, which Linux gives a
+/// program file as the capability `cap_net_bind_service`. It prints the same JSON object as when
+/// an instance answers, with `answered` set to `false`, and changes nothing. Other systems need
+/// no such permission, and this build serves HTTPS on Linux only, so there `show` says to start
+/// Azure Double and exits with status 1.
 #[test]
-fn before_the_first_start_show_plans_only_the_port_permission() {
-    let unused = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
-    let portal = format!(
-        "http://127.0.0.1:{}/",
-        unused.local_addr().expect("an address").port()
-    );
-    drop(unused);
+fn before_the_first_start_show_plans_the_built_in_names_and_the_port_permission() {
+    let portal = unused_portal();
     let file = Scratch::new("first-start").file("hosts", LINUX_HOSTS);
     let show = |json: bool| {
         let mut command = Command::new(BIN);
@@ -481,7 +479,36 @@ fn before_the_first_start_show_plans_only_the_port_permission() {
     if cfg!(target_os = "linux") {
         assert_eq!(shown.status.code(), Some(0), "{}", report(&shown));
         let shown: Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+        let planned = json!([
+            { "address": "127.0.0.1", "name": "management.azure.com" },
+            { "address": "127.0.0.1", "name": "login.microsoftonline.com" },
+            { "address": "127.0.0.1", "name": "graph.microsoft.com" },
+        ]);
+        let mut members: Vec<&str> = shown
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        members.sort_unstable();
+        assert_eq!(
+            members,
+            [
+                "added",
+                "answered",
+                "conflicts",
+                "entries",
+                "file",
+                "port_permission",
+                "removed",
+                "written"
+            ],
+            "the same members as when an instance answers: {shown}"
+        );
         assert_eq!(shown["answered"], json!(false), "{shown}");
+        assert_eq!(shown["entries"], planned, "{shown}");
+        assert_eq!(shown["added"], planned, "{shown}");
+        assert_eq!(shown["removed"], json!([]), "{shown}");
         assert_eq!(shown["written"], json!(false), "{shown}");
         assert_eq!(
             shown["port_permission"],
@@ -490,6 +517,16 @@ fn before_the_first_start_show_plans_only_the_port_permission() {
 
         assert_eq!(text.status.code(), Some(0), "{}", report(&text));
         let stdout = String::from_utf8_lossy(&text.stdout);
+        for line in [
+            "+ 127.0.0.1 management.azure.com",
+            "+ 127.0.0.1 login.microsoftonline.com",
+            "+ 127.0.0.1 graph.microsoft.com",
+        ] {
+            assert!(
+                stdout.lines().any(|shown| shown.trim_end() == line),
+                "show plans {line:?}: {stdout}"
+            );
+        }
         assert!(
             stdout
                 .lines()
@@ -497,7 +534,7 @@ fn before_the_first_start_show_plans_only_the_port_permission() {
             "{stdout}"
         );
         assert!(
-            stdout.contains(&portal) && stdout.contains("hosts apply"),
+            stdout.contains(&portal) && stdout.contains("This only shows the change."),
             "{stdout}"
         );
     } else {
@@ -506,6 +543,65 @@ fn before_the_first_start_show_plans_only_the_port_permission() {
         assert!(stderr.starts_with("Unreachable: "), "{stderr}");
         assert!(stderr.contains("azure-double start"), "{stderr}");
     }
+}
+
+/// Without an answer, the command can't tell whether a name in the block is stale, such as a
+/// vault's, so before the first start `show` keeps each entry the block holds, in its order, adds
+/// the built-in names it lacks after them, and plans to remove none.
+#[cfg(target_os = "linux")]
+#[test]
+fn before_the_first_start_show_keeps_the_names_in_the_block() {
+    let hosts: &[u8] = b"127.0.0.1 localhost\n\
+# BEGIN azure-double hosts\n\
+127.0.0.1 login.microsoftonline.com\n\
+127.0.0.1 graph.microsoft.com\n\
+127.0.0.1 contoso.vault.azure.net\n\
+# END azure-double hosts\n";
+    let file = Scratch::new("first-start-block").file("hosts", hosts);
+    let shown = Command::new(BIN)
+        .args([
+            "hosts",
+            "show",
+            "--output",
+            "json",
+            "--portal",
+            &unused_portal(),
+        ])
+        .arg("--hosts-file")
+        .arg(&file)
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example starts");
+
+    assert_eq!(shown.status.code(), Some(0), "{}", report(&shown));
+    let shown: Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+    assert_eq!(shown["answered"], json!(false), "{shown}");
+    assert_eq!(
+        shown["entries"],
+        json!([
+            { "address": "127.0.0.1", "name": "login.microsoftonline.com" },
+            { "address": "127.0.0.1", "name": "graph.microsoft.com" },
+            { "address": "127.0.0.1", "name": "contoso.vault.azure.net" },
+            { "address": "127.0.0.1", "name": "management.azure.com" },
+        ]),
+        "{shown}"
+    );
+    assert_eq!(
+        shown["added"],
+        json!([{ "address": "127.0.0.1", "name": "management.azure.com" }]),
+        "{shown}"
+    );
+    assert_eq!(shown["removed"], json!([]), "{shown}");
+    assert_eq!(fs::read(&file).expect("readable"), hosts);
+}
+
+/// The portal address of a port nothing listens on, as before the first start.
+fn unused_portal() -> String {
+    let unused = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+    format!(
+        "http://127.0.0.1:{}/",
+        unused.local_addr().expect("an address").port()
+    )
 }
 
 /// The `port_permission` member of `hosts --output json`: on Linux, this executable's file
