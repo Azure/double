@@ -116,11 +116,11 @@ Check a document after you write or change it, and in a script before you import
    exit 0
    ```
 
-On success, the command writes one JSON object to standard output with `valid: true`, the `tenant` ID, and a count for each key of the document other than `organization`, then exits with status `0`. If the file can't be read, isn't JSON, isn't a JSON object, or breaks a rule that `tenant import` enforces, the command writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. The check stops at the first problem, as the import does, so the array holds one error with three fields:
+On success, the command writes one JSON object to standard output with `valid: true`, the `tenant` ID, and a count for each key of the document other than `organization`, then exits with status `0`. If the file can't be read, isn't JSON, isn't a JSON object, is larger than the 16 MiB a management request can send as `tenant import` sends it, or breaks a rule that `tenant import` enforces, the command writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. The check stops at the first problem, as the import does, so the array holds one error with three fields:
 
 | Field | Holds |
 |---|---|
-| `path` | Where the problem is, such as `users[0].id`. `file` means the file couldn't be read, and `document` means the text isn't a JSON object. |
+| `path` | Where the problem is, such as `users[0].id`. `file` means the file couldn't be read, and `document` means a problem with the document as a whole: it isn't valid JSON, isn't a JSON object, or is too large for `tenant import` to send. |
 | `message` | The message `tenant import` gives for the same document, with how to fix it. |
 | `doc` | The page that describes the field: the Microsoft Graph reference for the resource or property, or [Tenants](management.md#tenants) for the document as a whole. |
 
