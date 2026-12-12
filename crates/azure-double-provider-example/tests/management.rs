@@ -1,0 +1,1269 @@
+//! Checks the management API that the example provider's declarations produce.
+//!
+//! Each test runs the `azure-double-example` executable, which adds the example provider the way
+//! `azure-double` adds its providers, and uses it over HTTP and through the generated commands, as
+//! a person or an agent does.
+
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
+/// Bounds every wait, so a hung server fails the test instead of stalling the run.
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+/// The path under which the portal listener serves the management API.
+const PREFIX: &str = "/api/management";
+/// The listeners `start` runs, by their names in its readiness report.
+const HOSTS: [&str; 5] = [
+    "portal",
+    "resourceManager",
+    "authority",
+    "graph",
+    "keyVault",
+];
+
+/// One change or read, written once as a command line and once as the HTTP request that the
+/// command sends.
+struct Step {
+    args: &'static [&'static str],
+    method: &'static str,
+    path: &'static str,
+    if_match: Option<&'static str>,
+    body: Option<&'static str>,
+}
+
+/// Uses every example management operation at least once, and leaves one item behind.
+const STEPS: [Step; 7] = [
+    Step {
+        args: &[
+            "example", "item", "set", "--name", "alpha", "--value", "blue",
+        ],
+        method: "PUT",
+        path: "/api/management/example/items/alpha",
+        if_match: None,
+        body: Some(r#"{"value":"blue"}"#),
+    },
+    Step {
+        args: &["example", "item", "show", "--name", "alpha"],
+        method: "GET",
+        path: "/api/management/example/items/alpha",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["example", "item", "list"],
+        method: "GET",
+        path: "/api/management/example/items",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &[
+            "example",
+            "item",
+            "set",
+            "--name",
+            "alpha",
+            "--value",
+            "green",
+            "--if-match",
+            "1",
+        ],
+        method: "PUT",
+        path: "/api/management/example/items/alpha",
+        if_match: Some("\"1\""),
+        body: Some(r#"{"value":"green"}"#),
+    },
+    Step {
+        args: &["example", "item", "set", "--name", "beta", "--value", "red"],
+        method: "PUT",
+        path: "/api/management/example/items/beta",
+        if_match: None,
+        body: Some(r#"{"value":"red"}"#),
+    },
+    Step {
+        args: &[
+            "example",
+            "item",
+            "delete",
+            "--name",
+            "beta",
+            "--if-match",
+            "3",
+        ],
+        method: "DELETE",
+        path: "/api/management/example/items/beta",
+        if_match: Some("\"3\""),
+        body: Some("{}"),
+    },
+    Step {
+        args: &["example", "item", "list"],
+        method: "GET",
+        path: "/api/management/example/items",
+        if_match: None,
+        body: None,
+    },
+];
+
+/// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
+/// the JSON the API returns.
+#[test]
+fn api_without_portal_or_cli() {
+    let api = Server::start();
+    let cli = Server::start();
+    let declared = declared_commands(&api);
+    let mut exercised = BTreeSet::new();
+    for step in &STEPS {
+        let answer = api.call(step.method, step.path, step.if_match, step.body);
+        assert!(
+            matches!(answer.status, 200 | 204),
+            "{} {}: {}",
+            step.method,
+            step.path,
+            answer.text()
+        );
+        let output = cli.run(&[step.args, &["--output", "json"]].concat());
+        let printed = String::from_utf8(output.stdout).expect("UTF-8");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{:?}: {stderr}", step.args);
+        if answer.status == 204 {
+            assert_eq!(answer.body, b"");
+            assert_eq!(printed, "", "{:?}", step.args);
+        } else {
+            let printed: Value = serde_json::from_str(&printed)
+                .unwrap_or_else(|error| panic!("{:?} printed {printed:?}: {error}", step.args));
+            assert_eq!(printed, answer.json(), "{:?}", step.args);
+        }
+        exercised.insert(command_of(step.args));
+    }
+    assert_eq!(exercised, declared, "every declared operation is exercised");
+    let listed = api.call("GET", "/api/management/example/items", None, None);
+    assert_eq!(
+        listed.json(),
+        json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
+    );
+}
+
+/// One way an operation fails, sent once over HTTP and once as a command line.
+struct Failure {
+    args: &'static [&'static str],
+    method: &'static str,
+    path: &'static str,
+    if_match: Option<&'static str>,
+    body: Option<&'static str>,
+    status: u16,
+    code: &'static str,
+    /// Text the message must contain: the next step it tells the reader to take.
+    next_step: &'static str,
+}
+
+const FAILURES: [Failure; 10] = [
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "set",
+            "--name",
+            "alpha",
+            "--if-match",
+            "2",
+        ],
+        method: "PUT",
+        path: "/api/management/example/items/alpha",
+        if_match: Some("\"2\""),
+        body: Some("{}"),
+        status: 400,
+        code: "InvalidInput",
+        next_step: "--value",
+    },
+    Failure {
+        args: &["example", "item", "show", "--name", "bad name!"],
+        method: "GET",
+        path: "/api/management/example/items/bad%20name!",
+        if_match: None,
+        body: None,
+        status: 400,
+        code: "InvalidInput",
+        next_step: "letters, digits, and hyphens",
+    },
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "set",
+            "--name",
+            "bad name!",
+            "--value",
+            "x",
+        ],
+        method: "PUT",
+        path: "/api/management/example/items/bad%20name!",
+        if_match: None,
+        body: Some(r#"{"value":"x"}"#),
+        status: 400,
+        code: "InvalidInput",
+        next_step: "letters, digits, and hyphens",
+    },
+    Failure {
+        args: &["example", "item", "delete", "--name", "bad name!"],
+        method: "DELETE",
+        path: "/api/management/example/items/bad%20name!",
+        if_match: None,
+        body: Some("{}"),
+        status: 400,
+        code: "InvalidInput",
+        next_step: "letters, digits, and hyphens",
+    },
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "set",
+            "--name",
+            "alpha",
+            "--value",
+            "x",
+            "--if-match",
+            "abc",
+        ],
+        method: "PUT",
+        path: "/api/management/example/items/alpha",
+        if_match: Some("abc"),
+        body: Some(r#"{"value":"x"}"#),
+        status: 400,
+        code: "InvalidInput",
+        next_step: "If-Match",
+    },
+    Failure {
+        args: &["example", "item", "show", "--name", "ghost"],
+        method: "GET",
+        path: "/api/management/example/items/ghost",
+        if_match: None,
+        body: None,
+        status: 404,
+        code: "NotFound",
+        next_step: "azure-double example item list",
+    },
+    Failure {
+        args: &["example", "item", "delete", "--name", "ghost"],
+        method: "DELETE",
+        path: "/api/management/example/items/ghost",
+        if_match: None,
+        body: Some("{}"),
+        status: 404,
+        code: "NotFound",
+        next_step: "azure-double example item list",
+    },
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "set",
+            "--name",
+            "ghost",
+            "--value",
+            "x",
+            "--if-match",
+            "1",
+        ],
+        method: "PUT",
+        path: "/api/management/example/items/ghost",
+        if_match: Some("\"1\""),
+        body: Some(r#"{"value":"x"}"#),
+        status: 412,
+        code: "PreconditionFailed",
+        next_step: "without If-Match",
+    },
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "delete",
+            "--name",
+            "alpha",
+            "--if-match",
+            "1",
+        ],
+        method: "DELETE",
+        path: "/api/management/example/items/alpha",
+        if_match: Some("\"1\""),
+        body: Some("{}"),
+        status: 412,
+        code: "PreconditionFailed",
+        next_step: "--if-match 2",
+    },
+    Failure {
+        args: &["example", "item", "set", "--name", "alpha", "--value", "x"],
+        method: "PUT",
+        path: "/api/management/example/items/alpha",
+        if_match: None,
+        body: Some(r#"{"value":"x"}"#),
+        status: 428,
+        code: "VersionRequired",
+        next_step: "--if-match 2",
+    },
+];
+
+/// Invalid input, a missing item, and a stale version each get a stable code and a message that
+/// says what to do next, the same over HTTP and on the command line, and change nothing.
+#[test]
+fn actionable_errors() {
+    let server = Server::start();
+    for (args, if_match) in [
+        (&["--value", "blue"][..], None),
+        (&["--value", "green"], Some("\"1\"")),
+    ] {
+        let body = json!({ "value": args[1] }).to_string();
+        let answer = server.call(
+            "PUT",
+            "/api/management/example/items/alpha",
+            if_match,
+            Some(&body),
+        );
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    let mut failures = FAILURES
+        .iter()
+        .map(|failure| failure.code)
+        .collect::<BTreeSet<_>>();
+    for failure in &FAILURES {
+        let answer = server.call(failure.method, failure.path, failure.if_match, failure.body);
+        let context = format!("{} {}: {}", failure.method, failure.path, answer.text());
+        assert_eq!(answer.status, failure.status, "{context}");
+        assert!(
+            answer.head.contains("content-type: application/json"),
+            "{context}"
+        );
+        let error = answer.json();
+        assert_eq!(error["error"]["code"], failure.code, "{context}");
+        let message = error["error"]["message"].as_str().expect("a message");
+        assert!(message.contains(failure.next_step), "{context}");
+
+        let output = server.run(failure.args);
+        assert_eq!(output.status.code(), Some(1), "{:?}", failure.args);
+        assert_eq!(output.stdout, b"", "{:?}", failure.args);
+        assert_eq!(
+            String::from_utf8(output.stderr).expect("UTF-8"),
+            format!("{}: {message}\n", failure.code),
+            "{:?}",
+            failure.args
+        );
+        let output = server.run(&[failure.args, &["--output", "json"]].concat());
+        assert_eq!(output.status.code(), Some(1), "{:?}", failure.args);
+        let printed: Value = serde_json::from_slice(&output.stderr).expect("a JSON error");
+        assert_eq!(printed, error, "{:?}", failure.args);
+        failures.remove(failure.code);
+    }
+    assert!(failures.is_empty());
+
+    // Input only an HTTP client can send: a value of the wrong kind and an undeclared field.
+    for (body, next_step) in [
+        (r#"{"value":5}"#, "string"),
+        (r#"{"value":"x","colour":"red"}"#, "colour"),
+        ("[1]", "JSON object"),
+    ] {
+        let answer = server.call(
+            "PUT",
+            "/api/management/example/items/alpha",
+            Some("\"2\""),
+            Some(body),
+        );
+        assert_eq!(answer.status, 400, "{body}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{body}");
+        let message = answer.json()["error"]["message"]
+            .as_str()
+            .map(str::to_owned);
+        assert!(
+            message.is_some_and(|message| message.contains(next_step)),
+            "{body}: {}",
+            answer.text()
+        );
+    }
+
+    // An option no operation declares is a usage error, like any other command's.
+    let output = server.run(&["example", "item", "list", "--colour", "red"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("UTF-8"),
+        "Unexpected argument \"--colour\". Run 'azure-double example item list --help' for usage.\n"
+    );
+
+    let item = server.call("GET", "/api/management/example/items/alpha", None, None);
+    assert_eq!(
+        item.json(),
+        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+    );
+}
+
+/// Two clients change the same item from the same read version: the first change wins, the other
+/// gets a precondition error that names the current version, and the item holds only the first.
+#[test]
+fn conditional_write() {
+    let server = Server::start();
+    let alpha = "/api/management/example/items/alpha";
+    let created = server.call("PUT", alpha, None, Some(r#"{"value":"blue"}"#));
+    assert_eq!(created.json()["etag"], "\"1\"");
+    assert_eq!(created.header("etag"), Some("\"1\""));
+
+    // HTTP first, then the command line, both from version 1.
+    let first = server.call("PUT", alpha, Some("\"1\""), Some(r#"{"value":"green"}"#));
+    assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(first.header("etag"), Some("\"2\""));
+    let second = set(&server, "alpha", "red", "1");
+    assert_eq!(second.status.code(), Some(1));
+    let stderr = String::from_utf8(second.stderr).expect("UTF-8");
+    assert!(stderr.starts_with("PreconditionFailed: "), "{stderr}");
+    assert!(
+        stderr.contains("version 2") && stderr.contains("--if-match 2"),
+        "{stderr}"
+    );
+    let read = server.call("GET", alpha, None, None);
+    assert_eq!(
+        read.json(),
+        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+    );
+
+    // The command line first, then HTTP, both from version 3.
+    let beta = "/api/management/example/items/beta";
+    let created = server.call("PUT", beta, None, Some(r#"{"value":"one"}"#));
+    assert_eq!(created.header("etag"), Some("\"3\""));
+    let first = set(&server, "beta", "two", "3");
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let second = server.call("PUT", beta, Some("\"3\""), Some(r#"{"value":"three"}"#));
+    assert_eq!(second.status, 412, "{}", second.text());
+    let message = second.json()["error"]["message"].clone();
+    assert!(
+        message
+            .as_str()
+            .is_some_and(|text| text.contains("version 4")),
+        "{message}"
+    );
+    let read = server.call("GET", beta, None, None);
+    assert_eq!(
+        read.json(),
+        json!({ "name": "beta", "value": "two", "etag": "\"4\"" })
+    );
+
+    // Eight writers race from the same read version, and exactly one wins.
+    let gamma = "/api/management/example/items/gamma";
+    let created = server.call("PUT", gamma, None, Some(r#"{"value":"start"}"#));
+    assert_eq!(created.header("etag"), Some("\"5\""));
+    let port = server.port("portal");
+    let writers: Vec<_> = (0..8)
+        .map(|writer| {
+            thread::spawn(move || {
+                let body = format!(r#"{{"value":"writer-{writer}"}}"#);
+                (
+                    writer,
+                    call(port, "PUT", gamma, Some("\"5\""), Some(&body)).status,
+                )
+            })
+        })
+        .collect();
+    let results: Vec<(i32, u16)> = writers
+        .into_iter()
+        .map(|writer| writer.join().expect("the writer finishes"))
+        .collect();
+    let winners: Vec<i32> = results
+        .iter()
+        .filter(|(_, status)| *status == 200)
+        .map(|(writer, _)| *writer)
+        .collect();
+    assert_eq!(winners.len(), 1, "{results:?}");
+    assert!(
+        results
+            .iter()
+            .all(|(_, status)| matches!(status, 200 | 412)),
+        "{results:?}"
+    );
+    let read = server.call("GET", gamma, None, None);
+    assert_eq!(read.json()["value"], format!("writer-{}", winners[0]));
+    assert_eq!(read.json()["etag"], "\"6\"");
+}
+
+/// Runs `azure-double example item set` from the version `if_match`.
+fn set(server: &Server, name: &str, value: &str, if_match: &str) -> Output {
+    let args = [
+        "example",
+        "item",
+        "set",
+        "--name",
+        name,
+        "--value",
+        value,
+        "--if-match",
+        if_match,
+    ];
+    server.run(&args)
+}
+
+/// Management paths belong to the portal listener only. On an emulated service's listener a
+/// management path is an ordinary unknown path, and on the portal the management API and a
+/// provider's emulated route with the same tail answer separately.
+#[test]
+fn routes_stay_apart() {
+    let server = Server::start();
+    for host in &HOSTS[1..] {
+        let port = server.port(host);
+        for (method, path, body) in [
+            ("GET", PREFIX, None),
+            ("GET", "/api/management/example/items/alpha", None),
+            (
+                "PUT",
+                "/api/management/example/items/alpha",
+                Some(r#"{"value":"x"}"#),
+            ),
+            ("DELETE", "/api/management/example/items/alpha", Some("{}")),
+        ] {
+            let unknown_path = path.replacen(PREFIX, "/no-such-service", 1);
+            for path in [path, unknown_path.as_str()] {
+                let answer = call(port, method, path, None, body);
+                assert_eq!(
+                    (answer.status, answer.json()),
+                    (
+                        501,
+                        json!({
+                            "error": {
+                                "code": "NotImplemented",
+                                "message": format!("Azure Double doesn't emulate {method} {path}."),
+                            }
+                        })
+                    ),
+                    "{host} answers {method} {path} as it answers any unknown path"
+                );
+            }
+        }
+    }
+
+    let emulated = server.call(
+        "GET",
+        "/example/items/alpha?api-version=2026-01-01",
+        None,
+        None,
+    );
+    assert_eq!(emulated.status, 200, "{}", emulated.text());
+    assert_eq!(emulated.json(), json!({ "name": "alpha" }));
+    let managed = server.call("GET", "/api/management/example/items/alpha", None, None);
+    assert_eq!(managed.status, 404, "{}", managed.text());
+    assert_eq!(managed.json()["error"]["code"], "NotFound");
+
+    for operation in operations(&server) {
+        let path = operation["path"].as_str().expect("a path");
+        assert!(path.starts_with("/api/management/"), "{operation}");
+    }
+}
+
+/// A state change from a page on another origin, or a request addressed to a host name other than
+/// a loopback name, is refused with a message that says why, and nothing changes.
+#[test]
+fn other_origins_refused() {
+    let server = Server::start();
+    let port = server.port("portal");
+    let portal = format!("http://127.0.0.1:{port}");
+    let other_port = format!("http://127.0.0.1:{}", port.wrapping_add(1));
+    let rebound = format!("attacker.example:{port}");
+    let rebound_origin = format!("http://attacker.example:{port}");
+    let alpha = "/api/management/example/items/alpha";
+    let created = server.call("PUT", alpha, None, Some(r#"{"value":"blue"}"#));
+    assert_eq!(created.status, 200, "{}", created.text());
+
+    let json = ("Content-Type", "application/json");
+    let version = ("If-Match", "\"1\"");
+    let origin = |value| [json, version, ("Origin", value)];
+    let refusals: [(&str, &[Header<'_>], &str); 11] = [
+        ("PUT", &origin("http://attacker.example"), "OriginRefused"),
+        ("PUT", &origin(&other_port), "OriginRefused"),
+        ("PUT", &origin("null"), "OriginRefused"),
+        (
+            "PUT",
+            &[
+                json,
+                version,
+                ("Origin", &portal),
+                ("Sec-Fetch-Site", "same-site"),
+            ],
+            "OriginRefused",
+        ),
+        (
+            "PUT",
+            &[json, version, ("Sec-Fetch-Site", "cross-site")],
+            "OriginRefused",
+        ),
+        (
+            "DELETE",
+            &origin("http://attacker.example"),
+            "OriginRefused",
+        ),
+        (
+            "PUT",
+            &[
+                json,
+                version,
+                ("Host", &rebound),
+                ("Origin", &rebound_origin),
+            ],
+            "HostRefused",
+        ),
+        ("GET", &[("Host", &rebound)], "HostRefused"),
+        (
+            "PUT",
+            &[("Content-Type", "text/plain"), version],
+            "UnsupportedContentType",
+        ),
+        (
+            "PUT",
+            &[
+                ("Content-Type", "application/x-www-form-urlencoded"),
+                version,
+            ],
+            "UnsupportedContentType",
+        ),
+        ("PUT", &[version], "UnsupportedContentType"),
+    ];
+    for (method, headers, code) in refusals {
+        let answer = send(port, method, alpha, headers, br#"{"value":"changed"}"#);
+        let context = format!("{method} {headers:?}: {}", answer.text());
+        let (status, next_step) = match code {
+            "UnsupportedContentType" => (415, "application/json"),
+            _ => (403, portal.as_str()),
+        };
+        assert_eq!(answer.status, status, "{context}");
+        assert_eq!(answer.json()["error"]["code"], code, "{context}");
+        let message = answer.json()["error"]["message"].clone();
+        assert!(
+            message
+                .as_str()
+                .is_some_and(|text| text.contains(next_step)),
+            "{context}"
+        );
+    }
+    let read = server.call("GET", alpha, None, None);
+    assert_eq!(
+        read.json(),
+        json!({ "name": "alpha", "value": "blue", "etag": "\"1\"" })
+    );
+    own_pages_get_through(port, alpha);
+}
+
+/// The portal's own pages send the portal's origin, by either loopback name, and get through.
+fn own_pages_get_through(port: u16, path: &str) {
+    for (name, value, etag) in [
+        ("127.0.0.1", "portal", "\"1\""),
+        ("localhost", "local", "\"2\""),
+    ] {
+        let host = format!("{name}:{port}");
+        let origin = format!("http://{host}");
+        let body = json!({ "value": value }).to_string();
+        let headers = [
+            ("Content-Type", "application/json"),
+            ("If-Match", etag),
+            ("Host", &host),
+            ("Origin", &origin),
+            ("Sec-Fetch-Site", "same-origin"),
+        ];
+        let answer = send(port, "PUT", path, &headers, body.as_bytes());
+        assert_eq!(answer.status, 200, "{origin}: {}", answer.text());
+        assert_eq!(answer.json()["value"], value);
+    }
+}
+
+/// An HTTP header, as a name and a value.
+type Header<'a> = (&'a str, &'a str);
+
+/// A management request whose body arrives after its headers gets the error answer, even when the
+/// server answers without using the body. Closing the connection with the body unread would reset
+/// it before the client reads the answer.
+#[test]
+fn a_late_body_to_a_management_route_gets_the_error_answer() {
+    let server = Server::start();
+    let port = server.port("portal");
+    let rebound = format!("attacker.example:{port}");
+    let json = ("Content-Type", "application/json");
+    let cases: [(&str, &str, &[Header<'_>], &str); 7] = [
+        (
+            "PUT",
+            "/api/management/example/items/alpha",
+            &[json, ("Origin", "http://attacker.example")],
+            "HTTP/1.1 403 Forbidden",
+        ),
+        (
+            "PUT",
+            "/api/management/example/items/%FF",
+            &[json],
+            "HTTP/1.1 400 Bad Request",
+        ),
+        (
+            "PUT",
+            "/api/management/no-such/operation",
+            &[json],
+            "HTTP/1.1 404 Not Found",
+        ),
+        ("POST", PREFIX, &[json], "HTTP/1.1 405 Method Not Allowed"),
+        (
+            "PUT",
+            "/api/management/example/items/alpha",
+            &[("Content-Type", "text/plain")],
+            "HTTP/1.1 415 Unsupported Media Type",
+        ),
+        (
+            "PUT",
+            "/api/management/example/items/alpha",
+            &[json, ("Host", &rebound)],
+            "HTTP/1.1 403 Forbidden",
+        ),
+        (
+            "GET",
+            "/api/management/example/items/alpha",
+            &[json],
+            "HTTP/1.1 404 Not Found",
+        ),
+    ];
+    let mut answers = Vec::new();
+    for (method, path, headers, _) in cases {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+        stream
+            .set_read_timeout(Some(HANG_LIMIT))
+            .expect("the timeout is valid");
+        let body = br#"{"value":"late"}"#;
+        let mut lines = vec![format!("{method} {path} HTTP/1.1")];
+        if !headers.iter().any(|(name, _)| *name == "Host") {
+            lines.push(format!("Host: 127.0.0.1:{port}"));
+        }
+        lines.extend(
+            headers
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}")),
+        );
+        lines.push(format!("Content-Length: {}", body.len()));
+        lines.push("Connection: close\r\n\r\n".to_owned());
+        stream
+            .write_all(lines.join("\r\n").as_bytes())
+            .expect("the head is sent");
+        thread::sleep(Duration::from_millis(300));
+        stream.write_all(body).expect("the body is sent");
+        let mut response = Vec::new();
+        let answer = match stream.read_to_end(&mut response) {
+            Ok(_) => String::from_utf8_lossy(&response)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+            Err(error) => format!("no answer: {error}"),
+        };
+        answers.push(format!("{method} {path} {headers:?}: {answer}"));
+    }
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(method, path, headers, status)| format!("{method} {path} {headers:?}: {status}"))
+        .collect();
+    assert_eq!(answers, expected);
+}
+
+/// Every listener listens on the loopback address only, the management API answers there, and no
+/// other address of this machine reaches it.
+#[test]
+fn loopback_only() {
+    let server = Server::start();
+    let mut ports = BTreeSet::new();
+    for host in HOSTS {
+        let endpoint = server.ready["endpoints"][host]
+            .as_str()
+            .expect("an endpoint");
+        assert!(
+            endpoint.starts_with("http://127.0.0.1:"),
+            "{host}: {endpoint}"
+        );
+        ports.insert(server.port(host));
+    }
+    let listing = server.call("GET", PREFIX, None, None);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    assert_eq!(operations(&server).len(), 4);
+
+    if let Some(listening) = listening_sockets(server.child.id()) {
+        let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
+        let expected: BTreeSet<SocketAddr> = ports
+            .iter()
+            .map(|port| SocketAddr::from(([127, 0, 0, 1], *port)))
+            .collect();
+        assert_eq!(
+            addresses, expected,
+            "the process listens on these sockets only"
+        );
+    }
+    if let Some(address) = outward_address() {
+        for port in &ports {
+            let reached = TcpStream::connect_timeout(
+                &SocketAddr::new(address, *port),
+                Duration::from_secs(2),
+            );
+            assert!(reached.is_err(), "{address}:{port} reached a listener");
+        }
+    }
+}
+
+/// The checked-in management reference matches what the declarations generate, and names every
+/// operation with its HTTP request and its command.
+#[test]
+fn reference_page() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("management-reference.md");
+    let output = run(&["management", "reference"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = String::from_utf8(output.stdout).expect("UTF-8");
+    if env::var_os("UPDATE_REFERENCE").is_some() {
+        fs::write(&file, &generated).expect("the reference is written");
+    }
+    let saved = fs::read_to_string(&file)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert!(
+        saved == generated,
+        "{} is stale. Regenerate it with UPDATE_REFERENCE=1 cargo test -p azure-double-provider-example --test management reference_page, and commit the result.",
+        file.display()
+    );
+
+    let server = Server::start();
+    for operation in operations(&server) {
+        let command = operation["command"].as_str().expect("a command");
+        let request = format!(
+            "{} {}",
+            operation["method"].as_str().expect("a method"),
+            operation["path"].as_str().expect("a path")
+        );
+        assert!(generated.contains(&format!("`{command}`")), "{command}");
+        assert!(generated.contains(&format!("`{request}`")), "{request}");
+    }
+    let output = run(&["management", "reference", "--output", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(printed, server.call("GET", PREFIX, None, None).json());
+}
+
+/// Without `--output json`, a command prints text for a person: one line for each field of an
+/// item, or a table of a list.
+#[test]
+fn commands_print_text_by_default() {
+    let server = Server::start();
+    let output = server.run(&[
+        "example", "item", "set", "--name", "alpha", "--value", "blue",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("UTF-8"),
+        "name   alpha\nvalue  blue\netag   \"1\"\n"
+    );
+    let output = server.run(&[
+        "example",
+        "item",
+        "set",
+        "--name",
+        "beta",
+        "--value",
+        "light red",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let output = server.run(&["example", "item", "list"]);
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("UTF-8"),
+        "NAME   VALUE      ETAG\nalpha  blue       \"1\"\nbeta   light red  \"2\"\n"
+    );
+    let output = server.run(&[
+        "example",
+        "item",
+        "delete",
+        "--name",
+        "beta",
+        "--if-match",
+        "\"2\"",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"");
+}
+
+/// The command-line help lists the generated commands, and each command explains its options.
+#[test]
+fn help_lists_the_generated_commands() {
+    let help = String::from_utf8(run(&["--help"]).stdout).expect("UTF-8");
+    for command in [
+        "example item list",
+        "example item show",
+        "example item set",
+        "example item delete",
+    ] {
+        assert!(
+            help.lines()
+                .any(|line| line.trim_start().starts_with(command)),
+            "{command}: {help}"
+        );
+    }
+    let output = run(&["example", "item", "set", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8(output.stdout).expect("UTF-8");
+    for option in [
+        "--name <text>",
+        "--value <text>",
+        "--if-match <etag>",
+        "--portal <url>",
+        "--output json",
+        "PUT /api/management/example/items/{name}",
+    ] {
+        assert!(help.contains(option), "{option}: {help}");
+    }
+    let output = run(&["example", "item", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(help.contains("example item delete"), "{help}");
+}
+
+/// A command with no running instance to call says how to start one.
+#[test]
+fn a_command_without_a_running_instance_says_how_to_start_one() {
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = unused.local_addr().expect("an address").port();
+    drop(unused);
+    let url = format!("http://127.0.0.1:{port}/");
+    let output = run(&["example", "item", "list", "--portal", &url]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(stderr.starts_with("Unreachable: "), "{stderr}");
+    assert!(
+        stderr.contains(&url) && stderr.contains("azure-double start"),
+        "{stderr}"
+    );
+
+    let output = run(&[
+        "example",
+        "item",
+        "list",
+        "--portal",
+        "http://192.0.2.1:7400/",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(stderr.contains("loopback"), "{stderr}");
+}
+
+/// The commands the instance declares, without the leading `azure-double`.
+fn declared_commands(server: &Server) -> BTreeSet<String> {
+    operations(server)
+        .iter()
+        .map(|operation| {
+            let command = operation["command"].as_str().expect("a command");
+            command
+                .strip_prefix("azure-double ")
+                .expect("commands start with azure-double")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The command words of a command line, before its first option.
+fn command_of(args: &[&str]) -> String {
+    args.iter()
+        .take_while(|arg| !arg.starts_with("--"))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The operations listed by `GET /api/management`.
+fn operations(server: &Server) -> Vec<Value> {
+    let listing = server.call("GET", PREFIX, None, None);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    listing.json()["operations"]
+        .as_array()
+        .cloned()
+        .expect("an operations array")
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(BIN)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example starts")
+}
+
+/// An instance started by a test, with the JSON object from its first line. Dropping it kills
+/// and reaps the process.
+struct Server {
+    child: Child,
+    ready: Value,
+}
+
+impl Server {
+    fn start() -> Self {
+        let mut args = vec!["start"];
+        for option in [
+            "--portal-port",
+            "--resource-manager-port",
+            "--authority-port",
+            "--graph-port",
+            "--key-vault-port",
+        ] {
+            args.extend([option, "0"]);
+        }
+        args.extend(["--output", "json"]);
+        let mut child = Command::new(BIN)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("azure-double-example starts");
+        let stdout = child.stdout.take().expect("standard output is piped");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+            let _ = sender.send(read);
+        });
+        let line = match receiver.recv_timeout(HANG_LIMIT) {
+            Ok(Ok(line)) if !line.is_empty() => line,
+            other => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
+            }
+        };
+        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
+        Self { child, ready }
+    }
+
+    fn port(&self, host: &str) -> u16 {
+        let endpoint = &self.ready["endpoints"][host];
+        endpoint
+            .as_str()
+            .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
+            .and_then(|rest| rest.strip_suffix('/'))
+            .and_then(|port| port.parse().ok())
+            .unwrap_or_else(|| panic!("{endpoint} is http://127.0.0.1:<port>/"))
+    }
+
+    fn call(&self, method: &str, path: &str, if_match: Option<&str>, body: Option<&str>) -> Answer {
+        call(self.port("portal"), method, path, if_match, body)
+    }
+
+    /// Runs a generated command against this instance.
+    fn run(&self, args: &[&str]) -> Output {
+        let portal = self.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("a portal endpoint");
+        run(&[args, &["--portal", portal]].concat())
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A response: the status code, the lowercase header block, and the body.
+#[derive(Debug)]
+struct Answer {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|error| panic!("{error}: {}", self.text()))
+    }
+
+    fn text(&self) -> String {
+        format!("{}\n\n{}", self.head, String::from_utf8_lossy(&self.body))
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+    }
+}
+
+/// Calls the management API the way a script does: JSON when there is a body, and `If-Match` when
+/// the caller read a version.
+fn call(port: u16, method: &str, path: &str, if_match: Option<&str>, body: Option<&str>) -> Answer {
+    let mut headers = vec![("Accept", "application/json")];
+    if body.is_some() {
+        headers.push(("Content-Type", "application/json"));
+    }
+    if let Some(version) = if_match {
+        headers.push(("If-Match", version));
+    }
+    send(
+        port,
+        method,
+        path,
+        &headers,
+        body.unwrap_or_default().as_bytes(),
+    )
+}
+
+/// Sends one HTTP/1.1 request with these headers, adding `Host` unless they set it.
+fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let mut lines = vec![format!("{method} {path} HTTP/1.1")];
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("host"))
+    {
+        lines.push(format!("Host: 127.0.0.1:{port}"));
+    }
+    lines.extend(
+        headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}")),
+    );
+    lines.push(format!("Content-Length: {}", body.len()));
+    lines.push("Connection: close\r\n\r\n".to_owned());
+    let head = lines.join("\r\n");
+    stream.write_all(head.as_bytes()).expect("the head is sent");
+    stream.write_all(body).expect("the body is sent");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .expect("the listener answers");
+    let end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a header block");
+    let head = String::from_utf8(response[..end].to_vec())
+        .expect("text")
+        .to_lowercase();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("a status code");
+    Answer {
+        status,
+        head,
+        body: response[end + 4..].to_vec(),
+    }
+}
+
+/// An address of this machine other than loopback, if it has one: the address it would send from
+/// to a documentation address. Connecting a UDP socket sends nothing.
+fn outward_address() -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let address = socket.local_addr().ok()?.ip();
+    (!address.is_loopback() && !address.is_unspecified()).then_some(address)
+}
+
+/// The TCP sockets the process listens on, read from the operating system.
+#[cfg(target_os = "linux")]
+fn listening_sockets(pid: u32) -> Option<Vec<SocketAddr>> {
+    let mut inodes = BTreeSet::new();
+    for entry in fs::read_dir(format!("/proc/{pid}/fd")).ok()? {
+        let target = fs::read_link(entry.ok()?.path()).ok()?;
+        if let Some(inode) = target
+            .to_str()
+            .and_then(|link| link.strip_prefix("socket:[")?.strip_suffix(']'))
+        {
+            inodes.insert(inode.to_owned());
+        }
+    }
+    let mut listening = Vec::new();
+    for (table, v6) in [("tcp", false), ("tcp6", true)] {
+        let text = fs::read_to_string(format!("/proc/{pid}/net/{table}")).unwrap_or_default();
+        for line in text.lines().skip(1) {
+            let columns: Vec<&str> = line.split_whitespace().collect();
+            // Column 3 is the state, where 0A is LISTEN, and column 9 is the socket's inode.
+            if columns.len() > 9 && columns[3] == "0A" && inodes.contains(columns[9]) {
+                listening.push(proc_address(columns[1], v6));
+            }
+        }
+    }
+    Some(listening)
+}
+
+/// Reads an address from `/proc/net/tcp`, written as hexadecimal words in host byte order and a
+/// hexadecimal port.
+#[cfg(target_os = "linux")]
+fn proc_address(text: &str, v6: bool) -> SocketAddr {
+    let (address, port) = text.split_once(':').expect("address:port");
+    let port = u16::from_str_radix(port, 16).expect("a hexadecimal port");
+    let words: Vec<u32> = (0..address.len() / 8)
+        .map(|word| u32::from_str_radix(&address[word * 8..word * 8 + 8], 16).expect("hexadecimal"))
+        .collect();
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let ip = if v6 {
+        IpAddr::from(<[u8; 16]>::try_from(bytes).expect("16 bytes"))
+    } else {
+        IpAddr::from(<[u8; 4]>::try_from(bytes).expect("4 bytes"))
+    };
+    SocketAddr::new(ip, port)
+}
+
+/// The TCP sockets the process listens on, read from `netstat`.
+#[cfg(windows)]
+fn listening_sockets(pid: u32) -> Option<Vec<SocketAddr>> {
+    let mut listening = Vec::new();
+    for protocol in ["TCP", "TCPv6"] {
+        let output = Command::new("netstat")
+            .args(["-a", "-n", "-o", "-p", protocol])
+            .output()
+            .ok()?;
+        listening.extend(netstat_listening(&output.stdout, pid));
+    }
+    Some(listening)
+}
+
+#[cfg(windows)]
+fn netstat_listening(output: &[u8], pid: u32) -> Vec<SocketAddr> {
+    let pid = pid.to_string();
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter_map(|line| {
+            let columns: Vec<&str> = line.split_whitespace().collect();
+            (columns.len() == 5 && columns[3] == "LISTENING" && columns[4] == pid)
+                .then(|| columns[1].parse().expect("an address"))
+        })
+        .collect()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn listening_sockets(_pid: u32) -> Option<Vec<SocketAddr>> {
+    None
+}
