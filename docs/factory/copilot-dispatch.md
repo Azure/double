@@ -1,0 +1,69 @@
+# Dispatch agent steps to Copilot
+
+`copilot-dispatch` is a dispatch program for the [factory runner](../../factory/runner/README.md#run-a-workflow): `runner run` starts it once for each agent step, and it runs that step as one call to the [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli), with the step's agent loaded from the factory's plugin. People who run the factory on a machine without [Microsoft Conductor](https://github.com/microsoft/conductor) use it. The design dispatches through Conductor ([Workflow execution](../design/factory.md#workflow-execution)); `copilot-dispatch` is a smaller adapter with one Copilot call per attempt. Its code is in [`factory/runner/src/copilot.rs`](../../factory/runner/src/copilot.rs), and its [tests](../../factory/runner/tests/copilot/main.rs) run it with a stand-in for Copilot.
+
+## Run it
+
+Give `copilot-dispatch` and its options after `--` on the `runner run` command line:
+
+```text
+runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--credits-per-unit CREDITS] [--model-for AGENT=MODEL]... [--repair-model MODEL] [COPILOT-ARG]...
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--copilot PROGRAM` | The Copilot program to start | `copilot` |
+| `--plugin-dir DIR` | The factory's plugin directory, which holds `plugin.json` | `factory` under `--workdir` |
+| `--credits-per-unit CREDITS` | The AI credits that one unit of the runner's budget stands for | 1 |
+| `--model-for AGENT=MODEL` | The model for one agent, by its name in any letter case; repeat it for more agents | none |
+| `--repair-model MODEL` | The model for every repair attempt | none |
+| `COPILOT-ARG` | Any other argument, passed to Copilot unchanged, such as `--model MODEL` and `--allow-all`, a permission option a run without a person needs | none |
+
+## What it does for each work order
+
+The runner gives `copilot-dispatch` a work order: the step, its agent, its prompt, its input files, its output file, and its spending reservation. For each order, `copilot-dispatch`:
+
+- calls `PROGRAM` with the agent `PLUGIN:AGENT`, where `PLUGIN` is the `name` in `DIR/plugin.json` and `AGENT` is the step's agent in lowercase;
+- gives the agent the order's prompt, followed by a sentence that asks it to end its reply with the JSON result. Agents return results in their reply, because some have no tool that writes a file;
+- gives a prompt over 12,000 characters in a file, `prompt/prompt.md` beside the work order, because Windows limits a command line to 32,767 characters. The agent may read that directory, and gets a short prompt that points to the file;
+- lets the agent read the directories of the order's input files, in addition to `--workdir`;
+- limits the call with `--max-ai-credits` to the step's reservation times `CREDITS`;
+- keeps Copilot's usage report in `usage.json`, its logs in `copilot-logs/`, and the agent's whole reply in `reply.md`, all beside the work order;
+- writes the JSON object that ends the reply, as the agent wrote it, to the order's output file. That object starts at the reply's last `{` outside every other pair of braces, so an example object in the agent's notes, or a fenced block around the result, leaves the result as it is.
+
+## Choose a model for each agent
+
+With `--model-for`, one group of agents can run on a different model from the rest. For example, agents that produce work, such as Rowan, which builds and fixes the fake, Sage, which writes scenarios, and Linden and Marin, which read contracts and released clients, can run on a cheaper model. Agents that judge work, which check results, diagnose failed repairs, and review designs, keep the stronger one; in the factory plugin those are Ellis, Noor, Dana, Quinn, Avery, and Iris. `copilot-dispatch` has no data on what models cost, so which model is cheaper is the operator's choice.
+
+Give the stronger model as the shared `--model`, and list only the producers in `--model-for`:
+
+```text
+runner run ... -- copilot-dispatch --credits-per-unit 6 --model-for rowan=CHEAPER-MODEL --repair-model STRONGER-MODEL --model STRONGER-MODEL --allow-all
+```
+
+An agent without its own entry, including a reviewer added later, then gets the stronger model. `--repair-model STRONGER-MODEL` runs work that a failed check sent back on the stronger model. A repair attempt is an order whose `attempt` is above 1, or one that carries repair tasks because a check failed. When `--repair-model` changes an attempt's model, `copilot-dispatch` writes a `repair escalation` line to standard error with the step, the attempt, the agent, both models, and the failing check output. The runner keeps that line in the dispatch's `stderr.log`.
+
+## What it reports
+
+After the call, `copilot-dispatch` prints one JSON line to standard output, `{"spent": UNITS}`, which the runner reads as the attempt's report, and exits with Copilot's exit status:
+
+- `spent` is the AI credits the call used, divided by `CREDITS` and rounded up. Copilot reports AI credits in billionths, as `totalNanoAiu` in the usage report; this field name was observed with Copilot 1.0.125. Without a usage report, `spent` is the step's whole reservation.
+- `prompt`, when the prompt went to a file, is that file. The runner records it as the attempt's `prompt_file`.
+
+Nothing the agent writes reaches standard output, so an agent's reply can't change what the step spent or whether it started.
+
+`copilot-dispatch` exits with 1 and writes `reply-not-json` to standard error when Copilot succeeds but the reply has no JSON object, or the JSON that ends the reply doesn't parse. The message gives the parse error, its line and column in `reply.md`, and the start of that line. The step then fails at once, with the reason in its `stderr.log`.
+
+`copilot-dispatch` refuses a work order before Copilot starts in these cases:
+
+- the step has no prompt;
+- the step runs a child workflow, which needs a dispatch program that runs workflows;
+- the step's limit is under 30 AI credits. Copilot 1.0.125 refuses a lower `--max-ai-credits` with `Use at least 30 AI credits.` and does no work;
+- an option is malformed;
+- the Copilot program can't start.
+
+A refusal exits with 2 and prints `{"started": false, "reason": "..."}`, so the runner counts no attempt and stops with the reason.
+
+## Set spending in AI credits
+
+Set each step's `spending` limit and the run's `--budget` in the units of `--credits-per-unit`. With the default, one unit is one AI credit, so each step's limit must be at least 30. Raise `--credits-per-unit` until the smallest step limit times `CREDITS` reaches 30; the refusal gives the value needed.
