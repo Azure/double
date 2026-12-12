@@ -419,12 +419,10 @@ fn agent_success_claim_does_not_advance() {
             .unwrap()
             .contains("expected.json")
     );
-    assert!(
-        repair["actual"]
-            .as_str()
-            .unwrap()
-            .ends_with("` exited with status 1")
-    );
+    // The status line comes first; the validator's own output, such as a git warning, follows.
+    let actual = repair["actual"].as_str().unwrap();
+    let ended = actual.lines().next().unwrap();
+    assert!(ended.ends_with("` exited with status 1"), "{actual}");
     assert_eq!(repair["artifacts"][0], "runs/r/steps/write/1");
 
     let retry = s.next("r");
