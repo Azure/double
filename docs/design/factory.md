@@ -136,7 +136,7 @@ For example, the [Microsoft Authentication Library for .NET uses instance discov
 
 The factory derives state transitions from service evidence and tests different valid requests and operation sequences.
 
-The standalone `azure-double-state` crate is a state store that changes through optimistic concurrency and supports snapshot, restore, and reset. No other crate depends on it. [State store](state-store.md) describes the store and the experiment that chose it.
+The standalone `azure-double-state` crate is a state store that changes through optimistic concurrency and supports snapshot, restore, and reset. Only the example provider depends on it, to keep the items its management operations change. [State store](state-store.md) describes the store and the experiment that chose it.
 
 A service also reads **ambient conditions**, inputs from its surroundings such as the time, the caller's location, or a sign-in policy's outcome. [Ambient conditions](ambient-conditions.md) defines each condition, how tests control it, and how the factory decides which conditions a service reads.
 
