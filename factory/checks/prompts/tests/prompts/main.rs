@@ -22,6 +22,7 @@ mod proof;
 mod providers;
 mod stand_in;
 mod support;
+mod usecase;
 mod walk;
 
 use std::{env, panic, process::ExitCode};
@@ -140,6 +141,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "pinned_runs_keep_their_contract",
         coverage::pinned_runs_keep_their_contract,
+    ),
+    (
+        "scope_accounts_for_the_use_case",
+        usecase::scope_accounts_for_the_use_case,
+    ),
+    (
+        "scenarios_cover_every_use_case_item",
+        usecase::scenarios_cover_every_use_case_item,
     ),
     (
         "other_service_operation_is_recorded_as_provided",

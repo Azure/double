@@ -8,9 +8,13 @@
 //!   2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The current workflow passes `--contract 2`. A run pinned to a workflow from before
-//!   contracts were numbered passes none and is checked under contract 1, so the fields and
-//!   rules contract 2 added don't fail steps that ran under the prompts of their time.
+//!   The current workflow passes `--contract 3`. A run keeps the contract its workflow named
+//!   when it started; one pinned to a workflow from before contracts were numbered passes none
+//!   and is checked under contract 1. The fields and rules a later contract adds don't fail
+//!   steps that ran under the prompts of their time.
+//!
+//!   An input named `use-case` is the run's use case as markdown text; every other input is
+//!   JSON.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --pull-request FILE --state DIR --run ID` checks that a pull request draft
@@ -18,6 +22,7 @@
 mod coverage;
 mod external;
 mod late;
+mod markdown;
 mod proof;
 mod record;
 mod registry;
@@ -26,6 +31,7 @@ mod scenarios;
 mod schema;
 mod scope;
 mod sources;
+mod usecase;
 mod workflow;
 
 use registry::Registry;
@@ -59,7 +65,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 2;
+const CURRENT: u8 = 3;
 
 /// What the command line asks for.
 enum Mode {
@@ -169,6 +175,12 @@ fn check_step(
     };
     let mut read = Vec::new();
     for (name, path) in inputs {
+        if name == "use-case" {
+            let text = fs::read_to_string(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            read.push((name.clone(), Value::String(text)));
+            continue;
+        }
         match read_json(path)? {
             Ok(value) => read.push((name.clone(), value)),
             Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
@@ -184,6 +196,8 @@ fn check_step(
     match step {
         "select-scope" => {
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
+            let use_case = input("use-case").and_then(Value::as_str);
+            defects.extend(usecase::account(&output, use_case, contract >= 3));
         }
         "discover-behavior" => {
             let conditions = workflow::ambient_conditions(workflow)?;
@@ -197,8 +211,11 @@ fn check_step(
                 input("references"),
                 input("discover-behavior"),
             ));
-            if current && let Some(scope) = input("select-scope") {
-                defects.extend(coverage::check(&output, scope, input("discover-behavior")));
+            if let Some(scope) = input("select-scope") {
+                if current {
+                    defects.extend(coverage::check(&output, scope, input("discover-behavior")));
+                }
+                defects.extend(usecase::cover(&output, scope));
             }
         }
         "build-the-fake" => defects.extend(late::build(
@@ -212,7 +229,7 @@ fn check_step(
                 input("write-and-validate-scenarios"),
             ));
         }
-        "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
+        "run-acceptance" => defects.extend(accepted(&output, retained, &input)),
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
@@ -223,9 +240,11 @@ fn check_step(
     Ok(defects)
 }
 
-/// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
-/// inputs here, so the check reads what the run accepted from its record, and fails without it.
-fn run_acceptance<'v>(
+/// Checks the run-acceptance output: its claims against the evaluation and the scenarios, then
+/// each implemented claim's proof. Every contract proves implemented claims. A pinned run passes
+/// no inputs here, so the check reads what the run accepted from its record, and fails without
+/// it.
+fn accepted<'v>(
     output: &Value,
     retained: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,

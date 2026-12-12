@@ -3,8 +3,8 @@
   "title": "Selected scope for one service build",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "use_case", "operations", "clients", "experiences", "official_implementation", "official_search", "gaps"],
-  "x-required-from-contract": { "2": ["experiences"] },
+  "required": ["service", "use_case", "operations", "clients", "experiences", "requirements", "set_aside", "official_implementation", "official_search", "gaps"],
+  "x-required-from-contract": { "2": ["experiences"], "3": ["requirements", "set_aside"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "use_case": { "$ref": "common.schema.json#/$defs/text" },
@@ -56,6 +56,61 @@
           "tradeoffs": { "$ref": "common.schema.json#/$defs/text" },
           "sources": { "$ref": "common.schema.json#/$defs/cited" }
         }
+      }
+    },
+    "requirements": {
+      "description": "Each paragraph, list item, table row, or code block of the use case that puts something in scope, quoted whole, with the fields and behaviors it names. The scenarios step covers each requirement and each name, or lists it as unsupported.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "quote", "names", "context"],
+        "properties": {
+          "id": {
+            "description": "A short name for the requirement that scenarios list in `covers`.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "quote": {
+            "description": "One whole block of the use case, copied as written. Line breaks and runs of spaces may be single spaces; a list item drops its marker.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "names": {
+            "description": "Each field, header, operation, client, parameter, or behavior the quote names that a scenario must assert, written as the quote writes it.",
+            "$ref": "common.schema.json#/$defs/cited"
+          },
+          "context": {
+            "description": "Each code span the quote names only to say where something is, such as a source file or function, written as the quote writes it.",
+            "$ref": "common.schema.json#/$defs/texts"
+          }
+        }
+      }
+    },
+    "set_aside": {
+      "description": "Each block of the use case that puts nothing in scope, by its quote, or every block under a heading, by the heading; each with the reason.",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["quote", "reason"],
+            "properties": {
+              "quote": { "$ref": "common.schema.json#/$defs/text" },
+              "reason": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["heading", "reason"],
+            "properties": {
+              "heading": { "$ref": "common.schema.json#/$defs/text" },
+              "reason": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          }
+        ]
       }
     },
     "official_implementation": { "type": "boolean" },

@@ -33,7 +33,8 @@ fn provided<'v>(scope: &'v Value, discovery: Option<&'v Value>) -> BTreeSet<&'v 
         .collect()
 }
 
-/// Every name the scope gives an operation or experience, whatever its choice.
+/// Every name the scope gives an operation or experience, whatever its choice, and the ID of
+/// every use-case requirement it quotes.
 fn named(scope: &Value) -> BTreeSet<&str> {
     let operations = items(scope, "operations")
         .iter()
@@ -41,7 +42,10 @@ fn named(scope: &Value) -> BTreeSet<&str> {
     let experiences = items(scope, "experiences")
         .iter()
         .map(|entry| text(entry, "experience"));
-    operations.chain(experiences).collect()
+    let requirements = items(scope, "requirements")
+        .iter()
+        .map(|requirement| text(requirement, "id"));
+    operations.chain(experiences).chain(requirements).collect()
 }
 
 /// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`

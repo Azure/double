@@ -27,9 +27,13 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
 
-/// A step's passing fixture output, or a fixture input.
+/// A step's passing fixture output, or a fixture input. The use case is markdown, so it is the
+/// file's text as a JSON string.
 pub(crate) fn fixture(step: &str) -> Value {
     let dir = repo().join("factory/fixtures/prompts/service-build");
+    if step == "use-case" {
+        return Value::String(fs::read_to_string(dir.join("inputs/use-case.md")).unwrap());
+    }
     let file = match step {
         "references" => "inputs/references.json".to_owned(),
         _ => format!("returned/{step}.json"),
@@ -40,6 +44,7 @@ pub(crate) fn fixture(step: &str) -> Value {
 /// The inputs each step's validation passes, in the production workflow's order.
 pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
     match step {
+        "select-scope" => &["use-case"],
         "discover-behavior" => &["select-scope"],
         "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
         "build-the-fake" | "check-and-repair" => &["write-and-validate-scenarios"],
@@ -166,7 +171,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        self.check_under(Some("2"), step, output, inputs)
+        self.check_under(Some("3"), step, output, inputs)
     }
 
     /// Checks `output` as a run pinned to the first workflow does: without `--contract`.

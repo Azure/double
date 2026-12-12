@@ -76,12 +76,10 @@ impl Walk {
         }
         let script_path = tree.write("answers", &Value::Object(script));
         let mut inputs = Vec::new();
+        let use_case = fixture("use-case");
         for (name, text) in [
             ("service", "Azure Resource Manager resource groups\n"),
-            (
-                "use-case",
-                "Create, check, list, and delete a resource group.\n",
-            ),
+            ("use-case", use_case.as_str().unwrap()),
             ("target-base", "main\n"),
         ] {
             let path = tree.root.join("files").join(format!("{name}.txt"));
@@ -319,7 +317,10 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let work = walk.tree.work();
     let workflow = work.join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
-    let pinned = current.replace(", --contract, \"2\"", "");
+    // The first workflow passed no contract and gave select-scope no use case to check against.
+    let pinned = current
+        .replace(", --contract, \"3\"", "")
+        .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
     let newer = fs::read_to_string(&template).unwrap();
