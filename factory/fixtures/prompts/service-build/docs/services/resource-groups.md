@@ -1,0 +1,46 @@
+# Resource groups
+
+Azure Double emulates [resource groups](https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python) in the Azure Resource Manager control plane at api-version 2022-09-01. A test creates, checks, lists, and deletes resource groups in a subscription that exists only in the emulator. The [overview](../overview.md) describes the rest of Azure Double.
+
+## Operations
+
+| Operation | Microsoft documentation |
+|---|---|
+| ResourceGroups_CreateOrUpdate | [Resource Groups - Create Or Update](https://learn.microsoft.com/rest/api/resources/resource-groups/create-or-update) |
+| ResourceGroups_CheckExistence | [Resource Groups - Check Existence](https://learn.microsoft.com/rest/api/resources/resource-groups/check-existence) |
+| ResourceGroups_List | [Resource Groups - List](https://learn.microsoft.com/rest/api/resources/resource-groups/list) |
+| ResourceGroups_Delete | [Resource Groups - Delete](https://learn.microsoft.com/rest/api/resources/resource-groups/delete) |
+
+## Point a client at the emulator
+
+The released azure-mgmt-resource 23.1.1 package reaches the emulator through its documented `base_url` argument. Pass the emulator's address as `base_url` when you create `ResourceManagementClient`; the client needs no other change.
+
+## Coverage
+
+The table lists each scenario the emulator supports, each it doesn't implement yet with the reason, and each experience it doesn't emulate with the sources that show the difference.
+
+<!-- coverage-matrix:start -->
+| Behavior | Status | Evidence or reason |
+|---|---|---|
+| `rg-create-or-update` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
+| `rg-created-vs-existing` | Not implemented | Open in the locked scenarios (investigation rg-put-status): https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623 describes 200 and 201 identically, and no recording shows which status Azure returns for an existing group. |
+| `rg-check-existence-absent` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
+| `rg-check-existence-present` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
+| `rg-list-follows-next-link` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
+| `rg-delete` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
+| Deleting a resource group that still holds resources deletes those resources too. | Unsupported | The use case deletes an empty group, and this build adds no resource type that a group could hold, so a cascade would be state with no scenario to check it (P8). The coverage matrix lists the cascade as not supported, so a test that relies on it fails visibly instead of passing on an empty group (P3). A later service whose resources live in resource groups adds the cascade with scenarios of its own. Sources: https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2021-04-01 (retrieved 2026-12-12): "When you delete a resource group, all of its resources are also deleted."; docs/design/principles.md#p3-support-only-proven-behavior |
+<!-- coverage-matrix:end -->
+
+## Seed and inspect resource groups
+
+Open the **Resource groups** page in the Portal to see the subscription's groups. The screenshots show the page with two fictional groups.
+
+![The Resource groups page in the light theme, listing two fictional resource groups](images/resource-groups/resource-groups-light.png)
+
+![The Resource groups page in the dark theme, listing two fictional resource groups](images/resource-groups/resource-groups-dark.png)
+
+Send `PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01` to seed a group from a test, and `GET /subscriptions/{subscriptionId}/resourcegroups?api-version=2022-09-01` to list them.
+
+## Differences from Azure
+
+Deleting a resource group that still holds resources doesn't delete those resources, because the emulator has no resource types a group could hold.

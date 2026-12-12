@@ -1,0 +1,617 @@
+//! Rules for the service documentation step: the page, its generated coverage matrix, its Portal
+//! screenshots, and its links.
+//!
+//! The coverage matrix is generated from the step's inputs by [`matrix`], never written by hand.
+//! The page holds that exact text between the [`START`] and [`END`] markers, and the output
+//! records its SHA-256.
+use crate::{
+    Defect, defect,
+    registry::Registry,
+    scope::{items, text},
+};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    fs,
+    path::Path,
+};
+
+/// The line before the generated coverage matrix in a service page.
+pub(crate) const START: &str = "<!-- coverage-matrix:start -->\n";
+/// The line after the generated coverage matrix in a service page.
+pub(crate) const END: &str = "<!-- coverage-matrix:end -->";
+
+/// The inputs the step and the matrix read, in the order `--coverage-matrix` names them.
+pub(crate) const INPUTS: [&str; 5] = [
+    "select-scope",
+    "discover-behavior",
+    "write-and-validate-scenarios",
+    "build-the-fake",
+    "run-acceptance",
+];
+
+/// Text safe inside one Markdown table cell.
+fn cell(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('|', "\\|")
+}
+
+/// The directory that holds each service page, where the matrix's links must resolve.
+const PAGES: &str = "docs/services";
+
+/// Text copied from a step output into one matrix cell. The outputs link repository files from
+/// the repository root, so each such link is rewritten to resolve from [`PAGES`].
+fn copied(value: &str) -> String {
+    cell(&from_pages(value))
+}
+
+/// `text` with the target of each inline link or image that names a repository file rewritten
+/// from the repository root to [`PAGES`]. An absolute URL, a `#anchor`, and a target that
+/// climbs out of the repository stay as they are.
+fn from_pages(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        let (head, tail) = rest.split_at(at + 2);
+        out.push_str(head);
+        let end = tail.find([')', ' ', '\n']).unwrap_or(tail.len());
+        out.push_str(&page_relative(&tail[..end]));
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A repository-root `target` as a path from [`PAGES`], keeping its fragment.
+fn page_relative(target: &str) -> String {
+    if target.is_empty() || target.starts_with('#') || external(target) {
+        return target.to_owned();
+    }
+    let (path, fragment) = target
+        .split_once('#')
+        .map_or((target, None), |(path, fragment)| (path, Some(fragment)));
+    let Some(path) = resolve("", path.trim_start_matches('/')).filter(|path| !path.is_empty())
+    else {
+        return target.to_owned();
+    };
+    let page: Vec<&str> = PAGES.split('/').collect();
+    let parts: Vec<&str> = path.split('/').collect();
+    let shared = page
+        .iter()
+        .zip(&parts[..parts.len() - 1])
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut relative = "../".repeat(page.len() - shared);
+    relative.push_str(&parts[shared..].join("/"));
+    if let Some(fragment) = fragment {
+        relative.push('#');
+        relative.push_str(fragment);
+    }
+    relative
+}
+
+/// The coverage matrix: one row per build scenario, Supported or Not implemented with the build's
+/// reason, then one Unsupported row per in-scope item the scenarios don't cover and per experience
+/// the scope doesn't emulate, with its sources, then one Provided by row per scope operation
+/// another service answers, under the display name `registry` gives it, linking its page.
+///
+/// A provider the registry doesn't list is a `provider-unregistered` defect; its row names the
+/// provider as given, without a link.
+pub(crate) fn matrix(
+    registry: &Registry,
+    [scope, discovery, scenarios, build, acceptance]: [&Value; 5],
+) -> (String, Vec<Defect>) {
+    let required: BTreeMap<&str, bool> = items(scenarios, "scenarios")
+        .iter()
+        .map(|entry| {
+            let id = text(&entry["case"], "id");
+            (id, entry["required"].as_bool() == Some(true))
+        })
+        .collect();
+    let outcomes: BTreeMap<&str, &str> = items(acceptance, "scenarios")
+        .iter()
+        .map(|entry| (text(entry, "id"), text(entry, "outcome")))
+        .collect();
+    let clients = items(acceptance, "clients")
+        .iter()
+        .flat_map(|client| client["versions"].as_object().into_iter().flatten())
+        .map(|(package, version)| format!("{package} {}", version.as_str().unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut out = String::from("| Behavior | Status | Evidence or reason |\n|---|---|---|\n");
+    for entry in items(build, "scenarios") {
+        let id = text(entry, "id");
+        if text(entry, "status") == "implemented" {
+            let need = if required.get(id) == Some(&true) {
+                "Required"
+            } else {
+                "Optional"
+            };
+            let acceptance = match outcomes.get(id) {
+                Some(&"passed") if !clients.is_empty() => format!("passed with {clients}"),
+                Some(outcome) => (*outcome).to_owned(),
+                None => "not run".to_owned(),
+            };
+            let evidence = cell(&format!("{need}. Acceptance: {acceptance}."));
+            let _ = writeln!(out, "| `{id}` | Supported | {evidence} |");
+        } else {
+            let reason = copied(text(entry, "reason"));
+            let _ = writeln!(out, "| `{id}` | Not implemented | {reason} |");
+        }
+    }
+    for (behavior, why) in unsupported(scope, scenarios) {
+        let _ = writeln!(out, "| {behavior} | Unsupported | {why} |");
+    }
+    let mut defects = Vec::new();
+    for (operation, given) in provided(scope, discovery) {
+        let (status, service) = provider_cell(registry, &given).unwrap_or_else(|| {
+            defects.push(defect(
+                "provider-unregistered",
+                format!("{operation}: {given}"),
+            ));
+            (format!("Provided by {given}"), given.clone())
+        });
+        let _ = writeln!(
+            out,
+            "| `{operation}` | {status} | {service} serves this operation; this service's build doesn't implement it. |"
+        );
+    }
+    (out, defects)
+}
+
+/// The status cell of a Provided by row for the provider `given`, `Provided by [Name](short.md)`,
+/// and the provider's display name, or `None` when the registry doesn't list it.
+fn provider_cell(registry: &Registry, given: &str) -> Option<(String, String)> {
+    let short = registry.resolve(given)?;
+    let name = cell(registry.name(short)?);
+    Some((format!("Provided by [{name}]({short}.md)"), name))
+}
+
+/// The operations another service provides, as (operation, service) cells: each scope operation
+/// the scope's `provided_by` or discovery's `external_operations` or `dependencies` assigns to
+/// another service, then each operation discovery records there that no scope operation
+/// matches.
+fn provided(scope: &Value, discovery: &Value) -> Vec<(String, String)> {
+    let operations = items(scope, "operations");
+    let recorded: Vec<&Value> = ["external_operations", "dependencies"]
+        .into_iter()
+        .flat_map(|list| items(discovery, list))
+        .collect();
+    let mut rows: Vec<(String, String)> = operations
+        .iter()
+        .filter_map(|operation| {
+            let service = crate::external::provider(operation, Some(discovery)).or_else(|| {
+                let entry =
+                    crate::scope::matching(operation, items(discovery, "dependencies"), "name")?;
+                Some(text(entry, "provided_by").trim())
+            })?;
+            Some((cell(text(operation, "name")), cell(service)))
+        })
+        .collect();
+    for entry in recorded {
+        // Join in the direction `external::provider` does, so a scope operation that names its
+        // method and path only in its name still claims its entry.
+        let entries = std::slice::from_ref(entry);
+        if !operations
+            .iter()
+            .any(|operation| crate::scope::matching(operation, entries, "name").is_some())
+        {
+            rows.push((
+                cell(text(entry, "name")),
+                cell(text(entry, "provided_by").trim()),
+            ));
+        }
+    }
+    rows
+}
+
+/// The matrix's Unsupported rows as (behavior, reason with sources) cells: each in-scope item
+/// the scenarios mark `unsupported`, then each experience the scope doesn't emulate that isn't
+/// already listed.
+fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
+    let sourced = |reason: &str, entry: &Value| {
+        let sources = items(entry, "sources")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("; ");
+        copied(&format!("{reason} Sources: {sources}"))
+    };
+    let mut rows: Vec<(String, String)> = items(scenarios, "unsupported")
+        .iter()
+        .map(|entry| {
+            (
+                copied(text(entry, "item")),
+                sourced(text(entry, "reason"), entry),
+            )
+        })
+        .collect();
+    for experience in items(scope, "experiences") {
+        let behavior = copied(text(experience, "experience"));
+        if text(experience, "choice") == "not-emulated"
+            && !rows.iter().any(|(listed, _)| *listed == behavior)
+        {
+            let why = sourced(text(experience, "tradeoffs"), experience);
+            rows.push((behavior, why));
+        }
+    }
+    rows
+}
+
+/// The SHA-256 of `bytes` as 64 lowercase hex digits.
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// One Markdown link or image in a page.
+struct Link {
+    image: bool,
+    text: String,
+    target: String,
+}
+
+/// The inline links and images in `page`, in order.
+fn links(page: &str) -> Vec<Link> {
+    let mut found = Vec::new();
+    let mut rest = page;
+    let mut offset = 0;
+    while let Some(open) = rest.find('[') {
+        let start = offset + open;
+        let after = &page[start + 1..];
+        let Some(close) = after.find(']') else { break };
+        let label = &after[..close];
+        let tail = &after[close + 1..];
+        if !label.contains(['[', '\n'])
+            && let Some(inner) = tail.strip_prefix('(')
+            && let Some(end) = inner.find(')')
+        {
+            let target = inner[..end].split_whitespace().next().unwrap_or_default();
+            found.push(Link {
+                image: page[..start].ends_with('!'),
+                text: label.to_owned(),
+                target: target.to_owned(),
+            });
+        }
+        offset = start + 1;
+        rest = &page[offset..];
+    }
+    found
+}
+
+fn external(target: &str) -> bool {
+    target.contains("://") || target.starts_with("mailto:")
+}
+
+/// `target` resolved from the directory `base` (both repository-relative, `/`-separated) without
+/// its fragment, or `None` when it climbs out of the repository.
+fn resolve(base: &str, target: &str) -> Option<String> {
+    let path = target.split('#').next().unwrap_or_default();
+    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The directory part of a repository-relative path.
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// A file's text with Windows line endings made `\n`, or `None` when it can't be read.
+fn read(root: &Path, path: &str) -> Option<String> {
+    fs::read_to_string(root.join(path))
+        .ok()
+        .map(|text| text.replace("\r\n", "\n"))
+}
+
+/// Checks the docs step's output against the repository that holds `workflow` and the step's
+/// inputs, which `input` finds by name.
+pub(crate) fn check<'v>(
+    registry: &Registry,
+    docs: &Value,
+    workflow: &Path,
+    input: impl Fn(&str) -> Option<&'v Value>,
+) -> Vec<Defect> {
+    let root = &crate::workflow::root(workflow);
+
+    let inputs = INPUTS.map(input);
+    let mut defects = Vec::new();
+    let doc = text(docs, "doc");
+    let Some(page) = read(root, doc) else {
+        defects.push(defect("doc-missing", doc));
+        return defects;
+    };
+    let page_links = links(&page);
+    match inputs {
+        [
+            Some(scope),
+            Some(discovery),
+            Some(scenarios),
+            Some(build),
+            Some(acceptance),
+        ] => {
+            let inputs = [scope, discovery, scenarios, build, acceptance];
+            let (generated, unregistered) = matrix(registry, inputs);
+            defects.extend(unregistered);
+            defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
+            defects.extend(scope_rules(&page, scope));
+        }
+        _ => {
+            for (name, given) in INPUTS.iter().zip(inputs) {
+                if given.is_none() {
+                    defects.push(defect("input-missing", *name));
+                }
+            }
+        }
+    }
+    defects.extend(screenshots(docs, root, doc, &page_links));
+    defects.extend(link_rules(docs, root, doc, &page_links, registry));
+    let overview = read(root, "docs/overview.md").unwrap_or_default();
+    if !links(&overview)
+        .iter()
+        .any(|link| resolve("docs", &link.target).as_deref() == Some(doc))
+    {
+        defects.push(defect("overview-unlinked", doc));
+    }
+    defects
+}
+
+/// The page's matrix is the generated one, its hash is recorded, and each scenario and
+/// unsupported experience has its row.
+fn coverage(
+    registry: &Registry,
+    docs: &Value,
+    doc: &str,
+    page: &str,
+    generated: &str,
+    [scope, discovery, scenarios, build, _]: [&Value; 5],
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    if text(docs, "matrix_sha256") != sha256(generated.as_bytes()) {
+        defects.push(defect(
+            "matrix-hash",
+            "matrix_sha256 is the SHA-256 of the generated coverage matrix",
+        ));
+    }
+    let block = page
+        .split_once(START)
+        .and_then(|(_, after)| after.split_once(END))
+        .map(|(block, _)| block);
+    let Some(block) = block else {
+        defects.push(defect("matrix-missing", doc));
+        return defects;
+    };
+    if block != generated {
+        defects.push(defect(
+            "matrix-stale",
+            "the page's coverage matrix differs from `prompts --coverage-matrix` output",
+        ));
+    }
+    let row = |id: &str| {
+        let prefix = format!("| `{id}` |");
+        block.lines().find(|line| line.starts_with(&prefix))
+    };
+    for entry in items(build, "scenarios") {
+        let id = text(entry, "id");
+        if text(entry, "status") == "implemented" {
+            if !row(id).is_some_and(|line| line.contains("| Supported |")) {
+                defects.push(defect("matrix-missing-scenario", id));
+            }
+        } else if !row(id).is_some_and(|line| {
+            line.contains("| Not implemented |") && line.contains(&cell(text(entry, "reason")))
+        }) {
+            defects.push(defect("matrix-missing-reason", id));
+        }
+    }
+    for (behavior, _) in unsupported(scope, scenarios) {
+        if !block
+            .lines()
+            .any(|line| line.starts_with(&format!("| {behavior} | Unsupported |")))
+        {
+            defects.push(defect("matrix-missing-unsupported", behavior));
+        }
+    }
+    for (operation, given) in provided(scope, discovery) {
+        let status = provider_cell(registry, &given)
+            .map_or_else(|| format!("Provided by {given}"), |(status, _)| status);
+        let start = format!("| `{operation}` | {status} |");
+        if !block.lines().any(|line| line.starts_with(&start)) {
+            defects.push(defect("matrix-missing-provided", &operation));
+        }
+    }
+    defects
+}
+
+/// The page links Microsoft's documentation beside each operation and names each pinned client
+/// with its version.
+fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for operation in items(scope, "operations") {
+        let name = text(operation, "name");
+        if !page
+            .lines()
+            .any(|line| line.contains(name) && line.contains("](https://"))
+        {
+            defects.push(defect("operation-undocumented", name));
+        }
+    }
+    for client in items(scope, "clients") {
+        let package = text(client, "package");
+        let version = text(client, "version");
+        if !page
+            .lines()
+            .any(|line| line.contains(package) && line.contains(version))
+        {
+            defects.push(defect("client-undocumented", package));
+        }
+    }
+    defects
+}
+
+/// Each listed screenshot is a PNG with its recorded checksum, shown in the page with its alt
+/// text; each Portal page has both themes; and the page shows no image the output doesn't list,
+/// wherever it comes from.
+fn screenshots(docs: &Value, root: &Path, doc: &str, page_links: &[Link]) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let base = directory(doc);
+    let stem = doc
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(".md");
+    let folder = format!("docs/services/images/{stem}/");
+    let shown: Vec<(String, &str)> = page_links
+        .iter()
+        .filter(|link| link.image)
+        .map(|link| {
+            let target = if external(&link.target) {
+                None
+            } else {
+                resolve(base, &link.target)
+            };
+            (
+                target.unwrap_or_else(|| link.target.clone()),
+                link.text.as_str(),
+            )
+        })
+        .collect();
+    let listed = items(docs, "screenshots");
+    let mut themes: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for shot in listed {
+        let path = text(shot, "path");
+        themes
+            .entry(text(shot, "page"))
+            .or_default()
+            .insert(text(shot, "theme"));
+        if !path.starts_with(&folder) {
+            defects.push(defect("image-outside", path));
+        }
+        match fs::read(root.join(path)) {
+            Err(_) => defects.push(defect("image-missing", path)),
+            Ok(bytes) => {
+                if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    defects.push(defect("image-not-png", path));
+                }
+                if sha256(&bytes) != text(shot, "sha256") {
+                    defects.push(defect("image-checksum", path));
+                }
+            }
+        }
+        let alt = text(shot, "alt").trim();
+        if alt.is_empty()
+            || !shown
+                .iter()
+                .any(|(target, text)| target == path && text.trim() == alt)
+        {
+            defects.push(defect("image-alt-missing", path));
+        }
+    }
+    for (page, seen) in themes {
+        for theme in ["light", "dark"] {
+            if !seen.contains(theme) {
+                defects.push(defect("theme-missing", format!("{page}: {theme}")));
+            }
+        }
+    }
+    let recorded: BTreeSet<&str> = listed.iter().map(|shot| text(shot, "path")).collect();
+    for (target, _) in &shown {
+        if !recorded.contains(target.as_str()) {
+            defects.push(defect("image-unlisted", target.clone()));
+        }
+    }
+    defects
+}
+
+/// Every relative link in the page resolves inside the repository, and the output records every
+/// link the page holds.
+///
+/// A link to a registered service's page in `docs/services/` is left to the stack-top check,
+/// `prompts --service-links`: services provide operations to each other in a cycle, so a
+/// provider's page can land in a pull request above this one.
+fn link_rules(
+    docs: &Value,
+    root: &Path,
+    doc: &str,
+    page_links: &[Link],
+    registry: &Registry,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let checked: BTreeSet<&str> = items(docs, "links")
+        .iter()
+        .map(|link| text(link, "target"))
+        .collect();
+    for link in page_links {
+        let target = link.target.as_str();
+        if target.is_empty() || target.starts_with('#') {
+            continue;
+        }
+        if !external(target)
+            && !resolve(directory(doc), target)
+                .is_some_and(|path| root.join(&path).exists() || service_page(registry, &path))
+        {
+            defects.push(defect("link-broken", target));
+        }
+        if !checked.contains(target) {
+            defects.push(defect("link-unchecked", target));
+        }
+    }
+    defects
+}
+
+/// Whether the repository-relative `path` is a registered service's page,
+/// `docs/services/<short>.md`.
+fn service_page(registry: &Registry, path: &str) -> bool {
+    path.strip_prefix("docs/services/")
+        .and_then(|name| name.strip_suffix(".md"))
+        .is_some_and(|short| registry.has_short(short))
+}
+/// The stack-top check of the service pages in `dir`, normally `docs/services`: the registry
+/// beside them names no service twice, each page is a registered service's, and every relative
+/// link in each page resolves.
+pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
+    let registry = Registry::read(&dir.join("services.yaml"))?;
+    let mut defects = registry.duplicates();
+    let listing =
+        fs::read_dir(dir).map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+    let mut pages: Vec<String> = listing
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        })
+        .collect();
+    pages.sort();
+    for page in pages {
+        let short = Path::new(&page).file_stem().and_then(|stem| stem.to_str());
+        if !short.is_some_and(|short| registry.has_short(short)) {
+            defects.push(defect("page-unregistered", page.clone()));
+        }
+        let text = fs::read_to_string(dir.join(&page))
+            .map_err(|error| format!("cannot read {page}: {error}"))?;
+        for link in links(&text) {
+            let target = link.target.as_str();
+            let path = target.split('#').next().unwrap_or_default();
+            if path.is_empty() || external(target) {
+                continue;
+            }
+            if !dir.join(path).exists() {
+                defects.push(defect("link-broken", format!("{page}: {target}")));
+            }
+        }
+    }
+    Ok(defects)
+}

@@ -16,6 +16,7 @@ const AGENT_STEPS: &[&str] = &[
     "write-and-validate-scenarios",
     "build-the-fake",
     "check-and-repair",
+    "write-service-docs",
     "publish-results",
 ];
 
@@ -382,4 +383,108 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let next = order(&walk);
     let status = walk.runner("up", "status", &[]);
     assert_eq!(next["step"], "write-and-validate-scenarios", "{status}");
+}
+
+/// The workflow that writes the docs for a run that finished without the docs step.
+const DOCS_WORKFLOW: &str = "factory/workflows/service-docs.yaml";
+
+/// A run pinned to a workflow from before the docs step finishes without the service's page.
+/// A docs run started from the finished run's accepted outputs dispatches the production docs
+/// prompt, checks the page with the production check, retries a page that fails it, and the
+/// finished run records the commit as an action after it ended.
+pub(crate) fn finished_run_gets_its_docs_from_its_record() {
+    let mut outdated = fixture("write-service-docs");
+    outdated["matrix_sha256"] = json!("1".repeat(64));
+    let answers = [(
+        "write-service-docs",
+        vec![outdated, fixture("write-service-docs")],
+    )];
+    let walk = Walk::new("walk-docs", &fixture("references"), &answers);
+    let work = walk.tree.work();
+    let workflow = work.join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let start = current
+        .find("  # 7. Write the service's user documentation")
+        .unwrap();
+    let end = current.find("  # 8. Publish results").unwrap();
+    let pinned = format!("{}{}", &current[..start], &current[end..])
+        .replace("success: write-service-docs", "success: publish-results")
+        .replace(", write-service-docs, target-base", ", target-base");
+    assert!(!pinned.contains("write-service-docs"), "{pinned}");
+    fs::write(&workflow, &pinned).unwrap();
+    let out = checked(&walk.run("rg-old"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    assert!(!walk.steps().iter().any(|step| step == "write-service-docs"));
+    fs::write(&workflow, &current).unwrap();
+
+    // The documented sequence: each input is the finished run's last accepted output.
+    let record: Value = serde_json::from_str(&walk.runner("rg-old", "status", &[])).unwrap();
+    let state = walk.state();
+    let mut command = walk.command("runner");
+    command
+        .args(["run", "--state", &state, "--run", "rg-old-docs"])
+        .args(["--workflow", DOCS_WORKFLOW, "--budget", "45", "--workdir"])
+        .arg(&work);
+    for step in [
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "run-acceptance",
+    ] {
+        let result = record["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|result| result["step"] == step && result["passed"] == true)
+            .unwrap();
+        let output = Path::new(&state).join(result["output"].as_str().unwrap());
+        command.args(["--input", &format!("{step}={}", output.display())]);
+    }
+    command
+        .arg("--")
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&walk.script);
+    let out = checked(&command.output().unwrap());
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-old-docs` is complete"),
+        "{}",
+        out.stdout
+    );
+    let orders = walk.orders();
+    let docs: Vec<&Value> = orders
+        .iter()
+        .filter(|order| order["step"] == "write-service-docs")
+        .collect();
+    assert_eq!(docs.len(), 2, "the outdated page wasn't retried");
+    let template =
+        fs::read_to_string(work.join("factory/prompts/service-build/write-service-docs.md"))
+            .unwrap();
+    let heading = template.lines().next().unwrap();
+    let prompt = fs::read_to_string(docs[0]["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.contains(heading), "{prompt}");
+    assert!(!prompt.contains("{input:"), "{prompt}");
+    let status = walk.runner("rg-old-docs", "status", &[]);
+    assert!(status.contains("matrix-hash"), "{status}");
+
+    let commit = commit_all(&work, "Write the resource groups docs page");
+    walk.runner(
+        "rg-old",
+        "act",
+        &[
+            "--by",
+            "Operator",
+            "--action",
+            "Wrote the service docs page in run rg-old-docs",
+            "--reason",
+            "The run's workflow predates the docs step",
+            "--commit",
+            &commit,
+        ],
+    );
+    let summary = walk.runner("rg-old", "summary", &[]);
+    assert!(summary.contains(&commit), "{summary}");
 }
