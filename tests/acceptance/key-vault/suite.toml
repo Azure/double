@@ -1,0 +1,43 @@
+name = "key-vault-secrets"
+version = "1"
+pack = "pack.json"
+tools = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "dotnet-secret-lifecycle-current",
+    "python-secret-lifecycle-current",
+    "dotnet-secret-lifecycle-seven-five",
+    "python-secret-lifecycle-seven-four",
+    "cold-challenge-preserves-set-body",
+    "reject-unacceptable-bearer",
+    "access-policy-secret-permissions",
+    "get-outside-secret-validity-window",
+    "deleted-secret-not-found-error",
+    "dotnet-status-retries",
+    "python-status-retries",
+    "purge-protection-preserves-deleted-secret",
+    "token-version-and-audience-matrix",
+    "disabled-secret-error-and-reenable",
+    "missing-and-unsupported-api-version-errors",
+    "rbac-and-transitive-group-authorization",
+    "backup-portability-and-invalid-backup-errors",
+    "portal-cli-and-sdk-share-secret-state",
+]
+
+[product]
+ready = 18445
+
+[[client]]
+name = "dotnet-secrets"
+image = "localhost/key-vault-ellis-04798926:clients"
+results = "/tmp/results-dotnet.json"
+args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
+versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0" }
+
+[[client]]
+name = "python-secrets"
+image = "localhost/key-vault-ellis-04798926:clients"
+results = "/tmp/results-python.json"
+args = ["--client", "python", "--results", "/tmp/results-python.json"]
+versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1" }

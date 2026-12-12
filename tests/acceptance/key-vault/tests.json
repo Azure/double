@@ -1,0 +1,44 @@
+{
+  "get-outside-secret-validity-window": [
+    "tests/acceptance/key-vault/run.py::test_get_outside_secret_validity_window"
+  ],
+  "purge-protection-preserves-deleted-secret": [
+    "tests/acceptance/key-vault/run.py::test_purge_protection_preserves_deleted_secret"
+  ],
+  "rbac-and-transitive-group-authorization": [],
+  "disabled-secret-error-and-reenable": [],
+  "backup-portability-and-invalid-backup-errors": [],
+  "cold-challenge-preserves-set-body": [
+    "tests/acceptance/key-vault/run.py::test_https_challenge_restores_write_content"
+  ],
+  "dotnet-secret-lifecycle-current": [
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_secret_version_lifecycle_stable"
+  ],
+  "python-status-retries": [
+    "tests/acceptance/key-vault/run.py::test_python_retries_transient_reads"
+  ],
+  "reject-unacceptable-bearer": [
+    "tests/acceptance/key-vault/run.py::test_rejected_bearer_tokens_do_not_mutate"
+  ],
+  "token-version-and-audience-matrix": [],
+  "python-secret-lifecycle-current": [
+    "tests/acceptance/key-vault/run.py::test_secret_version_lifecycle_current"
+  ],
+  "dotnet-status-retries": [
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_retries_transient_reads"
+  ],
+  "access-policy-secret-permissions": [
+    "tests/acceptance/key-vault/run.py::test_operation_permissions_and_principal_grants"
+  ],
+  "portal-cli-and-sdk-share-secret-state": [],
+  "deleted-secret-not-found-error": [
+    "tests/acceptance/key-vault/run.py::test_missing_secret_client_error"
+  ],
+  "python-secret-lifecycle-seven-four": [
+    "tests/acceptance/key-vault/run.py::test_secret_version_lifecycle_legacy"
+  ],
+  "dotnet-secret-lifecycle-seven-five": [
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_soft_delete_lifecycle_stable"
+  ],
+  "missing-and-unsupported-api-version-errors": []
+}
