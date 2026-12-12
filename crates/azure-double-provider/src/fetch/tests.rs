@@ -1,6 +1,7 @@
 //! Unit tests for splitting a URL, choosing the listener, and reading the response.
 
-use std::net::Ipv4Addr;
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, TcpListener};
 
 use super::{FETCH_LIMIT, Problem, covers, dechunk, parse, split};
 use crate::{Host, Origins};
@@ -88,6 +89,33 @@ fn a_url_that_isnt_a_running_listener_is_refused_without_a_connection() {
         matches!(error.problem, Problem::NoAddress(Host::Graph)),
         "{error}"
     );
+}
+
+/// A URL whose path, query, or port can't be sent in a request line is refused before a
+/// connection opens, even when its scheme, host, and port are a running listener's origin.
+#[test]
+fn a_url_that_cant_be_a_request_target_is_refused_without_a_connection() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
+    listener
+        .set_nonblocking(true)
+        .expect("the listener can stop waiting");
+    let port = listener.local_addr().expect("a bound address").port();
+    let origins = Origins::new(vec![(Host::Graph, format!("http://127.0.0.1:{port}/"))])
+        .with_addresses(vec![(Host::Graph, Ipv4Addr::LOCALHOST.into())]);
+    for url in [
+        format!("http://127.0.0.1:{port}/keys HTTP/1.1\r\nX-Injected: yes"),
+        format!("http://127.0.0.1:{port}/a b"),
+        format!("http://127.0.0.1:{port}/keys?q=\n"),
+        format!("http://127.0.0.1:+{port}/keys"),
+    ] {
+        let error = origins.fetch(&url).expect_err("the URL can't be sent");
+        assert!(matches!(error.problem, Problem::Url(_)), "{url:?}: {error}");
+        match listener.accept() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => panic!("{url:?}: the listener failed: {error}"),
+            Ok((_, from)) => panic!("{url:?}: fetch connected from {from}"),
+        }
+    }
 }
 
 #[test]

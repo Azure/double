@@ -124,9 +124,13 @@ fn split(url: &str) -> Result<Target<'_>, &'static str> {
     }
     let (name, port) = match authority.rfind(':') {
         Some(colon) if !authority[colon..].contains(']') => {
-            let port = authority[colon + 1..]
-                .parse()
-                .map_err(|_error| "its port isn't a number from 0 to 65535")?;
+            let digits = &authority[colon + 1..];
+            let port = digits
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| digits.parse().ok())
+                .flatten()
+                .ok_or("its port isn't a number from 0 to 65535")?;
             (&authority[..colon], port)
         }
         _ => (authority, if https { 443 } else { 80 }),
@@ -134,7 +138,15 @@ fn split(url: &str) -> Result<Target<'_>, &'static str> {
     if name.is_empty() {
         return Err("it has no host");
     }
+    // The authority and the path go into the request head as they are, so each must be one that
+    // a request line and a `Host` header can carry, with no space or control character.
+    if authority.parse::<http::uri::Authority>().is_err() {
+        return Err("its host and port can't be sent in a request");
+    }
     let path = if path.is_empty() { "/" } else { path };
+    if path.parse::<http::uri::PathAndQuery>().is_err() {
+        return Err("its path or query can't be sent in a request");
+    }
     Ok(Target {
         https,
         authority,
