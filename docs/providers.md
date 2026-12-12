@@ -34,6 +34,12 @@ A client reaches each Azure key vault at its own host name: the vault's name fol
 
 An *origin* is the scheme, host, and port that a client uses to reach a listener, such as `http://127.0.0.1:7401/`. Azure services put addresses in their responses: a sign-in authority names its token endpoint in its discovery document, and a list response links to its next page. A provider builds those addresses from `call.origins`, which holds the origin each running listener actually bound, rather than from the request's `Host` header. `call.origins.get(host)` returns `None` for a host that isn't running, as with every host but the portal under `azure-double portal start`. A wildcard origin keeps its wildcard, such as `https://*.vault.azure.net/`, so a Key Vault provider puts the vault's name in place of the `*` to build that vault's address.
 
+### Host names
+
+A released client reaches a listener at the public host name built into it, such as `graph.microsoft.com`, so that name must resolve to the listener's loopback address on the client's machine, `127.0.0.1` by default. `azure-double hosts apply` writes an entry for each name into the system's hosts file, as the [CLI guide](cli.md#reach-azure-double-at-public-host-names) describes. It reads the names from the built-in `azure-double host name list` operation, `GET /api/management/host-names`, which lists the host of each listener's origin, unless it's `localhost` or an IP address, and then each name a provider returns from `host_names`.
+
+A hosts file can't hold a wildcard, so a provider whose service gives each resource its own host name, as Key Vault gives each vault one, implements `host_names`. It receives `origins` and returns a `(Host, String)` pair for each resource that exists now, with the host whose listener serves the name. Azure Double asks on every request to `host name list`, so the list follows the provider's data, and a person runs `hosts apply` again after a resource is created or deleted. Azure Double leaves out a name that isn't a valid DNS name, `localhost`, a name for a host that isn't running, and a name listed before. The default returns no names. The example provider gives each item a name on the Key Vault listener: the item's name in place of the `*` of a wildcard origin, such as `contoso.vault.azure.net`, or `contoso.example.test` when the origin has no wildcard.
+
 ## Routes
 
 A `Route` names one method and one path template on one host. The server reads every provider's routes once, when it starts. The following table lists the fields of a route.
