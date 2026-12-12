@@ -1,6 +1,6 @@
 //! The `azure-double start` command. It runs the portal and each emulated Azure service, each on
-//! its own listener unless HTTPS services share a port, and prints what a client needs to reach
-//! them.
+//! its own listener unless HTTPS services share a port, and the managed identity listener when
+//! asked to, and prints what a client needs to reach them.
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -20,13 +20,15 @@ use crate::management::Catalog;
 use crate::requests::{self, Requests};
 use crate::server::{self, Failure, Listener, Transport};
 
+mod managed_identity;
 mod origin;
 mod plan;
 mod report;
 
+use managed_identity::HttpOrigin;
 use origin::{HostCertificateFiles, HttpsOrigin};
 use plan::{Plan, plan};
-use report::{Reach, banner, help, ready_json};
+use report::{ManagedIdentity, Reach, banner, help, ready_json};
 
 /// One listener that `start` runs.
 struct Service {
@@ -106,6 +108,8 @@ enum StartOption {
     /// A listener's origin option, by its index in [`SERVICES`], and the option's name.
     Origin(usize, &'static str),
     HostCertificate,
+    ManagedIdentityOrigin,
+    ManagedIdentityHeader,
     Output,
     RequestLog,
 }
@@ -130,6 +134,12 @@ impl StartOption {
         if arg == "--request-log" {
             return Some(Self::RequestLog);
         }
+        if arg == managed_identity::ORIGIN_OPTION {
+            return Some(Self::ManagedIdentityOrigin);
+        }
+        if arg == managed_identity::HEADER_OPTION {
+            return Some(Self::ManagedIdentityHeader);
+        }
         (arg == "--output").then_some(Self::Output)
     }
 }
@@ -140,6 +150,8 @@ struct Arguments {
     /// Each listener's origin and the option that gave it.
     origins: [Option<(&'static str, HttpsOrigin)>; SERVICES.len()],
     host_certificates: Vec<HostCertificateFiles>,
+    managed_identity: Option<HttpOrigin>,
+    identity_header: Option<String>,
     json: bool,
     /// The file `--request-log` names, if any.
     request_log: Option<PathBuf>,
@@ -169,37 +181,97 @@ pub(super) fn run(
             }
         }
     }
-    let listeners = match listeners(&plan) {
+    let mut listeners = match listeners(&plan) {
         Ok(listeners) => listeners,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
             return Ok(ExitCode::FAILURE);
         }
     };
-    let reported = server::run(
-        listeners,
-        providers,
-        catalog,
-        faults,
-        requests,
-        |origins, ports| {
-            let text = if plan.json {
-                ready_json(origins, &reach(&plan, ports))
-            } else {
-                banner(origins)
-            };
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(text.as_bytes())?;
-            stdout.flush()
-        },
-    );
+    let Ok(secret) = app_service_secret(&plan) else {
+        writeln!(
+            io::stderr().lock(),
+            "Azure Double could not read the operating system's random source to make the App \
+             Service secret. Give one with {}.",
+            managed_identity::HEADER_OPTION
+        )?;
+        return Ok(ExitCode::FAILURE);
+    };
+    if let Some(origin) = &plan.managed_identity {
+        listeners.push(Listener {
+            address: origin.address,
+            port: origin.port,
+            transport: Transport::Http(Host::ManagedIdentity),
+        });
+    }
+    let reported =
+        server::run(
+            listeners,
+            providers,
+            catalog,
+            faults,
+            requests,
+            secret.clone(),
+            |origins, ports| {
+                let managed_identity = plan.managed_identity.as_ref().zip(secret.as_deref()).map(
+                    |(origin, secret)| ManagedIdentity {
+                        reach: Reach {
+                            scheme: "http",
+                            host: origin.address.to_string(),
+                            port: ports[plan.listeners.len()],
+                        },
+                        secret,
+                    },
+                );
+                let text = if plan.json {
+                    ready_json(origins, &reach(&plan, ports), managed_identity.as_ref())
+                } else {
+                    banner(origins, managed_identity.as_ref())
+                };
+                let mut stdout = io::stdout().lock();
+                stdout.write_all(text.as_bytes())?;
+                stdout.flush()
+            },
+        );
     let message = match reported {
         Ok(()) => return Ok(ExitCode::SUCCESS),
-        Err(Failure::Bind {
+        Err(failure) => failure_message(&plan, failure),
+    };
+    writeln!(io::stderr().lock(), "{message}")?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// The App Service secret when the managed identity listener runs: the one the operator chose, or
+/// a new random one, or `None` when the listener doesn't run.
+fn app_service_secret(plan: &Plan) -> Result<Option<String>, NoRandomSource> {
+    if plan.managed_identity.is_none() {
+        return Ok(None);
+    }
+    plan.identity_header
+        .clone()
+        .or_else(managed_identity::new_secret)
+        .map(Some)
+        .ok_or(NoRandomSource)
+}
+
+/// The operating system's random source couldn't be read.
+struct NoRandomSource;
+
+/// Explains why the servers in `plan` stopped with `failure`.
+fn failure_message(plan: &Plan, failure: Failure) -> String {
+    match failure {
+        Failure::Bind {
             listener,
             port,
             source,
-        }) => {
+        } if listener == plan.listeners.len() => {
+            managed_identity_bind_failure(plan.managed_identity.as_ref(), port, &source)
+        }
+        Failure::Bind {
+            listener,
+            port,
+            source,
+        } => {
             let services = &plan.listeners[listener].services;
             let options = in_words(services.iter().map(|&index| plan.chosen_by[index]));
             let listener = match services.as_slice() {
@@ -222,10 +294,36 @@ pub(super) fn run(
                 )
             }
         }
-        Err(Failure::Io(error)) => format!("Azure Double could not run: {error}"),
-    };
-    writeln!(io::stderr().lock(), "{message}")?;
-    Ok(ExitCode::FAILURE)
+        Failure::Io(error) => format!("Azure Double could not run: {error}"),
+    }
+}
+
+/// Explains why the managed identity listener at `origin` couldn't listen on `port`.
+fn managed_identity_bind_failure(
+    origin: Option<&HttpOrigin>,
+    port: u16,
+    source: &io::Error,
+) -> String {
+    let listener = managed_identity::LISTENER;
+    let option = managed_identity::ORIGIN_OPTION;
+    match source.kind() {
+        io::ErrorKind::AddrNotAvailable => {
+            let address = origin.map_or(Ipv4Addr::UNSPECIFIED, |origin| origin.address);
+            format!(
+                "The {listener} listener can't listen on {address}, because no network interface \
+                 here has that address. Add the address first, as '{HELP_COMMAND}' describes, or \
+                 choose a loopback origin with {option}."
+            )
+        }
+        io::ErrorKind::AddrInUse => format!(
+            "Port {port} is already in use, so the {listener} listener can't start. Stop the \
+             program that uses it, or choose another port with {option}."
+        ),
+        _ => format!(
+            "The {listener} listener can't listen on port {port}: {source}. Choose another port \
+             with {option}."
+        ),
+    }
 }
 
 /// Where clients reach each service, in [`SERVICES`] order, given the port each listener in the
@@ -254,6 +352,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         ports: [None; SERVICES.len()],
         origins: Default::default(),
         host_certificates: Vec::new(),
+        managed_identity: None,
+        identity_header: None,
         json: false,
         request_log: None,
     };
@@ -291,6 +391,22 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 }
                 None => "Invalid host certificate",
             },
+            StartOption::ManagedIdentityOrigin => match text.and_then(HttpOrigin::parse) {
+                Some(origin) => {
+                    arguments.managed_identity = Some(origin);
+                    continue;
+                }
+                None => "Invalid HTTP origin",
+            },
+            StartOption::ManagedIdentityHeader => {
+                match text.filter(|text| managed_identity::valid_secret(text)) {
+                    Some(secret) => {
+                        arguments.identity_header = Some(secret.to_owned());
+                        continue;
+                    }
+                    None => "Invalid identity header",
+                }
+            }
             StartOption::Output if value == "json" => {
                 arguments.json = true;
                 continue;
@@ -361,6 +477,7 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                 _ => Transport::Http(SERVICES[first].host),
             };
             Ok(Listener {
+                address: Ipv4Addr::LOCALHOST,
                 port: listener.port,
                 transport,
             })

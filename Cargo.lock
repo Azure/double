@@ -49,6 +49,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "ring",
  "rustix",
  "rustls",
  "serde_json",
@@ -85,6 +86,7 @@ name = "azure-double-provider-example"
 version = "0.1.0"
 dependencies = [
  "azure-double",
+ "azure-double-ambient",
  "azure-double-provider",
  "azure-double-state",
  "pem",
