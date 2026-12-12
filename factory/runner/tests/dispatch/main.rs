@@ -12,6 +12,7 @@
 )]
 mod evidence;
 mod interruption;
+mod older_records;
 mod pinned;
 mod run;
 mod stand_in;
@@ -114,6 +115,22 @@ const TESTS: &[(&str, fn())] = &[
     (
         "next_that_fails_is_not_recorded",
         evidence::next_that_fails_is_not_recorded,
+    ),
+    (
+        "supply_refused_for_the_clock_leaves_nothing_behind",
+        evidence::supply_refused_for_the_clock_leaves_nothing_behind,
+    ),
+    (
+        "malformed_clock_is_refused",
+        evidence::malformed_clock_is_refused,
+    ),
+    (
+        "commands_recorded_without_a_time_still_read",
+        older_records::commands_recorded_without_a_time_still_read,
+    ),
+    (
+        "the_first_command_of_an_older_record_is_not_a_start",
+        older_records::the_first_command_of_an_older_record_is_not_a_start,
     ),
 ];
 

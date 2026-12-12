@@ -13,22 +13,25 @@ use std::{
 };
 
 /// `command` as the record keeps it, with the time the runner received it.
-pub(super) fn invocation(command: Vec<String>, changed: Option<Change>) -> Invocation {
-    let at = Some(clock::now());
-    Invocation {
+pub(super) fn invocation(
+    command: Vec<String>,
+    changed: Option<Change>,
+) -> Result<Invocation, String> {
+    Ok(Invocation {
         command,
-        at,
+        at: Some(clock::now()?),
         changed,
-    }
+    })
 }
 
 impl Run {
     /// Notes the command that resumes the run before it takes any step. The record keeps it
     /// with the run's next save, or with `kept` when the command made none, so a command that
     /// fails first leaves no entry.
-    pub(crate) fn resumed(&mut self, command: Vec<String>) {
-        self.record.invocations.push(invocation(command, None));
+    pub(crate) fn resumed(&mut self, command: Vec<String>) -> Result<(), String> {
+        self.record.invocations.push(invocation(command, None)?);
         self.resumed_unsaved = true;
+        Ok(())
     }
 
     /// Saves the resuming command noted by `resumed` unless a save already kept it.
@@ -45,7 +48,7 @@ impl Run {
         command: Vec<String>,
         changed: Option<Change>,
     ) -> Result<(), String> {
-        self.record.invocations.push(invocation(command, changed));
+        self.record.invocations.push(invocation(command, changed)?);
         self.save()
     }
 
@@ -81,7 +84,7 @@ impl Run {
         let changed = Change::Acted { action: number };
         self.record
             .invocations
-            .push(invocation(command, Some(changed)));
+            .push(invocation(command, Some(changed))?);
         self.save()?;
         Ok(action)
     }
@@ -389,7 +392,7 @@ mod tests {
     fn shown(command: &[&str]) -> String {
         let command = command.iter().map(|arg| (*arg).to_owned()).collect();
         let mut text = String::new();
-        commands(&mut text, &[invocation(command, None)]);
+        commands(&mut text, &[invocation(command, None).unwrap()]);
         text
     }
 

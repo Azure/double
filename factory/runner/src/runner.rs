@@ -267,7 +267,7 @@ fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> 
         run.stop_before(step)?;
     }
     if !started {
-        run.resumed(flags.line.to_vec());
+        run.resumed(flags.line.to_vec())?;
     }
     let outcome = dispatch::drive(&mut run, program, &mut io::stderr().lock())?;
     run.kept()?;
@@ -320,7 +320,7 @@ fn open(flags: &Flags<'_>) -> Result<Run, String> {
 fn next(flags: &Flags<'_>) -> Result<String, String> {
     let id = flags.one(RUN);
     let mut run = open(flags)?;
-    run.resumed(flags.line.to_vec());
+    run.resumed(flags.line.to_vec())?;
     let halt = run.next()?;
     run.kept()?;
     Ok(match halt {

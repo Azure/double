@@ -103,7 +103,7 @@ impl Run {
             attempt: pending.attempt,
             spent,
         };
-        let submitted = super::evidence::invocation(command, Some(changed));
+        let submitted = super::evidence::invocation(command, Some(changed))?;
         self.record.invocations.push(submitted);
         self.complete(id, Some(&bytes), Some(spent), None)
     }

@@ -32,6 +32,8 @@ impl Run {
             ));
         }
         let bytes = read_input(&self.workflow, name, file)?;
+        // Stamped before anything is written, so a refused command leaves nothing behind.
+        let mut entry = invocation(command, None)?;
         let from = self.record.inputs.get(name).copied();
         let changed = self.retain_input(name, &bytes)?;
         if changed {
@@ -41,7 +43,9 @@ impl Run {
         }
         let to = self.record.inputs.get(name).copied().unwrap_or_default();
         let name = name.to_owned();
-        self.invoked(command, Some(Change::Input { name, from, to }))?;
+        entry.changed = Some(Change::Input { name, from, to });
+        self.record.invocations.push(entry);
+        self.save()?;
         Ok(changed)
     }
 
@@ -63,7 +67,7 @@ impl Run {
             spent: recovered.charge(pending.reserved),
         };
         // The interruption saves the record once, with this command in it.
-        let entry = invocation(command, Some(change.clone()));
+        let entry = invocation(command, Some(change.clone()))?;
         self.record.invocations.push(entry);
         self.interrupted(pending, recovered)?;
         Ok(change)
