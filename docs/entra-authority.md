@@ -85,6 +85,10 @@ The matching-host configuration uses `https://login.microsoftonline.com` on port
 
 The suite uses the existing [fault rules](management.md#fault-rules) for bounded metadata and token failures. It does not replace authority responses in a client transport. Run `cargo test -j 6 --locked -p azure-double --test entra` for the HTTP regression tests.
 
+The packaged suite in `tests/acceptance/entra/suite.toml` selects the 19 locked cases from `pack.json` and records the 6 open cases as exclusions. Its 2 runners report each required case once, with the exact released-client test names. The client image contains both pinned MSAL.NET variants. The launchers configure certificates and host routing inside disposable containers only.
+
+The `Containerfile.client` build context contains published `standalone/` and `web/` outputs, `client.sh`, and synthetic `certs/` files. Restore each variant from its lockfile before publishing. The `Containerfile.product` context contains the Linux `product` executable, `product.sh`, and the same synthetic certificates. Keep private test keys out of the repository. The suite uses local images pinned by digest and runs without package downloads.
+
 ## Not implemented
 
 These scenarios retain open validation. Their expected results are not replaced with guessed behavior.

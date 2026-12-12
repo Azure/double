@@ -1,0 +1,9 @@
+FROM cc3f7a52630615499d9c7dcd77a8c96a0048536adef2e97c9e350c4596aba4a2 AS nss
+FROM 595c87e11b736dfaf20c025f7a90f39ab48f694e6495cab2c854db92ee1f76cb
+COPY --from=nss /usr/bin/certutil /usr/bin/certutil
+COPY standalone/*.dll standalone/*.json /clients/standalone/
+COPY web/*.dll web/*.json /clients/web/
+RUN ln -s /runner/.playwright /clients/standalone/.playwright && ln -s /runner/.playwright /clients/web/.playwright
+COPY certs /certs
+COPY client.sh /client.sh
+ENTRYPOINT ["/bin/bash", "/client.sh"]
