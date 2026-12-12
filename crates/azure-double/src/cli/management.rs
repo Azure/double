@@ -6,7 +6,8 @@
 //! Nothing here is written for one operation; the declaration is the whole command.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
+use std::fs;
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use azure_double_provider::{CommandGroup, Field, Kind, MANAGEMENT_PREFIX, Operation, usage_error};
@@ -239,7 +240,17 @@ fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Par
             return refuse("The value isn't UTF-8 text for", arg, help);
         };
         if let Some(field) = field {
-            values.push((*field, value.to_owned()));
+            if field.kind != Kind::Document {
+                values.push((*field, value.to_owned()));
+                continue;
+            }
+            match document(value) {
+                Ok(text) => values.push((*field, text)),
+                Err(problem) => {
+                    let problem = format!("{} {problem}, not", field.option());
+                    return refuse(&problem, OsStr::new(value), help);
+                }
+            }
         } else if arg == "--if-match" {
             if_match = Some(version(value));
         } else if arg == "--portal" {
@@ -283,10 +294,29 @@ fn version(value: &str) -> String {
     }
 }
 
+/// Reads a document field's JSON from the file `path`, or from standard input for `-`. Returns the
+/// text without a leading byte order mark, which some Windows editors and shells write, or what is
+/// wrong with it.
+fn document(path: &str) -> Result<String, String> {
+    let read = if path == "-" {
+        let mut text = String::new();
+        io::stdin().lock().read_to_string(&mut text).map(|_| text)
+    } else {
+        fs::read_to_string(path)
+    };
+    let text = read.map_err(|error| format!("needs a readable JSON file ({error})"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    match serde_json::from_str::<Value>(text) {
+        Ok(_) => Ok(text.to_owned()),
+        Err(error) => Err(format!("needs a JSON file ({error})")),
+    }
+}
+
 /// The JSON value for a field's option: a number or a boolean when the text is one and the field
-/// takes one, and otherwise the text, for the server to accept or explain.
+/// takes one, a document's JSON, and otherwise the text, for the server to accept or explain.
 fn typed(kind: Kind, value: &str) -> Value {
     match kind {
+        Kind::Document => serde_json::from_str(value).unwrap_or_else(|_| json!(value)),
         Kind::Integer => value
             .parse::<i64>()
             .map_or_else(|_| json!(value), Value::from),
@@ -339,8 +369,13 @@ fn command_help(operation: &Operation) -> String {
         } else {
             (format!("[{option}]"), "")
         };
+        let suffix = if field.kind == Kind::Document {
+            " Give a JSON file, or - for standard input."
+        } else {
+            ""
+        };
         usage_line.push(shown);
-        options.push((option, format!("{prefix}{}", field.summary)));
+        options.push((option, format!("{prefix}{}{suffix}", field.summary)));
     }
     if operation.changes_state() {
         usage_line.push("[--if-match <etag>]".to_owned());
@@ -454,6 +489,7 @@ mod tests {
         assert_eq!(typed(Kind::Boolean, "true"), json!(true));
         assert_eq!(typed(Kind::Boolean, "yes"), json!("yes"));
         assert_eq!(typed(Kind::Text, "42"), json!("42"));
+        assert_eq!(typed(Kind::Document, r#"{"a":1}"#), json!({ "a": 1 }));
         assert_eq!(version("2"), "\"2\"");
         assert_eq!(version("\"2\""), "\"2\"");
         assert_eq!(version("abc"), "abc");
