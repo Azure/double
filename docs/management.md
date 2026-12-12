@@ -100,7 +100,7 @@ After you add or change an operation, regenerate the reference with `UPDATE_REFE
 
 The Microsoft Entra directory, the tenants with their users, groups, applications, and service principals, lives in the `azure-double-directory` crate. [main.rs](../crates/azure-double/src/main.rs) creates one `Directory`, and the management operations hold it. Code that reads it takes one `Arc<Tenant>` per request with `Directory::tenant(id)` or `Directory::tenant_by_domain(name)`, so a request sees one consistent version of the tenant.
 
-`azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`.
+`azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`. `azure-double directory check tenant.json` runs the same check without a running Azure Double, and names the field to fix and its reference page; [Check a tenant document](cli.md#check-a-tenant-document) shows it.
 
 A tenant document is a JSON object with up to seven keys. Each holds resources in the shape that Microsoft Graph v1.0 publishes for that resource type, with the IDs you choose:
 
