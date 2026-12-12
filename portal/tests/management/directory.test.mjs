@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TENANT, GUID, at, documentOf, fixture, openDirectory, seed, startDirectory } from "./directory.mjs";
-import { PREFIX, WAIT, cli, getJson, startInstance } from "./harness.mjs";
+import { PREFIX, WAIT, cli, documentFiles, getJson, recordingProxy, requestShape, runShown, startInstance } from "./harness.mjs";
 import { browserIn, openPage, press, readList, readTable, settled } from "./pages.mjs";
 
 // The directory stores a group's members as relative references, whatever address the document
@@ -248,4 +248,87 @@ test("delete_and_undo", async (t) => {
   assert.equal(back.users.find((user) => user.id === riley).passwordProfile.password, "Harness-Pass-1!");
   assert.equal(back.groups.find((group) => group.id === "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241")["members@odata.bind"].length, 2);
   assert.equal((await sent()).findLast((request) => request.method === "POST").path, `${PREFIX}/tenants`);
+});
+
+// Each change made on the Directory page, then made with the command the page shows, or with the
+// command the portal guide pairs with a control that shows none, sends the same request and leaves
+// the same tenant at the same version.
+test("same_change_both_ways", async (t) => {
+  const viaPortal = await startDirectory(t);
+  const viaCli = await startDirectory(t);
+  const proxy = await recordingProxy(t, viaCli.portal);
+  const files = await documentFiles(t);
+  const executable = process.env.AZURE_DOUBLE;
+  const succeeded = (what, ran) => assert.equal(ran.code, 0, `${what}: ${ran.stderr}`);
+  const run = async (args) => succeeded(args.join(" "), await cli(args, proxy.url, executable));
+  const runLine = async (line, replacements) => succeeded(line, await runShown(line, proxy.url, executable, replacements));
+  // Reads what a script reads before a delete, straight from the instance, so only changes pass the proxy.
+  const read = async (args) => JSON.parse((await cli([...args, "--output", "json"], viaCli.portal, executable)).stdout);
+  const bareVersion = (etag) => etag.replaceAll('"', "");
+  const { page, sent } = await openPage(t, viaPortal.portal, "directory.html");
+  const notice = page.locator("#directory-notice");
+
+  const importer = page.locator('form[data-command="azure-double tenant import"]');
+  await importer.getByLabel("Tenant document file").setInputFiles(fixture);
+  const importLine = await importer.locator("[data-command-line]").innerText();
+  assert.equal(importLine, "azure-double tenant import --document contoso-tenant.json");
+  await press(page, importer.getByRole("button", { name: "Import" }));
+  await runLine(importLine, { "contoso-tenant.json": fixture });
+
+  await page.getByLabel("Collection", { exact: true }).selectOption({ label: "Users" });
+  await settled(page);
+  await press(page, page.getByRole("button", { name: "New user" }));
+  const created = region(page, "New user");
+  const id = await created.getByLabel("Id", { exact: true }).inputValue();
+  await created.getByLabel("Display name", { exact: true }).fill("Pat Portal");
+  await created.getByLabel("User principal name", { exact: true }).fill("pat.portal@contoso.example");
+  await created.getByLabel("Mail nickname", { exact: true }).fill("pat.portal");
+  await created.getByLabel("Password", { exact: true }).fill("Harness-Pass-2!");
+  const user = {
+    id, displayName: "Pat Portal", userPrincipalName: "pat.portal@contoso.example", mailNickname: "pat.portal",
+    userType: "Member", accountEnabled: true, passwordProfile: { password: "Harness-Pass-2!", forceChangePasswordNextSignIn: false },
+  };
+  const resourceFile = (scope) => scope.locator("details pre").textContent();
+  assert.deepEqual(JSON.parse(await resourceFile(created)), user);
+  const createLine = await created.locator("[data-command-line]").innerText();
+  assert.equal(createLine, `azure-double tenant resource set --tenant ${TENANT} --collection users --id ${id} --resource user.json`);
+  await press(page, created.getByRole("button", { name: "Save" }));
+  await runLine(createLine, { "user.json": files("user", JSON.stringify(user)) });
+
+  const editor = region(page, "Edit Pat Portal");
+  await editor.getByLabel("Display name", { exact: true }).fill("Pat Portal Lab");
+  const renamed = { ...user, displayName: "Pat Portal Lab" };
+  assert.deepEqual(JSON.parse(await resourceFile(editor)), renamed);
+  const editLine = await editor.locator("[data-command-line]").innerText();
+  assert.match(editLine, new RegExp(`^azure-double tenant resource set --tenant ${TENANT} --collection users --id ${id} --resource user\\.json --if-match \\d+$`));
+  await press(page, editor.getByRole("button", { name: "Save" }));
+  await runLine(editLine, { "user.json": files("renamed", JSON.stringify(renamed)) });
+
+  const stored = await read(["tenant", "resource", "show", "--tenant", TENANT, "--collection", "users", "--id", id]);
+  await press(page, editor.getByRole("button", { name: "Delete" }));
+  assert.equal(await notice.getByRole("status").innerText(), "Deleted Pat Portal Lab.");
+  await run(["tenant", "resource", "delete", "--tenant", TENANT, "--collection", "users", "--id", id, "--if-match", bareVersion(stored.etag)]);
+  await press(page, notice.getByRole("button", { name: "Undo" }));
+  assert.equal(await notice.getByRole("status").innerText(), "Restored Pat Portal Lab.");
+  await run(["tenant", "resource", "set", "--tenant", TENANT, "--collection", "users", "--id", id,
+    "--resource", files("restored", JSON.stringify(stored.document))]);
+
+  const tenant = await read(["tenant", "show", "--tenant", TENANT]);
+  await press(page, page.getByRole("button", { name: "Delete tenant" }));
+  assert.equal(await notice.getByRole("status").innerText(), "Deleted Contoso Harness.");
+  await run(["tenant", "delete", "--tenant", TENANT, "--if-match", bareVersion(tenant.etag)]);
+  await press(page, notice.getByRole("button", { name: "Undo" }));
+  assert.equal(await notice.getByRole("status").innerText(), "Restored Contoso Harness.");
+  await run(["tenant", "import", "--document", files("tenant", JSON.stringify(tenant.document))]);
+
+  // The same changes: import, create, edit, delete, undo, delete the tenant, and undo.
+  const changes = (requests) => requests.filter((request) => request.method !== "GET");
+  const byPortal = changes(await sent());
+  assert.deepEqual(byPortal.map((request) => request.method), ["POST", "PUT", "PUT", "DELETE", "PUT", "DELETE", "POST"]);
+  assert.deepEqual(byPortal, changes(proxy.requests.map(requestShape)));
+  // The same tenant, at the same version.
+  const shown = async ({ portal }) => (await getJson(portal, `${PREFIX}/tenants/${TENANT}`)).body;
+  const [left, right] = [await shown(viaPortal), await shown(viaCli)];
+  assert.equal(left.document.users.find((candidate) => candidate.id === id).displayName, "Pat Portal Lab");
+  assert.deepEqual(left, right);
 });

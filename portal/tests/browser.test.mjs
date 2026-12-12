@@ -248,20 +248,59 @@ eachTheme("theme_follows_the_os", async (t, theme) => {
   }
 });
 
-eachTheme("empty_state_says_no_services_installed", async (t, theme) => {
+eachTheme("services_lists_what_the_instance_declares", async (t, theme) => {
   const { page, base, waitForStatus } = await openPortal(t, theme);
   await page.goto(base + "index.html");
   await waitForStatus();
-  const services = page.getByRole("region", { name: "Services" });
-  assert.ok(await services.isVisible());
-  assert.equal(await services.getByRole("heading", { level: 2, name: "Services" }).count(), 1);
-  const message = services.getByText("No services installed", { exact: true });
-  assert.ok(await message.isVisible());
-  assert.match(await services.ariaSnapshot(), /No services installed/);
-  assert.match(await services.ariaSnapshot(), /appear here/i);
-  await page.goto(base + "about.html");
+  const services = () => page.getByRole("region", { name: "Services" });
+  assert.equal(await services().getByRole("heading", { level: 2, name: "Services" }).count(), 1);
+  // Grouped as the Management page groups its forms: by the first word of each operation's noun,
+  // in the order the listing declares them.
+  const { operations } = await (await fetch(new URL("api/management", base))).json();
+  const groups = new Map();
+  for (const { noun } of operations) {
+    const area = noun.split(" ")[0];
+    groups.set(area, (groups.get(area) ?? 0) + 1);
+  }
+  const expected = [...groups].map(([area, n]) =>
+    `${area[0].toUpperCase()}${area.slice(1)} · ${n} management operation${n === 1 ? "" : "s"}`);
+  assert.ok(expected.includes("Tenant · 8 management operations"), expected.join("; "));
+  assert.deepEqual(await services().getByRole("listitem").allInnerTexts(), expected);
+  assert.equal(await services().getByText("No services installed").count(), 0);
+
+  // Overview shows the list again when the navigation brings it back from About.
+  await Promise.all([page.waitForURL(base + "about.html"), page.getByRole("link", { name: "About", exact: true }).click()]);
   await waitForStatus();
-  assert.equal(await page.getByRole("region", { name: "Services" }).count(), 0);
+  assert.equal(await services().count(), 0);
+  await Promise.all([page.waitForURL(base + "index.html"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
+  await waitForStatus();
+  await services().getByRole("listitem").first().waitFor();
+  assert.deepEqual(await services().getByRole("listitem").allInnerTexts(), expected);
+
+  // The link opens the Management page, which loads as its own document.
+  await Promise.all([page.waitForURL(base + "management.html"),
+    services().getByRole("link", { name: "Open Management", exact: true }).click()]);
+  await waitForStatus();
+  assert.ok(await page.getByRole("heading", { name: "Management", level: 1 }).isVisible());
+});
+
+test("services_say_none_installed_only_when_nothing_is_declared", async (t) => {
+  const { page, base, waitForStatus } = await openPortal(t, "light");
+  const services = page.getByRole("region", { name: "Services" });
+  await page.route("**/api/management", (route) => route.fulfill({ json: { operations: [] } }));
+  await page.goto(base + "index.html");
+  await waitForStatus();
+  assert.ok(await services.getByText("No services installed", { exact: true }).isVisible());
+  assert.match(await services.ariaSnapshot(), /appear here/i);
+  assert.equal(await services.getByRole("listitem").count(), 0);
+
+  // A listing that can't be read says so, and doesn't claim that nothing is installed.
+  await page.unroute("**/api/management");
+  await page.route("**/api/management", (route) => route.abort("aborted"));
+  await page.goto(base + "index.html");
+  await waitForStatus();
+  await services.getByText("The installed services are unavailable.", { exact: true }).waitFor();
+  assert.equal(await services.getByText("No services installed").count(), 0);
 });
 
 test("local_files_navigate_offline", async (t) => {
@@ -270,6 +309,8 @@ test("local_files_navigate_offline", async (t) => {
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
   await page.goto(new URL("index.html", dist).href);
+  await page.getByRole("region", { name: "Services" })
+    .getByText("Start the portal server to see the installed services.", { exact: true }).waitFor();
   await page.getByRole("link", { name: "About", exact: true }).click();
   // The click returns once the navigation starts; wait for About to load before reading it.
   await page.waitForURL((url) => url.href === new URL("about.html", dist).href);
