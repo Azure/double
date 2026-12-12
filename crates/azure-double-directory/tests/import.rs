@@ -157,7 +157,7 @@ fn the_seed_imports_with_the_ids_the_caller_chose() {
         .iter()
         .map(|collection| tenant.resources(*collection).count())
         .collect();
-    assert_eq!(counts, [1, 4, 4, 2, 3, 2, 1]);
+    assert_eq!(counts, [1, 4, 4, 2, 3, 2, 1, 0]);
 
     let riley = tenant
         .user_by_principal_name("Riley.Reader@contoso.example")
