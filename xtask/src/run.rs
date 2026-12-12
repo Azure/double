@@ -8,8 +8,9 @@ use std::error::Error;
 use std::fs;
 use std::io::{self, Write};
 use std::num::NonZeroU16;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+pub(crate) use engine::LABEL;
 use manifest::{Manifest, Resource};
 use types::{Kind, Port, Runtime, State};
 
@@ -188,4 +189,55 @@ fn cleanup(run: &Manifest) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A run that another task drives from its own process with Podman. It records each container
+/// before the task creates it, and its cleanup removes exactly the containers it recorded.
+pub(crate) struct Run {
+    root: PathBuf,
+    /// The run's ID, which each recorded container carries in its `LABEL`.
+    pub id: String,
+}
+
+impl Run {
+    /// Starts a run for this worktree.
+    pub(crate) fn start() -> Result<Self> {
+        let root = crate::workspace_root().canonicalize()?;
+        let id = Manifest::start(&root, Runtime::Podman)?.id;
+        Ok(Self { root, id })
+    }
+
+    /// Records a container for `role` and returns its name. Create the container with that name
+    /// and with `LABEL` set to the run's ID.
+    pub(crate) fn reserve_container(&self, role: &str) -> Result<String> {
+        let r = Resource::new(&self.id, Kind::Container, role)?;
+        Manifest::update(&self.root, &self.id, Runtime::Podman, |run| record(run, &r))?;
+        Ok(r.name)
+    }
+
+    /// Removes the containers the run recorded and created.
+    pub(crate) fn cleanup(&self) -> Result<()> {
+        cleanup(&Manifest::load(&self.root, &self.id, Runtime::Podman)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_records_each_container_before_the_task_creates_it() {
+        let run = Run::start().unwrap();
+        let name = run.reserve_container("machine").unwrap();
+        assert_eq!(name, format!("double-{}-machine", run.id));
+        run.reserve_container("machine").unwrap_err();
+        let manifest = Manifest::load(&run.root, &run.id, Runtime::Podman).unwrap();
+        let [container] = manifest.resources.as_slice() else {
+            panic!("expected one recorded resource");
+        };
+        assert!(container.kind == Kind::Container);
+        assert_eq!(container.name, name);
+        assert!(container.state == State::Pending);
+        fs::remove_dir_all(&manifest.dir).unwrap();
+    }
 }
