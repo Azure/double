@@ -67,10 +67,33 @@ fn verify(
     let Some(origin) = call.origins.get(Host::Authority) else {
         return false;
     };
-    let audience = format!(
-        "{origin}{}/oauth2/v2.0/token",
-        call.param("tenant").unwrap_or_default()
-    );
+    // The certificate-credentials page names the token endpoint as the audience, and MSAL.NET
+    // signs the endpoint it called. A listener bound at `127.0.0.1` is also called as `localhost`,
+    // so the audience may name the bound origin or the host the request names on the same port.
+    let endpoint = |origin: &str| {
+        format!(
+            "{origin}{}/oauth2/v2.0/token",
+            call.param("tenant").unwrap_or_default()
+        )
+    };
+    let called = call
+        .request
+        .uri()
+        .authority()
+        .map(azure_double_provider::http::uri::Authority::as_str)
+        .or_else(|| {
+            call.request
+                .headers()
+                .get("host")
+                .and_then(|host| host.to_str().ok())
+        })
+        .and_then(|authority| called_origin(origin, authority))
+        .map(|called| endpoint(&called));
+    let audience = |claim: &Value| {
+        claim
+            .as_str()
+            .is_some_and(|aud| aud == endpoint(origin) || called.as_deref() == Some(aud))
+    };
     // MSAL.NET signs PS256 with `x5t#S256` for Microsoft Entra authorities. For generic OpenID
     // Connect authorities, or when the key cannot sign with PSS, it signs RS256 with the SHA-1
     // `x5t` thumbprint.
@@ -81,7 +104,7 @@ fn verify(
     };
     if claims["iss"] != client
         || claims["sub"] != client
-        || claims["aud"] != audience
+        || !audience(&claims["aud"])
         || claims["jti"].as_str().is_none_or(str::is_empty)
         || numeric_date(&claims["nbf"]).is_none_or(|nbf| nbf > now)
         || numeric_date(&claims["exp"]).is_none_or(|exp| exp <= now)
@@ -146,10 +169,117 @@ fn public_key(certificate: &[u8]) -> Option<&[u8]> {
     bits.strip_prefix(&[0])
 }
 
+/// The origin a client called, `scheme://host[:port]/`, when its request names this listener under
+/// another host name, such as `localhost` for a listener bound at `127.0.0.1`. `None` when the
+/// request's authority names another port or isn't a host and optional port.
+fn called_origin(bound: &str, authority: &str) -> Option<String> {
+    let (scheme, address) = bound.split_once("://")?;
+    let default = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let (_, port) = host_and_port(address.trim_end_matches('/'), default)?;
+    let (host, called) = host_and_port(authority, default)?;
+    if called != port {
+        return None;
+    }
+    Some(if port == default {
+        format!("{scheme}://{host}/")
+    } else {
+        format!("{scheme}://{host}:{port}/")
+    })
+}
+
+/// Splits an RFC 9110 `Host` value into its lowercase host and its port, or the scheme's
+/// `default` port when it names none.
+fn host_and_port(authority: &str, default: u16) -> Option<(String, u16)> {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let (address, port) = rest.split_once(']')?;
+            address.parse::<std::net::Ipv6Addr>().ok()?;
+            (&authority[..address.len() + 2], port)
+        }
+        None => authority
+            .find(':')
+            .map_or((authority, ""), |colon| authority.split_at(colon)),
+    };
+    let port = match port {
+        "" => default,
+        port => {
+            let digits = port.strip_prefix(':')?;
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse().ok()?
+        }
+    };
+    let named = host.starts_with('[')
+        || (!host.is_empty()
+            && host
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'.'));
+    named.then(|| (host.to_ascii_lowercase(), port))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Value, numeric_date};
+    use super::{Value, called_origin, numeric_date};
     use serde_json::json;
+
+    #[test]
+    fn a_host_name_for_the_bound_listener_is_the_called_origin() {
+        let plain = "http://127.0.0.1:17412/";
+        assert_eq!(
+            called_origin(plain, "localhost:17412").as_deref(),
+            Some("http://localhost:17412/")
+        );
+        assert_eq!(
+            called_origin(plain, "127.0.0.1:17412").as_deref(),
+            Some("http://127.0.0.1:17412/")
+        );
+        assert_eq!(
+            called_origin(plain, "[::1]:17412").as_deref(),
+            Some("http://[::1]:17412/")
+        );
+        let secure = "https://login.microsoftonline.com/";
+        for authority in ["localhost", "LOCALHOST", "localhost:443"] {
+            assert_eq!(
+                called_origin(secure, authority).as_deref(),
+                Some("https://localhost/"),
+                "{authority}"
+            );
+        }
+        assert_eq!(
+            called_origin(secure, "login.microsoftonline.com").as_deref(),
+            Some(secure)
+        );
+        assert_eq!(
+            called_origin("https://localhost:8443/", "[::1]:8443").as_deref(),
+            Some("https://[::1]:8443/")
+        );
+    }
+
+    #[test]
+    fn another_port_or_a_malformed_authority_is_not_the_called_origin() {
+        for (bound, authority) in [
+            ("http://127.0.0.1:17412/", "localhost:17499"),
+            ("http://127.0.0.1:17412/", "localhost"),
+            ("http://127.0.0.1:17412/", "localhost:"),
+            ("http://127.0.0.1:17412/", ""),
+            ("http://127.0.0.1:17412/", "user@localhost:17412"),
+            ("http://127.0.0.1:17412/", "localhost:17412/path"),
+            ("http://127.0.0.1:17412/", "local host:17412"),
+            ("http://127.0.0.1:17412/", "localhost:+17412"),
+            ("http://127.0.0.1:17412/", "[::1"),
+            ("http://127.0.0.1:17412/", "[zz]:17412"),
+            ("https://login.microsoftonline.com/", "localhost:8443"),
+            ("https://login.microsoftonline.com/", "localhost:80"),
+            ("ftp://127.0.0.1:21/", "localhost:21"),
+        ] {
+            assert_eq!(called_origin(bound, authority), None, "{bound} {authority}");
+        }
+    }
 
     #[test]
     fn numeric_dates_are_numbers_or_strings_of_digits() {

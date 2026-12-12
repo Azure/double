@@ -92,6 +92,59 @@ static partial class Acceptance
     }
   }
 
+  /// <summary>
+  /// The certificate-credentials page names the token endpoint as an assertion's <c>aud</c>, and
+  /// MSAL.NET signs the endpoint it called. A client configured with <c>localhost</c> for the
+  /// authority's listener names <c>localhost</c> and gets a token. An assertion naming another port,
+  /// or a request naming another port in its <c>Host</c>, still fails client authentication.
+  /// </summary>
+  public static async Task test_msal_assertion_audience_names_the_host_called()
+  {
+    var (rsa, certificate) = await Certificate();
+    using (rsa) using (certificate)
+    {
+      var origin = new UriBuilder(Origin) { Host = "localhost" }.Uri;
+      string called = origin.GetLeftPart(UriPartial.Authority);
+      string endpoint = $"{called}/{Tenant}/oauth2/v2.0/token";
+      var sink = new AssertionSink();
+      Phase = "MSAL.NET through localhost";
+      var result = await ConfidentialClientApplicationBuilder.Create(Client)
+          .WithCertificate(certificate).WithAuthority($"{called}/{Tenant}").WithInstanceDiscovery(false)
+          .WithHttpClientFactory(new RecordingMsalHttp(sink)).Build()
+          .AcquireTokenForClient(new[] { DefaultScope }).ExecuteAsync();
+      CheckAssertion(sink.Assertion, certificate, true, false);
+      var claims = JsonNode.Parse(Base64UrlEncoder.Decode(sink.Assertion!.Split('.')[1]))!;
+      Check(claims["aud"]!.GetValue<string>() == endpoint);
+      var token = await Validate(result.AccessToken, Resource);
+      Check(token.GetClaim("roles").Value.Contains("Data.Read"));
+
+      string elsewhere = new UriBuilder(origin) { Port = origin.Port + 1 }.Uri.GetLeftPart(UriPartial.Authority);
+      foreach (var (phase, host, audience) in new[] {
+                ("assertion names another port", (string?)null, $"{elsewhere}/{Tenant}/oauth2/v2.0/token"),
+                ("Host and assertion name another port", new Uri(elsewhere).Authority, $"{elsewhere}/{Tenant}/oauth2/v2.0/token") })
+      {
+        Phase = phase;
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+          Content = new FormUrlEncodedContent(new Dictionary<string, string>
+          {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = Client,
+            ["scope"] = DefaultScope,
+            ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ["client_assertion"] = Assertion(rsa, certificate, audience: audience)
+          })
+        };
+        if (host != null) request.Headers.Host = host;
+        using var response = await Http.SendAsync(request);
+        var body = (JsonObject)JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Check(response.StatusCode == System.Net.HttpStatusCode.Unauthorized);
+        Check(body["error"]!.GetValue<string>() == "invalid_client");
+        Check(body["access_token"] == null && body["refresh_token"] == null && body["id_token"] == null);
+      }
+    }
+  }
+
   public static async Task test_certificate_credential_rejection()
   {
     var (rsa, certificate) = await Certificate();

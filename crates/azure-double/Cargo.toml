@@ -27,6 +27,7 @@ tokio-rustls = { version = "0.26.4", default-features = false }
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "process", "std"] }
 
 [dev-dependencies]
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
 ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 
