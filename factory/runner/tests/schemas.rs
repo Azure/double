@@ -122,11 +122,11 @@ fn scenario_review_needs_the_review() {
 }
 
 #[test]
-fn evaluation_lists_no_faulty_examples() {
+fn evaluation_refuses_an_unlisted_field() {
     let mut evaluation = fixture("returned/check-and-repair.json");
     accepted("evaluation.schema.json", &evaluation);
 
-    evaluation["faulty_examples"] = json!({});
+    evaluation["unlisted"] = json!({});
     rejected("evaluation.schema.json", &evaluation);
 }
 
