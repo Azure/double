@@ -14,6 +14,9 @@ const AGENTS: [&str; 10] = [
     "avery", "dana", "ellis", "iris", "linden", "marin", "noor", "quinn", "rowan", "sage",
 ];
 
+/// The usage line in `factory/runner/README.md` for the command that starts a factory run.
+const LAUNCH: &str = "runner start --state STATE --run RUN --workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...";
+
 fn normalize(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
@@ -25,7 +28,8 @@ fn fresh_session_finds_agents() {
         &mut profile.copilot(),
         "fresh",
         "List every custom agent you can hand a task to, by its exact agent type, one per line. \
-         Don't run any tools.",
+         Then print the command that starts a factory run, exactly as your session context \
+         gives it, on a line that starts with LAUNCH:. Don't run any tools.",
     );
     let table = fs::read_to_string(
         profile
@@ -55,6 +59,11 @@ fn fresh_session_finds_agents() {
             "the session did not list azure-double:{agent}: {reply}"
         );
     }
+    let launch = reply
+        .lines()
+        .find(|line| line.trim_start().starts_with("LAUNCH:"))
+        .unwrap_or_default();
+    assert!(launch.contains(LAUNCH), "no launch command in: {reply}");
 }
 
 #[test]

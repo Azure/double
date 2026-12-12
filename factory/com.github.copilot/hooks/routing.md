@@ -14,3 +14,13 @@ The Azure Double factory plugin is installed. Each agent below is a part-time ex
 | `azure-double:quinn` | Reviews Rust implementation and state-engine design. Use for Rust code review and state-engine questions. |
 | `azure-double:rowan` | Repairs implementation or workflow defects identified by a check. Use when a failing check reports a defect to fix. |
 | `azure-double:sage` | Writes scenarios and identifies missing reference evidence. Use to turn contracts and client analysis into acceptance scenarios. |
+
+## Start a factory run
+
+From the root of an Azure Double checkout, build the runner with `cargo build --locked -p factory-runner` and put `target/debug` on `PATH`. Then start a run of a workflow definition:
+
+```text
+runner start --state STATE --run RUN --workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...
+```
+
+`STATE` is the factory's state directory, which must be outside every Git working tree. `RUN` identifies the run and uses only ASCII letters, digits, and hyphens. `FILE` is the workflow definition. `UNITS` is the spending authorized for the whole run, in the units of the definition's `spending` limits. Step commands and checks run in `DIR`, which defaults to the current directory. Each `--input` gives one workflow input from a file. `start` checks the definition and keeps the run record, with the workflow text and the supplied inputs, under `STATE`. `runner next --state STATE --run RUN` then takes the run's steps and prints a work order for each agent step, and `runner status --state STATE --run RUN` prints the record. The runner guide at `factory/runner/README.md` describes the definition format and the other runner commands.
