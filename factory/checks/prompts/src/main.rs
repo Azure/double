@@ -16,6 +16,7 @@
 //! - `prompts --pull-request FILE --state DIR --run ID` checks that a pull request draft
 //!   carries the runner's summary of the run under a `## Workflow run` heading.
 mod coverage;
+mod external;
 mod late;
 mod proof;
 mod record;

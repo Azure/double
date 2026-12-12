@@ -1,0 +1,126 @@
+//! Operations a released client calls on another service, such as the token endpoint or ARM
+//! cloud metadata: discovery records each one with the service that provides it and the client
+//! source that calls it, and the scenarios leave its behavior to that service's run.
+use crate::support::{Tree, fixture, scenario};
+use serde_json::{Value, json};
+
+/// The scope's name for the other service's operation.
+const TOKEN: &str = "Acquire a token with a client secret";
+
+/// The file in the released client's repository, at its pinned commit, that sends the request.
+const CALLER: &str = "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/identity/azure-identity/azure/identity/_internal/aad_client_base.py";
+
+/// The scope fixture with the token request in scope, provided by `provider` when one is named.
+fn scope_with_token(provider: Option<&str>) -> Value {
+    let mut scope = fixture("select-scope");
+    let mut token = json!({
+        "name": TOKEN,
+        "method": "POST",
+        "path": "/{tenant}/oauth2/v2.0/token",
+        "plane": "identity",
+        "api_version": "none",
+        "source": { "location": "https://learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow", "retrieved_on": "2026-12-12" }
+    });
+    if let Some(provider) = provider {
+        token["provided_by"] = json!(provider);
+    }
+    scope["operations"].as_array_mut().unwrap().push(token);
+    scope
+}
+
+/// The discovery fixture with the token request recorded as another service's operation.
+fn discovery_with_token() -> Value {
+    let mut discovery = fixture("discover-behavior");
+    discovery["external_operations"] = json!([{
+        "name": TOKEN,
+        "method": "POST",
+        "path": "/{tenant}/oauth2/v2.0/token",
+        "provided_by": "Microsoft Entra ID",
+        "sources": [CALLER]
+    }]);
+    discovery
+}
+
+/// An operation another service provides is discovered when discovery records it with that
+/// service and a released client's source that calls it, under every contract.
+pub(crate) fn other_service_operation_is_recorded_as_provided() {
+    let tree = Tree::new("external-discover");
+    let scope = scope_with_token(Some("Microsoft Entra ID"));
+    let discovery = discovery_with_token();
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+    tree.check_pinned("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+
+    let unprovided = scope_with_token(None);
+    tree.check_pinned(
+        "discover-behavior",
+        &discovery,
+        &[("select-scope", &unprovided)],
+    )
+    .passes("discover-behavior");
+
+    let mut missing = discovery.clone();
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("external_operations");
+    tree.check_with("discover-behavior", &missing, &[("select-scope", &scope)])
+        .names(&format!(
+            "discover-behavior: operation-undiscovered: {TOKEN}"
+        ));
+
+    let mut documented = discovery.clone();
+    documented["external_operations"][0]["sources"] = json!([
+        "https://learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow"
+    ]);
+    tree.check_with(
+        "discover-behavior",
+        &documented,
+        &[("select-scope", &scope)],
+    )
+    .names(&format!("discover-behavior: external-unsourced: {TOKEN}"));
+
+    let mut own = discovery;
+    let service = own["service"].clone();
+    own["external_operations"][0]["provided_by"] = service;
+    tree.check_with("discover-behavior", &own, &[("select-scope", &scope)])
+        .names(&format!("discover-behavior: external-self: {TOKEN}"));
+}
+
+/// The scenarios need no scenario for another service's operation and may name it among what a
+/// scenario's flow calls, but a scenario that tests only such operations belongs to that
+/// service's run.
+pub(crate) fn other_service_operation_needs_no_scenario() {
+    let tree = Tree::new("external-scenarios");
+    let scope = scope_with_token(Some("Microsoft Entra ID"));
+    let discovery = discovery_with_token();
+    let inputs = [("select-scope", &scope), ("discover-behavior", &discovery)];
+    let scenarios = fixture("write-and-validate-scenarios");
+    tree.check_with("write-and-validate-scenarios", &scenarios, &inputs)
+        .passes("write-and-validate-scenarios");
+
+    let unprovided = scope_with_token(None);
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &scenarios,
+        &[
+            ("select-scope", &unprovided),
+            ("discover-behavior", &discovery),
+        ],
+    )
+    .passes("write-and-validate-scenarios");
+
+    let mut calls = scenarios.clone();
+    scenario(&mut calls, "rg-create-or-update")["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(TOKEN));
+    tree.check_with("write-and-validate-scenarios", &calls, &inputs)
+        .passes("write-and-validate-scenarios");
+
+    let mut only = scenarios;
+    scenario(&mut only, "rg-created-vs-existing")["covers"] = json!([TOKEN]);
+    tree.check_with("write-and-validate-scenarios", &only, &inputs)
+        .names("write-and-validate-scenarios: external-only-scenario: rg-created-vs-existing");
+}

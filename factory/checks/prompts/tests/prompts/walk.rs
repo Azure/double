@@ -311,3 +311,74 @@ pub(crate) fn pull_request_carries_the_run_summary() {
     assert_ne!(altered, draft);
     check("altered.md", &altered).names("publish-results: workflow-run-mismatch: ");
 }
+
+/// A run in progress takes newer prompts, schemas, and check program from its working
+/// directory, but keeps the workflow it started with, and so its contract.
+pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
+    let walk = Walk::new("walk-upgrade", &fixture("references"), &[]);
+    let work = walk.tree.work();
+    let workflow = work.join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let pinned = current.replace(", --contract, \"2\"", "");
+    assert_ne!(pinned, current);
+    let template = work.join("factory/prompts/service-build/discover-behavior.md");
+    let newer = fs::read_to_string(&template).unwrap();
+    fs::write(&workflow, &pinned).unwrap();
+    fs::write(&template, "Earlier discovery prompt.\n").unwrap();
+
+    let mut start = vec!["--workflow", WORKFLOW, "--budget", "1000", "--workdir"];
+    let dir = work.display().to_string();
+    start.push(&dir);
+    for input in &walk.inputs {
+        start.extend(["--input", input]);
+    }
+    walk.runner("up", "start", &start);
+    let order =
+        |walk: &Walk| -> Value { serde_json::from_str(&walk.runner("up", "next", &[])).unwrap() };
+    let submit = |walk: &Walk, step: &str, output: &Value| {
+        let file = walk.tree.write(&format!("{step}-output"), output);
+        let file = file.display().to_string();
+        let args = ["--step", step, "--output", &file, "--spent", "1"];
+        walk.runner("up", "submit", &args);
+    };
+    // The earlier contract recorded no experiences in scope or discovery.
+    let mut scope = fixture("select-scope");
+    scope.as_object_mut().unwrap().remove("experiences");
+    assert_eq!(order(&walk)["step"], "select-scope");
+    submit(&walk, "select-scope", &scope);
+
+    // The operator puts the newer workflow, schemas, and prompts in the working directory.
+    fs::write(&workflow, &current).unwrap();
+    fs::write(&template, &newer).unwrap();
+
+    let dispatched = order(&walk);
+    assert_eq!(dispatched["step"], "discover-behavior");
+    let prompt = fs::read_to_string(dispatched["prompt"].as_str().unwrap()).unwrap();
+    let first = newer.lines().find(|line| !line.trim().is_empty()).unwrap();
+    assert!(
+        prompt.contains(first),
+        "the newer prompt wasn't dispatched: {prompt}"
+    );
+
+    // A rule that applies under every contract takes effect.
+    let mut discovery = fixture("discover-behavior");
+    discovery.as_object_mut().unwrap().remove("experiences");
+    let mut unsourced = discovery.clone();
+    unsourced["external_operations"] = json!([{
+        "name": "Acquire a token with a client secret",
+        "method": "POST",
+        "path": "/{tenant}/oauth2/v2.0/token",
+        "provided_by": "Microsoft Entra ID",
+        "sources": ["https://learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow"]
+    }]);
+    submit(&walk, "discover-behavior", &unsourced);
+    let status = walk.runner("up", "status", &[]);
+    assert!(status.contains("external-unsourced"), "{status}");
+
+    // A field the newer contract requires stays optional for the run's pinned contract.
+    assert_eq!(order(&walk)["step"], "discover-behavior");
+    submit(&walk, "discover-behavior", &discovery);
+    let next = order(&walk);
+    let status = walk.runner("up", "status", &[]);
+    assert_eq!(next["step"], "write-and-validate-scenarios", "{status}");
+}

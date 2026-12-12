@@ -178,6 +178,31 @@
       "minProperties": 1,
       "additionalProperties": { "$ref": "common.schema.json#/$defs/condition" }
     },
-    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" },
+    "external_operations": {
+      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration and its signing keys, or ARM cloud metadata. Each names the service that provides it and the released client source that sends it. This service's build never implements them, and that service's run owns their scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "method", "path", "provided_by", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+          "path": {
+            "description": "The request path the client sends, with parameters in braces and without the host or query.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "provided_by": {
+            "description": "The service that answers the operation, never the service this run builds.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The released client files that send the request, each as <repository>/blob/<commit>/<path> for a client this discovery analyzed at its pinned commit.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    }
   }
 }

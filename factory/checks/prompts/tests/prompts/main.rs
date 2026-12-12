@@ -16,6 +16,7 @@ mod adapter;
 mod contract;
 mod coverage;
 mod early;
+mod external;
 mod late;
 mod proof;
 mod stand_in;
@@ -140,6 +141,14 @@ const TESTS: &[(&str, fn())] = &[
         coverage::pinned_runs_keep_their_contract,
     ),
     (
+        "other_service_operation_is_recorded_as_provided",
+        external::other_service_operation_is_recorded_as_provided,
+    ),
+    (
+        "other_service_operation_needs_no_scenario",
+        external::other_service_operation_needs_no_scenario,
+    ),
+    (
         "implemented_claim_names_its_test",
         proof::implemented_claim_names_its_test,
     ),
@@ -166,6 +175,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "pull_request_carries_the_run_summary",
         walk::pull_request_carries_the_run_summary,
+    ),
+    (
+        "in_flight_run_takes_newer_files_but_keeps_its_contract",
+        walk::in_flight_run_takes_newer_files_but_keeps_its_contract,
     ),
 ];
 

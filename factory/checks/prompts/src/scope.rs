@@ -1,5 +1,5 @@
 //! Rules for the scope and discovery outputs that compare them with each other and the design.
-use crate::{Defect, defect};
+use crate::{Defect, defect, external};
 use serde_json::Value;
 
 /// The array at `key`, or nothing.
@@ -71,13 +71,13 @@ fn request(operation: &Value) -> Option<(String, String)> {
     Some((words[at].trim_end_matches(':').to_owned(), route(path)))
 }
 
-/// A scope operation is discovered when a discovery operation has its name as operation ID, or
-/// sends the same method to the same route.
-fn discovered(operation: &Value, found: &[Value]) -> bool {
+/// The entry in `found` that a scope operation names: one whose `key` field equals the
+/// operation's name, or that sends the same method to the same route.
+pub(crate) fn matching<'v>(operation: &Value, found: &'v [Value], key: &str) -> Option<&'v Value> {
     let name = text(operation, "name");
     let wanted = request(operation);
-    found.iter().any(|entry| {
-        text(entry, "operation_id") == name
+    found.iter().find(|entry| {
+        text(entry, key) == name
             || wanted.as_ref().is_some_and(|(method, path)| {
                 text(entry, "method").eq_ignore_ascii_case(method)
                     && route(text(entry, "path")) == *path
@@ -143,6 +143,7 @@ pub(crate) fn discover(
             ));
         }
     }
+    defects.extend(external::check(discovery));
     let Some(scope) = scope else {
         return defects;
     };
@@ -163,9 +164,20 @@ pub(crate) fn discover(
         }
     }
     let operations = items(&discovery["contract"], "operations");
+    let others = items(discovery, "external_operations");
     for operation in items(scope, "operations") {
-        if !discovered(operation, operations) {
-            defects.push(defect("operation-undiscovered", text(operation, "name")));
+        let name = text(operation, "name");
+        let provider = text(operation, "provided_by").trim();
+        if matching(operation, others, "name").is_some() {
+            continue;
+        }
+        if !provider.is_empty() {
+            defects.push(defect(
+                "operation-undiscovered",
+                format!("{name}: provided by {provider}; record it under external_operations"),
+            ));
+        } else if matching(operation, operations, "operation_id").is_none() {
+            defects.push(defect("operation-undiscovered", name));
         }
     }
     for experience in items(scope, "experiences") {
