@@ -434,7 +434,7 @@ fn mid_work_review_invalidates_only_descendants_until_reconciled() {
         }
     }
     ok(cmd(&["prepare", "queue"]));
-    assert!(git(&repo, &["status", "--porcelain"]).is_empty());
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
 }
 
 fn foundation(state: &Path, api: &Path, cmd: &impl Fn(&[&str]) -> Output) -> String {
