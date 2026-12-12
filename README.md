@@ -22,7 +22,7 @@ The [documentation overview](docs/overview.md) explains the emulators and the fa
 
 ## Project status
 
-The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output.
+The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output. A running Azure Double has a management API on its portal listener. Each management operation is one HTTP request, which an `azure-double <noun> <verb>` command, a script, or a portal page sends the same way. [Manage Azure Double](docs/management.md) describes how a person or an agent uses it.
 
 ## Releases and coverage
 

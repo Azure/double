@@ -52,6 +52,15 @@ With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certifica
 
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
 
+The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
+
+```shell
+UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page
+UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test management reference_page
+```
+
+[Manage Azure Double](docs/management.md#declare-management-operations-in-a-provider) describes how a provider declares its operations.
+
 ## Continuous integration
 
 The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
