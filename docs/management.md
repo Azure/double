@@ -288,7 +288,7 @@ Each entry has these fields:
 
 The log never records headers, bodies, tokens, or credentials.
 
-A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
+A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded, and neither is a request that a shared HTTPS listener refuses with `421 Misdirected Request`, because it reaches no service ([CLI guide](cli.md#share-a-port-among-https-services)). A `request list` call doesn't see itself; the next call does.
 
 ### Choose the entries
 
