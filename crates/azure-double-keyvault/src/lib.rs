@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use azure_double_provider::{
-    Bytes, Call, Host, Provider, Response, Route, http::StatusCode, http::header::CONTENT_TYPE,
+    Bytes, Call, Host, Provider, Response, Route,
+    http::{Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 struct SecretVersion {
     version: String,
     value: String,
@@ -21,13 +21,13 @@ struct SecretVersion {
     tags: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 struct Secret {
     name: String,
     versions: Vec<SecretVersion>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 struct DeletedSecret {
     secret: Secret,
     recovery_id: String,
@@ -43,7 +43,7 @@ pub struct KeyVault {
 }
 
 impl KeyVault {
-    fn response(status: StatusCode, body: Value) -> Response {
+    fn response(status: StatusCode, body: &Value) -> Response {
         azure_double_provider::http::Response::builder()
             .status(status)
             .header(CONTENT_TYPE, "application/json")
@@ -73,10 +73,10 @@ impl KeyVault {
     }
 
     fn input(call: &Call<'_>) -> Result<Value, Response> {
-        serde_json::from_slice(call.request.body()).map_err(|_| {
+        serde_json::from_slice(call.request.body()).map_err(|_error| {
             Self::response(
                 StatusCode::BAD_REQUEST,
-                json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"InvalidRequest"}}),
             )
         })
     }
@@ -141,7 +141,7 @@ impl KeyVault {
                 offset + max
             ));
         }
-        Self::response(StatusCode::OK, body)
+        Self::response(StatusCode::OK, &body)
     }
 
     fn secret(&self, name: &str) -> Option<Secret> {
@@ -156,7 +156,7 @@ impl KeyVault {
         let Some(value) = input.get("value").and_then(Value::as_str) else {
             return Self::response(
                 StatusCode::BAD_REQUEST,
-                json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"InvalidRequest"}}),
             );
         };
         let current = self.secret(name);
@@ -193,7 +193,7 @@ impl KeyVault {
             .put(name, secret.clone(), Precondition::None)
             .expect("unconditional put");
         let latest = secret.versions.last().expect("set creates a version");
-        Self::response(StatusCode::OK, Self::item(call, &secret, latest, true))
+        Self::response(StatusCode::OK, &Self::item(call, &secret, latest, true))
     }
 
     fn find<'a>(secret: &'a Secret, version: Option<&str>) -> Option<&'a SecretVersion> {
@@ -206,16 +206,16 @@ impl KeyVault {
         let Some(secret) = self.secret(name) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
         let Some(version) = Self::find(&secret, version) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
-        Self::response(StatusCode::OK, Self::item(call, &secret, version, true))
+        Self::response(StatusCode::OK, &Self::item(call, &secret, version, true))
     }
 
     fn update(&self, call: &Call<'_>, name: &str) -> Response {
@@ -226,7 +226,7 @@ impl KeyVault {
         let Some(mut secret) = self.secret(name) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
         let version = call
@@ -236,7 +236,7 @@ impl KeyVault {
         let Some(version) = version else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
         let Some(item) = secret
@@ -246,7 +246,7 @@ impl KeyVault {
         else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
         if let Some(tags) = input.get("tags") {
@@ -264,7 +264,7 @@ impl KeyVault {
         }
         let result = item.clone();
         let _ = self.secrets.put(name, secret.clone(), Precondition::None);
-        Self::response(StatusCode::OK, Self::item(call, &secret, &result, true))
+        Self::response(StatusCode::OK, &Self::item(call, &secret, &result, true))
     }
 
     fn list(&self, call: &Call<'_>, versions: bool, name: Option<&str>) -> Response {
@@ -299,20 +299,20 @@ impl KeyVault {
         let Some(secret) = self.secret(name) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
         let deleted = DeletedSecret {
             secret,
             recovery_id: format!("{}deletedsecrets/{name}", Self::origin(call)),
-            deleted_date: 1893456000,
-            scheduled_purge_date: 1894060800,
+            deleted_date: 1_893_456_000,
+            scheduled_purge_date: 1_894_060_800,
         };
         let _ = self.deleted.put(name, deleted.clone(), Precondition::None);
         let _ = self.secrets.delete(name, Precondition::None);
         Self::response(
             StatusCode::OK,
-            json!({
+            &json!({
                 "recoveryId": deleted.recovery_id,
                 "deletedDate": deleted.deleted_date,
                 "scheduledPurgeDate": deleted.scheduled_purge_date
@@ -326,13 +326,13 @@ impl KeyVault {
                 || {
                     Self::response(
                         StatusCode::NOT_FOUND,
-                        json!({"error":{"code":"SecretNotFound"}}),
+                        &json!({"error":{"code":"SecretNotFound"}}),
                     )
                 },
                 |entry| {
                     Self::response(
                         StatusCode::OK,
-                        json!({
+                        &json!({
                             "id": Self::deleted_uri(call, name),
                             "recoveryId": entry.value.recovery_id,
                             "deletedDate": entry.value.deleted_date,
@@ -362,13 +362,28 @@ impl KeyVault {
         let Some(secret) = self.secret(name) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound"}}),
             );
         };
-        let bytes = serde_json::to_vec(&secret).expect("secret is serializable");
+        let versions = secret
+            .versions
+            .iter()
+            .map(|version| {
+                json!({
+                    "version": version.version,
+                    "value": version.value,
+                    "content_type": version.content_type,
+                    "enabled": version.enabled,
+                    "not_before": version.not_before,
+                    "expires": version.expires,
+                    "tags": version.tags
+                })
+            })
+            .collect::<Vec<_>>();
+        let bytes = json!({"name": secret.name, "versions": versions}).to_string();
         Self::response(
             StatusCode::OK,
-            json!({"value": URL_SAFE_NO_PAD.encode(bytes)}),
+            &json!({"value": URL_SAFE_NO_PAD.encode(bytes)}),
         )
     }
 
@@ -380,24 +395,63 @@ impl KeyVault {
         let Some(encoded) = input.get("value").and_then(Value::as_str) else {
             return Self::response(
                 StatusCode::BAD_REQUEST,
-                json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"InvalidRequest"}}),
             );
         };
         let Ok(bytes) = URL_SAFE_NO_PAD.decode(encoded) else {
             return Self::response(
                 StatusCode::BAD_REQUEST,
-                json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"InvalidRequest"}}),
             );
         };
-        let Ok(secret) = serde_json::from_slice::<Secret>(&bytes) else {
+        let Some(secret) = Self::read_backup(&bytes) else {
             return Self::response(
                 StatusCode::BAD_REQUEST,
-                json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"InvalidRequest"}}),
             );
         };
         let name = secret.name.clone();
         let _ = self.secrets.put(&name, secret, Precondition::None);
-        Self::response(StatusCode::OK, json!({}))
+        Self::response(StatusCode::OK, &json!({}))
+    }
+
+    fn read_backup(bytes: &[u8]) -> Option<Secret> {
+        let document: Value = serde_json::from_slice(bytes).ok()?;
+        let versions = document
+            .get("versions")?
+            .as_array()?
+            .iter()
+            .map(|item| {
+                let optional_text = |name| match item.get(name).unwrap_or(&Value::Null) {
+                    Value::Null => Some(None),
+                    Value::String(value) => Some(Some(value.clone())),
+                    _ => None,
+                };
+                let optional_integer = |name| match item.get(name).unwrap_or(&Value::Null) {
+                    Value::Null => Some(None),
+                    value => Some(Some(value.as_i64()?)),
+                };
+                let tags = item
+                    .get("tags")?
+                    .as_object()?
+                    .iter()
+                    .map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                    .collect::<Option<BTreeMap<_, _>>>()?;
+                Some(SecretVersion {
+                    version: item.get("version")?.as_str()?.to_owned(),
+                    value: item.get("value")?.as_str()?.to_owned(),
+                    content_type: optional_text("content_type")?,
+                    enabled: item.get("enabled")?.as_bool()?,
+                    not_before: optional_integer("not_before")?,
+                    expires: optional_integer("expires")?,
+                    tags,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Secret {
+            name: document.get("name")?.as_str()?.to_owned(),
+            versions,
+        })
     }
 }
 
@@ -407,79 +461,79 @@ impl Provider for KeyVault {
             Route {
                 id: "set-secret",
                 host: Host::KeyVault,
-                method: "PUT".parse().unwrap(),
+                method: Method::PUT,
                 path: "/secrets/{name}",
             },
             Route {
                 id: "get-secret",
                 host: Host::KeyVault,
-                method: "GET".parse().unwrap(),
+                method: Method::GET,
                 path: "/secrets/{name}",
             },
             Route {
                 id: "get-secret-version",
                 host: Host::KeyVault,
-                method: "GET".parse().unwrap(),
+                method: Method::GET,
                 path: "/secrets/{name}/{version}",
             },
             Route {
                 id: "update-secret",
                 host: Host::KeyVault,
-                method: "PATCH".parse().unwrap(),
+                method: Method::PATCH,
                 path: "/secrets/{name}/{version}",
             },
             Route {
                 id: "list-secrets",
                 host: Host::KeyVault,
-                method: "GET".parse().unwrap(),
+                method: Method::GET,
                 path: "/secrets",
             },
             Route {
                 id: "list-secret-versions",
                 host: Host::KeyVault,
-                method: "GET".parse().unwrap(),
+                method: Method::GET,
                 path: "/secrets/{name}/versions",
             },
             Route {
                 id: "delete-secret",
                 host: Host::KeyVault,
-                method: "DELETE".parse().unwrap(),
+                method: Method::DELETE,
                 path: "/secrets/{name}",
             },
             Route {
                 id: "backup-secret",
                 host: Host::KeyVault,
-                method: "POST".parse().unwrap(),
+                method: Method::POST,
                 path: "/secrets/{name}/backup",
             },
             Route {
                 id: "restore-secret",
                 host: Host::KeyVault,
-                method: "POST".parse().unwrap(),
+                method: Method::POST,
                 path: "/secrets/restore",
             },
             Route {
                 id: "list-deleted",
                 host: Host::KeyVault,
-                method: "GET".parse().unwrap(),
+                method: Method::GET,
                 path: "/deletedsecrets",
             },
             Route {
                 id: "get-deleted",
                 host: Host::KeyVault,
-                method: "GET".parse().unwrap(),
+                method: Method::GET,
                 path: "/deletedsecrets/{name}",
             },
             Route {
                 id: "recover-secret",
                 host: Host::KeyVault,
-                method: "POST".parse().unwrap(),
+                method: Method::POST,
                 path: "/deletedsecrets/{name}/recover",
             },
             Route {
                 id: "purge-secret",
                 host: Host::KeyVault,
-                method: "DELETE".parse().unwrap(),
+                method: Method::DELETE,
                 path: "/deletedsecrets/{name}",
             },
         ]
@@ -503,7 +557,7 @@ impl Provider for KeyVault {
                 || {
                     Self::response(
                         StatusCode::NOT_FOUND,
-                        json!({"error":{"code":"SecretNotFound"}}),
+                        &json!({"error":{"code":"SecretNotFound"}}),
                     )
                 },
                 |entry| {
@@ -514,7 +568,7 @@ impl Provider for KeyVault {
                         .expect("a deleted secret has a version");
                     let _ = self.secrets.put(name, secret.clone(), Precondition::None);
                     let _ = self.deleted.delete(name, Precondition::None);
-                    Self::response(StatusCode::OK, Self::item(call, secret, latest, true))
+                    Self::response(StatusCode::OK, &Self::item(call, secret, latest, true))
                 },
             ),
             "purge-secret" => {
@@ -523,11 +577,11 @@ impl Provider for KeyVault {
                 } else {
                     Self::response(
                         StatusCode::NOT_FOUND,
-                        json!({"error":{"code":"SecretNotFound"}}),
+                        &json!({"error":{"code":"SecretNotFound"}}),
                     )
                 }
             }
-            _ => Self::response(StatusCode::NOT_FOUND, json!({"error":{"code":"NotFound"}})),
+            _ => Self::response(StatusCode::NOT_FOUND, &json!({"error":{"code":"NotFound"}})),
         }
     }
 }

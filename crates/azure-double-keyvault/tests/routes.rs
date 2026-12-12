@@ -1,3 +1,5 @@
+//! Route declarations, separate from service behavior evidence.
+
 use azure_double_keyvault::KeyVault;
 use azure_double_provider::Provider;
 
