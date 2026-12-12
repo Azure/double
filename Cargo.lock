@@ -53,6 +53,7 @@ dependencies = [
  "rustix",
  "rustls",
  "serde_json",
+ "socket2",
  "tokio",
  "tokio-rustls",
 ]

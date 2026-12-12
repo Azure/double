@@ -1,5 +1,7 @@
 //! What `start` prints: its help, and the endpoints once every listener is ready.
 
+use std::net::IpAddr;
+
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use hyper::Uri;
 use serde_json::{Map, Value, json};
@@ -19,17 +21,19 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
-                          [--host-certificate <name>=<certificate>,<key>]... [--request-log <path>]
+                          [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
+                          [--request-log <path>]
                           [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
                           [--output json]
 
-Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
-each on its own listener unless HTTPS origins share a port. The portal serves plain HTTP, and each
-other listener does too unless its origin option makes it serve HTTPS. The managed identity
-listener, when it runs, listens on the address its origin names instead, which can be
-169.254.169.254. Once every listener accepts connections, standard output lists each endpoint and
-the 'az cloud register' command that points the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM
-stops every listener, and the command exits with status 0.
+Runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own
+listener unless HTTPS origins share a port. Every listener listens on 127.0.0.1 unless --bind
+names other addresses. The portal serves plain HTTP, and each other listener does too unless its
+origin option makes it serve HTTPS. The managed identity listener, when it runs, listens on the
+address its origin names instead, which can be 169.254.169.254. Once every listener accepts
+connections, standard output lists each endpoint and the 'az cloud register' command that points
+the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits
+with status 0.
 
 Options:
 ";
@@ -37,8 +41,9 @@ Options:
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
 
-An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. The listener
-still listens on 127.0.0.1, so clients must resolve <host> to 127.0.0.1. Its certificate comes
+An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. Clients must
+resolve <host> to an address the listener listens on. When <host> is localhost or ends in
+.localhost, the listener also listens on ::1, if this machine has it. Its certificate comes
 from the installation root, which certifies localhost, 127.0.0.1, and <vault>.vault.localhost;
 'azure-double certificate --help' shows how clients can trust it. Any other host needs the
 operator's own certificate and key, as PEM files, through --host-certificate. Each HTTPS listener
@@ -60,6 +65,13 @@ address to a network interface. To serve 169.254.169.254, give it to a container
 'podman run --network imds --ip 169.254.169.254 ...', or add it to a host's loopback interface
 with 'sudo ip address add 169.254.169.254/32 dev lo'. Port 80 needs root or the
 CAP_NET_BIND_SERVICE capability.
+
+--bind moves every listener but the portal's and the managed identity listener to the addresses
+it names, in place of 127.0.0.1 and ::1. The portal stays on 127.0.0.1, since its management API
+has no authentication. The managed identity listener stays at the address its origin names, since
+released clients look for it only there. 0.0.0.0 is every IPv4 address and :: every IPv6
+address. Any address beyond loopback lets other machines reach the emulated services, which also
+have no authentication, so start warns about each one.
 ";
 
 /// The help, with lines for each listener's port and origin options.
@@ -125,6 +137,10 @@ pub(super) fn help() -> String {
                 "\"hosts\":[{\"service\":\"portal\",\"port\":7400, ...}, ...]}".to_owned(),
             ),
             (
+                "--bind <address>".to_owned(),
+                "Listen on this IP address. Repeatable.".to_owned(),
+            ),
+            (
                 "--request-log <path>".to_owned(),
                 "Also append each request to this file as JSON Lines.".to_owned(),
             ),
@@ -154,10 +170,13 @@ fn endpoint(origins: &Origins, host: Host) -> &str {
 pub(super) struct Reach {
     /// `http` or `https`.
     pub(super) scheme: &'static str,
-    /// The host name clients connect to, which may be a wildcard such as `*.vault.azure.net`.
+    /// The host name clients connect to, which may be a wildcard such as `*.vault.azure.net`. For
+    /// plain HTTP it's the listener's first address, in URL form, such as `127.0.0.1` or `[::1]`.
     pub(super) host: String,
     /// The port the service's listener is bound to.
     pub(super) port: u16,
+    /// The addresses the service's listener is bound to.
+    pub(super) bind: Vec<IpAddr>,
 }
 
 /// The managed identity listener, when it runs: where clients reach it and the App Service
@@ -184,8 +203,9 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// Readiness as one JSON object, such as
 /// `{"endpoints":{"authority":"http://127.0.0.1:7402/",...},"hosts":[...],"ready":true}`.
 /// `reach` has one entry for each service, in [`SERVICES`] order. `hosts` lists them, each as
-/// `{"service":"authority","scheme":"http","host":"127.0.0.1","port":7402}`,
-/// so a client can find the port of a service whose origin leaves out its scheme's default port.
+/// `{"service":"authority","scheme":"http","host":"127.0.0.1","port":7402,"bind":["127.0.0.1"]}`,
+/// so a client can find the port of a service whose origin leaves out its scheme's default port,
+/// and the addresses its listener is bound to.
 /// With the managed identity listener, `endpoints` and `hosts` list it as `managedIdentity`,
 /// and `managedIdentity` gives the App Service settings:
 /// `{"appService":{"IDENTITY_ENDPOINT":"<origin>MSI/token","IDENTITY_HEADER":"<secret>"}}`.
@@ -227,11 +247,13 @@ pub(super) fn ready_json(
 
 /// One service's entry in the `hosts` list of `--output json`.
 fn host_entry(service: &str, reach: &Reach) -> Value {
+    let bind: Vec<String> = reach.bind.iter().map(ToString::to_string).collect();
     json!({
         "service": service,
         "scheme": reach.scheme,
         "host": reach.host,
         "port": reach.port,
+        "bind": bind,
     })
 }
 
