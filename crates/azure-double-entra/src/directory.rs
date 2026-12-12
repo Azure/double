@@ -16,6 +16,8 @@ pub trait DirectoryRead: Send + Sync {
     fn tenant(&self, id: &str) -> Option<Arc<Self::Tenant>>;
     /// Finds a tenant by verified domain.
     fn tenant_by_domain(&self, name: &str) -> Option<Arc<Self::Tenant>>;
+    /// Lists every imported tenant.
+    fn tenants(&self) -> Vec<Arc<Self::Tenant>>;
 }
 
 /// The authority's read surface for one request's tenant snapshot.
@@ -57,6 +59,9 @@ impl DirectoryRead for Directory {
     }
     fn tenant_by_domain(&self, name: &str) -> Option<Arc<Tenant>> {
         self.tenant_by_domain(name)
+    }
+    fn tenants(&self) -> Vec<Arc<Tenant>> {
+        self.tenants()
     }
 }
 
