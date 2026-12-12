@@ -62,6 +62,10 @@ const TESTS: &[(&str, fn())] = &[
         "malformed_model_for_is_refused",
         models::malformed_model_for_is_refused,
     ),
+    (
+        "repair_attempt_runs_on_the_repair_model",
+        models::repair_attempt_runs_on_the_repair_model,
+    ),
 ];
 
 fn main() -> ExitCode {

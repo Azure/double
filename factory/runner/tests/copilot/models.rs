@@ -74,3 +74,84 @@ pub(crate) fn malformed_model_for_is_refused() {
     }
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
+
+/// An order that repeats its step, or that carries repair tasks from a failed check, is a
+/// repair attempt. With `--repair-model`, a repair attempt runs on that model in place of the
+/// agent's own model and the shared one, and the program says why on standard error, which the
+/// runner keeps with the dispatch. A first attempt keeps its usual model, and without
+/// `--repair-model` a repair attempt does too.
+pub(crate) fn repair_attempt_runs_on_the_repair_model() {
+    let scratch = Scratch::new("repair-model");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Build.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN, "nano": 1_000_000_000_u64 }));
+    let mut escalating = options();
+    escalating.extend(
+        [
+            "--model-for",
+            "rowan=cheap",
+            "--repair-model",
+            "strong",
+            "--model",
+            "shared",
+        ]
+        .map(str::to_owned),
+    );
+    let mut plain = options();
+    plain.extend(["--model-for", "rowan=cheap"].map(str::to_owned));
+    let mut first = scratch.order(Some(&prompt));
+    first["agent"] = json!("Rowan");
+    first["step"] = json!("build-the-fake");
+    let mut again = first.clone();
+    again["attempt"] = json!(2);
+    let mut sent_back = first.clone();
+    sent_back["repairs"] = json!([{
+        "step": "check-and-repair",
+        "attempt": 1,
+        "expected": "every scenario passes",
+        "actual": "scenario `create-group`\nreturned 500",
+        "artifacts": [],
+        "role": "check",
+    }]);
+
+    let mut stderrs = Vec::new();
+    for (order, options) in [
+        (&first, &escalating),
+        (&again, &escalating),
+        (&sent_back, &escalating),
+        (&again, &plain),
+    ] {
+        let out = scratch.dispatch(order, options);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        stderrs.push(text(&out.stderr));
+    }
+
+    let calls = scratch.calls();
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    let chosen: Vec<Vec<&str>> = calls.iter().map(|call| models(call)).collect();
+    assert_eq!(
+        chosen,
+        [vec!["cheap"], vec!["strong"], vec!["strong"], vec!["cheap"]]
+    );
+    for call in &calls {
+        assert!(!call.iter().any(|arg| arg == "--repair-model"), "{call:?}");
+    }
+    assert!(!stderrs[0].contains("repair"), "{}", stderrs[0]);
+    assert!(
+        stderrs[1].contains(
+            "repair escalation for step `build-the-fake`, attempt 2, agent Rowan: model strong \
+             instead of cheap, because attempt 2 repeats the step"
+        ),
+        "{}",
+        stderrs[1]
+    );
+    assert!(
+        stderrs[2].contains(
+            "because step `check-and-repair`, attempt 1, failed its check: scenario \
+             `create-group` returned 500"
+        ),
+        "{}",
+        stderrs[2]
+    );
+    assert!(!stderrs[3].contains("repair"), "{}", stderrs[3]);
+}

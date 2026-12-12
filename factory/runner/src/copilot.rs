@@ -5,12 +5,14 @@
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, and reports the AI credits the call used as the step's spending. Every option
 //! it doesn't know goes to Copilot unchanged. `--model-for <agent>=<model>` gives one agent its
-//! own model in place of any `--model` among those arguments.
+//! own model in place of any `--model` among those arguments, and `--repair-model <model>`
+//! does the same for every repair attempt: an order that repeats its step or carries repair
+//! tasks from a failed check.
 //!
 //! ```text
 //! copilot-dispatch [--copilot <program>] [--plugin-dir <directory>]
 //!                  [--credits-per-unit <credits>] [--model-for <agent>=<model>]...
-//!                  [<Copilot argument>...] <work order>
+//!                  [--repair-model <model>] [<Copilot argument>...] <work order>
 //! ```
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +27,7 @@ use std::{
 
 const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir <directory>] \
                      [--credits-per-unit <credits>] [--model-for <agent>=<model>]... \
-                     [<Copilot argument>...] <work order>";
+                     [--repair-model <model>] [<Copilot argument>...] <work order>";
 
 /// The sentence after the prompt that says how the agent returns its result. Agents return
 /// results rather than write files, and some have no tool that writes one.
@@ -48,6 +50,8 @@ struct Options {
     per_unit: u64,
     /// Each agent's own model, by the agent's name in lower case.
     models: BTreeMap<String, String>,
+    /// The model for every repair attempt, in place of the agent's usual model.
+    repair: Option<String>,
     /// The arguments passed to Copilot unchanged.
     extra: Vec<String>,
     order: PathBuf,
@@ -125,6 +129,7 @@ fn options(mut args: Vec<String>) -> Result<Options, String> {
         plugin: PathBuf::from("factory"),
         per_unit: 1,
         models: BTreeMap::new(),
+        repair: None,
         extra: Vec::new(),
         order: PathBuf::from(order),
     };
@@ -150,6 +155,7 @@ fn options(mut args: Vec<String>) -> Result<Options, String> {
                     .models
                     .insert(agent.to_lowercase(), model.to_owned());
             }
+            "--repair-model" => options.repair = Some(value(&mut args, &arg)?),
             _ => {
                 options.extra.push(arg);
                 options.extra.extend(args);
@@ -242,7 +248,7 @@ fn call(options: &Options) -> Result<Call, String> {
         args.push("--add-dir".into());
         args.push(added.into());
     }
-    match options.models.get(&agent.to_lowercase()) {
+    match model(options, &order, step, agent) {
         Some(model) => {
             args.push("--model".into());
             args.push(model.into());
@@ -334,6 +340,60 @@ fn refuse(error: &str) -> ExitCode {
 
 fn warn(message: &str) {
     let _ = writeln!(io::stderr().lock(), "copilot-dispatch: {message}");
+}
+
+/// The model the order's agent runs on when it isn't the one in the arguments for Copilot: the
+/// repair model for a repair attempt, or else the agent's own model. When a repair attempt
+/// changes the model, says so on standard error, with the failure that caused it.
+fn model(options: &Options, order: &Value, step: &str, agent: &str) -> Option<String> {
+    let own = options.models.get(&agent.to_lowercase());
+    let Some(repair) = &options.repair else {
+        return own.cloned();
+    };
+    let attempt = order["attempt"].as_u64().unwrap_or(1);
+    let why = match order["repairs"].as_array().and_then(|tasks| tasks.last()) {
+        Some(task) => format!(
+            "step `{}`, attempt {}, failed its check: {}",
+            task["step"].as_str().unwrap_or("unnamed"),
+            task["attempt"],
+            brief(task["actual"].as_str().unwrap_or_default())
+        ),
+        None if attempt > 1 => format!("attempt {attempt} repeats the step"),
+        None => return own.cloned(),
+    };
+    let usual = own
+        .map(String::as_str)
+        .or_else(|| shared(&options.extra))
+        .unwrap_or("Copilot's default");
+    if usual != repair {
+        warn(&format!(
+            "repair escalation for step `{step}`, attempt {attempt}, agent {agent}: model \
+             {repair} instead of {usual}, because {why}"
+        ));
+    }
+    Some(repair.clone())
+}
+
+/// A failing check's output on one line, cut to its first 400 characters.
+fn brief(actual: &str) -> String {
+    let line = actual.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(400) {
+        Some((at, _)) => format!("{}...", &line[..at]),
+        None => line,
+    }
+}
+
+/// The last `--model` among the arguments for Copilot, in either form.
+fn shared(extra: &[String]) -> Option<&str> {
+    extra
+        .iter()
+        .zip(extra.iter().skip(1).map(Some).chain([None]))
+        .filter_map(|(arg, next)| match arg.strip_prefix("--model=") {
+            Some(model) => Some(model),
+            None if arg == "--model" => next.map(String::as_str),
+            None => None,
+        })
+        .last()
 }
 
 /// The arguments for Copilot without their `--model` options, in either the `--model <model>`
