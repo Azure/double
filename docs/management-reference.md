@@ -20,6 +20,11 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource show` | `GET /api/management/tenants/{tenant}/{collection}/{id}` | no |
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
+| `azure-double time show` | `GET /api/management/time` | no |
+| `azure-double time set` | `PUT /api/management/time` | yes |
+| `azure-double time stop` | `POST /api/management/time/stop` | yes |
+| `azure-double time run` | `POST /api/management/time/run` | yes |
+| `azure-double time synchronize` | `POST /api/management/time/synchronize` | yes |
 | `azure-double fault list` | `GET /api/management/faults` | no |
 | `azure-double fault show` | `GET /api/management/faults/{name}` | no |
 | `azure-double fault set` | `PUT /api/management/faults/{name}` | yes |
@@ -187,6 +192,84 @@ Delete a resource that nothing else refers to, at the version you read.
 | `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
 
 Returns nothing (`204 No Content`).
+
+## `azure-double time show`
+
+Show the service time and whether it follows the host, runs from a set instant, or is stopped.
+
+- Request: `GET /api/management/time`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time set`
+
+Set the service time, earlier or later, and keep the clock running or stopped.
+
+- Request: `PUT /api/management/time`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time stop`
+
+Stop the service time at its current instant.
+
+- Request: `POST /api/management/time/stop`
+- Changes state: yes
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time run`
+
+Resume a stopped service time from where it stopped.
+
+- Request: `POST /api/management/time/run`
+- Changes state: yes
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time synchronize`
+
+Make the service time follow the host's time again, running.
+
+- Request: `POST /api/management/time/synchronize`
+- Changes state: yes
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
 
 ## `azure-double fault list`
 

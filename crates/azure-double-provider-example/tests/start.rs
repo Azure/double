@@ -319,7 +319,8 @@ fn token_fields(status: u16, head: &str, body: &[u8]) -> Value {
     assert_eq!(status, 200, "{head}");
     assert!(head.contains("content-type: application/json"), "{head}");
     let token: Value = serde_json::from_slice(body).expect("the answer is JSON");
-    assert_eq!(token["access_token"], "example token", "{token}");
+    let access = token["access_token"].as_str().unwrap_or_default();
+    assert_eq!(access.split('.').count(), 3, "a JWT: {token}");
     assert_eq!(token["token_type"], "Bearer", "{token}");
     let expires_on: u64 = token["expires_on"]
         .as_str()
