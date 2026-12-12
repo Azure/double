@@ -481,8 +481,9 @@ fn actionable_errors() {
     );
 }
 
-/// A document field's command reads JSON from the file it names, or from standard input for `-`,
-/// and a file it can't read or parse is a usage error that sends nothing.
+/// A document field's command reads JSON from the file it names, from standard input for `-`, or
+/// from the value itself when it starts with `{`. A file it can't read or parse, or inline JSON it
+/// can't parse, is a usage error that sends nothing.
 #[test]
 fn documents_come_from_a_file_or_standard_input() {
     let help =
@@ -549,6 +550,30 @@ fn documents_come_from_a_file_or_standard_input() {
             { "name": "delta", "value": "teal", "etag": "\"1\"" },
             { "name": "gamma", "value": "gold", "etag": "\"2\"" },
         ])
+    );
+
+    // A value that starts with `{` is the JSON itself.
+    let output = server.run(&[
+        "example",
+        "item",
+        "import",
+        "--items",
+        r#" {"epsilon":"plum"}"#,
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shown = server.call("GET", "/api/management/example/items/epsilon", None, None);
+    assert_eq!(shown.json()["value"], "plum", "{}", shown.text());
+    let output = run(&["example", "item", "import", "--items", "{epsilon}"]);
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.starts_with("--items needs valid JSON (key must be a string"),
+        "{stderr}"
     );
 }
 
@@ -1118,6 +1143,53 @@ fn a_command_without_a_running_instance_says_how_to_start_one() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
     assert!(stderr.contains("loopback"), "{stderr}");
+}
+
+/// The error body that a rule answers the IMDS token path with. Microsoft documents IMDS's `410
+/// Gone` without a body, so this is the test's own, in the `error` and `error_description` shape
+/// of IMDS's documented token errors:
+/// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>.
+const IMDS_GONE: &str =
+    r#"{"error":"updating","error_description":"IMDS is going through updates."}"#;
+
+/// A fault rule answers before any provider route: the first request on the IMDS token path gets
+/// the rule's `410 Gone`, and once the count runs out the provider's route answers `200`.
+#[test]
+fn a_fault_rule_answers_before_the_provider_route() {
+    let server = Server::start();
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "imds",
+        "--host",
+        "resourceManager",
+        "--path",
+        "/metadata/identity/oauth2/token",
+        "--status",
+        "410",
+        "--body",
+        IMDS_GONE,
+        "--count",
+        "1",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    let port = server.port("resourceManager");
+    let gone = send(port, "GET", path, &[("Metadata", "true")], b"");
+    assert_eq!(gone.status, 410, "{}", gone.text());
+    assert_eq!(
+        gone.json(),
+        serde_json::from_str::<Value>(IMDS_GONE).expect("JSON")
+    );
+    let token = send(port, "GET", path, &[("Metadata", "true")], b"");
+    assert_eq!(token.status, 200, "{}", token.text());
+    assert_eq!(token.body, b"example token");
 }
 
 /// The commands the instance declares, without the leading `azure-double`.
