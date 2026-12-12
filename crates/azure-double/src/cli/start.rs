@@ -110,6 +110,14 @@ pub(super) fn run(
             None => return usage_error("Unsupported output format", &value, HELP_COMMAND),
         }
     }
+    if let Some((first, second)) = shared_port(&ports) {
+        let problem = format!(
+            "{} and {} both choose port",
+            SERVICES[first].option, SERVICES[second].option
+        );
+        let port = OsString::from(ports[first].to_string());
+        return usage_error(&problem, &port, HELP_COMMAND);
+    }
 
     let listeners: Vec<(Host, u16)> = SERVICES
         .iter()
@@ -151,6 +159,17 @@ pub(super) fn run(
     };
     writeln!(io::stderr().lock(), "{message}")?;
     Ok(ExitCode::FAILURE)
+}
+
+/// Finds the first two listeners given the same port, other than 0, which lets the operating
+/// system pick a different free port for each.
+fn shared_port(ports: &[u16]) -> Option<(usize, usize)> {
+    ports.iter().enumerate().find_map(|(first, port)| {
+        let second = ports[first + 1..]
+            .iter()
+            .position(|other| *port != 0 && other == port)?;
+        Some((first, first + 1 + second))
+    })
 }
 
 /// The help, with one line for each listener's port option.
