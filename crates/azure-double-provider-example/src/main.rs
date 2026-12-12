@@ -3,8 +3,11 @@
 
 use std::process::ExitCode;
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider_example::Example;
 
 fn main() -> ExitCode {
-    azure_double::run(vec![Box::new(Example::default())])
+    let clock = ServiceClock::new();
+    let example = Example::with_clock(clock.clone());
+    azure_double::run(clock, vec![Box::new(example)])
 }

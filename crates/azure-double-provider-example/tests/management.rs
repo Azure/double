@@ -43,7 +43,7 @@ struct Step {
 
 /// Uses every management operation the example binary declares at least once: the example
 /// provider's and the built-in fault rules'. Leaves one item and no fault rule behind.
-const STEPS: [Step; 13] = [
+const STEPS: [Step; 18] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -165,6 +165,42 @@ const STEPS: [Step; 13] = [
         if_match: None,
         body: None,
     },
+    // Each instance keeps its own service clock, which `steady_time` compares.
+    Step {
+        args: &["time", "stop"],
+        method: "POST",
+        path: "/api/management/time/stop",
+        if_match: None,
+        body: Some("{}"),
+    },
+    Step {
+        args: &["time", "set", "--instant", "2030-01-02T03:04:05.000Z"],
+        method: "PUT",
+        path: "/api/management/time",
+        if_match: None,
+        body: Some(r#"{"instant":"2030-01-02T03:04:05.000Z"}"#),
+    },
+    Step {
+        args: &["time", "show"],
+        method: "GET",
+        path: "/api/management/time",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["time", "run"],
+        method: "POST",
+        path: "/api/management/time/run",
+        if_match: None,
+        body: Some("{}"),
+    },
+    Step {
+        args: &["time", "synchronize"],
+        method: "POST",
+        path: "/api/management/time/synchronize",
+        if_match: None,
+        body: Some("{}"),
+    },
     // Each instance lists the ports of its own listeners, which `own_ports` checks.
     Step {
         args: &["host", "name", "list"],
@@ -203,6 +239,8 @@ fn api_without_portal_or_cli() {
                 .unwrap_or_else(|error| panic!("{:?} printed {printed:?}: {error}", step.args));
             let (printed, answered) = if step.path == "/api/management/host-names" {
                 (own_ports(&cli, printed), own_ports(&api, answer.json()))
+            } else if step.path.starts_with("/api/management/time") {
+                (steady_time(step, printed), steady_time(step, answer.json()))
             } else {
                 (printed, answer.json())
             };
@@ -216,6 +254,15 @@ fn api_without_portal_or_cli() {
         listed.json(),
         json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
     );
+}
+
+/// A service clock reading with its instant kept only after `step` puts the clock at a set
+/// instant, since every other reading depends on when each instance answers.
+fn steady_time(step: &Step, mut reading: Value) -> Value {
+    if !matches!(step.args, ["time", "set" | "show", ..]) {
+        reading["instant"] = Value::Null;
+    }
+    reading
 }
 
 /// Checks that each entry of a `host name list` answer names `server`'s port for the entry's
@@ -1011,9 +1058,9 @@ fn loopback_only() {
     }
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The example provider's five operations, the four built-in fault rule operations, the
-    // request log's one, and the built-in host name list.
-    assert_eq!(operations(&server).len(), 11);
+    // The example provider's five operations, the five service clock operations, the four
+    // built-in fault rule operations, the request log's one, and the built-in host name list.
+    assert_eq!(operations(&server).len(), 16);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

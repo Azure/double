@@ -26,7 +26,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use azure_double_ambient::{Clock, Randomness, SystemClock};
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_provider::http::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
@@ -164,10 +164,8 @@ const RULE: &[Field] = &[
 #[derive(Debug, Default)]
 pub(crate) struct Faults {
     rules: Store<Rule>,
-    /// The reader of the host's clocks.
-    host: SystemClock,
-    /// The clock that dates each throttling error. It follows the host clock.
-    clock: Clock,
+    /// The service clock, which dates each throttling error.
+    clock: ServiceClock,
 }
 
 /// One rule, as `azure-double fault set` stores it.
@@ -230,6 +228,14 @@ impl Rule {
 }
 
 impl Faults {
+    /// Creates the fault rules of an instance whose service clock is `clock`, with no rules.
+    pub(crate) fn new(clock: ServiceClock) -> Self {
+        Self {
+            rules: Store::new(),
+            clock,
+        }
+    }
+
     /// Answers a request that arrived on the listener for `host` when a rule with a remaining
     /// count matches it, and counts the answer against that rule. Rules are tried in name order.
     /// Returns the rule's name with its answer, or `None` when no rule answers, so the request
@@ -248,10 +254,7 @@ impl Faults {
         let caller = caller(headers);
         rules.iter().find_map(|(name, _)| {
             let rule = self.take(name, host, method, path, caller.as_deref())?;
-            Some((
-                name.to_string(),
-                rule.answer(self.clock.read(self.host.now()).instant),
-            ))
+            Some((name.to_string(), rule.answer(self.clock.now())))
         })
     }
 
