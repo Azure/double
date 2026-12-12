@@ -1,371 +1,283 @@
-//! Microsoft Graph directory reads used by the local acceptance scenarios.
+//! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
 
 use std::sync::Arc;
 
-use azure_double_directory::{Collection, Directory, Tenant};
+use azure_double_directory::{Collection, Directory, Resource, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
-use azure_double_provider::{Call, Host, Provider, Request, Response, Route};
+use azure_double_provider::{Call, Host, Provider, Response, Route};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
+
+mod auth;
+mod membership;
+mod query;
 
 pub struct Graph {
     directory: Arc<Directory>,
 }
 
 impl Graph {
-    pub fn new(directory: Arc<Directory>) -> Self {
-        Self { directory }
-    }
-
-    fn response(status: StatusCode, body: Value) -> Response {
-        http::Response::builder()
-            .status(status)
-            .header("content-type", "application/json")
-            .body(body.to_string().into())
-            .expect("static response headers are valid")
-    }
-
-    fn error(status: StatusCode, code: &str, message: &str) -> Response {
-        Self::response(
-            status,
-            json!({"error":{"code":code,"message":message,"innerError":{
-                "request-id":"azure-double","date":"1970-01-01T00:00:00Z"
-            }}}),
-        )
-    }
-
-    fn tenant(&self, request: &Request) -> Option<Arc<Tenant>> {
-        request
-            .headers()
-            .get("x-azure-double-tenant")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|id| self.directory.tenant(id))
-            .or_else(|| self.directory.tenants().into_iter().next())
-    }
-
-    fn selected(mut value: Map<String, Value>, request: &Request) -> Map<String, Value> {
-        let query = request.uri().query().unwrap_or_default();
-        let Some(select) = query
-            .split('&')
-            .find_map(|part| part.strip_prefix("$select="))
-        else {
-            return value;
-        };
-        let wanted = select.split(',').map(percent_decode).collect::<Vec<_>>();
-        value.retain(|key, _| {
-            wanted.iter().any(|name| name == key) || key == "id" || key == "@odata.type"
-        });
-        value
-    }
-
-    fn collection(&self, call: &Call<'_>, collection: Collection) -> Response {
-        let Some(tenant) = self.tenant(call.request) else {
-            return Self::error(
-                StatusCode::NOT_FOUND,
-                "TenantNotFound",
-                "The tenant was not found.",
-            );
-        };
-        let query = call.request.uri().query().unwrap_or_default();
-        let filter = query
-            .split('&')
-            .find_map(|part| part.strip_prefix("$filter="))
-            .map(percent_decode);
-        let mut values = tenant
-            .resources(collection)
-            .filter(|resource| matches_filter(resource.graph(), filter.as_deref()))
-            .map(|resource| Value::Object(Self::selected(resource.graph().clone(), call.request)))
-            .collect::<Vec<_>>();
-        let top = query
-            .split('&')
-            .find_map(|part| part.strip_prefix("$top="))
-            .and_then(|v| v.parse::<usize>().ok());
-        let skip = query
-            .split('&')
-            .find_map(|part| part.strip_prefix("$skiptoken="))
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(0);
-        let count = values.len();
-        if skip > 0 {
-            values = values.into_iter().skip(skip).collect();
-        }
-        let mut body = Map::from_iter([
-            (
-                "@odata.context".into(),
-                Value::String("$metadata#directoryObjects".into()),
-            ),
-            ("value".into(), Value::Array(values)),
-        ]);
-        if query.split('&').any(|part| part == "$count=true") {
-            body.insert("@odata.count".into(), count.into());
-        }
-        if let Some(top) = top.filter(|top| values_len(&body) > *top) {
-            body.insert(
-                "@odata.nextLink".into(),
-                Value::String(format!(
-                    "{}?$skiptoken={}",
-                    call.origins.get(Host::Graph).unwrap_or("http://localhost/"),
-                    skip + top
-                )),
-            );
-            if let Some(Value::Array(items)) = body.get_mut("value") {
-                items.truncate(top);
+    pub fn new(directory: Arc<Directory>) -> Result<Self, String> {
+        if let Ok(value) = std::env::var("AZURE_DOUBLE_GRAPH_TIME") {
+            let seconds = value.parse::<u64>().map_err(|error| {
+                format!("Invalid AZURE_DOUBLE_GRAPH_TIME: {error}. Set it to Unix seconds.")
+            })?;
+            if seconds > 253_402_300_799 {
+                return Err("AZURE_DOUBLE_GRAPH_TIME exceeds year 9999. Set it to Unix seconds before that year.".into());
             }
         }
-        Self::response(StatusCode::OK, Value::Object(body))
+        Ok(Self { directory })
     }
 
-    fn object(&self, call: &Call<'_>, collection: Collection, id: &str) -> Response {
-        let Some(tenant) = self.tenant(call.request) else {
-            return Self::error(
-                StatusCode::NOT_FOUND,
-                "TenantNotFound",
-                "The tenant was not found.",
-            );
-        };
-        let Some(resource) = tenant.resource(collection, &percent_decode(id)) else {
-            return Self::error(
-                StatusCode::NOT_FOUND,
-                "Request_ResourceNotFound",
-                "Resource not found.",
-            );
-        };
-        Self::response(
-            StatusCode::OK,
-            Value::Object(Self::selected(resource.graph().clone(), call.request)),
-        )
-    }
-
-    fn membership(&self, call: &Call<'_>, id: &str, transitive: bool) -> Response {
-        let Some(tenant) = self.tenant(call.request) else {
-            return Self::error(
-                StatusCode::NOT_FOUND,
-                "TenantNotFound",
-                "The tenant was not found.",
-            );
-        };
-        let groups = if transitive {
-            tenant.transitive_groups(id).into_iter().collect::<Vec<_>>()
-        } else {
-            tenant
-                .resources(Collection::Groups)
-                .filter(|group| {
-                    tenant
-                        .members(group.id())
-                        .iter()
-                        .any(|member| member.eq_ignore_ascii_case(id))
-                })
-                .map(|group| group.id())
-                .collect()
-        };
-        let values: Vec<Value> = groups
-            .into_iter()
-            .filter_map(|id| tenant.resource(Collection::Groups, id))
-            .map(|r| Value::Object(r.graph().clone()))
-            .collect();
-        Self::response(
-            StatusCode::OK,
-            json!({"@odata.context":"$metadata#directoryObjects","value":values}),
-        )
-    }
-
-    fn post_groups(&self, call: &Call<'_>, id: &str, ids_only: bool) -> Response {
-        let Some(tenant) = self.tenant(call.request) else {
-            return Self::error(
-                StatusCode::NOT_FOUND,
-                "TenantNotFound",
-                "The tenant was not found.",
-            );
-        };
-        let body: Value = serde_json::from_slice(call.request.body()).unwrap_or_default();
-        let candidates = body
-            .get("groupIds")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let groups = tenant.transitive_groups(id);
-        let selected = candidates
-            .into_iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .filter(|candidate| {
-                groups
-                    .iter()
-                    .any(|found| found.eq_ignore_ascii_case(candidate))
-            })
-            .collect::<Vec<_>>();
-        if ids_only {
-            Self::response(
-                StatusCode::OK,
-                json!({"@odata.context":"$metadata#Collection(Edm.String)","value":selected}),
-            )
-        } else {
-            Self::response(
-                StatusCode::OK,
-                json!({"@odata.context":"$metadata#Collection(Edm.String)","value":selected}),
-            )
+    fn serve(&self, call: &Call<'_>) -> Result<Value, Response> {
+        let identity = auth::authenticate(call, &self.directory)?;
+        let tenant = &identity.tenant;
+        let query =
+            query::Query::parse(call.request).map_err(|message| unsupported(call, message))?;
+        let id = query::decode(call.param("id").unwrap_or_default())
+            .map_err(|message| unsupported(call, message))?;
+        match call.route {
+            "users" | "groups" => {
+                let collection = if call.route == "users" {
+                    Collection::Users
+                } else {
+                    Collection::Groups
+                };
+                let values = tenant
+                    .resources(collection)
+                    .filter(|r| query.matches(r.graph()))
+                    .map(|r| project(r, collection, &query))
+                    .collect();
+                collection_page(call, &query, values)
+            }
+            "me" => {
+                if !identity.delegated {
+                    return Err(unsupported(
+                        call,
+                        "Application permissions cannot read /me.",
+                    ));
+                }
+                let user = tenant
+                    .user(&identity.oid)
+                    .ok_or_else(|| auth::unauthorized(call))?;
+                Ok(project(user, Collection::Users, &query))
+            }
+            "user" | "group" | "object" => {
+                let found = match call.route {
+                    "user" => tenant
+                        .user(&id)
+                        .or_else(|| tenant.user_by_principal_name(&id))
+                        .map(|r| (r, Collection::Users)),
+                    "group" => tenant
+                        .resource(Collection::Groups, &id)
+                        .map(|r| (r, Collection::Groups)),
+                    _ => object(tenant, &id),
+                };
+                let (resource, kind) = found.ok_or_else(|| {
+                    error(
+                        call,
+                        StatusCode::NOT_FOUND,
+                        "Request_ResourceNotFound",
+                        "The requested resource was not found.",
+                    )
+                })?;
+                Ok(project(resource, kind, &query))
+            }
+            route if route.ends_with("-member") || route.ends_with("-transitive") => {
+                membership::read(call, tenant, &id, &query)
+            }
+            route if route.ends_with("-check") || route.ends_with("-get") => {
+                membership::action(call, tenant, &id)
+            }
+            _ => Err(unsupported(call, "This Graph operation is not modeled.")),
         }
     }
+}
+
+fn object<'a>(tenant: &'a Tenant, id: &str) -> Option<(&'a Resource, Collection)> {
+    tenant.user(id).map(|r| (r, Collection::Users)).or_else(|| {
+        tenant
+            .resource(Collection::Groups, id)
+            .map(|r| (r, Collection::Groups))
+    })
+}
+
+fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value {
+    let mut value = resource.graph().clone();
+    if let Some(fields) = &query.select {
+        value.retain(|name, _| fields.contains(name) || name == "id");
+    }
+    value.insert(
+        "@odata.type".into(),
+        match kind {
+            Collection::Users => "#microsoft.graph.user",
+            _ => "#microsoft.graph.group",
+        }
+        .into(),
+    );
+    Value::Object(value)
+}
+
+fn context(call: &Call<'_>, suffix: &str) -> String {
+    format!(
+        "{}v1.0/$metadata#{suffix}",
+        call.origins
+            .get(Host::Graph)
+            .expect("Graph listener is running")
+    )
+}
+
+fn collection_page(
+    call: &Call<'_>,
+    query: &query::Query,
+    values: Vec<Value>,
+) -> Result<Value, Response> {
+    let count = values.len();
+    let start = query.offset;
+    let top = query.top.unwrap_or(100);
+    if start > count {
+        return Err(unsupported(
+            call,
+            "The continuation is outside this collection.",
+        ));
+    }
+    let more = count - start > top;
+    let mut body = Map::from_iter([
+        (
+            "@odata.context".into(),
+            context(call, "directoryObjects").into(),
+        ),
+        (
+            "value".into(),
+            Value::Array(values.into_iter().skip(start).take(top).collect()),
+        ),
+    ]);
+    if query.count {
+        body.insert("@odata.count".into(), count.into());
+    }
+    if more {
+        let cursor = URL_SAFE_NO_PAD.encode((start + top).to_string());
+        let parameters = query.continuation(&cursor);
+        body.insert(
+            "@odata.nextLink".into(),
+            format!(
+                "{}{}?{parameters}",
+                call.origins
+                    .get(Host::Graph)
+                    .expect("Graph listener is running")
+                    .trim_end_matches('/'),
+                call.request.uri().path()
+            )
+            .into(),
+        );
+    }
+    Ok(Value::Object(body))
+}
+
+fn response(status: StatusCode, body: &Value) -> Response {
+    http::Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .body(body.to_string().into())
+        .expect("static response headers are valid")
+}
+
+fn error(call: &Call<'_>, status: StatusCode, code: &str, message: &str) -> Response {
+    let client = call
+        .request
+        .headers()
+        .get("client-request-id")
+        .and_then(|v| v.to_str().ok());
+    let mut bytes = [0_u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        .expect("OS randomness supplies request identifiers");
+    let mut id = String::new();
+    for byte in bytes {
+        use std::fmt::Write;
+        write!(id, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    let date = time::OffsetDateTime::from(auth::instant())
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("UTC time is representable");
+    let mut result = response(
+        status,
+        &json!({"error":{"code":code,"message":message,
+        "innerError":{"request-id":id,"date":date,"client-request-id":client}}}),
+    );
+    result.headers_mut().insert(
+        "request-id",
+        id.parse().expect("hex request ID is a valid header"),
+    );
+    result
+}
+
+fn unsupported(call: &Call<'_>, message: &str) -> Response {
+    error(call, StatusCode::NOT_IMPLEMENTED, "NotImplemented", message)
 }
 
 impl Provider for Graph {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            Route {
-                id: "users",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/users",
-            },
-            Route {
-                id: "groups",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/groups",
-            },
-            Route {
-                id: "user",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/users/{id}",
-            },
-            Route {
-                id: "group",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/groups/{id}",
-            },
-            Route {
-                id: "directory-object",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/directoryObjects/{id}",
-            },
-            Route {
-                id: "me",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/me",
-            },
-            Route {
-                id: "user-member-of",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/users/{id}/memberOf",
-            },
-            Route {
-                id: "user-transitive-member-of",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/users/{id}/transitiveMemberOf",
-            },
-            Route {
-                id: "group-member-of",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/groups/{id}/memberOf",
-            },
-            Route {
-                id: "group-transitive-member-of",
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/v1.0/groups/{id}/transitiveMemberOf",
-            },
-            Route {
-                id: "user-check",
-                host: Host::Graph,
-                method: Method::POST,
-                path: "/v1.0/users/{id}/checkMemberGroups",
-            },
-            Route {
-                id: "object-check",
-                host: Host::Graph,
-                method: Method::POST,
-                path: "/v1.0/directoryObjects/{id}/checkMemberGroups",
-            },
-            Route {
-                id: "group-check",
-                host: Host::Graph,
-                method: Method::POST,
-                path: "/v1.0/groups/{id}/checkMemberGroups",
-            },
+        [
+            ("users", Method::GET, "/v1.0/users"),
+            ("groups", Method::GET, "/v1.0/groups"),
+            ("user", Method::GET, "/v1.0/users/{id}"),
+            ("group", Method::GET, "/v1.0/groups/{id}"),
+            ("object", Method::GET, "/v1.0/directoryObjects/{id}"),
+            ("me", Method::GET, "/v1.0/me"),
+            ("user-member", Method::GET, "/v1.0/users/{id}/memberOf"),
+            (
+                "user-transitive",
+                Method::GET,
+                "/v1.0/users/{id}/transitiveMemberOf",
+            ),
+            ("group-member", Method::GET, "/v1.0/groups/{id}/memberOf"),
+            (
+                "group-transitive",
+                Method::GET,
+                "/v1.0/groups/{id}/transitiveMemberOf",
+            ),
+            (
+                "user-check",
+                Method::POST,
+                "/v1.0/users/{id}/checkMemberGroups",
+            ),
+            (
+                "group-check",
+                Method::POST,
+                "/v1.0/groups/{id}/checkMemberGroups",
+            ),
+            (
+                "object-check",
+                Method::POST,
+                "/v1.0/directoryObjects/{id}/checkMemberGroups",
+            ),
+            ("user-get", Method::POST, "/v1.0/users/{id}/getMemberGroups"),
+            (
+                "group-get",
+                Method::POST,
+                "/v1.0/groups/{id}/getMemberGroups",
+            ),
+            (
+                "object-get",
+                Method::POST,
+                "/v1.0/directoryObjects/{id}/getMemberGroups",
+            ),
         ]
+        .into_iter()
+        .map(|(id, method, path)| Route {
+            id,
+            host: Host::Graph,
+            method,
+            path,
+        })
+        .collect()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match call.route {
-            "users" => self.collection(call, Collection::Users),
-            "groups" => self.collection(call, Collection::Groups),
-            "user" | "directory-object" => self.object(
-                call,
-                Collection::Users,
-                call.param("id").unwrap_or_default(),
-            ),
-            "group" => self.object(
-                call,
-                Collection::Groups,
-                call.param("id").unwrap_or_default(),
-            ),
-            "me" => self
-                .tenant(call.request)
-                .and_then(|t| {
-                    t.user(call.param("id").unwrap_or_default())
-                        .map(|r| Self::response(StatusCode::OK, Value::Object(r.graph().clone())))
-                })
-                .unwrap_or_else(|| {
-                    Self::error(
-                        StatusCode::BAD_REQUEST,
-                        "BadRequest",
-                        "The request is not valid.",
-                    )
-                }),
-            "user-member-of" | "group-member-of" => {
-                self.membership(call, call.param("id").unwrap_or_default(), false)
-            }
-            "user-transitive-member-of" | "group-transitive-member-of" => {
-                self.membership(call, call.param("id").unwrap_or_default(), true)
-            }
-            "user-check" | "object-check" | "group-check" => {
-                self.post_groups(call, call.param("id").unwrap_or_default(), true)
-            }
-            _ => Self::error(
-                StatusCode::NOT_FOUND,
-                "UnknownOperation",
-                "The operation is not supported.",
-            ),
+        match self.serve(call) {
+            Ok(value) => response(StatusCode::OK, &value),
+            Err(error) => error,
         }
     }
-}
-
-fn percent_decode(value: &str) -> String {
-    value
-        .replace("%20", " ")
-        .replace("%23", "#")
-        .replace("%27", "'")
-        .replace("%24", "$")
-}
-
-fn matches_filter(resource: &Map<String, Value>, filter: Option<&str>) -> bool {
-    let Some(filter) = filter else {
-        return true;
-    };
-    filter.split(" or ").any(|term| {
-        let mut parts = term.splitn(3, ' ');
-        let Some(name) = parts.next() else {
-            return false;
-        };
-        let _operator = parts.next();
-        let Some(value) = parts.next() else {
-            return false;
-        };
-        let expected = value.trim_matches('\'').replace("''", "'");
-        resource
-            .get(name)
-            .and_then(Value::as_str)
-            .is_some_and(|actual| actual == expected)
-    })
-}
-
-fn values_len(body: &Map<String, Value>) -> usize {
-    body.get("value")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len)
 }

@@ -1,0 +1,340 @@
+using System.Reflection;
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Graph.Models;
+using Microsoft.Graph.Models.ODataErrors;
+using Microsoft.Kiota.Abstractions;
+using UCheck = Microsoft.Graph.Users.Item.CheckMemberGroups.CheckMemberGroupsPostRequestBody;
+using GCheck = Microsoft.Graph.Groups.Item.CheckMemberGroups.CheckMemberGroupsPostRequestBody;
+using OCheck = Microsoft.Graph.DirectoryObjects.Item.CheckMemberGroups.CheckMemberGroupsPostRequestBody;
+using UGet = Microsoft.Graph.Users.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
+using GGet = Microsoft.Graph.Groups.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
+using OGet = Microsoft.Graph.DirectoryObjects.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
+using static Fixture;
+
+var methods = typeof(Scenarios).GetMethods(BindingFlags.Public | BindingFlags.Static)
+    .Where(m => m.Name.StartsWith("test_") && (args.Length == 0 || args.Contains(m.Name))).ToArray();
+Check(methods.Length > 0, "No matching tests");
+var failed = 0;
+foreach (var method in methods)
+{
+  await using var fixture = new Fixture();
+  try
+  {
+    await fixture.Start();
+    await ((Task)method.Invoke(null, [fixture])!).WaitAsync(TimeSpan.FromSeconds(90));
+    Console.WriteLine("PASS " + method.Name);
+  }
+  catch (Exception error)
+  {
+    failed++;
+    Console.WriteLine("FAIL " + method.Name + ": " + error.GetBaseException().Message);
+    foreach (var diagnostic in fixture.Diagnostics) Console.WriteLine(diagnostic);
+    Console.WriteLine("Authority requests: " + string.Join(",", fixture.AuthorityRequests));
+  }
+}
+Console.WriteLine($"{methods.Length - failed} passed; {failed} failed");
+return failed == 0 ? 0 : 1;
+
+static class Scenarios
+{
+  public static async Task test_read_directory_resources(Fixture f)
+  {
+    var users = await f.Graph.Users.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+    var groups = await f.Graph.Groups.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+    SetEqual(users!.Value!.Select(x => x.Id), f.U, f.Guest);
+    SetEqual(groups!.Value!.Select(x => x.Id), f.Groups[..3]);
+    foreach (var user in users.Value!)
+    {
+      var read = await f.Graph.Users[user.Id].GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+      Check(read!.Id == user.Id && read.DisplayName == user.DisplayName, "User projection differs");
+      var obj = await f.Graph.DirectoryObjects[user.Id].GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+      Check(obj is User u && u.Id == user.Id && u.DisplayName == user.DisplayName, "User type differs");
+    }
+    foreach (var group in groups.Value!)
+    {
+      var read = await f.Graph.Groups[group.Id].GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+      Check(read!.Id == group.Id && read.DisplayName == group.DisplayName, "Group projection differs");
+      var obj = await f.Graph.DirectoryObjects[group.Id].GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+      Check(obj is Group g && g.Id == group.Id && g.DisplayName == group.DisplayName, "Group type differs");
+    }
+  }
+
+  public static async Task test_lookup_groups(Fixture f)
+  {
+    f.Group(1)["securityEnabled"] = false;
+    await f.Import();
+    foreach (var filter in new[] { "displayName eq 'Shared'",
+            "mailNickname eq 'readers' or mail eq 'readers@example.test'", "displayName eq 'Reader''s Group'" })
+    {
+      var result = await f.Graph.Groups.GetAsync(c =>
+      {
+        f.Auth(c.Headers); c.QueryParameters.Filter = filter;
+        c.QueryParameters.Select = ["id", "displayName", "securityEnabled"]; c.QueryParameters.Top = 10;
+      });
+      var expected = filter.Contains("Shared") ? f.Groups[..2] : [f.Groups[2]];
+      SetEqual(result!.Value!.Select(x => x.Id), expected);
+      foreach (var item in result.Value!)
+      {
+        var source = f.Document["groups"]!.AsArray().Single(x => x!["id"]!.ToString() == item.Id)!;
+        Check(item.DisplayName == source["displayName"]!.ToString()
+            && item.SecurityEnabled == source["securityEnabled"]!.GetValue<bool>(), "Group fields differ");
+      }
+    }
+  }
+
+  public static async Task test_lookup_absent_group(Fixture f)
+  {
+    await f.Read();
+    var result = await f.Graph.Groups.GetAsync(c =>
+    {
+      f.Auth(c.Headers);
+      c.QueryParameters.Filter = "displayName eq 'Absent' or mailNickname eq 'absent'";
+      c.QueryParameters.Select = ["id", "securityEnabled"];
+    });
+    Check(result!.Value!.Count == 0, "Absent lookup returned resources");
+  }
+
+  public static async Task test_lookup_member_and_guest_users(Fixture f)
+  {
+    foreach (var (filter, id, type, principal) in new[]
+    {
+            ("userPrincipalName eq 'member@example.test' or onPremisesUserPrincipalName eq 'localmember@example.test'",
+                f.U, "Member", "member@example.test"),
+            ("userPrincipalName eq 'guest_example.test#EXT#@tenant.example.test'",
+                f.Guest, "Guest", "guest_example.test#EXT#@tenant.example.test")
+        })
+    {
+      var result = await f.Graph.Users.GetAsync(c =>
+      {
+        f.Auth(c.Headers); c.Headers.Add("ConsistencyLevel", "eventual");
+        c.QueryParameters.Filter = filter; c.QueryParameters.Top = 10; c.QueryParameters.Count = true;
+        c.QueryParameters.Select = ["id", "userPrincipalName", "onPremisesUserPrincipalName", "userType"];
+      });
+      SetEqual(result!.Value!.Select(x => x.Id), id);
+      var user = result.Value!.Single();
+      Check(result.OdataCount == 1 && user.UserType == type && user.UserPrincipalName == principal, "User fields differ");
+      if (id == f.U) Check(user.OnPremisesUserPrincipalName == "localmember@example.test", "On-premises name differs");
+    }
+    var guest = await f.Graph.Users["guest_example.test#EXT#@tenant.example.test"].GetAsync(c => f.Auth(c.Headers));
+    Check(guest!.Id == f.Guest, "Encoded principal lookup differs");
+  }
+
+  static async Task Chain(Fixture f, bool third = false)
+  {
+    f.Members(0, f.U); f.Members(1, f.Groups[0]);
+    if (third) f.Members(2, f.Groups[1]);
+    await f.Import();
+  }
+
+  public static async Task test_read_direct_and_transitive_memberships(Fixture f)
+  {
+    await Chain(f, true);
+    var ud = await f.Graph.Users[f.U].MemberOf.GetAsync(c => f.Auth(c.Headers));
+    var ut = await f.Graph.Users[f.U].TransitiveMemberOf.GetAsync(c => f.Auth(c.Headers));
+    var gd = await f.Graph.Groups[f.Groups[0]].MemberOf.GetAsync(c => f.Auth(c.Headers));
+    var gt = await f.Graph.Groups[f.Groups[0]].TransitiveMemberOf.GetAsync(c => f.Auth(c.Headers));
+    SetEqual(ud!.Value!.Select(x => x.Id), f.Groups[0]);
+    SetEqual(ut!.Value!.Select(x => x.Id), f.Groups[..3]);
+    SetEqual(gd!.Value!.Select(x => x.Id), f.Groups[1]);
+    SetEqual(gt!.Value!.Select(x => x.Id), f.Groups[1..3]);
+    Check(ud.Value!.Concat(ut.Value!).Concat(gd.Value!).Concat(gt.Value!).All(x => x is Group), "Membership types differ");
+  }
+
+  public static async Task test_check_transitive_group_subset(Fixture f)
+  {
+    await f.Seed(groups: 20); await Chain(f);
+    foreach (var ids in new[] { f.Groups[..3], f.Groups })
+    {
+      var user = await f.Graph.Users[f.U].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(
+          new UCheck { GroupIds = [.. ids] }, c => f.Auth(c.Headers));
+      SetEqual(user!.Value!, f.Groups[..2]);
+      Check(user.AdditionalData.ContainsKey("@odata.context"), "Missing context");
+    }
+    var obj = await f.Graph.DirectoryObjects[f.U].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(
+        new OCheck { GroupIds = [.. f.Groups[..3]] }, c => f.Auth(c.Headers));
+    var group = await f.Graph.Groups[f.Groups[0]].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(
+        new GCheck { GroupIds = [f.Groups[1], f.Groups[2]] }, c => f.Auth(c.Headers));
+    SetEqual(obj!.Value!, f.Groups[..2]); SetEqual(group!.Value!, f.Groups[1]);
+    Check(obj.AdditionalData.ContainsKey("@odata.context") && group.AdditionalData.ContainsKey("@odata.context"), "Missing action context");
+  }
+
+  public static async Task test_check_no_matching_memberships(Fixture f)
+  {
+    await f.Read();
+    var ids = f.Groups[1..3].ToList();
+    var user = await f.Graph.Users[f.U].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new UCheck { GroupIds = ids }, c => f.Auth(c.Headers));
+    var obj = await f.Graph.DirectoryObjects[f.U].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new OCheck { GroupIds = ids }, c => f.Auth(c.Headers));
+    var group = await f.Graph.Groups[f.Groups[0]].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new GCheck { GroupIds = ids }, c => f.Auth(c.Headers));
+    Check(user!.Value!.Count == 0 && obj!.Value!.Count == 0 && group!.Value!.Count == 0, "Nonmember matched");
+  }
+
+  public static async Task test_get_transitive_group_ids(Fixture f)
+  {
+    await Chain(f); f.Members(2, f.U); await f.Import();
+    foreach (var security in new[] { false, true })
+    {
+      var user = await f.Graph.Users[f.U].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new UGet { SecurityEnabledOnly = security }, c => f.Auth(c.Headers));
+      var obj = await f.Graph.DirectoryObjects[f.U].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new OGet { SecurityEnabledOnly = security }, c => f.Auth(c.Headers));
+      SetEqual(user!.Value!, security ? f.Groups[..2] : f.Groups[..3]);
+      SetEqual(obj!.Value!, security ? f.Groups[..2] : f.Groups[..3]);
+    }
+    var group = await f.Graph.Groups[f.Groups[0]].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new GGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers));
+    SetEqual(group!.Value!, f.Groups[1]);
+  }
+
+  public static async Task test_follow_collection_continuations(Fixture f)
+  {
+    await f.Seed(5, 5);
+    for (var i = 0; i < 5; i++) f.Members(i, i is >= 1 and <= 3 ? [f.U, f.Groups[0]] : [f.U]);
+    await f.Import();
+    var users = await f.Graph.Users.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Top = 2; });
+    Check(users!.Value!.Count <= 2 && users.OdataNextLink != null, "User page size differs");
+    var userIds = users!.Value!.Select(x => x.Id).ToList();
+    var pages = 1;
+    while (users.OdataNextLink != null)
+    {
+      Check(++pages < 10, "Continuation loop");
+      users = await f.Graph.Users.WithUrl(users.OdataNextLink).GetAsync(c => f.Auth(c.Headers));
+      Check(users!.Value!.Count <= 2, "User continuation page size differs");
+      userIds.AddRange(users!.Value!.Select(x => x.Id));
+    }
+    SetEqual(userIds, f.Document["users"]!.AsArray().Select(x => x!["id"]!.ToString()).ToArray());
+    var groups = await f.Graph.Groups.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Top = 2; });
+    Check(groups!.Value!.Count <= 2 && groups.OdataNextLink != null, "Group page size differs");
+    var groupIds = groups!.Value!.Select(x => x.Id).ToList(); pages = 1;
+    while (groups.OdataNextLink != null)
+    {
+      Check(++pages < 10, "Continuation loop");
+      groups = await f.Graph.Groups.WithUrl(groups.OdataNextLink).GetAsync(c => f.Auth(c.Headers));
+      Check(groups!.Value!.Count <= 2, "Group continuation page size differs");
+      groupIds.AddRange(groups!.Value!.Select(x => x.Id));
+    }
+    SetEqual(groupIds, f.Groups[..5]);
+    foreach (var target in new[] { f.U, f.Groups[0] })
+    {
+      var result = target == f.U
+          ? await f.Graph.Users[target].TransitiveMemberOf.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Top = 2; })
+          : await f.Graph.Groups[target].TransitiveMemberOf.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Top = 2; });
+      Check(result!.Value!.Count <= 2 && result.OdataNextLink != null, "Membership page size differs");
+      var ids = result!.Value!.Select(x => x.Id).ToList(); pages = 1;
+      while (result.OdataNextLink != null)
+      {
+        Check(++pages < 10, "Continuation loop");
+        result = await new Microsoft.Graph.Users.Item.TransitiveMemberOf.TransitiveMemberOfRequestBuilder(
+            result.OdataNextLink, f.Graph.RequestAdapter).GetAsync(c => f.Auth(c.Headers));
+        Check(result!.Value!.Count <= 2, "Membership continuation page size differs");
+        ids.AddRange(result!.Value!.Select(x => x.Id));
+      }
+      SetEqual(ids, target == f.U ? f.Groups[..5] : f.Groups[1..4]);
+    }
+  }
+
+  public static async Task test_read_own_profile_over_trusted_https(Fixture f)
+  {
+    f.ProbeHost = true;
+    foreach (var audience in new[] { "https://graph.microsoft.com", "00000003-0000-0000-c000-000000000000" })
+    {
+      f.Bearer = f.Token(audience);
+      using var response = await f.Application.GetAsync(f.Issuer + "/profile");
+      Check(response.IsSuccessStatusCode, "The ASP.NET Core application could not read its profile");
+      var user = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+      Check(user["id"]!.ToString() == f.U && user["displayName"]!.ToString() == "Before"
+          && user["userPrincipalName"]!.ToString() == "member@example.test", "Profile differs");
+    }
+    Check(f.AuthorityRequests.Contains("discovery") && f.AuthorityRequests.Contains("keys"), "Authority HTTP calls missing");
+  }
+
+  public static async Task test_reject_invalid_authentication(Fixture f)
+  {
+    Check((await f.Read()).Id == f.U, "Valid control failed");
+    foreach (var token in new[] { null, "malformed", f.Token(badSignature: true),
+            f.Token(issuer: "https://wrong.example.test"), f.Token(audience: "wrong"),
+            f.Token(exp: Now - 3600), f.Token(nbf: Now + 3600),
+            f.Token(oid: Guid.NewGuid().ToString()), f.Token(tenant: Guid.NewGuid().ToString()) })
+    {
+      f.Bearer = token;
+      try { await f.Read(); throw new InvalidOperationException("Invalid authentication succeeded"); }
+      catch (ODataError error) { Check(error.ResponseStatusCode == 401 && error.Error?.Code != null && error.Error.Message != null, "Authentication error differs"); }
+    }
+  }
+
+  public static async Task test_read_missing_user_error(Fixture f)
+  {
+    await f.Read();
+    var requestId = Guid.NewGuid().ToString();
+    try
+    {
+      await f.Graph.Users[Guid.NewGuid().ToString()].GetAsync(c => { f.Auth(c.Headers); c.Headers.Add("client-request-id", requestId); });
+      throw new InvalidOperationException("Missing user succeeded");
+    }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 404 && error.ResponseHeaders.Count > 0, "Error status or headers missing");
+      Check(error.Error?.Code != null && error.Error.Message != null, "Error fields missing");
+      var inner = error.Error!.InnerError!;
+      Check(inner.ClientRequestId == requestId && inner.RequestId != null && inner.Date != null, "Inner error fields differ");
+    }
+  }
+
+  public static async Task test_reject_app_only_own_profile(Fixture f)
+  {
+    f.Bearer = f.Token(appOnly: true);
+    Check((await f.Read()).Id == f.U, "App-only directory read failed");
+    try { await f.Graph.Me.GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("App-only me succeeded"); }
+    catch (ApiException error) { Check(error.ResponseStatusCode >= 400, "Not rejected"); }
+  }
+
+  public static async Task test_injected_throttling_envelope(Fixture f)
+  {
+    await f.Read(); await f.Fault(1, 10);
+    try { await f.Read(); throw new InvalidOperationException("Injected throttle succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 429 && error.Error?.Code == "TooManyRequests", "Throttle differs");
+      Check(error.ResponseHeaders.Single(x => x.Key.Equals("Retry-After", StringComparison.OrdinalIgnoreCase)).Value.Single() == "10", "Retry-After differs");
+    }
+    Check((await f.Read()).Id == f.U, "Fault recovery failed");
+  }
+
+  public static async Task test_retry_throttling_and_recover(Fixture f)
+  {
+    await f.Fault(2, 1); f.Graph = f.Client(3); f.Attempts.Clear();
+    Check((await f.Read()).Id == f.U, "Retried user differs");
+    Check(f.Attempts.Select(x => x.Status).SequenceEqual([429, 429, 200]), "Attempt sequence differs");
+    Check(f.Attempts[1].Retry == "1" && f.Attempts[2].Retry == "2", "Retry headers differ");
+  }
+
+  public static async Task test_exhaust_throttling_retries(Fixture f)
+  {
+    await f.Fault(4, 1); f.Graph = f.Client(3); f.Attempts.Clear();
+    try { await f.Read(); throw new InvalidOperationException("Retry exhaustion succeeded"); }
+    catch (AggregateException error)
+    {
+      Check(error.InnerExceptions.Count == 4 && error.InnerExceptions.All(x => x is ApiException a && a.ResponseStatusCode == 429), "Aggregate errors differ");
+    }
+    Check(f.Attempts.Select(x => x.Status).SequenceEqual([429, 429, 429, 429]), "Retry count differs");
+    Check(f.Attempts.Skip(1).Select(x => x.Retry).SequenceEqual(["1", "2", "3"]), "Exhaustion retry headers differ");
+    Check((await f.Read()).Id == f.U, "Read after exhaustion failed");
+  }
+
+  public static async Task test_reflect_shared_tenant_edits(Fixture f)
+  {
+    f.Group(0)["displayName"] = "Before Group"; await f.Import();
+    Check((await f.Read()).DisplayName == "Before", "Initial user differs");
+    Check((await f.Graph.Groups[f.Groups[0]].GetAsync(c => f.Auth(c.Headers)))!.DisplayName == "Before Group", "Initial group differs");
+    f.Document["users"]![0]!["displayName"] = "After";
+    f.Group(0)["displayName"] = "After Group"; f.Members(0, f.U); await f.Import();
+    Check((await f.Read()).DisplayName == "After", "User edit invisible");
+    Check((await f.Graph.Groups[f.Groups[0]].GetAsync(c => f.Auth(c.Headers)))!.DisplayName == "After Group", "Group edit invisible");
+    for (var pass = 0; pass < 2; pass++)
+    {
+      var memberships = await f.Graph.Users[f.U].MemberOf.GetAsync(c => f.Auth(c.Headers));
+      var subset = await f.Graph.Users[f.U].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(
+          new UCheck { GroupIds = [f.Groups[0]] }, c => f.Auth(c.Headers));
+      SetEqual(memberships!.Value!.Select(x => x.Id), pass == 0 ? [f.Groups[0]] : []);
+      SetEqual(subset!.Value!, pass == 0 ? [f.Groups[0]] : []);
+      f.Members(0); await f.Import();
+    }
+  }
+}

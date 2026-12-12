@@ -22,8 +22,10 @@ hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "toki
 # Draws the App Service secret's 16 random bytes from the operating system. azure-double-tls and
 # rustls already build ring, so it adds no crate, and it saves writing a random source per platform.
 ring = "0.17.14"
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde_json = "1.0.157"
 socket2 = "0.6.5"
+time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.54.1", features = ["net", "rt", "signal", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false }
 

@@ -625,7 +625,7 @@ fn load_resolver(
     host_certificates: &[HostCertificateFiles],
 ) -> Result<Resolver, Box<dyn Error>> {
     let now = now();
-    let root = InstallationRoot::load_or_create(state, now)?;
+    let root = installation_root(state, now, host_certificates)?;
     let leaf = root.issue_authority_leaf(now)?;
     let hosts = host_certificates
         .iter()
@@ -655,6 +655,29 @@ fn https_problem(error: impl Display) -> String {
     format!("Azure Double can't serve HTTPS: {error}")
 }
 
+#[cfg(unix)]
+fn installation_root(
+    state: &Path,
+    now: std::time::SystemTime,
+    _host_certificates: &[HostCertificateFiles],
+) -> Result<InstallationRoot, azure_double_tls::RootError> {
+    InstallationRoot::load_or_create(state, now)
+}
+
+#[cfg(not(unix))]
+fn installation_root(
+    state: &Path,
+    now: std::time::SystemTime,
+    host_certificates: &[HostCertificateFiles],
+) -> Result<InstallationRoot, azure_double_tls::RootError> {
+    if host_certificates.is_empty() {
+        InstallationRoot::load_or_create(state, now)
+    } else {
+        // Supplied host certificates need no persisted installation root. The fallback leaf
+        // remains process-local and is not added to any trust store.
+        InstallationRoot::generate(now)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::is_local_name;

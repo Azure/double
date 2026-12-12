@@ -1,0 +1,326 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Graph;
+using User = Microsoft.Graph.Models.User;
+using Microsoft.Kiota.Abstractions.Authentication;
+using Microsoft.Kiota.Http.HttpClientLibrary.Middleware;
+using Microsoft.Kiota.Http.HttpClientLibrary.Middleware.Options;
+
+sealed class Fixture : IAsyncDisposable
+{
+  public readonly string Tenant = Guid.NewGuid().ToString();
+  public readonly string U = Guid.NewGuid().ToString();
+  public readonly string Guest = Guid.NewGuid().ToString();
+  public readonly string[] Groups = Enumerable.Range(0, 20).Select(_ => Guid.NewGuid().ToString()).ToArray();
+  public readonly List<(int Status, string? Retry)> Attempts = [];
+  public readonly List<string> AuthorityRequests = [];
+  public readonly System.Collections.Concurrent.ConcurrentQueue<string> Diagnostics = new();
+  public JsonObject Document = new();
+  public GraphServiceClient Graph = null!;
+  public HttpClient Http = null!;
+  public HttpClient Application = null!;
+  public string Portal = "";
+  public string Origin = "";
+  public string Issuer = "";
+  public string? Bearer;
+  public bool ProbeHost;
+  public const long Now = 1800000000;
+  readonly RSA signing = RSA.Create(2048);
+  readonly string temporary = Path.Combine(Path.GetTempPath(), "graph-acceptance-" + Guid.NewGuid());
+  readonly List<HttpClient> clients = [];
+  Process product = null!;
+  WebApplication authority = null!;
+  X509Certificate2 root = null!;
+  X509Certificate2 leaf = null!;
+  string? version;
+  int graphPort;
+  TcpListener? control;
+  Task? controlTask;
+
+  public static void Check(bool condition, string message)
+  {
+    if (!condition) throw new InvalidOperationException(message);
+  }
+
+  public static void SetEqual(IEnumerable<string?> actual, params string[] expected)
+  {
+    var items = actual.ToArray();
+    Check(items.Length == expected.Length && items.ToHashSet().SetEquals(expected), "ID sets differ");
+  }
+
+  public async Task Start()
+  {
+    Directory.CreateDirectory(temporary);
+    using var rootKey = RSA.Create(2048);
+    var ca = new CertificateRequest("CN=Graph acceptance root", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+    ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+    root = ca.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+    using var leafKey = RSA.Create(2048);
+    var request = new CertificateRequest("CN=graph.microsoft.com", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    var san = new SubjectAlternativeNameBuilder();
+    san.AddDnsName("graph.microsoft.com");
+    san.AddDnsName("localhost");
+    request.CertificateExtensions.Add(san.Build());
+    request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+    request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+        new System.Security.Cryptography.OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
+    using var publicLeaf = request.Create(root, DateTimeOffset.UtcNow.AddHours(-1),
+        DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
+    using var keyedLeaf = publicLeaf.CopyWithPrivateKey(leafKey);
+    leaf = X509CertificateLoader.LoadPkcs12(keyedLeaf.Export(X509ContentType.Pfx), null);
+    File.WriteAllText(Path.Combine(temporary, "root.pem"), root.ExportCertificatePem());
+    File.WriteAllText(Path.Combine(temporary, "leaf.pem"), leaf.ExportCertificatePem());
+    File.WriteAllText(Path.Combine(temporary, "key.pem"), leafKey.ExportPkcs8PrivateKeyPem());
+    var builder = WebApplication.CreateSlimBuilder();
+    builder.Logging.ClearProviders();
+    builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(leaf)));
+    authority = builder.Build();
+    authority.MapGet("/{tenant}/v2.0/.well-known/openid-configuration", async (string tenant) =>
+    {
+      AuthorityRequests.Add("discovery");
+      if (ProbeHost)
+      {
+        using var status = await Http.GetAsync(Portal + "api/status");
+        Check(status.IsSuccessStatusCode, "Authority cannot call the host during discovery");
+      }
+      return Results.Json(new
+      {
+        issuer = Issuer + "/" + tenant + "/v2.0",
+        jwks_uri = Issuer + "/" + tenant + "/discovery/v2.0/keys"
+      });
+    });
+    authority.MapGet("/{tenant}/discovery/v2.0/keys", () =>
+    {
+      AuthorityRequests.Add("keys");
+      var key = signing.ExportParameters(false);
+      return Results.Json(new
+      {
+        keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256",
+                kid = "test-key", n = B64(key.Modulus!), e = B64(key.Exponent!) } }
+      });
+    });
+    authority.MapGet("/profile", async () =>
+    {
+      var user = await Graph.Me.GetAsync(c =>
+      {
+        Auth(c.Headers);
+        c.QueryParameters.Select = ["id", "displayName", "userPrincipalName"];
+      });
+      Check(user != null, "The application received no profile");
+      return Results.Json(new { user!.Id, user.DisplayName, user.UserPrincipalName });
+    });
+    await authority.StartAsync();
+    Issuer = authority.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
+        .Addresses.Single().Replace("127.0.0.1", "localhost");
+    var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("AZURE_DOUBLE_BINARY")
+        ?? throw new InvalidOperationException("Set AZURE_DOUBLE_BINARY to the built executable"))
+    { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    foreach (var argument in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
+            "--authority-port", "0", "--graph-origin", "https://graph.microsoft.com:0", "--key-vault-port", "0",
+            "--host-certificate", $"graph.microsoft.com={Path.Combine(temporary, "leaf.pem")},{Path.Combine(temporary, "key.pem")}",
+            "--output", "json" }) info.ArgumentList.Add(argument);
+    info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
+    info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT"] = Path.Combine(temporary, "root.pem");
+    info.Environment["AZURE_DOUBLE_GRAPH_TIME"] = Now.ToString();
+    info.Environment["XDG_STATE_HOME"] = temporary;
+    info.Environment["LOCALAPPDATA"] = temporary;
+    product = Process.Start(info)!;
+    product.ErrorDataReceived += (_, e) => { if (e.Data != null) Diagnostics.Enqueue(e.Data); };
+    product.BeginErrorReadLine();
+    var line = await product.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+    if (line == null)
+      throw new InvalidOperationException("Product did not report readiness: " + string.Join("; ", Diagnostics));
+    var ready = JsonNode.Parse(line!)!;
+    Portal = ready["endpoints"]!["portal"]!.GetValue<string>();
+    Origin = ready["endpoints"]!["graph"]!.GetValue<string>();
+    graphPort = new Uri(Origin).Port;
+    if (Environment.GetEnvironmentVariable("GRAPH_CONTROL_CLOSE") == "1")
+    {
+      control = new TcpListener(IPAddress.Loopback, 0);
+      control.Start();
+      graphPort = ((IPEndPoint)control.LocalEndpoint).Port;
+      controlTask = CloseConnections(control);
+    }
+    Http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+    Application = new HttpClient(new SocketsHttpHandler
+    {
+      UseProxy = false,
+      SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = TrustPolicy() }
+    });
+    clients.Add(Application);
+    await Seed();
+    Bearer = Token();
+    Graph = Client();
+  }
+
+  public string Token(string audience = "https://graph.microsoft.com", string? issuer = null,
+      long exp = Now + 3600, long nbf = Now - 60, bool appOnly = false, bool badSignature = false,
+      string? oid = null, string? tenant = null)
+  {
+    var header = B64(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", kid = "test-key" }));
+    var claims = new Dictionary<string, object>
+    {
+      ["tid"] = tenant ?? Tenant,
+      ["oid"] = oid ?? U,
+      ["iss"] = issuer ?? Issuer + "/" + Tenant + "/v2.0",
+      ["aud"] = audience,
+      ["exp"] = exp,
+      ["nbf"] = nbf
+    };
+    if (appOnly) claims["roles"] = new[] { "Directory.Read.All" };
+    else claims["scp"] = "User.Read Directory.Read.All Group.Read.All User.Read.All";
+    var message = header + "." + B64(JsonSerializer.SerializeToUtf8Bytes(claims));
+    var signature = signing.SignData(Encoding.ASCII.GetBytes(message), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    if (badSignature) signature[0] ^= 1;
+    return message + "." + B64(signature);
+  }
+
+  public GraphServiceClient Client(int retries = 0)
+  {
+    var transport = new SocketsHttpHandler
+    {
+      UseProxy = false,
+      ConnectCallback = async (_, cancellation) =>
+      {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        await socket.ConnectAsync(IPAddress.Loopback, graphPort, cancellation);
+        return new NetworkStream(socket, true);
+      },
+      SslOptions = new SslClientAuthenticationOptions
+      {
+        CertificateChainPolicy = TrustPolicy()
+      }
+    };
+    var observer = new Observer(Attempts) { InnerHandler = transport };
+    var retry = new RetryHandler(new RetryHandlerOption { MaxRetry = retries, Delay = 1 })
+    { InnerHandler = observer };
+    var http = new HttpClient(retry) { Timeout = TimeSpan.FromSeconds(30) };
+    clients.Add(http);
+    return new GraphServiceClient(http, new AnonymousAuthenticationProvider());
+  }
+
+  X509ChainPolicy TrustPolicy() => new()
+  {
+    TrustMode = X509ChainTrustMode.CustomRootTrust,
+    CustomTrustStore = { root },
+    RevocationMode = X509RevocationMode.NoCheck
+  };
+
+  public void Auth(Microsoft.Kiota.Abstractions.RequestHeaders headers)
+  {
+    if (Bearer != null) headers.Add("Authorization", "Bearer " + Bearer);
+  }
+
+  public async Task Seed(int users = 2, int groups = 3)
+  {
+    Document = new JsonObject
+    {
+      ["organization"] = new JsonObject
+      {
+        ["id"] = Tenant,
+        ["displayName"] = "Synthetic tenant",
+        ["verifiedDomains"] = new JsonArray(new JsonObject { ["name"] = "example.test" },
+                new JsonObject { ["name"] = "tenant.example.test" })
+      },
+      ["users"] = new JsonArray(Enumerable.Range(0, users).Select(i => (JsonNode)new JsonObject
+      {
+        ["id"] = i == 0 ? U : i == 1 ? Guest : Guid.NewGuid().ToString(),
+        ["displayName"] = i == 0 ? "Before" : "Guest",
+        ["userPrincipalName"] = i == 0 ? "member@example.test" : i == 1
+              ? "guest_example.test#EXT#@tenant.example.test" : $"user{i}@example.test",
+        ["onPremisesUserPrincipalName"] = i == 0 ? "localmember@example.test" : null,
+        ["userType"] = i == 1 ? "Guest" : "Member"
+      }).ToArray()),
+      ["groups"] = new JsonArray(Enumerable.Range(0, groups).Select(i => (JsonNode)new JsonObject
+      {
+        ["id"] = Groups[i],
+        ["displayName"] = i < 2 ? "Shared" : "Reader's Group",
+        ["mailNickname"] = i == 2 ? "readers" : $"group{i}",
+        ["mail"] = i == 2 ? "readers@example.test" : null,
+        ["securityEnabled"] = i != 2,
+        ["mailEnabled"] = false
+      }).ToArray())
+    };
+    await Import();
+  }
+
+  public JsonObject Group(int index) => (JsonObject)Document["groups"]![index]!;
+  public void Members(int index, params string[] ids) =>
+      Group(index)["members@odata.bind"] = new JsonArray(ids.Select(id =>
+          (JsonNode)JsonValue.Create("https://graph.microsoft.com/v1.0/directoryObjects/" + id)!).ToArray());
+
+  public async Task Import()
+  {
+    using var request = new HttpRequestMessage(HttpMethod.Post, Portal + "api/management/tenants")
+    { Content = JsonContent.Create(new { document = Document }) };
+    if (version != null) request.Headers.Add("If-Match", version);
+    using var response = await Http.SendAsync(request);
+    var body = await response.Content.ReadAsStringAsync();
+    Check(response.IsSuccessStatusCode, "Tenant import failed: " + body);
+    version = JsonNode.Parse(body)!["etag"]!.ToString();
+  }
+
+  public async Task Fault(int count, int seconds)
+  {
+    using var response = await Http.PutAsJsonAsync(Portal + "api/management/faults/throttle-" + Guid.NewGuid(),
+        new { path = "/v1.0/users/" + U, count, retryAfter = seconds });
+    Check(response.IsSuccessStatusCode, "Fault setup failed: " + await response.Content.ReadAsStringAsync());
+  }
+
+  public async Task<User> Read() => await Graph.Users[U].GetAsync(c => Auth(c.Headers))
+      ?? throw new InvalidOperationException("No user returned");
+
+  public async ValueTask DisposeAsync()
+  {
+    foreach (var client in clients) client.Dispose();
+    Http?.Dispose();
+    if (product != null)
+    {
+      if (!product.HasExited) product.Kill(true);
+      await product.WaitForExitAsync();
+      product.Dispose();
+    }
+    if (authority != null) await authority.DisposeAsync();
+    signing.Dispose();
+    leaf?.Dispose();
+    root?.Dispose();
+    if (control != null)
+    {
+      control.Stop();
+      try { await controlTask!; }
+      catch (SocketException) { }
+      catch (ObjectDisposedException) { }
+    }
+    if (Directory.Exists(temporary)) Directory.Delete(temporary, true);
+  }
+
+  static async Task CloseConnections(TcpListener listener)
+  {
+    while (true)
+    {
+      using var socket = await listener.AcceptTcpClientAsync();
+    }
+  }
+
+  static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+  sealed class Observer(List<(int Status, string? Retry)> attempts) : DelegatingHandler
+  {
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
+    {
+      var response = await base.SendAsync(request, cancellation);
+      attempts.Add(((int)response.StatusCode, request.Headers.TryGetValues("Retry-Attempt", out var values) ? values.Single() : null));
+      return response;
+    }
+  }
+}
