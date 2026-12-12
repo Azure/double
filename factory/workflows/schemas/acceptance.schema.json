@@ -41,7 +41,10 @@
         "required": ["id", "outcome"],
         "properties": {
           "id": { "$ref": "common.schema.json#/$defs/text" },
-          "outcome": { "enum": ["passed", "failed", "skipped", "missing", "error"] },
+          "outcome": {
+            "description": "passed, failed, skipped, missing, or error. A runner's unknown outcome appears as the runner gave it, and the check counts it as an error.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
           "detail": { "type": "string" },
           "excluded": { "$ref": "common.schema.json#/$defs/text" }
         }

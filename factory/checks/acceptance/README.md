@@ -123,9 +123,11 @@ The report is one JSON object with these fields:
 | `runners` | Each runner's exit code. |
 | `inventory` | Each container's mount destinations and environment variable names. Values aren't recorded. |
 | `destinations` | Each name the clients looked up, with its record type and the recorder's answer. Lookups the boundary probe made are left out. |
-| `required`, `passed`, `failed`, `skipped`, `errors`, `missing`, `excluded` | The scenario counts. |
-| `scenarios` | Each required and excluded scenario with its outcome and detail. |
+| `required`, `passed`, `failed`, `skipped`, `errors`, `missing`, `excluded` | The scenario counts. Every report has them. When a required scenario doesn't trace, no client runs, so every required scenario counts as missing and the reasons name the trace failures. |
+| `scenarios` | Each required scenario with its outcome and detail, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. |
 | `accepted`, `reasons` | The verdict and the reasons for it. |
+
+The service-build workflow's run-acceptance step checks this report against `factory/workflows/schemas/acceptance.schema.json`, which requires `product`, `clients`, the counts, `scenarios`, `accepted`, and `reasons`, and allows the other fields.
 
 The inventory adds a reason for any mount, for a variable that gives a client the container engine or host credentials (such as `DOCKER_HOST`, `CONTAINER_HOST`, `DOCKER_CONFIG`, `AZURE_CONFIG_DIR`, `KUBECONFIG`, or `SSH_AUTH_SOCK`), and for any value that names a `.sock` file.
 

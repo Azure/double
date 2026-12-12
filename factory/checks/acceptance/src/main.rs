@@ -103,6 +103,12 @@ fn check() -> Result<bool, String> {
         "file": args.suite}, "pack": pack, "trace": trace, "product": args.image,
         "clients": clients});
     if !untraced.is_empty() {
+        // No client runs, so every required scenario counts as missing. The trace reasons say
+        // why; the per-scenario "has no result" reasons would only repeat that no client ran.
+        let counts = verdict::score(&suite, &[], &mut Vec::new());
+        for (key, value) in counts.as_object().into_iter().flatten() {
+            report[key] = value.clone();
+        }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
         return finish(&args, report, &untraced, summary);
     }
