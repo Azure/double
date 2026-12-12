@@ -1,8 +1,9 @@
 //! Imports the offline harness seed, `tests/seed/contoso.json`, and checks what the identity
 //! providers read back: the IDs the caller chose, sign-in names and passwords, the guest's home
 //! tenant, nested group membership, the certificate key credential, app role assignments, and
-//! delegated permission grants. Then checks that a bad document is refused with an error that
-//! says how to fix it, and that writes are conditional.
+//! delegated permission grants. Then imports each document in the shared corpus,
+//! `tests/corpus.json`, checks that each bad one is refused with an error that says how to fix
+//! it, and checks that writes are conditional.
 
 use std::fs;
 use std::path::Path;
@@ -373,97 +374,70 @@ fn client_secrets_are_kept_for_checks_and_never_shown() {
     assert!(shown.get("secretText").is_none(), "{shown}");
 }
 
-/// Each change to the seed, and the start of the message that refuses it.
-fn refusals() -> Vec<(&'static str, Value, &'static str)> {
-    vec![
-        (
-            "/tenants",
-            json!({ "users": [] }),
-            "The document needs an 'organization' object",
-        ),
-        (
-            "/extra",
-            json!(true),
-            "The document has 'extra', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, and oauth2PermissionGrants.",
-        ),
-        (
-            "/users/0/id",
-            json!("alex"),
-            "users[0].id is \"alex\", which isn't a GUID. Write it as 32 hexadecimal digits in the form 00000000-0000-0000-0000-000000000000.",
-        ),
-        (
-            "/users/1/id",
-            json!(ALEX),
-            "users[1].id is 4d743db0-1f43-4957-a6f2-97959524a0d9, which users[0] already has. Every user, group, application, and service principal needs its own id.",
-        ),
-        (
-            "/users/1/userPrincipalName",
-            json!("ALEX.admin@contoso.example"),
-            "users[1].userPrincipalName is \"ALEX.admin@contoso.example\", which users[0] already has (sign-in names ignore case).",
-        ),
-        (
-            "/users/0/@azureDouble.homeTenantId",
-            json!("4fc8c90c-5fff-4a5f-bb43-44502e5c179a"),
-            "users[0] has @azureDouble.homeTenantId, but its userType is \"Member\". Only a guest has a home tenant: set \"userType\": \"Guest\", or remove the annotation.",
-        ),
-        (
-            "/groups/1/members@odata.bind/0",
-            json!("https://graph.microsoft.com/v1.0/users/00000000-0000-0000-0000-000000000000"),
-            "groups[1].members@odata.bind[0] names 00000000-0000-0000-0000-000000000000, which isn't a user in the document.",
-        ),
-        (
-            "/groups/1/members@odata.bind/0",
-            json!("nora"),
-            "groups[1].members@odata.bind[0] is \"nora\", which isn't a member URL. Write each member as directoryObjects/{id}.",
-        ),
-        (
-            "/applications/0/keyCredentials/0/key",
-            json!("-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"),
-            "applications[0].keyCredentials[0].key holds a private key. Give the public certificate only, and keep the private key with the client.",
-        ),
-        (
-            "/applications/0/keyCredentials/0/key",
-            json!("bm90IGEgY2VydGlmaWNhdGU="),
-            "applications[0].keyCredentials[0].key isn't an X.509 certificate. Give the public certificate as PEM text (-----BEGIN CERTIFICATE-----) or as its DER bytes in base64.",
-        ),
-        (
-            "/appRoleAssignments/0/appRoleId",
-            json!("11111111-1111-1111-1111-111111111111"),
-            "appRoleAssignments[0].appRoleId is 11111111-1111-1111-1111-111111111111, which isn't in the appRoles of service principal 2126ea8b-0ada-4b44-ae96-2977bc0cf1ab (Microsoft Graph).",
-        ),
-        (
-            "/oauth2PermissionGrants/0/consentType",
-            json!("Principal"),
-            "oauth2PermissionGrants[0] has consentType \"Principal\", so it needs principalId: the id of the user who consented.",
-        ),
-    ]
+/// The shared corpus, `tests/corpus.json`: documents the directory accepts and refuses, each one
+/// change to the seed. `azure-double directory check` reads the same corpus.
+fn corpus() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus.json");
+    let text = fs::read_to_string(path).expect("the corpus is readable");
+    serde_json::from_str(&text).expect("the corpus is JSON")
+}
+
+/// The seed with one corpus case's change: its `value` at its JSON `pointer`, where `""` replaces
+/// the whole document. A case without a pointer is the seed itself.
+fn changed(case: &Value) -> Value {
+    let mut document = Value::Object(seed());
+    let Some(pointer) = case["pointer"].as_str() else {
+        return document;
+    };
+    let value = case["value"].clone();
+    if pointer.is_empty() {
+        return value;
+    }
+    let (parent, last) = pointer.rsplit_once('/').expect("a pointer");
+    match document
+        .pointer_mut(parent)
+        .unwrap_or_else(|| panic!("{pointer} exists"))
+    {
+        Value::Object(object) => {
+            object.insert(last.to_owned(), value);
+        }
+        Value::Array(array) => {
+            array[last.parse::<usize>().expect("an index")] = value;
+        }
+        _ => panic!("{pointer} names a container"),
+    }
+    document
+}
+
+#[test]
+fn every_accepted_document_in_the_corpus_imports() {
+    for case in corpus()["accepted"].as_array().expect("accepted cases") {
+        let document = changed(case);
+        let directory = Directory::new();
+        let tenant = directory
+            .import(document.as_object().expect("an object"), None)
+            .unwrap_or_else(|error| panic!("{}: {error}", case["case"]));
+        assert_eq!(
+            directory
+                .tenant(tenant.id())
+                .map(|stored| stored.id().to_owned()),
+            Some(tenant.id().to_owned()),
+            "{}",
+            case["case"]
+        );
+    }
 }
 
 #[test]
 fn a_bad_document_is_refused_with_the_fix() {
-    for (pointer, value, expected) in refusals() {
-        let mut document = Value::Object(seed());
-        if pointer == "/tenants" {
-            document = value;
-        } else {
-            let (parent, last) = pointer.rsplit_once('/').expect("a pointer");
-            let target = document
-                .pointer_mut(if parent.is_empty() { "" } else { parent })
-                .unwrap_or_else(|| panic!("{pointer} exists"));
-            match target {
-                Value::Object(object) => {
-                    object.insert(last.to_owned(), value);
-                }
-                Value::Array(array) => {
-                    array[last.parse::<usize>().expect("an index")] = value;
-                }
-                _ => panic!("{pointer} names a container"),
-            }
-        }
+    for case in corpus()["refused"].as_array().expect("refused cases") {
+        let pointer = &case["pointer"];
+        let expected = case["starts"].as_str().expect("a message");
+        let document = changed(case);
         let directory = Directory::new();
         let error = directory
             .import(document.as_object().expect("an object"), None)
-            .expect_err(pointer);
+            .expect_err(&pointer.to_string());
         assert_eq!(
             (error.status.as_u16(), error.code),
             (400, "InvalidInput"),
@@ -477,7 +451,6 @@ fn a_bad_document_is_refused_with_the_fix() {
         assert!(directory.tenant(TENANT).is_none(), "{pointer}");
     }
 }
-
 #[test]
 fn writes_need_the_version_they_change() {
     let directory = Directory::new();
