@@ -23,6 +23,8 @@ Tasks:
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
+  package        Build the release installer, archive, and SHA256SUMS in
+                 target/package, or in --out-dir <directory>
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
 $ echo "exit $?"
@@ -30,7 +32,6 @@ exit 1
 ```
 
 ## cargo xtask ci
-
 This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run.
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
@@ -155,8 +156,23 @@ $ cargo xtask notices
 Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed.
 ```
 
-## cargo xtask portal-assets
+## cargo xtask package
 
+This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and target that [xtask/src/release.rs](../xtask/src/release.rs) names, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
+
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task prints `SHA256SUMS`, then the output directory:
+
+```console
+$ cargo xtask package --out-dir target/package
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.74s
+     Running `target/debug/xtask package --out-dir target/package`
+    Finished `release` profile [optimized] target(s) in 13.98s
+466731fc65b28db72c7190486b01d83c371bc23126f7e97eaaa61ab5cdbda960  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+target/package
+```
+
+## cargo xtask portal-assets
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. When the build fails, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
 
 The [portal asset tests](../xtask/tests/portal_assets.rs) check both failure paths without installing Node.js. The failed-build test hard-links the built task runner as `node`, which rejects `build.mjs`. No test opens that executable for writing while tests launch commands in parallel.
