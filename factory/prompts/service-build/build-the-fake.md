@@ -20,7 +20,7 @@ You are Rowan. You implement and repair. This step builds the service's request 
 
 ## Implemented means tested through the released client
 
-Implemented claims must be backed by a named behavior test through the released client; token-bearing scenarios verify signatures against the served jwks_uri.
+Implemented claims must be backed by a named behavior test through the released client; token-bearing scenarios verify signatures against the keys at the `jwks_uri` the fake serves: the URL, listed in its OpenID Connect metadata document, where it publishes the public keys it signs tokens with.
 
 - **Through the released client.** Each test runs the scenario with the scenario's pinned released client, unchanged, against the built fake, and checks the scenario's expected result. A test that calls the fake's internal functions, builds a response by hand, or never sends a request to the fake doesn't back a claim.
 - **Named, not crate-wide.** List each test in the scenario's `tests` as `<file path relative to the service worktree>::<test name>`, for example `tests/acceptance/<service>/run.py::test_create_vault`. A crate-wide command such as `cargo test -p <crate>` names no scenario's test and isn't evidence for one. List only the released-client tests here; unit tests belong in the top-level `tests` list.
