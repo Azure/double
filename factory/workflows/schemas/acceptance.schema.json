@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Acceptance report for the packaged product and released clients",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "clients", "required", "passed", "failed", "skipped", "errors", "cases"],
+  "properties": {
+    "image": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } },
+    "required": { "$ref": "common.schema.json#/$defs/count" },
+    "passed": { "$ref": "common.schema.json#/$defs/count" },
+    "failed": { "$ref": "common.schema.json#/$defs/count" },
+    "skipped": { "$ref": "common.schema.json#/$defs/count" },
+    "errors": { "$ref": "common.schema.json#/$defs/count" },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "outcome", "artifact"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
+          "artifact": { "$ref": "common.schema.json#/$defs/artifact" }
+        }
+      }
+    }
+  }
+}

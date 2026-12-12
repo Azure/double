@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Discovered behavior for one service",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "contract", "clients", "observations", "behavior", "ambient", "gaps"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["specification", "documentation", "operations"],
+      "properties": {
+        "specification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "commit", "tag", "files", "license"],
+          "properties": {
+            "repository": { "$ref": "common.schema.json#/$defs/text" },
+            "commit": { "$ref": "common.schema.json#/$defs/sha" },
+            "tag": { "$ref": "common.schema.json#/$defs/text" },
+            "files": { "$ref": "common.schema.json#/$defs/cited" },
+            "license": { "$ref": "common.schema.json#/$defs/text" }
+          }
+        },
+        "documentation": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/source" } },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operation_id", "method", "path", "api_version", "long_running", "pageable", "examples"],
+            "properties": {
+              "operation_id": { "$ref": "common.schema.json#/$defs/text" },
+              "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+              "path": { "$ref": "common.schema.json#/$defs/text" },
+              "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
+              "long_running": { "type": "boolean" },
+              "pageable": { "type": "boolean" },
+              "examples": { "$ref": "common.schema.json#/$defs/texts" }
+            }
+          }
+        }
+      }
+    },
+    "clients": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "dependencies", "reachable", "call_shapes", "unresolved"],
+        "properties": {
+          "client": { "$ref": "common.schema.json#/$defs/client" },
+          "repository": { "$ref": "common.schema.json#/$defs/text" },
+          "commit": { "$ref": "common.schema.json#/$defs/sha" },
+          "license": { "$ref": "common.schema.json#/$defs/text" },
+          "lockfile": { "$ref": "common.schema.json#/$defs/text" },
+          "integrity": { "$ref": "common.schema.json#/$defs/text" },
+          "settings": { "$ref": "common.schema.json#/$defs/text" },
+          "dependencies": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "version"],
+              "properties": {
+                "name": { "$ref": "common.schema.json#/$defs/text" },
+                "version": { "$ref": "common.schema.json#/$defs/version" }
+              }
+            }
+          },
+          "reachable": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["core", "identity", "transport", "generated"],
+            "properties": {
+              "core": { "$ref": "common.schema.json#/$defs/cited" },
+              "identity": { "$ref": "common.schema.json#/$defs/cited" },
+              "transport": { "$ref": "common.schema.json#/$defs/cited" },
+              "generated": { "$ref": "common.schema.json#/$defs/cited" }
+            }
+          },
+          "call_shapes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["operation", "method", "path", "query", "headers", "source"],
+              "properties": {
+                "operation": { "$ref": "common.schema.json#/$defs/text" },
+                "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+                "path": { "$ref": "common.schema.json#/$defs/text" },
+                "query": { "$ref": "common.schema.json#/$defs/texts" },
+                "headers": { "$ref": "common.schema.json#/$defs/texts" },
+                "body": { "$ref": "common.schema.json#/$defs/text" },
+                "source": { "$ref": "common.schema.json#/$defs/text" }
+              }
+            }
+          },
+          "unresolved": { "$ref": "common.schema.json#/$defs/texts" }
+        }
+      }
+    },
+    "observations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["searched", "recordings"],
+      "properties": {
+        "searched": { "$ref": "common.schema.json#/$defs/cited" },
+        "recordings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repository", "commit", "path", "client", "operations"],
+            "properties": {
+              "repository": { "$ref": "common.schema.json#/$defs/text" },
+              "commit": { "$ref": "common.schema.json#/$defs/sha" },
+              "path": { "$ref": "common.schema.json#/$defs/text" },
+              "client": { "$ref": "common.schema.json#/$defs/client" },
+              "operations": { "$ref": "common.schema.json#/$defs/cited" }
+            }
+          }
+        },
+        "notes": { "$ref": "common.schema.json#/$defs/texts" }
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pagination", "authentication", "errors", "retries", "polling"],
+      "properties": {
+        "pagination": { "$ref": "common.schema.json#/$defs/finding" },
+        "authentication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["token_acquisition", "challenges"],
+          "properties": {
+            "token_acquisition": { "$ref": "common.schema.json#/$defs/finding" },
+            "challenges": { "$ref": "common.schema.json#/$defs/finding" }
+          }
+        },
+        "errors": { "$ref": "common.schema.json#/$defs/finding" },
+        "retries": { "$ref": "common.schema.json#/$defs/finding" },
+        "polling": { "$ref": "common.schema.json#/$defs/finding" }
+      }
+    },
+    "ambient": {
+      "description": "Every condition in docs/design/ambient-conditions.md, with its effect on what the client observes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time", "space", "time-zone-and-locale", "randomness", "latency", "faults", "identity-and-sign-in-conditions", "device-state", "injected-signals"],
+      "properties": {
+        "time": { "$ref": "common.schema.json#/$defs/condition" },
+        "space": { "$ref": "common.schema.json#/$defs/condition" },
+        "time-zone-and-locale": { "$ref": "common.schema.json#/$defs/condition" },
+        "randomness": { "$ref": "common.schema.json#/$defs/condition" },
+        "latency": { "$ref": "common.schema.json#/$defs/condition" },
+        "faults": { "$ref": "common.schema.json#/$defs/condition" },
+        "identity-and-sign-in-conditions": { "$ref": "common.schema.json#/$defs/condition" },
+        "device-state": { "$ref": "common.schema.json#/$defs/condition" },
+        "injected-signals": { "$ref": "common.schema.json#/$defs/condition" }
+      }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  }
+}

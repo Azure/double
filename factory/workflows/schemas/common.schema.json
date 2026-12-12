@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared definitions for factory workflow outputs",
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "texts": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "cited": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "count": { "type": "integer", "minimum": 0 },
+    "id": { "$ref": "../../schemas/pack.schema.json#/$defs/id" },
+    "artifact": { "$ref": "../../schemas/pack.schema.json#/$defs/artifact" },
+    "version": {
+      "description": "One released version, never a range or a moving tag.",
+      "type": "string",
+      "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?([-+][0-9A-Za-z.-]+)?$"
+    },
+    "api_version": {
+      "description": "A dated or numbered API version, `beta` or `v1.0` for Microsoft Graph, or `none` when the protocol has no version parameter.",
+      "type": "string",
+      "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}(-[a-z0-9.]+)?|v?[0-9]+(\\.[0-9]+)+(-[a-z0-9.]+)?|beta|none)$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["location"],
+      "properties": {
+        "location": { "$ref": "#/$defs/text" },
+        "license": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/text" },
+        "commit": { "$ref": "#/$defs/sha" },
+        "retrieved_on": { "$ref": "#/$defs/date" }
+      },
+      "anyOf": [{ "required": ["version"] }, { "required": ["commit"] }, { "required": ["retrieved_on"] }]
+    },
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "package", "version"],
+      "properties": {
+        "language": { "$ref": "#/$defs/text" },
+        "package": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/version" }
+      }
+    },
+    "finding": {
+      "description": "What the sources show, with the locations that show it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["finding", "sources"],
+      "properties": { "finding": { "$ref": "#/$defs/text" }, "sources": { "$ref": "#/$defs/cited" } }
+    },
+    "condition": {
+      "description": "A finding, or \"no effect found\", with the locations searched.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["effect", "sources"],
+      "properties": { "effect": { "$ref": "#/$defs/text" }, "sources": { "$ref": "#/$defs/cited" } }
+    },
+    "outcome": { "enum": ["passed", "failed", "skipped", "error"] }
+  }
+}

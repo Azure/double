@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Selected scope for one service build",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "use_case", "operations", "clients", "official_implementation", "official_search", "gaps"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "use_case": { "$ref": "common.schema.json#/$defs/text" },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "plane", "api_version", "source"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "plane": { "enum": ["control", "data", "identity"] },
+          "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
+          "source": { "$ref": "common.schema.json#/$defs/source" }
+        }
+      }
+    },
+    "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } },
+    "official_implementation": { "type": "boolean" },
+    "official_search": { "$ref": "common.schema.json#/$defs/cited" },
+    "official": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "source"],
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/text" },
+        "version": { "$ref": "common.schema.json#/$defs/text" },
+        "source": { "$ref": "common.schema.json#/$defs/source" }
+      }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  },
+  "if": { "properties": { "official_implementation": { "const": true } } },
+  "then": { "required": ["official"] }
+}
