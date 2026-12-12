@@ -28,6 +28,9 @@ allow = [
     # Required by unicode-ident, beside MIT or Apache-2.0, for its tables derived
     # from the Unicode Character Database. serde's derive macros depend on it.
     "Unicode-3.0",
+    # Required by foldhash, the default hasher of hashbrown, which the factory
+    # runner's YAML reader, yaml-rust2, uses through hashlink.
+    "Zlib",
 ]
 
 [bans]
