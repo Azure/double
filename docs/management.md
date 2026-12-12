@@ -120,6 +120,16 @@ A document also holds a few values that Microsoft Graph accepts when it creates 
 
 An application's `keyCredentials[].key` takes a public certificate, as PEM text or as base64 of its DER bytes. Azure Double stores base64 DER, and fills `customKeyIdentifier` with the certificate's SHA-1 thumbprint when the document leaves it out. It refuses a private key. Each credential needs its own `keyId`. Azure Double never chooses an ID, so the same document always makes the same directory. An application keeps its `web.redirectUris`, `spa.redirectUris`, and `publicClient.redirectUris` as the document gives them.
 
+An application's `federatedIdentityCredentials` hold up to 20 [federated identity credentials](https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycredential), following the [limits Microsoft Entra publishes](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations):
+
+- `id`: a GUID, required, because Azure Double never chooses one.
+- `name`: 3 to 120 characters, starting with a letter or a digit, then only letters, digits, hyphens, and underscores. Each name is unique within the application.
+- `issuer` and `subject`: required, at most 600 characters each. Each issuer and subject pair is unique within the application.
+- `audiences`: exactly one audience of at most 600 characters, normally `api://AzureADTokenExchange`.
+- `description`: optional, at most 600 characters.
+
+A document that breaks one of these rules is refused with `400 InvalidInput` and a message that names the field. Microsoft Graph v1.0 reads federated identity credentials from the application's [relationship of that name](https://learn.microsoft.com/en-us/graph/api/resources/application), `/applications/{id}/federatedIdentityCredentials`, not from the application itself, so an application's `resource` form leaves them out and its `document` form keeps them. Azure Double stores the credentials; the token endpoint doesn't yet accept a federated `client_assertion`, so a workload identity federation sign-in still fails.
+
 Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
 
 `azure-double tenant resource list --tenant <id> --collection <key>` lists one kind of resource, such as `users`. `tenant resource show`, `set`, and `delete` also take `--id <id>` and read or change one resource at a time. `azure-double tenant show --tenant <id>` prints the whole tenant as a tenant document. A resource that another resource refers to, such as a user in a group, can't be deleted until the reference is removed.

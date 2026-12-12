@@ -2,7 +2,9 @@
 //!
 //! A tenant document holds each resource in the shape Microsoft Graph v1.0 publishes for it, plus
 //! what Graph accepts on create but never returns: a user's `passwordProfile.password`, an
-//! application's `passwordCredentials[].secretText`, and a group's `members@odata.bind`. It may
+//! application's `passwordCredentials[].secretText`, and a group's `members@odata.bind`. An
+//! application may also hold its `federatedIdentityCredentials`, which Graph v1.0 reads from the
+//! application's relationship of that name rather than from the application. It may
 //! also hold one Azure Double annotation, `@azureDouble.homeTenantId`, on a guest user, because no
 //! Graph v1.0 user property holds a guest's home tenant. The `OData` JSON format lets a service define its own
 //! instance annotations, and tells clients to ignore ones they don't know.
@@ -14,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::Collection;
 use crate::certificate;
+use crate::federated;
 use crate::tenant::{ClientSecret, Resource, Tenant};
 
 type Object = Map<String, Value>;
@@ -23,7 +26,7 @@ const OWN_ANNOTATIONS: &str = "@azureDouble.";
 const MEMBERS: &str = "members@odata.bind";
 const MEMBER_URL: &str = "https://graph.microsoft.com/v1.0/directoryObjects/";
 const DEFAULT_ROLE: &str = "00000000-0000-0000-0000-000000000000";
-const GUID_FORM: &str =
+pub(crate) const GUID_FORM: &str =
     "Write it as 32 hexadecimal digits in the form 00000000-0000-0000-0000-000000000000.";
 const OWN_ID: &str =
     "Azure Double never chooses one, so the same document always makes the same directory.";
@@ -324,11 +327,19 @@ impl Parts {
         let mut document = item.clone();
         document.insert("appId".to_owned(), Value::from(app_id.clone()));
         key_credentials(&mut document, at)?;
+        if collection == Collection::Applications {
+            federated::check(&mut document, at)?;
+        }
         let secrets = password_credentials(&mut document, at)?;
         if collection == Collection::Applications {
             self.client_secrets.insert(app_id, secrets);
         }
         let mut graph = document.clone();
+        // Graph v1.0 reads an application's federated identity credentials from their own
+        // relationship, /applications/{id}/federatedIdentityCredentials, not from the application.
+        if collection == Collection::Applications {
+            graph.remove(federated::PROPERTY);
+        }
         if let Some(Value::Array(credentials)) = graph.get_mut("passwordCredentials") {
             for credential in credentials.iter_mut().filter_map(Value::as_object_mut) {
                 credential.remove("secretText");
