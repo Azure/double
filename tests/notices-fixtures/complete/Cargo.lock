@@ -3,28 +3,48 @@
 version = 4
 
 [[package]]
-name = "build-dependency"
-version = "0.1.0"
-
-[[package]]
-name = "complete"
+name = "azure-double"
 version = "0.1.0"
 dependencies = [
  "build-dependency",
  "dev-only-dependency",
  "licensed-dependency",
+ "proc-macro-dependency",
  "windows-only-dependency",
 ]
 
 [[package]]
+name = "build-dependency"
+version = "0.1.0"
+
+[[package]]
 name = "dev-only-dependency"
+version = "0.1.0"
+dependencies = [
+ "licensed-dependency",
+]
+
+[[package]]
+name = "feature-only-dependency"
 version = "0.1.0"
 
 [[package]]
 name = "licensed-dependency"
 version = "0.1.0"
 dependencies = [
+ "feature-only-dependency",
  "transitive-dependency",
+]
+
+[[package]]
+name = "macro-only-dependency"
+version = "0.1.0"
+
+[[package]]
+name = "proc-macro-dependency"
+version = "0.1.0"
+dependencies = [
+ "macro-only-dependency",
 ]
 
 [[package]]

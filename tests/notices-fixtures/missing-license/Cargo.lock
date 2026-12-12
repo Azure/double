@@ -3,18 +3,18 @@
 version = 4
 
 [[package]]
-name = "licensed-dependency"
-version = "0.1.0"
-dependencies = [
- "transitive-dependency",
-]
-
-[[package]]
-name = "missing-license"
+name = "azure-double"
 version = "0.1.0"
 dependencies = [
  "licensed-dependency",
  "unlicensed-dependency",
+]
+
+[[package]]
+name = "licensed-dependency"
+version = "0.1.0"
+dependencies = [
+ "transitive-dependency",
 ]
 
 [[package]]
