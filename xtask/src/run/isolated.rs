@@ -2,12 +2,11 @@
 
 use std::env;
 use std::ffi::OsStr;
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use super::{Kind, Manifest, Resource, Result, Runtime, cleanup, engine, record};
+use super::{Kind, Manifest, Resource, Result, Runtime, begin, cleanup, create, created, engine};
 
 const BASE: &str = include_str!("../../ci/azure-linux-image");
 const LABEL: &str = "org.azure.double.run";
@@ -40,6 +39,19 @@ fn execute(runtime: Runtime, args: &[&str]) -> Result<()> {
     checked(Command::new(runtime.name()).args(args))
 }
 
+/// Records an engine resource as pending before the run creates it.
+fn reserve(root: &Path, run: &Manifest, kind: Kind, role: &str) -> Result<Resource> {
+    Ok(begin(root, run.runtime, &run.id, kind, role)?.0)
+}
+
+fn mark_created(root: &Path, run: &Manifest, resource: &Resource) -> Result<()> {
+    Manifest::update(root, &run.id, run.runtime, |latest| {
+        created(latest, resource, None);
+        Ok(())
+    })?;
+    Ok(())
+}
+
 fn inspect(run: &Manifest, resource: &Resource) -> Result<()> {
     if !engine::owned(run.runtime, &run.id, resource)? {
         return Err(format!("missing recorded container: {}", resource.name).into());
@@ -53,10 +65,9 @@ fn inspect(run: &Manifest, resource: &Resource) -> Result<()> {
     Ok(())
 }
 
-fn checkout(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Result<PathBuf> {
-    let scratch = record(run, Kind::Directory, "checkout", true)?;
+fn checkout(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<PathBuf> {
+    let scratch = create(root, run.runtime, &run.id, Kind::Directory, "checkout")?;
     let clone = run.dir.join(scratch.name);
-    fs::create_dir(&clone)?;
     checked(
         Command::new("git")
             .args([
@@ -82,7 +93,7 @@ fn checkout(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Result
     Ok(clone)
 }
 
-fn provision(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Result<Resource> {
+fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Resource> {
     let runtime = run.runtime;
     let base = BASE.trim();
     if !Command::new(runtime.name())
@@ -94,7 +105,7 @@ fn provision(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Resul
         execute(runtime, &["pull", base])?;
     }
     let clone = checkout(root, run, commit, tree)?;
-    let prep = record(run, Kind::Container, "provision", true)?;
+    let prep = reserve(root, run, Kind::Container, "provision")?;
     let name = &prep.name;
     let label = format!("{LABEL}={}", run.id);
     execute(
@@ -112,6 +123,7 @@ fn provision(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Resul
             "infinity",
         ],
     )?;
+    mark_created(root, run, &prep)?;
     inspect(run, &prep)?;
     copy(runtime, clone.as_os_str(), &format!("{name}:/build"))?;
     execute(
@@ -159,7 +171,7 @@ fn provision(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Resul
             tree,
         ],
     )?;
-    let image = record(run, Kind::Image, "prepared", true)?;
+    let image = reserve(root, run, Kind::Image, "prepared")?;
     execute(
         runtime,
         &[
@@ -170,15 +182,16 @@ fn provision(root: &Path, run: &mut Manifest, commit: &str, tree: &str) -> Resul
             &image.name,
         ],
     )?;
+    mark_created(root, run, &image)?;
     engine::remove(runtime, &run.id, &prep)?;
     Ok(image)
 }
 
-fn check(root: &Path, run: &mut Manifest) -> Result<ExitCode> {
+fn check(root: &Path, run: &Manifest) -> Result<ExitCode> {
     let commit = revision(root, "HEAD")?;
     let tree = revision(root, "HEAD^{tree}")?;
     let image = provision(root, run, &commit, &tree)?;
-    let container = record(run, Kind::Container, "accept", true)?;
+    let container = reserve(root, run, Kind::Container, "accept")?;
     let name = &container.name;
     let runtime = run.runtime;
     execute(
@@ -218,6 +231,7 @@ fn check(root: &Path, run: &mut Manifest) -> Result<ExitCode> {
             &tree,
         ],
     )?;
+    mark_created(root, run, &container)?;
     inspect(run, &container)?;
     execute(runtime, &["logs", "--follow", name])?;
     let status = crate::succeeded(
@@ -230,10 +244,12 @@ fn check(root: &Path, run: &mut Manifest) -> Result<ExitCode> {
 pub(crate) fn acceptance(runtime: &str) -> Result<ExitCode> {
     let runtime = Runtime::parse(runtime)?;
     let root = crate::workspace_root().canonicalize()?;
-    let mut run = Manifest::start(&root, runtime)?;
+    let run = Manifest::start(&root, runtime)?;
     writeln!(io::stdout(), "Run ID: {}", run.id)?;
-    let result = check(&root, &mut run);
-    if let Err(error) = cleanup(&run) {
+    let result = check(&root, &run);
+    // `run` is the manifest's first version; the latest version records the resources.
+    let cleaned = Manifest::load(&root, &run.id, runtime).and_then(|latest| cleanup(&latest));
+    if let Err(error) = cleaned {
         writeln!(io::stderr(), "Cleanup failed for {}: {error}", run.id)?;
         if matches!(&result, Ok(code) if *code == ExitCode::SUCCESS) {
             return Err(error);

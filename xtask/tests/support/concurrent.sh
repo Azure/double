@@ -105,7 +105,9 @@ held
 for side in a b; do
     wait "${pid[$side]}"; unset "pid[$side]"
     id=$(sed -n 's/^Run ID: //p' "$dir/$side.log")
-    file="$dir/$side/target/hermetic/$id/manifest.json"
+    versions="$dir/$side/target/hermetic/$id/manifest"
+    latest=$(find "$versions" -maxdepth 1 -name '[0-9]*.json' -printf '%f\n' | sort -n | tail -n 1)
+    file="$versions/${latest:?no saved manifest for $id}"
     echo "=== $side manifest ==="; cat "$file"; echo
     jq -e --arg id "$id" --arg r "$runtime" '.run==$id and .runtime==$r' "$file"
     jq -r '.resources[].name' "$file" | sort -u > "$dir/$side.names"

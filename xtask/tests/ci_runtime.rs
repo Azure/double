@@ -74,15 +74,27 @@ fn single_runtime_acceptance() {
         .expect("the outer run prints its ID");
     checked(&result);
     assert!(output.contains("all 7 steps passed"));
-    let manifest = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("target/hermetic")
-            .join(id)
-            .join("manifest.json"),
-    )
-    .unwrap();
+    let versions = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target/hermetic")
+        .join(id)
+        .join("manifest");
+    // The highest-numbered version is the current manifest.
+    let latest = fs::read_dir(&versions)
+        .unwrap()
+        .filter_map(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")?
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .expect("the run saved a manifest");
+    let manifest = fs::read_to_string(versions.join(format!("{latest}.json"))).unwrap();
     writeln!(io::stdout().lock(), "{manifest}").unwrap();
     let doc: Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(doc["run"], id);
@@ -107,7 +119,9 @@ fn container_scenario_each_runtime() {
     let id = run(&["start"]);
     let id = id.trim();
     let result = std::panic::catch_unwind(|| {
-        let port = run(&["publish", id, "scenario", "8080", &image, "sleep", "180"]);
+        let port = run(&[
+            "publish", id, "scenario", "8080", &image, "--", "sleep", "180",
+        ]);
         assert_ne!(port.trim().parse::<u16>().unwrap(), 0);
         let name = format!("double-{id}-scenario");
         let state = checked(
