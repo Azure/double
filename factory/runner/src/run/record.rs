@@ -61,6 +61,10 @@ pub(crate) struct StepResult {
     pub(crate) passed: bool,
     pub(crate) next: String,
     pub(crate) spent: u64,
+    /// The attempt ended because its process stopped, not because its check failed. It is
+    /// numbered and charged, but it doesn't count toward the step's attempt limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) interrupted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

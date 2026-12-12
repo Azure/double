@@ -49,6 +49,10 @@ const TESTS: &[(&str, fn())] = &[
         "unstarted_work_uses_no_attempt",
         interruption::unstarted_work_uses_no_attempt,
     ),
+    (
+        "interrupted_work_reruns_past_attempt_limit",
+        interruption::interrupted_work_reruns_past_attempt_limit,
+    ),
 ];
 
 fn main() -> ExitCode {
