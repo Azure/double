@@ -161,7 +161,7 @@ impl Run {
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
                 }
-                self.interrupted(pending)?;
+                self.interrupted(pending, None)?;
                 continue;
             }
             let id = self.record.current.clone();
@@ -518,7 +518,7 @@ impl Run {
                 if self.step(&pending.step)?.kind == Some(Kind::Command) {
                     "run `next` to settle it"
                 } else {
-                    "submit it"
+                    "submit it, or end it with `runner settle` if no process will"
                 }
             ));
         }

@@ -132,6 +132,11 @@ const COMMANDS: &[Command] = &[
         execute: Execute::Record(authorize),
     },
     Command {
+        name: "settle",
+        options: &[STATE, RUN],
+        execute: Execute::Record(settle),
+    },
+    Command {
         name: "status",
         options: &[STATE, RUN],
         execute: Execute::Record(status),
@@ -312,6 +317,13 @@ fn authorize(flags: &Flags<'_>) -> Result<String, String> {
     let mut run = open(flags)?;
     run.authorize(amount)?;
     Ok(serde_json::json!({ "budget": run.record.budget }).to_string())
+}
+
+fn settle(flags: &Flags<'_>) -> Result<String, String> {
+    let mut run = open(flags)?;
+    let spent = dispatch::recovered(&run);
+    let settled = run.settle(spent)?;
+    Ok(serde_json::json!({ "settled": settled }).to_string())
 }
 
 fn status(flags: &Flags<'_>) -> Result<String, String> {

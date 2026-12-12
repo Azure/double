@@ -88,6 +88,7 @@ runner next --state STATE --run RUN
 runner submit --state STATE --run RUN --step STEP --output FILE --spent UNITS
 runner supply --state STATE --run RUN --input NAME=FILE
 runner authorize --state STATE --run RUN --amount UNITS
+runner settle --state STATE --run RUN
 runner status --state STATE --run RUN
 ```
 
@@ -129,7 +130,7 @@ A run blocks for one of these causes:
 | `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |
 | `spending` | The step's authorized spending is more than the remaining budget. | `authorize`. Only this cause carries a `decision` for the operator. |
 
-A blocked run consumes no attempts or spending while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt or charge, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result.
+A blocked run consumes no attempts or spending while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt or charge, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result; submit the result, or end the work with `settle` if no process will submit it.
 
 `next` reserves a step's authorized spending before it dispatches or runs the step. `submit` replaces the reservation with what the agent reports, and a command step is charged its whole reservation. `authorize` adds to the authorized total; recorded spending and outstanding reservations stay as they are.
 
@@ -157,6 +158,8 @@ The runner keeps the program's standard output and error beside the work order, 
 
 `--stop-before STEP` holds the run where `STEP` would begin a new attempt, for example while that step's contract is still being written. The runner reserves and dispatches nothing for the step, prints `{"stopped":{"before":"STEP"}}`, and exits 4. The run stays running with `STEP` current, so the next `runner run` continues from it. A step whose earlier passing result is reused doesn't stop the run, because no attempt begins. `STEP` must be a step of the workflow.
 
-To continue after `run` stops for any reason, run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` again. Completed steps are reused without another dispatch or charge. Work that was dispatched when the process stopped counts as interrupted, as for a command step: its reservation is spent, and its `after_interruption` rule decides what happens next. `run` treats any dispatched work it finds as abandoned, so don't resume a run while another `run`, or a manual `next` and `submit`, is still working on it. Stopping `run` doesn't stop a dispatch program it started; stop that program yourself, or it keeps working and its result is ignored. On Linux and macOS, Ctrl+C at the terminal doesn't reach the program either, because it runs in its own process group.
+To continue after `run` stops for any reason, run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` again. Completed steps are reused without another dispatch or charge. Work that was dispatched when the process stopped counts as interrupted, as for a command step, and its `after_interruption` rule decides what happens next. It is charged what its dispatch program reported in the standard output saved beside the work order, or nothing when the program said it never started; without a report, such as when the program was stopped before it reported, its whole reservation counts as spent, because the factory can't tell how much a lost attempt cost. `run` treats any dispatched work it finds as abandoned, so don't resume a run while another `run`, or a manual `next` and `submit`, is still working on it. Stopping `run` doesn't stop a dispatch program it started; stop that program yourself, or it keeps working and its result is ignored. On Linux and macOS, Ctrl+C at the terminal doesn't reach the program either, because it runs in its own process group.
+
+`settle` ends that interrupted work the same way, without dispatching anything, so you can `supply` a changed input before you resume. It prints `{"settled":{"step":"STEP","attempt":N,"spent":UNITS}}` with the charge, and fails when nothing is pending. Like `run`, it treats the pending work as abandoned, so use it only when no process can still submit the work's result.
 
 Run `cargo test --locked -p factory-runner --test run --test conductor` to check the record, the transitions, and `run`. The `conductor` tests use their own binary as a scripted dispatch program.
