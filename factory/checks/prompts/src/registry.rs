@@ -1,7 +1,7 @@
-//! The service registry, `docs/services/services.yaml`: each service the factory emulates, by
-//! its short name, its name, and the other names step outputs use for it. A `provided_by` must
-//! name a registered service, so the run that builds the provider and the pages that link to it
-//! agree on which service it is.
+//! The service registry, `docs/services/services.yaml`: each service a step output can give as
+//! a provider, by its short name, its name, and the other names step outputs use for it. A
+//! `provided_by` must resolve to a registered service, so every run refers to the provider the
+//! same way.
 use std::{fs, path::Path};
 use yaml_rust2::YamlLoader;
 

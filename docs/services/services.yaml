@@ -1,9 +1,10 @@
-# The services Azure Double emulates, one entry each. A service's page is
-# docs/services/<short>.md. Wherever a step output names another service, as in `provided_by`,
-# it uses the service's `short`. A check accepts `short`, `name`, or an alias, trimmed and
-# compared without regard to case, and nothing else: a name that isn't listed here is
-# unregistered. `aliases` lists, explicitly, other names that step outputs already use for the
-# service. `source` is Microsoft's public page for the service.
+# The services a step output can give as a provider, one entry each. The factory's `prompts`
+# check (factory/checks/prompts/src/registry.rs) reads this file to resolve each `provided_by`
+# in a service-build step output. A step output writes another service as its `short`. The
+# check accepts `short`, `name`, or an alias, trimmed and compared without regard to case, and
+# nothing else: a name that isn't listed here is unregistered. `aliases` lists, explicitly,
+# other names that step outputs already use for the service. `source` is Microsoft's public page
+# for the service.
 services:
   - short: entra
     name: Microsoft Entra ID
