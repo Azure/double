@@ -195,6 +195,8 @@ The model checks these properties. A spending reservation is budget committed to
 - A failed result write blocks the next paid dispatch.
 - A side-effecting step whose outcome is unknown is never repeated until diagnosis establishes the outcome or the workflow's declared recovery procedure allows the repeat.
 
+The protocol model is built. The [`factory-runner-model`](../../factory/runner/model/src/lib.rs) crate models a workflow of three steps, one of them a side-effecting command, and its [model tests](../../factory/runner/model/tests/model.rs) use `stateright` to explore every interleaving of two crashes, one failed record write, and one budget increase, from a budget that runs short and one that covers a passing run. The five properties hold in every reachable state, and the search reaches a crash after a charge, an unknown outcome, a spending block, and a completed run. No test drives the real runner through the model's transitions.
+
 A model check covers only its stated bounds, and a sampled test is not an exhaustive proof. The tech stack excludes TLA+, Lean, the [P language](https://p-org.github.io/P/), and Kani.
 
 ## Recovery and spending
