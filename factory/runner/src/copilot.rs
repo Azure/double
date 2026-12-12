@@ -4,15 +4,17 @@
 //! the order's prompt to the plugin agent the step names, limits the call to the step's
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, and reports the AI credits the call used as the step's spending. Every option
-//! it doesn't know goes to Copilot unchanged.
+//! it doesn't know goes to Copilot unchanged. `--model-for <agent>=<model>` gives one agent its
+//! own model in place of any `--model` among those arguments.
 //!
 //! ```text
 //! copilot-dispatch [--copilot <program>] [--plugin-dir <directory>]
-//!                  [--credits-per-unit <credits>] [<Copilot argument>...] <work order>
+//!                  [--credits-per-unit <credits>] [--model-for <agent>=<model>]...
+//!                  [<Copilot argument>...] <work order>
 //! ```
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsString,
     fs,
@@ -22,7 +24,8 @@ use std::{
 };
 
 const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir <directory>] \
-                     [--credits-per-unit <credits>] [<Copilot argument>...] <work order>";
+                     [--credits-per-unit <credits>] [--model-for <agent>=<model>]... \
+                     [<Copilot argument>...] <work order>";
 
 /// The sentence after the prompt that says how the agent returns its result. Agents return
 /// results rather than write files, and some have no tool that writes one.
@@ -43,6 +46,8 @@ struct Options {
     plugin: PathBuf,
     /// The AI credits one unit of the runner's budget stands for.
     per_unit: u64,
+    /// Each agent's own model, by the agent's name in lower case.
+    models: BTreeMap<String, String>,
     /// The arguments passed to Copilot unchanged.
     extra: Vec<String>,
     order: PathBuf,
@@ -119,6 +124,7 @@ fn options(mut args: Vec<String>) -> Result<Options, String> {
         copilot: "copilot".to_owned(),
         plugin: PathBuf::from("factory"),
         per_unit: 1,
+        models: BTreeMap::new(),
         extra: Vec::new(),
         order: PathBuf::from(order),
     };
@@ -133,6 +139,16 @@ fn options(mut args: Vec<String>) -> Result<Options, String> {
                     .ok()
                     .filter(|credits| *credits > 0)
                     .ok_or("--credits-per-unit needs a whole number above 0")?;
+            }
+            "--model-for" => {
+                let pair = value(&mut args, &arg)?;
+                let (agent, model) = pair
+                    .split_once('=')
+                    .filter(|(agent, model)| !agent.is_empty() && !model.is_empty())
+                    .ok_or_else(|| format!("--model-for needs <agent>=<model>, not `{pair}`"))?;
+                options
+                    .models
+                    .insert(agent.to_lowercase(), model.to_owned());
             }
             _ => {
                 options.extra.push(arg);
@@ -226,7 +242,14 @@ fn call(options: &Options) -> Result<Call, String> {
         args.push("--add-dir".into());
         args.push(added.into());
     }
-    args.extend(options.extra.iter().map(OsString::from));
+    match options.models.get(&agent.to_lowercase()) {
+        Some(model) => {
+            args.push("--model".into());
+            args.push(model.into());
+            args.extend(without_model(&options.extra).map(OsString::from));
+        }
+        None => args.extend(options.extra.iter().map(OsString::from)),
+    }
     Ok(Call {
         args,
         usage,
@@ -311,4 +334,17 @@ fn refuse(error: &str) -> ExitCode {
 
 fn warn(message: &str) {
     let _ = writeln!(io::stderr().lock(), "copilot-dispatch: {message}");
+}
+
+/// The arguments for Copilot without their `--model` options, in either the `--model <model>`
+/// or the `--model=<model>` form, for an agent that has its own model.
+fn without_model(extra: &[String]) -> impl Iterator<Item = &String> {
+    let mut skip = false;
+    extra.iter().filter(move |arg| {
+        if std::mem::take(&mut skip) {
+            return false;
+        }
+        skip = *arg == "--model";
+        !skip && !arg.starts_with("--model=")
+    })
 }
