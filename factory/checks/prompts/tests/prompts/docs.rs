@@ -9,7 +9,7 @@ use std::{
 
 const STEP: &str = "write-service-docs";
 const DOC: &str = "docs/services/resource-groups.md";
-const LIGHT: &str = "docs/services/images/resource-groups/resource-groups-light.png";
+const LIGHT: &str = "docs/images/services/resource-groups/resource-groups-light.png";
 
 /// The docs fixture with its screenshot list replaced by `none: <reason>`.
 fn without_screenshots() -> Value {
@@ -463,6 +463,13 @@ pub(crate) fn screenshots_match_their_record() {
     unrecorded.as_object_mut().unwrap().remove("capture");
     tree.check(STEP, &unrecorded)
         .names("write-service-docs: evidence-missing: ");
+
+    // Screenshots go under docs/images/services/<service>/ with the other documentation images.
+    let old = "docs/services/images/resource-groups/resource-groups-light.png";
+    let mut beside_the_page = fixture(STEP);
+    beside_the_page["screenshots"][0]["path"] = json!(old);
+    tree.check(STEP, &beside_the_page)
+        .names(&format!("write-service-docs: image-outside: {old}"));
 }
 
 /// A service with no Portal page records why, invents no image, and shows none.
@@ -479,7 +486,7 @@ pub(crate) fn no_portal_page_records_why() {
     docs["links"]
         .as_array_mut()
         .unwrap()
-        .retain(|link| !link["target"].as_str().unwrap().starts_with("images/"));
+        .retain(|link| !link["target"].as_str().unwrap().starts_with("../images/"));
     tree.check(STEP, &docs).passes(STEP);
 
     let mut unexplained = docs.clone();

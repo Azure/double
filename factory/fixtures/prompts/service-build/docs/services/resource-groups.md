@@ -35,9 +35,9 @@ The table lists each scenario the emulator supports, each it doesn't implement y
 
 Open the **Resource groups** page in the Portal to see the subscription's groups. The screenshots show the page with two fictional groups.
 
-![The Resource groups page in the light theme, listing two fictional resource groups](images/resource-groups/resource-groups-light.png)
+![The Resource groups page in the light theme, listing two fictional resource groups](../images/services/resource-groups/resource-groups-light.png)
 
-![The Resource groups page in the dark theme, listing two fictional resource groups](images/resource-groups/resource-groups-dark.png)
+![The Resource groups page in the dark theme, listing two fictional resource groups](../images/services/resource-groups/resource-groups-dark.png)
 
 Send `PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01` to seed a group from a test, and `GET /subscriptions/{subscriptionId}/resourcegroups?api-version=2022-09-01` to list them.
 

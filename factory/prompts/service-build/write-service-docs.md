@@ -37,7 +37,7 @@ Capture each Portal page the service declares in the built product, in the light
 - Build the product from the tested commit, and drive it with the repository's existing Portal browser tooling: the browser test driver pinned in `portal/package.json`, with the browser named by `PORTAL_BROWSER`, and the Portal test container and launcher under `portal/` where the repository has them. Don't add a browser, driver, or package.
 - Run headless and offline. In a container, run it with `podman run --rm --pull=never --network none`. Abort every request that isn't to the local Portal, as `portal/tests/browser.test.mjs` does.
 - Seed the data the screenshots show through the emulator's own API first, with fictional names, and record that seeding in `capture.scenario`.
-- Save each image as a PNG under `docs/services/images/<service>/`, named `<page>-<theme>.png`. Show each in the page as `![alt](images/<service>/<file>.png)`, with alt text that says what the image shows. Record each image's `path`, `page`, `theme`, `sha256`, and the same `alt`.
+- Save each image as a PNG under `docs/images/services/<service>/`, named `<page>-<theme>.png`, where the documentation instructions keep every image. Show each in the page as `![alt](../images/services/<service>/<file>.png)`, with alt text that says what the image shows. Record each image's `path`, `page`, `theme`, `sha256`, and the same `alt`.
 - Record the exact command that produced the images in `capture.command`.
 
 If the service declares no Portal page yet, set `screenshots` to `none: <reason>`, add no image, and show none. Never draw, edit, or reuse an image from elsewhere.
