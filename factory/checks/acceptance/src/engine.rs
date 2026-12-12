@@ -1,0 +1,114 @@
+//! The stage one run harness and the container engine, driven as subprocesses.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+/// The label that marks every engine resource a run owns.
+const LABEL: &str = "org.azure.double.run";
+
+/// Runs a command and returns its trimmed standard output, or a description of the failure.
+///
+/// A remote engine client can fail to connect when many clients start at once. That failure
+/// happens before any request is sent, so the command is tried again, up to five times.
+pub fn output(command: &mut Command) -> Result<String, String> {
+    let mut attempt = 1;
+    loop {
+        let out = command
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("{command:?}: {e}"))?;
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if attempt == 5 || !stderr.contains("Cannot connect to Podman") {
+            let status = out.status;
+            return Err(format!(
+                "{command:?} exited with {status}: {}",
+                stderr.trim()
+            ));
+        }
+        thread::sleep(Duration::from_secs(attempt));
+        attempt += 1;
+    }
+}
+
+/// Runs `podman` with the given arguments.
+pub fn podman(args: &[&str]) -> Result<String, String> {
+    output(Command::new("podman").args(args))
+}
+
+fn xtask(args: &[&str]) -> Result<String, String> {
+    output(
+        Command::new("cargo")
+            .args(["xtask", "run"])
+            .args(args)
+            .args(["--runtime", "podman"]),
+    )
+}
+
+/// An acceptance run recorded by the stage one harness, and the containers started in it.
+pub struct Run {
+    /// The harness's run ID.
+    pub id: String,
+    /// Every container name reserved for the run, in start order.
+    pub started: Vec<String>,
+}
+
+impl Run {
+    /// Starts a harness run for the worktree that holds the current directory.
+    pub fn start() -> Result<Self, String> {
+        let id = xtask(&["start"])?;
+        Ok(Self {
+            id,
+            started: Vec::new(),
+        })
+    }
+
+    /// Creates a directory recorded in the run and returns its path.
+    pub fn directory(&self, role: &str) -> Result<PathBuf, String> {
+        let name = xtask(&["create", &self.id, "directory", role])?;
+        let cwd = env::current_dir().map_err(|e| e.to_string())?;
+        let root = cwd.ancestors().find(|p| p.join(".git").exists());
+        let root = root.ok_or("the current directory is not in a worktree")?;
+        Ok(root
+            .join("target")
+            .join("hermetic")
+            .join(&self.id)
+            .join(name))
+    }
+
+    /// Reserves a container and returns its `podman run` command, up to the image.
+    ///
+    /// The container gets no mounts, no host entries, no proxy settings, and either no network
+    /// or the product's loopback-only network namespace. The verdict is settled before cleanup,
+    /// so cleanup stops each container after one second.
+    pub fn container(
+        &mut self,
+        role: &str,
+        network: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Command, String> {
+        let name = xtask(&["reserve", &self.id, "container", role])?;
+        let mut command = Command::new("podman");
+        command
+            .args(["run", "--pull=never", "--no-hosts", "--http-proxy=false"])
+            .args(["--stop-timeout", "1", "--network", network, "--label"])
+            .arg(format!("{LABEL}={}", self.id))
+            .args(["--name", &name]);
+        for (key, value) in env {
+            command.arg("--env").arg(format!("{key}={value}"));
+        }
+        self.started.push(name);
+        Ok(command)
+    }
+
+    /// Removes everything the harness recorded for the run.
+    pub fn cleanup(&self) -> Result<String, String> {
+        xtask(&["cleanup", &self.id])
+    }
+}
