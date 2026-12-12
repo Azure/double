@@ -57,6 +57,7 @@ Each check prints `ok <check>` or `FAILED <check>: <reason>`. The task runs ever
 | `archive` | `sha256sum --check --strict SHA256SUMS` passes in the container |
 | `install-refused` | With `~/.local/bin` not on `PATH`, the installer exits with status 1, names the directory, and installs nothing |
 | `install` | In one login shell, `sh <installer>` installs into `~/.local`, then `azure-double --version` runs from `~/.local/bin` with no other step |
+| `install-damaged` | The installer run from standard input, and the installer without its last 100 bytes, each exit with status 1, say why, and leave the installed `azure-double` byte for byte as it was |
 | `install-root` | As root, the installer installs into `/usr/local`, and `azure-double` runs from `/usr/local/bin` |
 | `version`, `help`, `unknown-command` | `--version`, `--help`, and an unknown command print what the [CLI guide](cli.md) documents and exit with status 0, 0, and 2 |
 | `headless` | With standard input closed and no terminal, the CLI exits within 5 seconds and writes no ANSI escape codes, also with `NO_COLOR=1` |
@@ -74,12 +75,13 @@ $ cargo xtask artifact-check
 run e2b2afa8f556a6bf
 engine podman
 image mcr.microsoft.com/azurelinux/core@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
-sha256 466731fc65b28db72c7190486b01d83c371bc23126f7e97eaaa61ab5cdbda960  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+sha256 ff6026cfbf665845922fa8454e905cd409766c762d82b18973656cc5ca452ca7  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
 sha256 56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
 ok environment
 ok archive
 ok install-refused
 ok install
+ok install-damaged
 ok install-root
 ok version
 ok help
@@ -247,7 +249,7 @@ $ cargo xtask package --out-dir target/package
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.74s
      Running `target/debug/xtask package --out-dir target/package`
     Finished `release` profile [optimized] target(s) in 13.98s
-466731fc65b28db72c7190486b01d83c371bc23126f7e97eaaa61ab5cdbda960  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+ff6026cfbf665845922fa8454e905cd409766c762d82b18973656cc5ca452ca7  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
 56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
 target/package
 ```

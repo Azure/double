@@ -224,28 +224,45 @@ fn installer_script(
     files: &[File],
     script_length: usize,
 ) -> Result<String, Box<dyn Error>> {
-    // Each file is written beside its destination, then renamed over it, so an interrupted
-    // install leaves no partial file under its real name. `tail -c +N` counts from 1.
+    // Every file is first written beside its destination and its length checked, and only then
+    // are all of them renamed over their destinations, so an interrupted or incomplete install
+    // replaces nothing. `sh` has no pipefail, so the length check also catches a failed `tail`.
+    // `tail -c +N` counts from 1.
     let mut copies = String::new();
+    let mut moves = String::new();
+    let mut staging = Vec::new();
     let mut start = script_length + 1;
-    for file in files {
+    for (index, file) in files.iter().enumerate() {
         let length = file.bytes.len();
         let mode = file.mode;
         let path = file.path;
+        let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
+        let staged = format!("$prefix/{directory}/.{PACKAGE}.install.$$.{index}");
         writeln!(
             copies,
-            "tail -c +{start} \"$0\" | head -c {length} > \"$tmp\"\n\
-             chmod {mode:o} \"$tmp\"\n\
-             mv -f \"$tmp\" \"$prefix/{path}\""
+            "tail -c +{start} \"$0\" | head -c {length} > \"{staged}\"\n\
+             [ \"$(wc -c < \"{staged}\")\" -eq {length} ] || incomplete\n\
+             chmod {mode:o} \"{staged}\""
         )?;
+        writeln!(moves, "mv -f \"{staged}\" \"$prefix/{path}\"")?;
+        staging.push(format!("\"{staged}\""));
         start += length;
     }
+    let staging = staging.join(" ");
     Ok(format!(
         r#"#!/bin/sh
 # Installs {PACKAGE} {version} for {TARGET}. Run it with: sh {name}
 # As root, it installs into /usr/local. As another user, it installs into ~/.local, when
 # ~/.local/bin is on PATH, as it is in a login shell on Azure Linux.
 set -eu
+if [ ! -f "$0" ] || [ ! -r "$0" ]; then
+  echo "{PACKAGE}: run this installer as: sh <file>" >&2
+  exit 1
+fi
+incomplete() {{
+  echo "{PACKAGE}: $0 is incomplete, so nothing was installed." >&2
+  exit 1
+}}
 if [ "$(id -u)" -eq 0 ]; then
   prefix=/usr/local
 else
@@ -260,9 +277,8 @@ case ":$PATH:" in
     ;;
 esac
 mkdir -p "$prefix/bin" "$prefix/share/doc/{PACKAGE}"
-tmp="$prefix/bin/.{PACKAGE}.install.$$"
-trap 'rm -f "$tmp"' EXIT
-{copies}echo "Installed {PACKAGE} {version} in $prefix/bin/{PACKAGE}."
+trap 'rm -f {staging}' EXIT
+{copies}{moves}echo "Installed {PACKAGE} {version} in $prefix/bin/{PACKAGE}."
 exit 0
 "#,
         name = installer_name(version),
