@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PREFIX, cli, documentFiles, getJson, startInstance } from "./harness.mjs";
+import { PREFIX, cli, documentFiles, getJson, recordingProxy, requestShape, runShown, startInstance } from "./harness.mjs";
 import { openPage, press, readTable } from "./pages.mjs";
 
 const RULE = "graph-users";
@@ -67,12 +67,71 @@ test("throttle_rule_set_change_and_delete", async (t) => {
   assert.deepEqual((await getJson(instance.portal, `${PREFIX}/faults`)).body, []);
 });
 
+// The header input takes one name and value per option on the command line, so the command the
+// page shows names each header in its own --header option, and that command, run as shown, sets
+// the same rule. The rule is the guide's Resource Manager example, with a second header whose
+// value needs quoting.
+test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
+  const instance = await startInstance(t);
+  const viaCli = await startInstance(t);
+  const proxy = await recordingProxy(t, viaCli.portal);
+  const files = await documentFiles(t);
+  const { page, sent } = await openPage(t, instance.portal, "faults.html");
+  const form = page.locator('form[data-command="azure-double fault set"]');
+  const body = { error: { code: "ServiceUnavailable", message: "The service is unavailable." } };
+  const headers = { "x-ms-ratelimit-remaining-subscription-reads": "0", "x-test-note": "it's busy" };
+  const fill = async (header) => {
+    await form.getByLabel("Name", { exact: true }).fill("arm-busy");
+    await form.getByLabel("Service", { exact: true }).selectOption({ label: "Azure Resource Manager" });
+    await form.getByLabel("Path", { exact: true }).fill("/subscriptions/*/resourceGroups");
+    await form.getByLabel("Answer status", { exact: true }).fill("503");
+    await form.getByLabel("Answer body (JSON)", { exact: true }).fill(JSON.stringify(body));
+    await form.getByLabel("Answer headers (JSON)", { exact: true }).fill(header);
+    await form.getByLabel("Requests to refuse", { exact: true }).fill("2");
+    await form.getByLabel("Retry after (seconds)", { exact: true }).fill("5");
+  };
+  await fill(JSON.stringify(headers, null, 2));
+  const line = await form.locator("[data-command-line]").innerText();
+  assert.equal(line, "azure-double fault set --name arm-busy --host resourceManager --path '/subscriptions/*/resourceGroups' " +
+    "--status 503 --body body.json --header x-ms-ratelimit-remaining-subscription-reads=0 " +
+    `--header 'x-test-note=it'"'"'s busy' --count 2 --retry-after 5`);
+  await press(page, form.getByRole("button", { name: "Save rule" }));
+  assert.equal(await form.getByRole("status").innerText(), "Saved arm-busy.");
+  const ran = await runShown(line, proxy.url, undefined, { "body.json": files("body", JSON.stringify(body)) });
+  assert.equal(ran.code, 0, ran.stderr);
+
+  const changes = (requests) => requests.filter((request) => request.method !== "GET");
+  const byPortal = changes(await sent());
+  assert.deepEqual(byPortal.map((request) => request.body.header), [headers]);
+  assert.deepEqual(byPortal, changes(proxy.requests.map(requestShape)));
+  const rule = async ({ portal }) => (await getJson(portal, `${PREFIX}/faults/arm-busy`)).body;
+  assert.deepEqual(await rule(instance), await rule(viaCli));
+
+  // Text that isn't a JSON object is refused before anything is sent, saying what the field takes.
+  await fill("x-ms-ratelimit-remaining-subscription-reads=0");
+  await press(page, form.getByRole("button", { name: "Save rule" }));
+  const status = form.getByRole("status");
+  assert.equal(await status.getAttribute("data-outcome"), "error");
+  assert.match(await status.innerText(), /^--header needs a JSON object of header names and text values \(.+\)\.$/);
+  assert.equal(changes(await sent()).length, 1);
+});
+
+// The Service list offers every listener a rule can answer, by the names azure-double start gives
+// its endpoints, so a listener the server adds can't be left out of the page unnoticed.
+test("service_offers_every_listener", async (t) => {
+  const instance = await startInstance(t, ["--managed-identity-origin", "http://127.0.0.1:0"]);
+  const { page } = await openPage(t, instance.portal, "faults.html");
+  const service = page.locator('form[data-command="azure-double fault set"]').getByLabel("Service", { exact: true });
+  const offered = await service.locator("option").evaluateAll((options) => options.map((option) => option.value));
+  assert.deepEqual(offered.toSorted(), Object.keys(instance.endpoints).toSorted());
+});
+
 test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {
   const instance = await startInstance(t);
   const files = await documentFiles(t);
   const body = { error: { code: "ServiceUnavailable", message: "Try again later." } };
   const made = await cli(["fault", "set", "--name", "vault-busy", "--host", "keyVault", "--path", "/secrets/*", "--count", "3",
-    "--status", "503", "--body", files("body", JSON.stringify(body)), "--header", "x-ms-failurecause=service:busy"], instance.portal);
+    "--status", "503", "--body", files("body", JSON.stringify(body)), "--header", "x-ms-ratelimit-remaining-subscription-reads=0"], instance.portal);
   assert.equal(made.code, 0, made.stderr);
   const { page, sent } = await openPage(t, instance.portal, "faults.html");
   const table = page.getByRole("table", { name: "Fault rules" });
@@ -87,7 +146,7 @@ test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {
   assert.equal(await form.getByLabel("Answer status", { exact: true }).inputValue(), "503");
   assert.deepEqual(JSON.parse(await form.getByLabel("Answer body (JSON)", { exact: true }).inputValue()), body);
   assert.deepEqual(JSON.parse(await form.getByLabel("Answer headers (JSON)", { exact: true }).inputValue()),
-    { "x-ms-failurecause": "service:busy" });
+    { "x-ms-ratelimit-remaining-subscription-reads": "0" });
   assert.equal(await form.getByLabel("Retry after (seconds)", { exact: true }).inputValue(), "");
   await form.getByLabel("Requests to refuse", { exact: true }).fill("5");
   await press(page, form.getByRole("button", { name: "Save rule" }));
@@ -95,12 +154,12 @@ test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {
   const changed = (await sent()).findLast((request) => request.method === "PUT");
   assert.match(changed.ifMatch, /^"\d+"$/);
   assert.deepEqual(changed.body, {
-    host: "keyVault", path: "/secrets/*", status: 503, body, header: { "x-ms-failurecause": "service:busy" }, count: 5,
+    host: "keyVault", path: "/secrets/*", status: 503, body, header: { "x-ms-ratelimit-remaining-subscription-reads": "0" }, count: 5,
   });
   const after = (await getJson(instance.portal, `${PREFIX}/faults/vault-busy`)).body;
   assert.deepEqual({ ...after, etag: undefined }, {
     name: "vault-busy", host: "keyVault", path: "/secrets/*", status: 503, body,
-    header: { "x-ms-failurecause": "service:busy" }, count: 5, remaining: 5, etag: undefined,
+    header: { "x-ms-ratelimit-remaining-subscription-reads": "0" }, count: 5, remaining: 5, etag: undefined,
   });
 });
 
