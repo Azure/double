@@ -188,7 +188,7 @@ impl Clock {
 /// use azure_double_ambient::Deadline;
 ///
 /// let exp = Deadline::at(SystemTime::UNIX_EPOCH + Duration::from_secs(3600));
-/// assert!(!exp.is_reached(exp.instant() - Duration::from_nanos(1)));
+/// assert!(!exp.is_reached(exp.instant() - Duration::from_secs(1)));
 /// assert!(exp.is_reached(exp.instant()));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

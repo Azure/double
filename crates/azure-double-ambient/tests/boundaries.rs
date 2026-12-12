@@ -14,8 +14,18 @@ use std::time::{Duration, SystemTime};
 use azure_double_ambient::{Clock, ClockMode, Deadline};
 use host::{host, start};
 
-const NANOSECOND: Duration = Duration::from_nanos(1);
 const REACHED_AROUND: [bool; 3] = [false, true, true];
+
+/// The smallest step between two `SystemTime` values on this platform: 1 ns on Unix, 100 ns on
+/// Windows. Windows counts system time in 100 ns intervals and drops any smaller part of a
+/// `Duration` added to or subtracted from it, so a smaller step leaves the time unchanged there.
+fn tick() -> Duration {
+    let at = start();
+    (1..=1_000_000)
+        .map(Duration::from_nanos)
+        .find(|step| at + *step != at && at - *step != at)
+        .expect("SystemTime resolves at least one millisecond")
+}
 
 /// The `nbf` and `exp` deadlines of a token issued at `start()` for one hour.
 fn token_deadlines() -> [Deadline; 2] {
@@ -29,7 +39,8 @@ fn token_deadlines() -> [Deadline; 2] {
 /// from the clock that `clock_at` sets to that instant.
 fn reached_around(deadline: Deadline, clock_at: impl Fn(SystemTime) -> SystemTime) -> [bool; 3] {
     let at = deadline.instant();
-    [at - NANOSECOND, at, at + NANOSECOND].map(|instant| deadline.is_reached(clock_at(instant)))
+    let tick = tick();
+    [at - tick, at, at + tick].map(|instant| deadline.is_reached(clock_at(instant)))
 }
 
 #[test]
@@ -62,16 +73,17 @@ fn token_deadlines_on_stopped_clock() {
     }
 }
 
-/// A running override advances with the host's monotonic clock, one nanosecond at a time across
-/// the deadline, while the host system time stays hours away.
+/// A running override advances with the host's monotonic clock, one [`tick`] at a time across the
+/// deadline, while the host system time stays hours away.
 #[test]
 fn token_deadlines_on_running_clock() {
     let anchor = Duration::from_secs(10);
     let elsewhere = start() - Duration::from_hours(5);
+    let tick = tick();
     for deadline in token_deadlines() {
         let mut clock = Clock::default();
-        clock.set(deadline.instant() - NANOSECOND, host(elsewhere, anchor));
-        let reached = [anchor, anchor + NANOSECOND, anchor + 2 * NANOSECOND].map(|monotonic| {
+        clock.set(deadline.instant() - tick, host(elsewhere, anchor));
+        let reached = [anchor, anchor + tick, anchor + 2 * tick].map(|monotonic| {
             let now = clock.read(host(elsewhere, monotonic));
             assert_eq!(now.mode, ClockMode::OverriddenRunning);
             deadline.is_reached(now.instant)
