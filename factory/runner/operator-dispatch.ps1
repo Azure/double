@@ -126,6 +126,27 @@ if ($model) {
 }
 
 Add-Status $settings.status "dispatching step $($work.step), attempt $($work.attempt), agent $($work.agent), model $model, reserved $($work.reserved)"
+
+# The runner reuses a step's passing result whenever its inputs are unchanged, even when a later
+# step's failure sent the run back to it for a repair. The evaluator is then dispatched again on
+# the build it already failed, and the builder never sees the repair tasks. Refuse that dispatch
+# before it spends anything; the runner records the refusal as this attempt's failure.
+if ($work.step -eq 'check-and-repair' -and $record) {
+    $build = "$($work.inputs.'build-the-fake')" -replace '\\', '/'
+    $failedBefore = @($record.results | Where-Object {
+            $_.step -eq $work.step -and -not $_.passed -and $_.next -eq 'build-the-fake' -and
+            $build.EndsWith("$($_.inputs.'build-the-fake')")
+        })
+    if ($failedBefore.Count -gt 0) {
+        $earlier = $failedBefore[-1]
+        $why = "operator refused to dispatch step $($work.step), attempt $($work.attempt): its build input $($earlier.inputs.'build-the-fake') already failed step $($earlier.step), attempt $($earlier.attempt), whose failure sent the run to build-the-fake, but the runner reused that build instead of running a repair. No new build exists, so a new evaluation cannot change the result. The repair tasks from attempt $($earlier.attempt) stand."
+        Add-Status $settings.status $why
+        [Console]::Error.WriteLine($why)
+        Write-Output '{"spent": 0}'
+        exit 4
+    }
+}
+
 $arguments = $dispatch + @($forward)
 & copilot-dispatch @arguments
 $code = $LASTEXITCODE
