@@ -24,7 +24,7 @@ A collection page contains at most `$top` resources, or 100 without `$top`. Foll
 
 `checkMemberGroups` accepts `{"groupIds":["<group-id>"]}` for at most 20 distinct existing groups. `getMemberGroups` accepts `{"securityEnabledOnly":false}` for results below the documented 11000-ID limit. Neither action implements continuation. Unsupported inputs return an emulator `NotImplemented` error. Azure's response for each unresolved case remains undetermined.
 
-A missing user returns a Graph JSON error with status 404. Error details use `error.innerError` with `request-id`, `date` and `client-request-id`. The [host fault rules](management.md#fault-rules) supply throttling before Graph routing. The Graph provider contains no fault or throttling implementation.
+A missing user returns a Graph JSON error with status 404. A membership read (`memberOf`, `transitiveMemberOf`) or action (`checkMemberGroups`, `getMemberGroups`) on an object that doesn't exist returns 404 with code `Request_ResourceNotFound` and the message "Resource '{id}' does not exist or one of its queried reference-property objects are not present." That code and message are what Microsoft Graph returns for a membership read on a missing user, as reproduced in [msgraph-sdk-dotnet#1435](https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435) and [msgraph-sdk-dotnet#290](https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290). For the two actions, the same status and code are inferred: a public report of the same message for checkMemberGroups shows no status or code, and `membership-target-missing-exact-error` below stays open. Error details use `error.innerError` with `request-id`, `date` and `client-request-id`. The [host fault rules](management.md#fault-rules) supply throttling before Graph routing. The Graph provider contains no fault or throttling implementation.
 
 ## Local authentication
 
@@ -67,6 +67,8 @@ The tests also check the authority request paths, continuation origins, action m
 | v1.0 token with a v2.0 issuer rejected | `test_v1_wrong_issuer_rejected` |
 | Missing, malformed, tampered, wrong-issuer, wrong-audience, expired and future tokens | `test_reject_invalid_authentication` |
 | Missing user and deserialized error details | `test_read_missing_user_error` |
+| Membership reads on a missing user or group | `test_read_missing_membership_target` |
+| checkMemberGroups and getMemberGroups on a missing user, group or directory object | `test_check_missing_membership_target` |
 | Application-only profile rejection | `test_reject_app_only_own_profile` |
 | Injected 429 envelope and recovery | `test_injected_throttling_envelope` |
 | SDK retries and recovery | `test_retry_throttling_and_recover` |
