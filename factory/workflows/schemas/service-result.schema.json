@@ -54,7 +54,7 @@
       "type": "boolean"
     },
     "pull_request": {
-      "description": "The pull request draft. The operator appends the runner's summary of the run under a `## Workflow run` heading before opening it.",
+      "description": "The pull request draft. Before opening it, the operator appends the output of `runner summary` for the run, which factory/checks/evidence checks.",
       "type": "object",
       "additionalProperties": false,
       "required": ["title", "body"],

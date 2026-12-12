@@ -1,5 +1,5 @@
-//! Modes that run the programs around a step: the acceptance check and the runner's summary.
-use crate::{Defect, defect, read_json, scope::text};
+//! The mode that runs the acceptance check on the package an evaluation built.
+use crate::{read_json, scope::text};
 use std::{
     fs,
     io::{self, Write},
@@ -51,46 +51,4 @@ pub(crate) fn acceptance(evaluation: &Path) -> Result<ExitCode, String> {
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         None => ExitCode::from(2),
     })
-}
-
-/// Line endings made uniform, so a draft saved on any system compares the same.
-fn lines(text: &str) -> String {
-    text.replace("\r\n", "\n")
-}
-
-/// The draft has a `## Workflow run` section that carries the runner's summary of the run.
-pub(crate) fn pull_request(draft: &Path, state: &str, run: &str) -> Result<Vec<Defect>, String> {
-    let draft = fs::read_to_string(draft)
-        .map_err(|error| format!("cannot read {}: {error}", draft.display()))?;
-    let summarized = on_path("runner")
-        .args(["summary", "--state", state, "--run", run])
-        .output()
-        .map_err(|error| format!("cannot run `runner summary`: {error}"))?;
-    if !summarized.status.success() {
-        return Err(format!(
-            "`runner summary` failed: {}",
-            String::from_utf8_lossy(&summarized.stderr).trim()
-        ));
-    }
-    let summary = lines(&String::from_utf8_lossy(&summarized.stdout));
-    let summary = summary.trim();
-    let draft = lines(&draft);
-    if !draft
-        .lines()
-        .any(|line| line.trim_end() == "## Workflow run")
-    {
-        return Ok(vec![defect(
-            "workflow-run-missing",
-            format!("the draft has no `## Workflow run` section with run `{run}`'s summary"),
-        )]);
-    }
-    if !draft.contains(summary) {
-        return Ok(vec![defect(
-            "workflow-run-mismatch",
-            format!(
-                "the draft's `## Workflow run` section isn't `runner summary` for run `{run}`, unchanged"
-            ),
-        )]);
-    }
-    Ok(Vec::new())
 }

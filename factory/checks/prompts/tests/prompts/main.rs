@@ -1,5 +1,5 @@
-//! `prompts` checks each service-build step's returned evidence, runs acceptance on the
-//! evaluated package, and checks that a pull request draft carries its run's summary.
+//! `prompts` checks each service-build step's returned evidence and runs acceptance on the
+//! evaluated package.
 //!
 //! This test binary also plays the programs around `prompts`. Copied onto `PATH` as
 //! `acceptance`, it answers the acceptance check from a script beside the suite instead of
@@ -103,10 +103,6 @@ const TESTS: &[(&str, fn())] = &[
     (
         "unrun_authorization_holds_the_production_run",
         walk::unrun_authorization_holds_the_production_run,
-    ),
-    (
-        "pull_request_carries_the_run_summary",
-        walk::pull_request_carries_the_run_summary,
     ),
 ];
 

@@ -8,8 +8,6 @@
 //!   or file error.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
-//! - `prompts --pull-request FILE --state DIR --run ID` checks that a pull request draft
-//!   carries the runner's summary of the run under a `## Workflow run` heading.
 mod late;
 mod run;
 mod scenarios;
@@ -27,8 +25,7 @@ use std::{
 };
 
 const USAGE: &str = "usage: prompts --workflow FILE --step ID --output FILE [--input NAME FILE]...
-       prompts --run-acceptance --evaluation FILE
-       prompts --pull-request FILE --state DIR --run ID";
+       prompts --run-acceptance --evaluation FILE";
 
 /// One defect in a step's output: a stable code and what it concerns.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,11 +53,6 @@ enum Mode {
     Acceptance {
         evaluation: PathBuf,
     },
-    PullRequest {
-        draft: PathBuf,
-        state: String,
-        run: String,
-    },
 }
 
 fn arguments() -> Result<Mode, String> {
@@ -76,8 +68,7 @@ fn arguments() -> Result<Mode, String> {
                 let path = args.next().ok_or("`--input` needs a name and a file")?;
                 inputs.push((name, PathBuf::from(path)));
             }
-            "--workflow" | "--step" | "--output" | "--evaluation" | "--pull-request"
-            | "--state" | "--run" => {
+            "--workflow" | "--step" | "--output" | "--evaluation" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -86,17 +77,10 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let pull_request = flags.contains_key("--pull-request");
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
     let mode = if acceptance {
         Mode::Acceptance {
             evaluation: take("--evaluation")?.into(),
-        }
-    } else if pull_request {
-        Mode::PullRequest {
-            draft: take("--pull-request")?.into(),
-            state: take("--state")?,
-            run: take("--run")?,
         }
     } else {
         Mode::Step {
@@ -204,12 +188,6 @@ fn main() -> ExitCode {
             )
         }),
         Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
-        Mode::PullRequest { draft, state, run } => {
-            run::pull_request(&draft, &state, &run).map(|defects| {
-                let passed = format!("the pull request draft carries run `{run}`'s summary");
-                report("publish-results", defects, &passed)
-            })
-        }
     });
     result.unwrap_or_else(|error| {
         let _ = writeln!(io::stderr().lock(), "prompts: {error}\n{USAGE}");

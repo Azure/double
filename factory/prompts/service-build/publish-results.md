@@ -24,19 +24,19 @@ You are Sage. This step records the build's checked results for the caller. It r
    - The exact verification commands with their results, including the acceptance counts from `{input:run-acceptance}`.
    - The base it builds on, `{input:target-base}`.
 
-   Don't add a `## Workflow run` section. When the run ends, the operator appends the runner's summary there: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
+   Don't add a workflow run section. When the run ends, the operator appends the output of `runner summary`: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
 
 ## After the run ends
 
-These commands belong to the operator, not to this step. The operator records each action taken after the run ended, then appends the summary and checks the draft:
+These commands belong to the operator, not to this step. The operator records each action taken after the run ended, appends the summary to the pull request description, and checks the description with the [evidence check](../../checks/evidence/README.md):
 
 ```console
 runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <sha>
 runner summary --state <dir> --run <id>
-prompts --pull-request <draft> --state <dir> --run <id>
+cargo run --locked -p factory-evidence-check -- --body <file> --state <dir> --run <id> --base <revision> --head <revision>
 ```
 
-`prompts --pull-request` exits 0 only when the draft's `## Workflow run` section is the runner's current summary of that run.
+The evidence check exits 0 only when the description shows, under the run's heading, each runner command in the order it ran, the run's terminal state, and each action taken after the run ended, with a commit the pull request adds.
 
 ## Credentials
 

@@ -163,44 +163,6 @@ impl Walk {
     }
 }
 
-/// Commits everything in `dir`, making it a Git repository first if needed, and returns the
-/// commit's full ID. The identity is set here, so no Git configuration is read or written.
-fn commit_all(dir: &Path, message: &str) -> String {
-    if !dir.join(".git").exists() {
-        git(dir, &["init", "--quiet"]);
-    }
-    git(dir, &["add", "--all"]);
-    git(
-        dir,
-        &["commit", "--quiet", "--no-verify", "--message", message],
-    );
-    git(dir, &["rev-parse", "HEAD"])
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "user.name=Factory Test",
-            "-c",
-            "user.email=test@example.com",
-        ])
-        .args([
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let result = checked(&out);
-    assert_eq!(result.code, Some(0), "git {args:?}: {}", result.stderr);
-    result.stdout.trim().to_owned()
-}
-
 /// With no reference run authorized, the production workflow runs every step with its
 /// production prompt and completes, with Azure validation left open in the published result.
 pub(crate) fn production_run_completes_without_a_reference() {
@@ -254,60 +216,4 @@ pub(crate) fn unrun_authorization_holds_the_production_run() {
         status.contains("validation-mismatch: rg-delete"),
         "the repair task doesn't name the defect: {status}"
     );
-}
-
-/// The published draft carries the runner's summary of the run: the command, the terminal
-/// state, and each action after the run ended. A missing or altered summary fails.
-pub(crate) fn pull_request_carries_the_run_summary() {
-    let walk = Walk::new("walk-summary", &fixture("references"), &[]);
-    assert_eq!(walk.run("rg-pr").status.code(), Some(0));
-    let notes = walk.tree.work().join("services/resource-groups/NOTES.md");
-    fs::create_dir_all(notes.parent().unwrap()).unwrap();
-    fs::write(
-        &notes,
-        "Resource group names are case-insensitive in requests.\n",
-    )
-    .unwrap();
-    let commit = commit_all(&walk.tree.work(), "Note name case for resource groups");
-    walk.runner(
-        "rg-pr",
-        "act",
-        &[
-            "--by",
-            "Operator",
-            "--action",
-            "Noted name case in the service notes",
-            "--reason",
-            "Discovery recorded it; the workflow has no step for service notes",
-            "--commit",
-            &commit,
-        ],
-    );
-    let summary = walk.runner("rg-pr", "summary", &[]);
-    assert!(summary.contains(&commit), "{summary}");
-    let body = fixture("publish-results")["pull_request"]["body"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let check = |name: &str, draft: &str| {
-        let path = walk.tree.root.join("files").join(name);
-        fs::write(&path, draft).unwrap();
-        let state = walk.state();
-        let path = path.display().to_string();
-        let args = ["--pull-request", &path, "--state", &state, "--run", "rg-pr"];
-        let out = walk
-            .command(env!("CARGO_BIN_EXE_prompts"))
-            .args(args)
-            .output()
-            .unwrap();
-        checked(&out)
-    };
-    let draft = format!("{body}\n\n## Workflow run\n\n{summary}");
-    let passed = check("draft.md", &draft);
-    assert_eq!(passed.code, Some(0), "{}", passed.stderr);
-
-    check("bare.md", &body).names("publish-results: workflow-run-missing: ");
-    let altered = draft.replace("Terminal state: completed.", "Terminal state: failed.");
-    assert_ne!(altered, draft);
-    check("altered.md", &altered).names("publish-results: workflow-run-mismatch: ");
 }
