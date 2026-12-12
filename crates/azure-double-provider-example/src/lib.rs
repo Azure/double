@@ -3,13 +3,17 @@
 //! On the portal listener it serves two routes under `/example/v1.0`, whose version is a path
 //! segment, and two routes under `/example/items`, whose version is the `api-version` query
 //! parameter. On the Resource Manager listener it serves `/example/v1.0/origins`, which answers
-//! with the origin of every running host, so a test can see that a route reaches only its own
-//! host and that a provider learns where every host is. Also on the Resource Manager listener, it
-//! serves `/metadata/identity/oauth2/token`, the path of the managed-identity token endpoint of the
-//! Azure Instance Metadata Service (IMDS), and answers `example token`. It stands in for the
-//! managed-identity provider's route, so a test can check that a fault rule answers that path
-//! before the route does and that the route answers once the rule's count runs out. On the Key
-//! Vault listener it serves `/example/v1.0/host`, on the sign-in authority listener
+//! with the origin of every running host, keyed by its name, so a test can see that a route
+//! reaches only its own host and that a provider learns where every host is. Also on the Resource
+//! Manager listener, it serves `/metadata/identity/oauth2/token`, the path of the managed-identity
+//! token endpoint of the Azure Instance Metadata Service (IMDS), and answers `example token`, so a
+//! test can check that a fault rule answers that path before the route does and that the route
+//! answers once the rule's count runs out. On the managed identity listener it serves that IMDS
+//! path and App Service's `/MSI/token`, and answers each with a JSON token in the shape its own
+//! page's sample response shows, whose `access_token` is `example token`. It stands in for the
+//! issuer behind that listener, so a test can see a request reach it and see the listener refuse
+//! a request without the IMDS `Metadata` header or the App Service secret before the route runs.
+//! On the Key Vault listener it serves `/example/v1.0/host`, on the sign-in authority listener
 //! `/example/v1.0/authority/host`, and on the Microsoft Graph listener `/example/v1.0/graph/host`.
 //! Each answers with the request's `Host` header, so a test can see that a provider receives the
 //! host name a client used. The sign-in authority and Microsoft Graph listeners both serve
@@ -25,11 +29,11 @@ use std::process::ExitCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
-    Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider, Reply, Response,
-    Route, usage_error,
+    APP_SERVICE_TOKEN_PATH, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
+    ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
 };
 use azure_double_state::Store;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 mod items;
 mod manage;
@@ -44,6 +48,8 @@ const ORIGINS: &str = "origins";
 /// can see a client's other casing (`resourcegroups`) reach it and the captured name keep its case.
 const RESOURCE_GROUP: &str = "resource-group";
 const IMDS_TOKEN: &str = "imds-token";
+const MANAGED_IDENTITY_IMDS_TOKEN: &str = "managed-identity-imds-token";
+const APP_SERVICE_TOKEN: &str = "app-service-token";
 const HOST_NAME: &str = "host-name";
 const AUTHORITY_HOST_NAME: &str = "authority-host-name";
 const GRAPH_HOST_NAME: &str = "graph-host-name";
@@ -109,7 +115,19 @@ impl Provider for Example {
                 id: IMDS_TOKEN,
                 host: Host::ResourceManager,
                 method: Method::GET,
-                path: "/metadata/identity/oauth2/token",
+                path: IMDS_TOKEN_PATH,
+            },
+            Route {
+                id: MANAGED_IDENTITY_IMDS_TOKEN,
+                host: Host::ManagedIdentity,
+                method: Method::GET,
+                path: IMDS_TOKEN_PATH,
+            },
+            Route {
+                id: APP_SERVICE_TOKEN,
+                host: Host::ManagedIdentity,
+                method: Method::GET,
+                path: APP_SERVICE_TOKEN_PATH,
             },
             Route {
                 id: HOST_NAME,
@@ -158,6 +176,8 @@ impl Provider for Example {
                 Bytes::copy_from_slice(name.as_bytes())
             }
             IMDS_TOKEN => Bytes::from_static(b"example token"),
+            MANAGED_IDENTITY_IMDS_TOKEN => return imds_token(call),
+            APP_SERVICE_TOKEN => return app_service_token(call),
             ITEM_GET => return items::get(call),
             ITEM_PUT => return items::put(call),
             HOST_NAME | AUTHORITY_HOST_NAME | GRAPH_HOST_NAME => call
@@ -196,19 +216,112 @@ impl Provider for Example {
     }
 }
 
-/// Answers with the origin of each host, or `null` for a host that isn't running.
+/// Answers with the origin of each running host, keyed by the host's name.
 fn origins(call: &Call<'_>) -> Response {
-    let origins = call.origins;
+    let origins: Map<String, Value> = Host::ALL
+        .iter()
+        .filter_map(|host| {
+            Some((
+                host.name().to_owned(),
+                Value::from(call.origins.get(*host)?),
+            ))
+        })
+        .collect();
+    items::json_response(StatusCode::OK, &Value::Object(origins))
+}
+
+/// How long the example token lasts, in seconds.
+const TOKEN_LIFETIME: u64 = 3599;
+
+/// The client ID that the example App Service token names: the placeholder in App Service's
+/// sample response.
+const EXAMPLE_CLIENT_ID: &str = "00001111-aaaa-2222-bbbb-3333cccc4444";
+
+/// Answers an IMDS token request with the fields of the virtual machine page's sample response,
+/// the times as strings of seconds and `resource` as the request's `resource` parameter:
+/// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>.
+fn imds_token(call: &Call<'_>) -> Response {
+    let now = now();
     items::json_response(
         StatusCode::OK,
         &json!({
-            "portal": origins.get(Host::Portal),
-            "resourceManager": origins.get(Host::ResourceManager),
-            "authority": origins.get(Host::Authority),
-            "graph": origins.get(Host::Graph),
-            "keyVault": origins.get(Host::KeyVault),
+            "access_token": "example token",
+            "refresh_token": "",
+            "expires_in": TOKEN_LIFETIME.to_string(),
+            "expires_on": (now + TOKEN_LIFETIME).to_string(),
+            "not_before": now.to_string(),
+            "resource": query_param(call, "resource"),
+            "token_type": "Bearer",
         }),
     )
+}
+
+/// Answers an App Service token request with the fields of App Service's sample response,
+/// `expires_on` as a string of seconds and `resource` as the request's `resource` parameter:
+/// <https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#connect-to-azure-services-in-app-code>.
+fn app_service_token(call: &Call<'_>) -> Response {
+    items::json_response(
+        StatusCode::OK,
+        &json!({
+            "access_token": "example token",
+            "expires_on": (now() + TOKEN_LIFETIME).to_string(),
+            "resource": query_param(call, "resource"),
+            "token_type": "Bearer",
+            "client_id": EXAMPLE_CLIENT_ID,
+        }),
+    )
+}
+
+/// The seconds since the Unix epoch on the host's clock.
+fn now() -> u64 {
+    azure_double_ambient::SystemClock::new()
+        .now()
+        .system
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// The first value of the query parameter `name`, percent-decoded with `+` as a space, or an
+/// empty string when the request has none.
+fn query_param(call: &Call<'_>, name: &str) -> String {
+    call.request
+        .uri()
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| percent_decode(value))
+        .unwrap_or_default()
+}
+
+/// Decodes `%XX` escapes and `+`, keeping any malformed escape as written.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        let escaped = bytes
+            .get(index + 1..index + 3)
+            .filter(|_| byte == b'%')
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (byte, escaped) {
+            (_, Some(value)) => {
+                decoded.push(value);
+                index += 3;
+            }
+            (b'+', None) => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            (_, None) => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// Answers an instance discovery request with the name of the service that received it, and the

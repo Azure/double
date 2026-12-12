@@ -1,5 +1,5 @@
-//! Azure Double's server. It runs each listener it's given on the loopback address, each serving
-//! one host over plain HTTP, or one or more hosts that share its port over HTTPS, and serves the
+//! Azure Double's server. It runs each listener it's given on its address, usually the loopback
+//! address, each serving one host over plain HTTP, or one or more hosts that share its port over HTTPS, and serves the
 //! portal, the management API, and every provider's routes on them until a stop request, such as
 //! Ctrl+C, arrives.
 
@@ -55,22 +55,22 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 /// client can't hold a connection open without sending a request.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 
-/// The name in the origin of a plain-HTTP listener.
-const HTTP_NAME: &str = "127.0.0.1";
-
 /// The hosts a listener serves, each with the name clients reach it at.
 type Hosts = Arc<[(Host, String)]>;
 
 /// One listener the server runs.
 pub(crate) struct Listener {
-    /// The port on `127.0.0.1`. Port 0 lets the operating system pick a free port.
+    /// The address it listens on: `127.0.0.1` for every listener but one whose origin names
+    /// another address, such as the managed identity listener at `169.254.169.254`.
+    pub(crate) address: Ipv4Addr,
+    /// The port on `address`. Port 0 lets the operating system pick a free port.
     pub(crate) port: u16,
     pub(crate) transport: Transport,
 }
 
 /// How clients connect to a listener, and the hosts it serves.
 pub(crate) enum Transport {
-    /// Plain HTTP for one host, whose origin is `http://127.0.0.1:<port>/`.
+    /// Plain HTTP for one host, whose origin is `http://<address>:<port>/`.
     Http(Host),
     /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
     /// to `127.0.0.1`. A host can be listed with more than one name; its origin is
@@ -111,9 +111,10 @@ impl From<io::Error> for Failure {
 }
 
 /// Serves the providers' routes, and the portal and the management operations in `catalog` on
-/// [`Host::Portal`], on each of `listeners`, all on `127.0.0.1`, until a stop request arrives. The
-/// fault rules in `faults` answer matching requests before any provider route does, and each
-/// answered request is recorded in `requests`.
+/// [`Host::Portal`], on each of `listeners`, until a stop request arrives. The fault rules in
+/// `faults` answer matching requests before any provider route does, and each answered request is
+/// recorded in `requests`. `identity_header` is the App Service secret that the managed identity
+/// listener checks, or `None` when it isn't running.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host and the port each listener is
@@ -125,6 +126,7 @@ pub(crate) fn run(
     catalog: Catalog,
     faults: Arc<Faults>,
     requests: Arc<Requests>,
+    identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[u16]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     runtime::Builder::new_current_thread()
@@ -132,8 +134,46 @@ pub(crate) fn run(
         .enable_time()
         .build()?
         .block_on(serve(
-            listeners, providers, catalog, faults, requests, ready,
+            listeners,
+            providers,
+            catalog,
+            faults,
+            requests,
+            identity_header,
+            ready,
         ))
+}
+
+/// Binds each of `listeners`, in order, or names the first that can't be bound.
+async fn bind(listeners: Vec<Listener>) -> Result<Vec<Bound>, Failure> {
+    let mut bound = Vec::with_capacity(listeners.len());
+    for (
+        listener,
+        Listener {
+            address,
+            port,
+            transport,
+        },
+    ) in listeners.into_iter().enumerate()
+    {
+        let socket = TcpListener::bind((address, port))
+            .await
+            .map_err(|source| Failure::Bind {
+                listener,
+                port,
+                source,
+            })?;
+        let (hosts, tls) = match transport {
+            Transport::Http(host) => (vec![(host, address.to_string())], None),
+            Transport::Https { hosts, tls } => (hosts, Some(tls)),
+        };
+        bound.push(Bound {
+            socket,
+            hosts: hosts.into(),
+            tls,
+        });
+    }
+    Ok(bound)
 }
 
 /// A bound listener, the hosts it serves, and its TLS acceptor if it serves HTTPS.
@@ -149,27 +189,10 @@ async fn serve(
     catalog: Catalog,
     faults: Arc<Faults>,
     requests: Arc<Requests>,
+    identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[u16]) -> io::Result<()>,
 ) -> Result<(), Failure> {
-    let mut bound = Vec::with_capacity(listeners.len());
-    for (listener, Listener { port, transport }) in listeners.into_iter().enumerate() {
-        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-            .await
-            .map_err(|source| Failure::Bind {
-                listener,
-                port,
-                source,
-            })?;
-        let (hosts, tls) = match transport {
-            Transport::Http(host) => (vec![(host, HTTP_NAME.to_owned())], None),
-            Transport::Https { hosts, tls } => (hosts, Some(tls)),
-        };
-        bound.push(Bound {
-            socket,
-            hosts: hosts.into(),
-            tls,
-        });
-    }
+    let bound = bind(listeners).await?;
     let mut stop = Stop::register()?;
     let mut origins = Vec::with_capacity(bound.len());
     let mut ports = Vec::with_capacity(bound.len());
@@ -193,6 +216,7 @@ async fn serve(
         Origins::new(origins),
         faults,
         requests,
+        identity_header,
     ));
     ready(served.origins(), &ports)?;
 

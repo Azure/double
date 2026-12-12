@@ -1,10 +1,10 @@
 //! What `start` prints: its help, and the endpoints once every listener is ready.
 
-use azure_double_provider::{Host, Origins};
+use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use hyper::Uri;
 use serde_json::{Map, Value, json};
 
-use super::SERVICES;
+use super::{SERVICES, managed_identity};
 
 /// The name the printed Azure CLI commands register the endpoints under.
 const CLOUD: &str = "AzureDouble";
@@ -20,14 +20,16 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--request-log <path>]
+                          [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
                           [--output json]
 
 Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
 each on its own listener unless HTTPS origins share a port. The portal serves plain HTTP, and each
-other listener does too unless its origin option makes it serve HTTPS. Once every listener accepts
-connections, standard output lists each endpoint and the 'az cloud register' command that points
-the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits with
-status 0.
+other listener does too unless its origin option makes it serve HTTPS. The managed identity
+listener, when it runs, listens on the address its origin names instead, which can be
+169.254.169.254. Once every listener accepts connections, standard output lists each endpoint and
+the 'az cloud register' command that points the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM
+stops every listener, and the command exits with status 0.
 
 Options:
 ";
@@ -47,6 +49,17 @@ under <domain>. Its certificate must list the same wildcard. HTTPS origins with 
 share one listener. It sends each request to the service whose host the request names,
 preferring an exact name to a wildcard, and answers 421 (Misdirected Request) when no service
 there has that name, or when the name differs from the one the client connected with.
+
+The managed identity listener runs only with --managed-identity-origin, at http://<address> or
+http://<address>:<port>, whose port defaults to 80. <address> is a loopback address, or
+169.254.169.254, where released clients reach the Azure Instance Metadata Service (IMDS). It
+serves IMDS's /metadata/identity/oauth2/token and App Service's /MSI/token, and answers an App
+Service request whose X-IDENTITY-HEADER isn't the secret with 401. Azure Double never adds an
+address to a network interface. To serve 169.254.169.254, give it to a container, as in
+'podman network create --internal --subnet 169.254.169.0/24 imds' and
+'podman run --network imds --ip 169.254.169.254 ...', or add it to a host's loopback interface
+with 'sudo ip address add 169.254.169.254/32 dev lo'. Port 80 needs root or the
+CAP_NET_BIND_SERVICE capability.
 ";
 
 /// The help, with lines for each listener's port and origin options.
@@ -80,6 +93,24 @@ pub(super) fn help() -> String {
             (
                 String::new(),
                 "clients that ask for <name>. Repeatable.".to_owned(),
+            ),
+            (
+                format!("{} <origin>", managed_identity::ORIGIN_OPTION),
+                format!(
+                    "Run the {} listener over HTTP at <origin>.",
+                    managed_identity::LISTENER
+                ),
+            ),
+            (
+                format!("{} <secret>", managed_identity::HEADER_OPTION),
+                format!(
+                    "The App Service secret the {} listener checks.",
+                    managed_identity::LISTENER
+                ),
+            ),
+            (
+                String::new(),
+                "Default: 32 random hexadecimal digits each start.".to_owned(),
             ),
             (
                 "--output json".to_owned(),
@@ -129,13 +160,41 @@ pub(super) struct Reach {
     pub(super) port: u16,
 }
 
+/// The managed identity listener, when it runs: where clients reach it and the App Service
+/// secret it checks.
+pub(super) struct ManagedIdentity<'a> {
+    pub(super) reach: Reach,
+    pub(super) secret: &'a str,
+}
+
+/// The App Service settings a client reads, as `(name, value)` pairs: `IDENTITY_ENDPOINT`, the
+/// token URL at the listener's origin, and `IDENTITY_HEADER`, the secret. App Service documents
+/// both, and the token path `/MSI/token`:
+/// <https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference>.
+fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 2] {
+    [
+        (
+            "IDENTITY_ENDPOINT",
+            format!("{}{APP_SERVICE_TOKEN_PATH}", origin.trim_end_matches('/')),
+        ),
+        ("IDENTITY_HEADER", secret.to_owned()),
+    ]
+}
+
 /// Readiness as one JSON object, such as
 /// `{"endpoints":{"authority":"http://127.0.0.1:7402/",...},"hosts":[...],"ready":true}`.
 /// `reach` has one entry for each service, in [`SERVICES`] order. `hosts` lists them, each as
 /// `{"service":"authority","scheme":"http","host":"127.0.0.1","port":7402}`,
 /// so a client can find the port of a service whose origin leaves out its scheme's default port.
-pub(super) fn ready_json(origins: &Origins, reach: &[Reach]) -> String {
-    let endpoints: Map<String, Value> = SERVICES
+/// With the managed identity listener, `endpoints` and `hosts` list it as `managedIdentity`,
+/// and `managedIdentity` gives the App Service settings:
+/// `{"appService":{"IDENTITY_ENDPOINT":"<origin>MSI/token","IDENTITY_HEADER":"<secret>"}}`.
+pub(super) fn ready_json(
+    origins: &Origins,
+    reach: &[Reach],
+    managed_identity: Option<&ManagedIdentity<'_>>,
+) -> String {
+    let mut endpoints: Map<String, Value> = SERVICES
         .iter()
         .map(|service| {
             (
@@ -144,22 +203,36 @@ pub(super) fn ready_json(origins: &Origins, reach: &[Reach]) -> String {
             )
         })
         .collect();
-    let hosts: Vec<Value> = SERVICES
+    let mut hosts: Vec<Value> = SERVICES
         .iter()
         .zip(reach)
-        .map(|(service, reach)| {
-            json!({
-                "service": service.host.name(),
-                "scheme": reach.scheme,
-                "host": reach.host,
-                "port": reach.port,
-            })
-        })
+        .map(|(service, reach)| host_entry(service.host.name(), reach))
         .collect();
-    format!(
-        "{}\n",
-        json!({ "ready": true, "endpoints": endpoints, "hosts": hosts })
-    )
+    let mut ready = json!({ "ready": true });
+    if let Some(managed_identity) = managed_identity {
+        let key = Host::ManagedIdentity.name();
+        let origin = endpoint(origins, Host::ManagedIdentity);
+        endpoints.insert(key.to_owned(), Value::from(origin));
+        hosts.push(host_entry(key, &managed_identity.reach));
+        let settings: Map<String, Value> = app_service_settings(origin, managed_identity.secret)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), Value::from(value)))
+            .collect();
+        ready[key] = json!({ "appService": settings });
+    }
+    ready["endpoints"] = Value::Object(endpoints);
+    ready["hosts"] = Value::from(hosts);
+    format!("{ready}\n")
+}
+
+/// One service's entry in the `hosts` list of `--output json`.
+fn host_entry(service: &str, reach: &Reach) -> Value {
+    json!({
+        "service": service,
+        "scheme": reach.scheme,
+        "host": reach.host,
+        "port": reach.port,
+    })
 }
 
 /// The startup banner: each endpoint, then the Azure CLI commands that register and select them.
@@ -171,17 +244,51 @@ pub(super) fn ready_json(origins: &Origins, reach: &[Reach]) -> String {
 /// `az role` commands and the Key Vault DNS suffix for its `az keyvault` commands. It fills in its
 /// management endpoint from the Resource Manager endpoint, and it reads its other endpoints and
 /// suffixes only for services that Azure Double doesn't emulate, so the commands leave them unset.
-pub(super) fn banner(origins: &Origins) -> String {
-    let width = SERVICES
+///
+/// With the managed identity listener, the banner lists its endpoint too, and then the App
+/// Service settings. MSAL, which the Azure SDKs' managed identity credentials use, picks Service
+/// Fabric over App Service when `IDENTITY_SERVER_THUMBPRINT` is set too, so the banner says to
+/// leave it and the other sources' settings unset. For IMDS, MSAL.NET 4.93.0
+/// (`src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs`) and MSAL
+/// Python 1.40.0 (`msal/managed_identity.py`) send requests to the address in
+/// `AZURE_POD_IDENTITY_AUTHORITY_HOST` instead of `http://169.254.169.254`, so the banner says to
+/// leave that unset too.
+pub(super) fn banner(origins: &Origins, managed_identity: Option<&ManagedIdentity<'_>>) -> String {
+    let mut rows: Vec<(&str, &str)> = SERVICES
         .iter()
-        .map(|service| service.label.len())
+        .map(|service| (service.label, endpoint(origins, service.host)))
+        .collect();
+    if managed_identity.is_some() {
+        rows.push((
+            managed_identity::LABEL,
+            endpoint(origins, Host::ManagedIdentity),
+        ));
+    }
+    let width = rows
+        .iter()
+        .map(|(label, _)| label.len())
         .max()
         .unwrap_or_default();
     let mut endpoints = String::new();
-    for service in &SERVICES {
-        let padding = " ".repeat(width - service.label.len());
-        let url = endpoint(origins, service.host);
-        endpoints.extend(["  ", service.label, &padding, "  ", url, "\n"]);
+    for (label, url) in rows {
+        let padding = " ".repeat(width - label.len());
+        endpoints.extend(["  ", label, &padding, "  ", url, "\n"]);
+    }
+    let mut settings = String::new();
+    if let Some(managed_identity) = managed_identity {
+        settings.push_str(
+            "To use App Service managed identity with Azure Double, set these, and leave \
+             IDENTITY_SERVER_THUMBPRINT, MSI_ENDPOINT, MSI_SECRET, and IMDS_ENDPOINT unset:\n\n",
+        );
+        let origin = endpoint(origins, Host::ManagedIdentity);
+        for (name, value) in app_service_settings(origin, managed_identity.secret) {
+            settings.extend(["  ", name, "=", &value, "\n"]);
+        }
+        settings.push_str(
+            "\nTo use IMDS instead, leave all of them unset, and AZURE_POD_IDENTITY_AUTHORITY_HOST \
+             too: MSAL sends IMDS requests to its address instead of 169.254.169.254.\n",
+        );
+        settings.push('\n');
     }
     let resource_manager = endpoint(origins, Host::ResourceManager);
     // The Azure CLI writes the public cloud's sign-in authority without a trailing slash and
@@ -198,7 +305,7 @@ pub(super) fn banner(origins: &Origins) -> String {
          --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
          {ARM_AUDIENCE} --endpoint-microsoft-graph-resource-id {graph} \
          --suffix-keyvault-dns {key_vault} --skip-endpoint-discovery\n  \
-         az cloud set --name {CLOUD}\n\nPress Ctrl+C to stop.\n"
+         az cloud set --name {CLOUD}\n\n{settings}Press Ctrl+C to stop.\n"
     )
 }
 
@@ -231,6 +338,10 @@ mod tests {
 
     use super::banner;
 
+    fn banner_of(origins: &Origins) -> String {
+        banner(origins, None)
+    }
+
     fn origins(key_vault: &str) -> Origins {
         Origins::new(vec![
             (Host::Portal, "http://127.0.0.1:7400/".to_owned()),
@@ -243,7 +354,7 @@ mod tests {
 
     #[test]
     fn the_key_vault_suffix_names_the_listener_port() {
-        let text = banner(&origins("http://127.0.0.1:7404/"));
+        let text = banner_of(&origins("http://127.0.0.1:7404/"));
         assert!(
             text.contains(" --suffix-keyvault-dns .vault.localhost:7404 "),
             "{text}"
@@ -254,12 +365,12 @@ mod tests {
     // the port only when it isn't https's default.
     #[test]
     fn the_key_vault_suffix_is_the_domain_of_a_wildcard_origin() {
-        let text = banner(&origins("https://*.vault.azure.net/"));
+        let text = banner_of(&origins("https://*.vault.azure.net/"));
         assert!(
             text.contains(" --suffix-keyvault-dns .vault.azure.net "),
             "{text}"
         );
-        let text = banner(&origins("https://*.vault.azure.net:8443/"));
+        let text = banner_of(&origins("https://*.vault.azure.net:8443/"));
         assert!(
             text.contains(" --suffix-keyvault-dns .vault.azure.net:8443 "),
             "{text}"
@@ -270,7 +381,7 @@ mod tests {
     // port is 443, so the suffix still has to name port 80.
     #[test]
     fn the_key_vault_suffix_names_port_80_when_the_origin_leaves_it_out() {
-        let text = banner(&origins("http://127.0.0.1/"));
+        let text = banner_of(&origins("http://127.0.0.1/"));
         assert!(
             text.contains(" --suffix-keyvault-dns .vault.localhost:80 "),
             "{text}"
