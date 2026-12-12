@@ -20,14 +20,15 @@ A release of Azure Double for Linux on x86-64 has three files, which [cargo xtas
 
 Both install the same files under a prefix: the executable `bin/azure-double`, and `share/doc/azure-double/LICENSE` and `share/doc/azure-double/THIRD-PARTY-NOTICES.txt`.
 
-To install, check the files and run the installer with `sh`. The installer needs no network, compiler, or container engine. It needs only `sh` and the core utilities `id`, `mkdir`, `tail`, `head`, `wc`, `chmod`, `mv`, and `rm`, so it also works where `tar` and `gzip` aren't installed, as in the [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 core image. Then run `azure-double` in the same shell:
+To install, check the files and run the installer with `sh`. The installer needs no network, compiler, or container engine. It needs only `sh` and the core utilities `id`, `mkdir`, `tail`, `head`, `wc`, `chmod`, `mv`, `rm`, `rmdir`, and `cat`, so it also works where `tar` and `gzip` aren't installed, as in the [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 core image. Then run `azure-double` in the same shell. In this run, `--name-resolution no` skips the question that [Point Azure's host names at Azure Double](#point-azures-host-names-at-azure-double) describes, so the installer prints the command that makes that change later:
 
 ```console
 $ sha256sum --check SHA256SUMS
 azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh: OK
 azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
-$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh --name-resolution no
 Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+To point Azure's host names at Azure Double later, run: sudo '/home/dev/.local/bin/azure-double' hosts apply
 $ azure-double --version
 azure-double 0.1.0
 ```
@@ -47,7 +48,9 @@ $ echo "exit $?"
 exit 1
 ```
 
-Run the installer from a file, as `sh <file>`. It reads the files it installs from itself, so it refuses to run from standard input, as in `sh < <file>` or a pipe. It writes each file beside its destination and checks its length, and it replaces the installed files only when every one is complete. An incomplete installer exits with status `1`, says that nothing was installed, and leaves an installed `azure-double` as it was. Running a complete installer again replaces the installed files. To uninstall, delete `bin/azure-double` and the `share/doc/azure-double` directory under the prefix.
+Run the installer from a file, as `sh <file>`. It reads the files it installs from itself, so it refuses to run from standard input, as in `sh < <file>` or a pipe. It writes each file beside its destination and checks its length, and it replaces the installed files only when every one is complete. An incomplete installer exits with status `1`, says that nothing was installed, and leaves an installed `azure-double` as it was. Running a complete installer again replaces the installed files.
+
+To uninstall, run the installer again with `--uninstall`, as the account that installed it. It first undoes the change from [Point Azure's host names at Azure Double](#point-azures-host-names-at-azure-double) with `azure-double hosts remove`, through `sudo` when that change needs it, then removes the files. When the change can't be undone, it removes nothing, says why, and exits with status `1`, so `azure-double` stays to undo it with. After the archive, delete `bin/azure-double` and the `share/doc/azure-double` directory under the prefix.
 
 On a machine with `tar`, the archive unpacks into a prefix in one command. It holds one directory, named like the archive without `.tar.gz`, and `--strip-components=1` drops that directory's name:
 
@@ -55,7 +58,64 @@ On a machine with `tar`, the archive unpacks into a prefix in one command. It ho
 tar -xzf azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz -C /usr/local --strip-components=1
 ```
 
-[cargo xtask artifact-check](xtask.md#cargo-xtask-artifact-check) checks the files and runs the installer in a clean Azure Linux 4 container, as root and as another account, and checks where it installs and what it prints.
+[cargo xtask artifact-check](xtask.md#cargo-xtask-artifact-check) checks the files and runs the installer in a clean Azure Linux 4 container, as root and as another account, and checks where it installs, what it prints, what it asks, and that `--uninstall` leaves `/etc/hosts` byte for byte as it was.
+
+### Point Azure's host names at Azure Double
+
+Released clients have Azure's host names built in, such as `graph.microsoft.com`. After it installs the files, the installer offers to make those names reach Azure Double on this machine. It makes the change that [`azure-double hosts apply`](#reach-azure-double-at-public-host-names) makes before the first start: it adds entries for `management.azure.com`, `login.microsoftonline.com`, and `graph.microsoft.com` to `/etc/hosts`, and lets `azure-double` listen on port 443, where the clients connect. While the change is in place, the real Azure endpoints at those names are unreachable from this machine, so the installer says so before it asks, and names the command that undoes it.
+
+The question needs a terminal and the privilege to make the change: the root user, or an account that can run `sudo`. The installer shows the change first, as `azure-double hosts show` prints it, and makes it only when the answer is `y` or `yes`. Any other answer leaves the machine as it was, and the installer prints the one command that makes the change later. `azure-double` works at once either way. These options answer for a script, a container build, or CI:
+
+| Option | What the installer does after installing the files |
+|---|---|
+| None, on a terminal | Shows the change and asks whether to make it. When there's nothing to add, it says why and doesn't ask. |
+| None, without a terminal, or without `sudo` as an account other than root | Makes no change and prints the command for later. |
+| `--name-resolution yes` | Makes the change without asking, through `sudo` for an account other than root. Without `sudo` or the root user, it makes no change, says so, and exits with status `1`. |
+| `--name-resolution no` | Makes no change and prints the command for later. |
+
+In this run on Azure Linux 4, the account `dev`, which may use `sudo`, answered `y`:
+
+```console
+$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+
+Released Azure clients have Azure's host names built in, such as graph.microsoft.com. To make those names reach Azure Double on this machine, the installer can add entries for them to /etc/hosts, the file the system reads before it asks a DNS server, and let azure-double listen on port 443, where the clients send them. This is the change, as 'azure-double hosts show' prints it:
+No Azure Double answered at http://127.0.0.1:7400/, so the command uses the host names that released clients have built in for Azure Resource Manager, the sign-in authority, and Microsoft Graph, and keeps the entries the block has. After Azure Double creates or deletes a vault, run 'azure-double hosts apply' again while it runs.
+Hosts file: /etc/hosts
++ 127.0.0.1 management.azure.com
++ 127.0.0.1 login.microsoftonline.com
++ 127.0.0.1 graph.microsoft.com
+Program: /home/dev/.local/bin/azure-double
++ cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
+
+After this change, the real Azure endpoints at these names are unreachable from this machine until you undo it. To undo it, run: sudo '/home/dev/.local/bin/azure-double' hosts remove
+Uninstalling with 'sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh --uninstall' undoes it too.
+Make this change now? sudo may ask for your password. [y/N] y
+No Azure Double answered at http://127.0.0.1:7400/, so the command uses the host names that released clients have built in for Azure Resource Manager, the sign-in authority, and Microsoft Graph, and keeps the entries the block has. After Azure Double creates or deletes a vault, run 'azure-double hosts apply' again while it runs.
+Hosts file: /etc/hosts
++ 127.0.0.1 management.azure.com
++ 127.0.0.1 login.microsoftonline.com
++ 127.0.0.1 graph.microsoft.com
+Program: /home/dev/.local/bin/azure-double
++ cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
+Gave /home/dev/.local/bin/azure-double the permission to listen on ports below 1024. Wrote the Azure Double block in /etc/hosts. Restart programs that were already running, because they may keep connections they opened before. To undo it, run 'azure-double hosts remove' with the same privilege.
+To undo this, run: sudo '/home/dev/.local/bin/azure-double' hosts remove
+```
+
+`getent hosts graph.microsoft.com` then answers `127.0.0.1`, and `getcap` shows `cap_net_bind_service=ep` on the program, so the first `azure-double start` with an origin on port 443 at those names listens there with no other setup step.
+
+When the change fails, the installer prints the error, the command that undoes any part of the change that was made, and the command that makes it later, and exits with status `1`. `azure-double` is installed and works. Before the first start, `hosts apply` writes `/etc/hosts` only after it gives the port permission, so a permission it can't give leaves `/etc/hosts` as it was.
+
+Before it asks, the installer checks what `hosts apply` would change, so installing again, as for an upgrade, asks only when something is missing:
+
+- When `/etc/hosts` has the entries and the program may listen on port 443, nothing would change. The installer doesn't ask. It prints `Name resolution is already set up: /etc/hosts has the entries Azure Double needs, and 'azure-double hosts apply' would change nothing.` and the command that undoes it. This is the case where every program may listen on port 443, as in a container that Docker starts with its default settings.
+- Installing again replaces the program file, and the port permission belongs to that file, so a new copy doesn't have it. Where port 443 needs the permission, the installer shows the entries as kept and the permission as added, and asks. Answering `y` gives the permission and leaves `/etc/hosts` as it is.
+- While an Azure Double runs whose listeners use only `localhost` or IP addresses, it lists no host names. When `/etc/hosts` has no Azure Double block, nothing would change, so the installer prints the sentence from `hosts show` that says so, and the command for later.
+- When `/etc/hosts` has the block while such an Azure Double runs, `hosts apply` would only take the entries that Azure Double doesn't use out of the block, and the question offers to add entries. So the installer doesn't ask and leaves `/etc/hosts` as it is. It says that name resolution needs nothing added for the Azure Double running now, lists those entries, and prints the command that undoes the setup.
+
+In each case the installer still prints the warning from `hosts show` for a line outside the block that maps one of the names to another address.
+
+`sh <installer> --help` describes the options. [Set up on Azure Linux 4](#set-up-on-azure-linux-4) describes the change, what clears the port permission, and how to undo it.
 
 ## Build the CLI
 
@@ -576,7 +636,7 @@ The `azure-double hosts` commands set up both, with the privilege they need, and
 | Command | What it does |
 |---|---|
 | `azure-double hosts show` | Shows the entries that the running Azure Double needs, and how the block in the hosts file would change: `+` before an entry it adds and `-` before one it removes. Changes nothing. |
-| `azure-double hosts apply` | Shows the same change, asks, then makes it. With `--yes`, it makes the change without asking. On Linux, it also gives the program the permission to listen on ports below 1024 when the program file lacks it: before the first start, and while Azure Double runs when a listener for one of its names uses a port that Linux keeps for privileged programs. Needs the root user, or an administrator on Windows. |
+| `azure-double hosts apply` | Shows the same change, asks, then makes it. With `--yes`, it makes the change without asking. On Linux, it also gives the program the permission to listen on ports below 1024 when the program file lacks it: before the first start, and while Azure Double runs when a listener for one of its names uses a port that Linux keeps for privileged programs. Needs the root user, or an administrator on Windows. The [installer](#point-azures-host-names-at-azure-double) offers to run it before the first start. |
 | `azure-double hosts remove` | Takes the block out of the hosts file, and on Linux takes away the permission that `apply` gave. Needs the same privilege as `apply`, and doesn't call Azure Double. |
 
 `show` and `apply` take `--portal <url>` when Azure Double runs at another portal address. Every command takes `--hosts-file <path>` to change another file, and `--output json` to print the change as one JSON object for scripts and agents. A script can't answer the question, so `apply --output json` needs `--yes`.
@@ -602,23 +662,31 @@ The block is a run of lines between `# BEGIN azure-double hosts` and `# END azur
 - The host of each listener's origin, unless it's `localhost` or an IP address, which need no entry.
 - Each name a provider lists for its resources, such as one for each vault, because a hosts file can't hold a wildcard such as `*.vault.azure.net`.
 
+Before the first start on Linux, the block holds the [built-in names](#set-up-on-azure-linux-4) instead, after any entries it had.
+
 The command writes only loopback addresses and DNS host names, and checks that each port is from 1 to 65535, so a program that answers at the portal address can't point a Microsoft name elsewhere. It leaves every line outside the block as it is, and `remove` takes out only the block, so the file is byte for byte as it was before `apply`, apart from changes made to other lines since. When a line outside the block maps one of the names to another address, the command warns on standard error, because a resolver may use that line instead. It refuses a file that is UTF-16 or has a `BEGIN` line without an `END` line, and says what to fix. When `--bind` names only addresses other than loopback ones, such as `--bind 10.0.0.5`, the command refuses too, and asks for a loopback address as well, such as `--bind 127.0.0.1`.
 
-When a vault is created or deleted, run `apply` again so the block follows. Azure Double doesn't change the hosts file itself, because its listeners answer any program on the machine, so it never runs with the privilege that the file needs. The privileged step stays a short command that a person runs and can read first with `show`.
+When a vault is created or deleted, run `apply` again so the block follows. Azure Double doesn't change the hosts file itself, because its listeners answer any program on the machine, so it never runs with the privilege that the file needs. The privileged step stays a short command that a person runs, or that the installer runs once the person agrees, and that `show` prints first.
 
 #### Set up on Azure Linux 4
 
 On Linux, `apply` gives the program file the *capability* `cap_net_bind_service`, a single privilege that lets it listen on ports below 1024, with `setcap cap_net_bind_service=ep` ([capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html), [setcap(8)](https://man7.org/linux/man-pages/man8/setcap.8.html)). It gives it to the Azure Double executable alone, rather than lowering the limit for every program and user. The command runs `getcap` and `setcap` from `/usr/sbin`, `/usr/bin`, `/sbin`, or `/bin`, which the `libcap` package installs on Azure Linux. Run it through `sudo` with the executable's full path, because `sudo` may not search `~/.local/bin`, where the installer puts it for an account other than root.
 
-Before the first start, no Azure Double answers to list its names, so `apply` gives only the permission and leaves the hosts file as it is. Without the permission, `start` on port 443 names the command to run. In this run on Azure Linux 4, the account `dev` installed Azure Double with the installer from [Install the CLI](#install-the-cli), and `login.pem`, `graph.pem`, and `vault.pem` are the operator's certificates from [Share a port among HTTPS services](#share-a-port-among-https-services):
+Before the first start, no Azure Double answers to list its names, so `apply` uses the host names that released clients have built in for Resource Manager, the sign-in authority, and Microsoft Graph: `management.azure.com`, `login.microsoftonline.com`, and `graph.microsoft.com`, as the Azure public cloud names them in `az cloud show --name AzureCloud`. It points each one at `127.0.0.1`, where `start` listens by default, keeps the entries the block has, such as a vault's from an earlier run, and gives the permission for port 443. This is the change that [the installer](#point-azures-host-names-at-azure-double) offers. Without the permission, `start` on port 443 names the command to run. In this run on Azure Linux 4, the account `dev` installed Azure Double with `--name-resolution no`, as in [Install the CLI](#install-the-cli), and `login.pem`, `graph.pem`, and `vault.pem` are the operator's certificates from [Share a port among HTTPS services](#share-a-port-among-https-services):
 
 ```console
 $ azure-double start --authority-origin https://login.microsoftonline.com --graph-origin https://graph.microsoft.com --key-vault-origin 'https://*.vault.azure.net' --host-certificate login.microsoftonline.com=login.pem,login-key.pem --host-certificate graph.microsoft.com=graph.pem,graph-key.pem --host-certificate '*.vault.azure.net=vault.pem,vault-key.pem'
 The listener that sign-in authority, Microsoft Graph, and Key Vault share can't listen on port 443: Permission denied (os error 13). On Linux, a program needs a permission to listen on a port below 1024. Give Azure Double that permission once with: sudo '/home/dev/.local/bin/azure-double' hosts apply Or choose another port with --authority-origin, --graph-origin, and --key-vault-origin.
 $ sudo "$(command -v azure-double)" hosts apply
+No Azure Double answered at http://127.0.0.1:7400/, so the command uses the host names that released clients have built in for Azure Resource Manager, the sign-in authority, and Microsoft Graph, and keeps the entries the block has. After Azure Double creates or deletes a vault, run 'azure-double hosts apply' again while it runs.
+Hosts file: /etc/hosts
++ 127.0.0.1 management.azure.com
++ 127.0.0.1 login.microsoftonline.com
++ 127.0.0.1 graph.microsoft.com
 Program: /home/dev/.local/bin/azure-double
 + cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
-Gave /home/dev/.local/bin/azure-double the permission to listen on ports below 1024. No Azure Double answered at http://127.0.0.1:7400/, so the command can't list its host names and leaves the hosts file as it is. Start Azure Double, then run 'azure-double hosts apply' to point its host names at it.
+Make this change? [y/N] y
+Gave /home/dev/.local/bin/azure-double the permission to listen on ports below 1024. Wrote the Azure Double block in /etc/hosts. Restart programs that were already running, because they may keep connections they opened before. To undo it, run 'azure-double hosts remove' with the same privilege.
 ```
 
 The operator's root must be in the system trust store, so that clients accept the operator's certificates. That is the operator's own step, because Azure Double never issues a certificate for a Microsoft name:
@@ -627,13 +695,14 @@ The operator's root must be in the system trust store, so that clients accept th
 $ sudo cp run-root.pem /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust
 ```
 
-Then start Azure Double with the same command, which now listens on port 443. From another shell, `apply` shows the names and asks, then writes them. Running it again changes nothing:
+Then start Azure Double with the same command, which now listens on port 443. From another shell, `apply` reads the names from Azure Double, which lists only the names that its listeners answer at, shows the change, and asks. This start gives Resource Manager no origin at `management.azure.com`, so `apply` takes that name out, and the real Resource Manager is reachable again. Running it again changes nothing:
 
 ```console
 $ sudo "$(command -v azure-double)" hosts apply
 Hosts file: /etc/hosts
-+ 127.0.0.1 login.microsoftonline.com
-+ 127.0.0.1 graph.microsoft.com
+  127.0.0.1 login.microsoftonline.com
+  127.0.0.1 graph.microsoft.com
+- 127.0.0.1 management.azure.com
 Program: /home/dev/.local/bin/azure-double
   cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
 Make this change? [y/N] y
@@ -676,7 +745,7 @@ Took away the permission to listen on ports below 1024 from /home/dev/.local/bin
 
 Some things clear or block the permission:
 
-- The capability belongs to the program file. The installer writes a new file and moves it into place, so the new file has no capability. Run `apply` again after an upgrade. It gives the new file the permission even while Azure Double runs, when one of its names is on a port that Linux keeps for privileged programs, so the next start can listen on port 443 again. Linux keeps each port below the number in `/proc/sys/net/ipv4/ip_unprivileged_port_start`, which is 1024 unless the system lowers it, as Docker does in each container it starts ([moby/moby#41030](https://github.com/moby/moby/pull/41030), [ip-sysctl](https://docs.kernel.org/networking/ip-sysctl.html)). Where the number is at or below the port, every program may listen there, and `apply` leaves the program as it is. When `apply` writes the hosts file but can't give the permission, as when it runs without the root user on a hosts file the user owns, it says that the hosts file changed, names the command that gives the permission, and exits with status `1`. The running instance already uses the names; only its next start needs the permission.
+- The capability belongs to the program file. The installer writes a new file and moves it into place, so the new file has no capability. Run `apply` again after an upgrade, or answer `y` when the installer asks. It gives the new file the permission even while Azure Double runs, when one of its names is on a port that Linux keeps for privileged programs, so the next start can listen on port 443 again. Linux keeps each port below the number in `/proc/sys/net/ipv4/ip_unprivileged_port_start`, which is 1024 unless the system lowers it, as Docker does in each container it starts ([moby/moby#41030](https://github.com/moby/moby/pull/41030), [ip-sysctl](https://docs.kernel.org/networking/ip-sysctl.html)). Where the number is at or below the port, every program may listen there, and `apply` leaves the program as it is. While Azure Double runs, when `apply` can't give the permission, as when it runs without the root user on a hosts file the user owns, it still writes the hosts file, says that the hosts file changed, names the command that gives the permission, and exits with status `1`. The running instance already uses the names; only its next start needs the permission. Before the first start, a start on port 443 needs the permission, so when `apply` can't give it, as when the root user lacks the capability that changes file capabilities in a container that drops it, it changes neither the program nor the hosts file, prints the error, and exits with status `1`.
 - Linux ignores file capabilities on a file system mounted with `nosuid` ([mount(2)](https://man7.org/linux/man-pages/man2/mount.2.html)) and in a process that may not gain privileges, such as one in a container started with `no-new-privileges` ([`PR_SET_NO_NEW_PRIVS`](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html)). When the program holds the permission and Linux still refuses the port, `start` says so and suggests another file system or another port.
 - A program that runs with a file capability runs in the dynamic linker's *secure-execution mode*, which ignores `LD_LIBRARY_PATH` and `LD_PRELOAD` ([ld.so(8)](https://man7.org/linux/man-pages/man8/ld.so.8.html)).
 
@@ -711,7 +780,7 @@ With `--output json`, each command prints one JSON object on standard output, an
 | `port_permission` | On Linux, `program` and its file capabilities `before` and `after` the command; otherwise `null` |
 | `written` | Whether the command changed the file or the permission |
 
-Before the first start on Linux, the object has only `file`, `answered`, `portal`, `port_permission`, and `written`. Every command exits with status `0` when it made, or found, the change it shows, `1` when it can't read the names or can't make the change, and `2` for a usage error. On Linux, when no Azure Double answers at the portal address, `show` and `apply` still exit with `0` once they show or give the port permission, because that is the change they can make before the first start. `answered` is then `false` and the hosts file is as it was, so a script that needs the names in place checks `answered`, or runs `apply` after `start`. When `apply` writes the hosts file but can't give the port permission, it prints the object with `written` set to `true` and the permission's `after` equal to its `before`, then the error, and exits with status `1`.
+Every command exits with status `0` when it made, or found, the change it shows, `1` when it can't read the names or can't make the change, and `2` for a usage error. On Linux, when no Azure Double answers at the portal address, as before the first start, `show` and `apply` use the [built-in names](#set-up-on-azure-linux-4) and print the same object with `answered` set to `false`. They exit with status `1` when they can't read the program's port permission then, because a start on port 443 needs it. `entries` then holds the names the block had, such as a vault's from an earlier run, and the built-in names, so a script that needs the names of the vaults that exist now runs `apply` while Azure Double runs and checks that `answered` is `true`. When `apply` or `remove` can't change the port permission, it prints the object with the permission's `after` equal to its `before`, then the error, and exits with status `1`. While Azure Double runs, `apply` still makes the change to the hosts file, when there is one, and `written` is then `true`. Before the first start, it changes nothing, and `written` is `false`.
 
 ### Register with the Azure CLI
 
