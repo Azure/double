@@ -26,10 +26,16 @@ Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires th
 | `getrandom` 0.2.17 | `rand_core` 0.6 requires `getrandom` ^0.2. | `getrandom` 0.4 |
 | `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
 
+Version 0.30 of the [stateright](https://docs.rs/stateright) model checker requires one more older version. `factory-runner-model`, the [executable model](design/factory.md#reference-models-and-generated-tests) of the factory runner's recovery and spending protocol, uses stateright, and no emulator crate depends on that model. stateright 0.30 also requires `rand` ^0.8.5, so the `rand`, `rand_core`, and `getrandom` entries above stay until both shuttle and stateright move to `rand` 0.10. The model uses stateright 0.30 rather than 0.31 because 0.31 requires `rand` ^0.9, which would add a third version of `rand`, `rand_core`, and `getrandom`.
+
+| Allowed version | Why stateright 0.30 needs it | Newer version beside it |
+|---|---|---|
+| `hashbrown` 0.14.5 | stateright requires `dashmap` ^5.5.0, which requires `hashbrown` ^0.14. `dashmap` 6, which stateright 0.31 requires, also requires `hashbrown` ^0.14. | `hashbrown` 0.17, which the factory runner's YAML reader uses through `hashlink` |
+
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
 1. Run `cargo tree --locked --duplicates --edges all --target all` to see each duplicated crate and the crates that require each version.
-2. Add `"<name>@<version>"` to the `skip` list, and add a row to the table above with the chain of requirements that needs it.
+2. Add `"<name>@<version>"` to the `skip` list, and add a row with the chain of requirements that needs it to the table for the crate that needs it.
 3. Add the version to the [allowed-duplicates](../tests/deny-fixtures/allowed-duplicates) fixture, and run `cargo xtask deny` and the [tests](#test-the-check).
 4. Remove the entry and its row when the crate that needs the older version moves to the newer one.
 

@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
-stateright = "0.31.0"
+stateright = "0.30.2"
 
 [lints]
 workspace = true
