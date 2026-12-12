@@ -3,6 +3,9 @@
 //!
 //! The test needs the `openssl` command on `PATH` and fails when it is missing. Run it with
 //! `cargo test --locked -p azure-double-tls --features engine --test name_constraint_openssl`.
+//! Only Unix systems keep a root, so the test runs only there.
+
+#![cfg(unix)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
