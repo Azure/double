@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reference-run authorizations for one service build",
+  "description": "The `references` workflow input. An empty `authorizations` list states that no reference run against Azure is authorized; scenarios then lock from the contract and client analysis, and Azure validation is reported as open.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["authorizations", "decision"],
+  "properties": {
+    "decision": {
+      "description": "Where the maintainer recorded who may authorize reference runs.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "authorizations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "authorized_by", "target", "spending", "cases"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "authorized_by": { "$ref": "common.schema.json#/$defs/text" },
+          "target": { "$ref": "common.schema.json#/$defs/text" },
+          "spending": { "$ref": "common.schema.json#/$defs/count" },
+          "cases": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/id" } },
+          "result": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["run_id", "executed_on", "artifact", "passed"],
+            "properties": {
+              "run_id": { "$ref": "common.schema.json#/$defs/text" },
+              "executed_on": { "$ref": "common.schema.json#/$defs/date" },
+              "artifact": { "$ref": "common.schema.json#/$defs/artifact" },
+              "passed": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
