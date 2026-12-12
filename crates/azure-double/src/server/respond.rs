@@ -131,8 +131,7 @@ impl Served {
         request: Request<Incoming>,
     ) -> (Response<Full<Bytes>>, Answerer) {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
-            let portal = self.origins.get(Host::Portal).unwrap_or_default();
-            let response = manage::respond(&self.catalog, portal, request).await;
+            let response = manage::respond(&self.catalog, &self.origins, request).await;
             return (response, Answerer::Management);
         }
         if let Some((rule, throttled)) = self.faults.throttle(

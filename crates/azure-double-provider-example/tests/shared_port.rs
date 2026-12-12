@@ -21,7 +21,7 @@ mod support;
 
 use support::{
     HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
-    refuses_https,
+    manage, refuses_https,
 };
 
 const GRAPH: &str = "graph.microsoft.com";
@@ -667,5 +667,51 @@ fn the_authority_has_login_microsoftonline_com_on_a_shared_port() {
         assert_eq!(status, 200, "{name}: {head}");
         let received: Value = serde_json::from_slice(&body).expect("a JSON body");
         assert_eq!(received["service"], service, "{name}: {received}");
+    }
+}
+
+/// A hosts file can't hold the wildcard `*.vault.azure.net`, so `host name list` names each vault
+/// on the shared port, from the provider's data, after the sign-in authority and Microsoft Graph.
+/// Each name's address is one that the readiness `hosts` entry for its service lists in `bind`,
+/// so the entries `hosts apply` writes lead to the listener that serves the name.
+#[test]
+fn host_names_on_the_shared_port_name_each_vault() {
+    let Some(Shared {
+        server,
+        _state: state,
+        ..
+    }) = start_shared("shared-port-host-names")
+    else {
+        return;
+    };
+    let portal = server.ready["endpoints"]["portal"]
+        .as_str()
+        .expect("an origin");
+    manage(
+        &state,
+        portal,
+        &[
+            "example", "item", "set", "--name", "contoso", "--value", "blue",
+        ],
+    );
+
+    let listed = manage(&state, portal, &["host", "name", "list"]);
+    assert_eq!(
+        listed,
+        json!([
+            { "name": LOGIN, "address": "127.0.0.1", "host": "authority" },
+            { "name": GRAPH, "address": "127.0.0.1", "host": "graph" },
+            { "name": "contoso.vault.azure.net", "address": "127.0.0.1", "host": "keyVault" },
+        ])
+    );
+    for entry in listed.as_array().expect("a list") {
+        let service = entry["host"].as_str().expect("a service");
+        let bind = &host_entry(&server.ready, service)["bind"];
+        assert!(
+            bind.as_array()
+                .expect("a bind list")
+                .contains(&entry["address"]),
+            "{entry} against {bind}"
+        );
     }
 }

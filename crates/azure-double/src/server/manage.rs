@@ -15,7 +15,8 @@
 //!   called a CORS preflight, and the server never grants it.
 
 use azure_double_provider::{
-    Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
+    Field, Host, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Origins, Output,
+    Record, Reply,
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -44,16 +45,16 @@ pub(super) fn is_management(path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// Answers a management request. `portal` is the portal's origin, which the errors name as the
-/// place to make a change instead. The answer goes out after the rest of the body is read, because
-/// most answers, such as a refusal, come before the operation reads it.
+/// Answers a management request. `origins` holds the origin of every running host; the portal's
+/// is where the errors say to make a change instead. The answer goes out after the rest of the
+/// body is read, because most answers, such as a refusal, come before the operation reads it.
 pub(super) async fn respond(
     catalog: &Catalog,
-    portal: &str,
+    origins: &Origins,
     request: Request<Incoming>,
 ) -> Response<Full<Bytes>> {
     let (parts, mut body) = request.into_parts();
-    let response = match answer(catalog, portal, &parts, &mut body).await {
+    let response = match answer(catalog, origins, &parts, &mut body).await {
         Ok(response) => response,
         Err(error) => error_response(&error),
     };
@@ -62,10 +63,11 @@ pub(super) async fn respond(
 
 async fn answer(
     catalog: &Catalog,
-    portal: &str,
+    origins: &Origins,
     parts: &Parts,
     body: &mut Incoming,
 ) -> Result<Response<Full<Bytes>>, ManagementError> {
+    let portal = origins.get(Host::Portal).unwrap_or_default();
     let host = addressed_host(parts, portal)?;
     if parts.method != Method::GET {
         check_origin(&parts.headers, host, portal)?;
@@ -112,6 +114,7 @@ async fn answer(
         operation: operation.id,
         input: &input,
         if_match,
+        origins,
     })?;
     render(operation, reply)
 }
