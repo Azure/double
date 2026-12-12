@@ -144,10 +144,10 @@ The inventory adds a reason for any mount, for a variable that gives a client th
 
 ## Run the tests
 
-The specification pack tests start no containers, and they run with `cargo test --workspace`:
+The scoring tests and the specification pack tests start no containers, and they run with `cargo test --workspace`. The scoring tests check how the check counts a runner's unknown outcome and a scenario that a runner reports twice.
 
 ```console
-cargo test --locked -p factory-acceptance-check --test trace
+cargo test --locked -p factory-acceptance-check --bin acceptance --test trace
 ```
 
 The other tests start real containers, so they need a running Podman engine and the pinned image that the fixtures name. They run only with the `engine` feature.

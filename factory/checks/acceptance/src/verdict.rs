@@ -67,3 +67,72 @@ pub fn score(suite: &Suite, cases: &[Case], reasons: &mut Vec<String>) -> Value 
     counts["scenarios"] = json!(scenarios);
     counts
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{parse, score};
+    use crate::suite;
+
+    const SUITE: &str = r#"
+name = "sample"
+version = "1"
+pack = "pack.json"
+tools = "tools"
+required = ["first", "second"]
+
+[product]
+ready = 8080
+
+[[client]]
+name = "runner"
+image = "runner"
+results = "/tmp/results.json"
+"#;
+
+    /// Scores a runner's results file against the sample suite.
+    fn scored(results: &str) -> (serde_json::Value, Vec<String>) {
+        let suite = suite::parse(SUITE).unwrap();
+        let cases = parse(results).unwrap();
+        let mut reasons = Vec::new();
+        let counts = score(&suite, &cases, &mut reasons);
+        (counts, reasons)
+    }
+
+    #[test]
+    fn unknown_outcome_counts_as_an_error() {
+        let (counts, reasons) = scored(
+            r#"{"cases": [{"id": "first", "outcome": "passed"},
+                {"id": "second", "outcome": "flaky"}]}"#,
+        );
+        assert_eq!(counts["passed"], 1);
+        assert_eq!(counts["errors"], 1);
+        assert_eq!(
+            counts["scenarios"][1],
+            json!({"id": "second", "outcome": "flaky", "detail": "unknown outcome flaky"})
+        );
+        assert_eq!(
+            reasons,
+            ["required scenario second had an error: unknown outcome flaky"]
+        );
+    }
+
+    #[test]
+    fn repeated_scenario_counts_as_an_error() {
+        let (counts, reasons) = scored(
+            r#"{"cases": [{"id": "first", "outcome": "passed"},
+                {"id": "second", "outcome": "passed"}, {"id": "second", "outcome": "passed"}]}"#,
+        );
+        assert_eq!(counts["passed"], 1);
+        assert_eq!(counts["errors"], 1);
+        assert_eq!(
+            counts["scenarios"][1],
+            json!({"id": "second", "outcome": "error", "detail": "2 results"})
+        );
+        assert_eq!(
+            reasons,
+            ["required scenario second had an error: 2 results"]
+        );
+    }
+}
