@@ -34,5 +34,5 @@ A service-build run whose pinned workflow predates the write-service-docs step f
      --input run-acceptance=STATE/OUTPUT -- PROGRAM [ARG]...
    ```
 
-   A page that fails the check returns to the step within its attempt limit, as in a full run. A provider missing from the service registry is a blocker for the agent to report; a provider page that lands above this one is proved by the stack-top link check. The agent never writes a placeholder page.
+   A page that fails the check returns to the step within its attempt limit, as in a full run. A provider missing from the service registry is a blocker for the agent to report. If the provider's page is added in a later pull request of the same stack, `prompts --service-links docs/services` checks the link when that pull request runs CI. The agent never writes a placeholder page.
 4. When the docs run completes, commit the page and its images, then record the commit on the finished run with `runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit COMMIT`. The page ships in the same pull request as the emulator change.
