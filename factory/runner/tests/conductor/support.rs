@@ -122,10 +122,14 @@ impl Scratch {
         command
     }
 
+    /// Runs `runner run` with `rest` before the dispatch program, and waits for it to finish.
+    pub(crate) fn launch(&self, run: &str, rest: &[&str]) -> Output {
+        self.run_command(run, rest).output().unwrap()
+    }
+
     /// Starts `run` with the flow workflow and `scope.txt`, and waits for it to finish.
     pub(crate) fn start(&self, run: &str, budget: &str) -> Output {
-        self.run_command(run, &start_args(budget)).output().unwrap()
-
+        self.launch(run, &start_args(budget))
     }
 
     /// Starts `run` like `start`, with the runner's output streams in files, and waits only for
