@@ -39,9 +39,17 @@ static partial class Acceptance
 
   internal static async Task<int> Run(string[] args)
   {
-    var tests = typeof(Acceptance).GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public)
-        .Where(m => m.Name.StartsWith("test_") && (args.Length == 0 || args.Contains(m.Name))).ToArray();
-    if (tests.Length == 0) throw new InvalidOperationException("No matching acceptance test.");
+    var completed = new Dictionary<string, bool>();
+    WriteResults([], completed);
+    System.Reflection.MethodInfo[] tests;
+    string[] cases;
+    try { (tests, cases) = SelectTests(args); }
+    catch (ArgumentException exception)
+    {
+      Console.Error.WriteLine("error: " + exception.Message);
+      return 2;
+    }
+    WriteResults(cases, completed);
     int failures = 0;
     foreach (var test in tests)
     {
@@ -50,11 +58,13 @@ static partial class Acceptance
         await Seed();
         Phase = test.Name;
         await (Task)test.Invoke(null, null)!;
+        completed[test.Name] = true;
         Console.WriteLine(JsonSerializer.Serialize(new { test = test.Name, result = "passed" }));
       }
       catch (Exception exception)
       {
         failures++;
+        completed[test.Name] = false;
         // Do not write exception messages: SDK diagnostics can contain bearer tokens.
         var failure = exception.GetBaseException();
         Console.WriteLine(JsonSerializer.Serialize(new
@@ -66,8 +76,11 @@ static partial class Acceptance
           phase = Phase
         }));
       }
+      WriteResults(cases, completed);
     }
-    return failures == 0 ? 0 : 1;
+    bool complete = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ACCEPTANCE_RESULTS"))
+        || cases.All(id => ScenarioTests[id].All(test => completed.GetValueOrDefault(MethodName(test))));
+    return failures == 0 && complete ? 0 : 1;
   }
 
   private sealed class AcceptanceFailure(string expression) : Exception(expression);
