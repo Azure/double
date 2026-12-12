@@ -318,8 +318,11 @@ pub(crate) fn revalidate_rejects_what_it_cannot_check() {
     let versions = scratch.versions("waiting");
     let out = scratch.invoke("waiting", "revalidate", &[]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
-    let stderr = text(&out.stderr);
-    assert!(stderr.contains("awaiting its result"), "{stderr}");
+    assert_eq!(
+        text(&out.stderr),
+        "step `plan` is waiting for its result. Record it with `runner submit` or end it with \
+         `runner settle`, then run `revalidate` again."
+    );
     assert_eq!(scratch.versions("waiting"), versions);
 }
 
@@ -352,6 +355,71 @@ pub(crate) fn revalidate_reports_a_block_when_the_failure_has_no_repair() {
     );
     let summary = scratch.ok("recheck-block", "summary", &[]);
     assert!(summary.contains(", and blocked the run\n"), "{summary}");
+}
+
+/// A command step that doesn't read the build and ends the run.
+const NOTE: &str = r#"
+  - id: note
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// A result that `revalidate` rejects no longer covers its step's checks, though the run once
+/// passed the step. `start` refuses a workflow with a path to `complete` that skips a required
+/// check, so the run's recorded workflow is edited after the rejection, as an edit to the state
+/// directory would: the build's failure now leads through `note` to `complete`. The repair
+/// fails too, and the run blocks on the required check instead of completing.
+pub(crate) fn rejected_result_no_longer_covers_required_checks() {
+    let scratch = completed("recheck-cover");
+    reject(&scratch, Some("build.json"));
+    let out = scratch.invoke("recheck-cover", "revalidate", &["--step", "build"]);
+    assert_eq!(
+        out.status.code(),
+        Some(SENT_TO_REPAIR),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let record = scratch
+        .state
+        .join("runs")
+        .join("recheck-cover")
+        .join("record");
+    let latest = scratch.versions("recheck-cover");
+    let saved = fs::read(record.join(format!("{latest}.json"))).unwrap();
+    let mut saved: Value = serde_json::from_slice(&saved).unwrap();
+    let workflow = saved["workflow"].as_str().unwrap();
+    let edited = workflow.replace(
+        "transitions: { success: record, failure: build }",
+        "transitions: { success: record, failure: note }",
+    ) + NOTE;
+    assert!(edited.contains("failure: note"));
+    saved["workflow"] = edited.into();
+    let next = record.join(format!("{}.json", latest + 1));
+    fs::write(next, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    let out = scratch.resume("recheck-cover");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let blocked = scratch.status("recheck-cover");
+    assert_eq!(
+        (
+            &blocked["status"],
+            &blocked["blocked"]["cause"],
+            &blocked["blocked"]["resume_when"]
+        ),
+        (
+            &json!("blocked"),
+            &json!("missing-checks"),
+            &json!("passing results for `scenarios`")
+        )
+    );
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build", "build"]);
 }
 
 /// The file's SHA-256 in lowercase hex, from the platform's own tool rather than the runner.

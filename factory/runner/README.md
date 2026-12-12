@@ -97,7 +97,7 @@ runner summary --state STATE --run RUN
 
 `start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Commands and validators run in `--workdir`, which defaults to the current directory. `start` checks every input name and reads every input file before it creates the run directory, and each supplied input is copied into the run. If `start` stops after it creates `STATE/runs/RUN/` but before it writes the first record version, running `start` again with the same `RUN` takes that directory over.
 
-The runner finds each command, validator, and verification program the way the platform does, then starts that file in `--workdir`. A program with a directory part, such as `./check` or an absolute path, is that file, relative to `--workdir`; on Windows the runner tries the name with `.exe` added first. A bare name such as `prompts` is searched for: on Windows in the runner's own directory, the Windows system directories, and then each `PATH` entry, with `.exe` added when the name has no extension; on Linux and macOS in each `PATH` entry, for an executable file, with an empty or relative entry taken from `--workdir`. On Windows a program beside `runner.exe` comes before one on `PATH`.
+The runner finds each command, validator, and verification program the way the platform does, then starts that file in `--workdir`. A program with a folder part, such as `./check`, is found from `--workdir`. An absolute path is used as given. On Windows the runner tries either with `.exe` added first. A bare name such as `prompts` is searched for: on Windows in the runner's own directory, the Windows system directories, and then each `PATH` entry, with `.exe` added when the name has no extension; on Linux and macOS in each `PATH` entry, for an executable file, with an empty or relative entry taken from `--workdir`.
 
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
@@ -180,7 +180,14 @@ runner revalidate --state STATE --run RUN [--step STEP]
 It takes each step's latest result that passed, in the order the results were recorded, or only `STEP`'s. For each, it runs the step's validation command from the run's workflow on the retained output, as `submit` does, with the program found as described above. It stops at the first check that fails.
 
 - A step whose check passes stays passed, and nothing in the run changes except the record of the command.
-- A step whose check fails goes to repair exactly as if its first check had failed. The runner adds a repair task with the attempt's number, the failing check's output, and the retained output; marks the result failed with `"revalidated": "failed"`; and takes the step's `failure` transition; when that transition is `blocked`, the run blocks instead, as after a first failed check. Otherwise the next `runner run` dispatches the repair as the step's next attempt under its own attempt, time, and spending limits, and the work order carries the repair task. Steps before it keep their results and don't run again. Each later passed result that read the rejected output, directly or through another such result, is marked `"revalidated": "reset"` and goes back to pending, so that step runs again on the repaired output. The budget doesn't change until the repair is dispatched.
+- A step whose check fails goes to repair exactly as if its first check had failed:
+  - The runner adds a repair task with the attempt's number, the failing check's output, and the retained output.
+  - It marks the result failed with `"revalidated": "failed"`.
+  - It takes the step's `failure` transition. When that transition is `blocked`, the run blocks, as after a first failed check.
+  - Otherwise the next `runner run` dispatches the repair as the step's next attempt, under the step's attempt, time, and spending limits. The work order carries the repair task.
+  - Steps before it keep their results and don't run again.
+  - Each later passed result that read the rejected output, directly or through another such result, is marked `"revalidated": "reset"`. It goes back to pending, so its step runs again on the repaired output.
+  - The budget doesn't change until the repair is dispatched.
 
 `revalidate` prints `{"revalidate": ...}`, the entry it recorded, and exits:
 
@@ -192,7 +199,20 @@ It takes each step's latest result that passed, in the order the results were re
 | `1` | An error, and the record is unchanged: `STEP` isn't a step of the workflow or has no passed result, a check program can't be found, or a dispatched step awaits its result. |
 | `2` | A usage error. |
 
-The record keeps the command in `invocations` with `changed.revalidate`: in `steps`, each step checked, with its `attempt`, the checked `output`, and `check`, the program's name in the workflow, the `path` of the file the runner found, and that file's `sha256`; whether it `passed`; and for a failure, `next`, where its `failure` transition sent the run. `reset` lists the steps that went back to pending.
+The record keeps the command in `invocations` with `changed.revalidate`. Its `steps` list has one entry for each step checked, with these fields:
+
+| Field | Meaning |
+|---|---|
+| `step` | The step checked. |
+| `attempt` | The attempt whose result was checked. |
+| `output` | The retained output that was checked. |
+| `check.program` | The program's name in the workflow. |
+| `check.path` | The file the runner found for it. |
+| `check.sha256` | That file's SHA-256. |
+| `passed` | Whether the check passed. |
+| `next` | For a failure, where the step's `failure` transition sent the run. |
+
+`reset` lists the steps that went back to pending.
 
 ### Show what happened in a pull request
 
@@ -202,7 +222,7 @@ A pull request for a workflow's result shows how the workflow ran: the exact com
 - The run's terminal state is `completed`; `failed`, when a step's check failed and its transition is `blocked`, or the step used its attempt limit; `stopped over budget`; `blocked`, for any other cause in the table above; or `interrupted`, when the runner stopped before the run completed or was blocked with work pending; or `not finished`, when the run was started or paused and no work is pending.
 - `act` adds an entry to `actions` for something done after the run ended, such as a recovery or a service-specific addition the workflow didn't anticipate: who did it, what they did, why, and the commit it produced in `--workdir`, which must be a Git repository. The runner keeps the commit's full ID and the state the run was in. Entries are only added, never changed.
 
-`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled or submitted an attempt, recorded an action, or checked passing steps again. Under a `revalidate` command, a line for each step checked gives its attempt, whether its check passed, the check program, the file the runner ran, and that file's SHA-256, and where a failure sent the run; a last line names the steps that went back to pending. Here is the summary of a one-step run that stopped on its budget, got a larger authorization and a changed input, completed, and then got a commit that the workflow didn't make. `host.ps1` is its dispatch program:
+`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled or submitted an attempt, recorded an action, or checked passing steps again. Under a `revalidate` command, a line for each step checked gives its attempt, whether its check passed, the check program, the file the runner ran, and that file's SHA-256, and where a failure sent the run; a last line names the steps that went back to pending. Here is the summary of a one-step run that stopped on its budget, got a larger authorization and a changed input, completed, had its check run again, and then got a commit that the workflow didn't make. `host.ps1` is its dispatch program:
 
 ````markdown
 ### Workflow run `notes-1`
@@ -217,7 +237,10 @@ Commands, in the order they ran:
    `runner supply --state ~/state --run notes-1 --input scope=scope.txt`
 4. Resumed the run at 2026-01-05T09:30:00Z:
    `runner run --state ~/state --run notes-1 -- pwsh -NoProfile -File ~/host.ps1`
-5. Recorded action 1 at 2026-01-05T10:00:00Z:
+5. Checked 1 passing step again at 2026-01-05T09:45:00Z:
+   `runner revalidate --state ~/state --run notes-1`
+   - `draft`, attempt 1: passed with `git` at `C:\Program Files\Git\cmd\git.exe`, SHA-256 `eb67dcd0f977339831558d5cbd0e8896c3b3b78eef50f707df403830e2c6e696`
+6. Recorded action 1 at 2026-01-05T10:00:00Z:
    `runner act --state ~/state --run notes-1 --by Operator --action "Described the notes in the README" --reason "The workflow has no step for the README" --commit HEAD`
 
 Terminal state: completed.
@@ -227,11 +250,11 @@ Actions after the run ended:
 1. Operator, after the run completed:
    - Action: Described the notes in the README
    - Why: The workflow has no step for the README
-   - Commit: 9cf57bf8f8f59eafc2ea0e9fad8d8e51f39a08c5
+   - Commit: fbadaa0b71bef0ffd57402a89a6a51ada0e8d1d1
 ````
 
 Each time is the host's clock in UTC. When `FACTORY_RUNNER_CLOCK` holds a time in the same form, such as `2026-01-05T09:00:00Z`, the runner records that time instead, so a test or a sample like this one gets the times it chose. The runner refuses any other value and records nothing for the command. A record written by a runner that kept no times still loads, and the summary lists those commands without one.
 
-The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. It shows the dispatch program that follows `--` but not the arguments forwarded to it, which can hold a token; it counts them instead, as `(2 arguments not shown)`. A run whose runner is still working also reads as interrupted or not finished, so print the summary after the runner exits.
+The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as the path of `git` above, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
 
 Run `cargo test --locked -p factory-runner --test run --test dispatch` to check the record, the transitions, `run`, `revalidate`, and the summary. The `dispatch` tests use their own binary as a scripted dispatch program and, for `revalidate`, as two versions of a check program on `PATH`.

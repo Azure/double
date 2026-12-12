@@ -13,6 +13,10 @@ use crate::{
 };
 use std::{collections::BTreeSet, fs};
 
+/// A result to check again: its index, the check's arguments, the output it reads, and the
+/// program that checks it.
+type Planned = (usize, Vec<String>, String, Check);
+
 impl Run {
     /// Runs the check of each step's latest result that passed, or only step `only`'s, in record
     /// order, and stops at the first that fails. A failure records a repair task, makes that
@@ -28,7 +32,8 @@ impl Run {
     ) -> Result<(Change, Option<String>), String> {
         if let Some(pending) = &self.record.pending {
             return Err(format!(
-                "step `{}` is awaiting its result; let the run record it before checking again",
+                "step `{}` is waiting for its result. Record it with `runner submit` or end it \
+                 with `runner settle`, then run `revalidate` again.",
                 pending.step
             ));
         }
@@ -53,35 +58,7 @@ impl Run {
         if let (Some(id), true) = (only, latest.is_empty()) {
             return Err(format!("step `{id}` has no passing result to check again"));
         }
-        let mut planned = Vec::new();
-        for &index in &latest {
-            let result = &self.record.results[index];
-            let step = self.step(&result.step)?;
-            let output = result.output.clone().ok_or_else(|| {
-                format!("step `{}` passed without a retained output", result.step)
-            })?;
-            let argv = self.expand(
-                step.validation.as_deref().unwrap_or_default(),
-                &result.inputs,
-                Some(&output),
-            );
-            let program = argv.first().cloned().unwrap_or_default();
-            let path = locate(&program, &self.record.workdir).ok_or_else(|| {
-                format!(
-                    "can't find the check program `{program}` for step `{}`",
-                    result.step
-                )
-            })?;
-            let bytes = fs::read(&path)
-                .map_err(|error| format!("can't read `{}`: {error}", path.display()))?;
-            let sha256 = digest::sha256(&bytes);
-            let check = Check {
-                program,
-                path,
-                sha256,
-            };
-            planned.push((index, argv, output, check));
-        }
+        let planned = self.planned(&latest)?;
         let mut steps = Vec::new();
         for (index, argv, output, check) in planned {
             let result = &self.record.results[index];
@@ -121,6 +98,42 @@ impl Run {
         };
         self.invoked(command, Some(change.clone()))?;
         Ok((change, None))
+    }
+
+    /// For each of the results at `latest`, the check's arguments, the output it reads, and the
+    /// program found for it now with the file's SHA-256. Fails on the first step whose program
+    /// can't be found or read, before any check runs.
+    fn planned(&self, latest: &[usize]) -> Result<Vec<Planned>, String> {
+        let mut planned = Vec::new();
+        for &index in latest {
+            let result = &self.record.results[index];
+            let step = self.step(&result.step)?;
+            let output = result.output.clone().ok_or_else(|| {
+                format!("step `{}` passed without a retained output", result.step)
+            })?;
+            let argv = self.expand(
+                step.validation.as_deref().unwrap_or_default(),
+                &result.inputs,
+                Some(&output),
+            );
+            let program = argv.first().cloned().unwrap_or_default();
+            let path = locate(&program, &self.record.workdir).ok_or_else(|| {
+                format!(
+                    "can't find the check program `{program}` for step `{}`",
+                    result.step
+                )
+            })?;
+            let bytes = fs::read(&path)
+                .map_err(|error| format!("can't read `{}`: {error}", path.display()))?;
+            let sha256 = digest::sha256(&bytes);
+            let check = Check {
+                program,
+                path,
+                sha256,
+            };
+            planned.push((index, argv, output, check));
+        }
+        Ok(planned)
     }
 
     /// Makes result `index` failing with a repair task, as if its check had just failed with

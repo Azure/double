@@ -14,6 +14,7 @@
 mod evidence;
 mod folder;
 mod interruption;
+mod lookup;
 mod older_records;
 mod pinned;
 mod repair;
@@ -207,6 +208,30 @@ const TESTS: &[(&str, fn())] = &[
     (
         "rejected_result_no_longer_covers_required_checks",
         revalidate::rejected_result_no_longer_covers_required_checks,
+    ),
+    (
+        "each_spelling_of_a_program_finds_its_file",
+        lookup::each_spelling_of_a_program_finds_its_file,
+    ),
+    #[cfg(unix)]
+    (
+        "relative_and_empty_path_entries_start_from_the_workdir",
+        lookup::relative_and_empty_path_entries_start_from_the_workdir,
+    ),
+    #[cfg(unix)]
+    (
+        "path_entry_without_an_executable_file_is_skipped",
+        lookup::path_entry_without_an_executable_file_is_skipped,
+    ),
+    #[cfg(windows)]
+    (
+        "program_beside_the_runner_comes_before_path",
+        lookup::program_beside_the_runner_comes_before_path,
+    ),
+    #[cfg(windows)]
+    (
+        "system_folders_come_before_path",
+        lookup::system_folders_come_before_path,
     ),
 ];
 

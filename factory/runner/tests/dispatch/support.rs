@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     env,
+    ffi::OsString,
     fs::{self, File},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
@@ -62,8 +63,10 @@ pub(crate) struct Scratch {
     script: PathBuf,
     /// The time the next commands record, or `None` for the host's time.
     clock: Cell<Option<&'static str>>,
-    /// A folder the runner searches first for the programs a run starts, when set.
-    checks: RefCell<Option<PathBuf>>,
+    /// The search path of later runner commands, when set; otherwise they inherit this one.
+    search: RefCell<Option<OsString>>,
+    /// The runner binary later commands start, when set; otherwise the one Cargo built.
+    binary: RefCell<Option<PathBuf>>,
 }
 
 impl Drop for Scratch {
@@ -93,7 +96,8 @@ impl Scratch {
             work,
             script,
             clock: Cell::new(None),
-            checks: RefCell::new(None),
+            search: RefCell::new(None),
+            binary: RefCell::new(None),
         }
     }
 
@@ -104,7 +108,22 @@ impl Scratch {
 
     /// Puts `dir` first on the search path of every later runner command.
     pub(crate) fn use_checks(&self, dir: &Path) {
-        *self.checks.borrow_mut() = Some(dir.to_owned());
+        let inherited = env::var_os("PATH").unwrap_or_default();
+        let mut search = vec![dir.to_owned()];
+        search.extend(env::split_paths(&inherited));
+        *self.search.borrow_mut() = Some(env::join_paths(search).unwrap());
+    }
+
+    /// Makes `dirs`, in order, the whole search path of every later runner command.
+    #[cfg(unix)]
+    pub(crate) fn search_only(&self, dirs: &[&Path]) {
+        *self.search.borrow_mut() = Some(env::join_paths(dirs).unwrap());
+    }
+
+    /// Makes later commands start the runner binary at `binary`, such as a copy of it.
+    #[cfg(windows)]
+    pub(crate) fn use_runner(&self, binary: &Path) {
+        *self.binary.borrow_mut() = Some(binary.to_owned());
     }
 
     /// Two copies of this binary as the check program `judge`, in `old` and `new` under the
@@ -154,7 +173,10 @@ impl Scratch {
     /// `runner` with the scratch root as its home directory, so what it shows from the home
     /// directory doesn't depend on who runs the tests, and with the clock `clock` set.
     fn runner(&self) -> Command {
-        let mut runner = Command::new(env!("CARGO_BIN_EXE_runner"));
+        let mut runner = match self.binary.borrow().as_ref() {
+            Some(binary) => Command::new(binary),
+            None => Command::new(env!("CARGO_BIN_EXE_runner")),
+        };
         runner
             .env("HOME", &self.root)
             .env("USERPROFILE", &self.root)
@@ -164,11 +186,8 @@ impl Scratch {
             Some(at) => runner.env(CLOCK, at),
             None => runner.env_remove(CLOCK),
         };
-        if let Some(checks) = self.checks.borrow().as_ref() {
-            let inherited = env::var_os("PATH").unwrap_or_default();
-            let mut search = vec![checks.clone()];
-            search.extend(env::split_paths(&inherited));
-            runner.env("PATH", env::join_paths(search).unwrap());
+        if let Some(search) = self.search.borrow().as_ref() {
+            runner.env("PATH", search);
         }
         runner
     }
