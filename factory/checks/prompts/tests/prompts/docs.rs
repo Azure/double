@@ -2,6 +2,7 @@
 use crate::support::{Checked, Tree, WORKFLOW, checked, fixture, repo};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use std::{
     fs,
     process::{Command, Stdio},
@@ -251,7 +252,7 @@ fn page_with(tree: &Tree, scope: &Value, links: &[&str]) -> Value {
     let page = format!("{}{matrix}{}", &page[..start], &page[end..]);
     fs::write(tree.work().join(DOC), page).unwrap();
     let mut docs = fixture(STEP);
-    docs["matrix_sha256"] = json!(format!("{:x}", Sha256::digest(matrix.as_bytes())));
+    docs["matrix_sha256"] = json!(hex(&Sha256::digest(matrix.as_bytes())));
     for target in links {
         docs["links"]
             .as_array_mut()
@@ -566,4 +567,14 @@ pub(crate) fn coverage_matrix_needs_its_inputs() {
     assert!(out.stderr.contains("discover-behavior"), "{}", out.stderr);
     let mixed = tree.prompts(&["--coverage-matrix", "--workflow", WORKFLOW]);
     assert_eq!(mixed.code, Some(2), "{}", mixed.stderr);
+}
+
+/// `bytes` as lowercase hex digits, the form the docs step records a SHA-256 in.
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }

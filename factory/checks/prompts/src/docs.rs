@@ -245,7 +245,12 @@ fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
 
 /// The SHA-256 of `bytes` as 64 lowercase hex digits.
 fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// One Markdown link or image in a page.
