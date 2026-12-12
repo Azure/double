@@ -2,9 +2,11 @@
 //!
 //! Released clients reach Microsoft Graph and every vault on port 443, so one HTTPS listener can
 //! serve several hosts. A listener that serves one host answers every request with it, whatever
-//! name the request uses. A listener that serves several chooses by the name the request
-//! targets, and answers 421 (Misdirected Request) when the connection can't serve that name
-//! (RFC 9110, sections 7.4 and 15.5.20).
+//! name the request uses: its TLS handshake presents only that host's certificates, or a leaf from
+//! the installation root, so a client that checks names reaches it only for a name the host has or
+//! a local name. A listener that serves several chooses by the name the request targets, and
+//! answers 421 (Misdirected Request) when the connection can't serve that name (RFC 9110,
+//! sections 7.4 and 15.5.20).
 
 use std::net::IpAddr;
 
@@ -17,15 +19,18 @@ use hyper::http::uri::Authority;
 /// The host that answers a request, or `None` when the listener can't serve the name the request
 /// targets.
 ///
-/// `hosts` lists each host the listener serves with the name clients reach it at, which may be a
-/// wildcard such as `*.vault.azure.net`. `server_name` is the name the client sent in the TLS
-/// handshake, and `target` is the request's [`target_name`].
+/// `hosts` lists each host the listener serves with a name clients reach it at, which may be a
+/// wildcard such as `*.vault.azure.net`. A host can be listed with more than one name.
+/// `server_name` is the name the client sent in the TLS handshake, and `target` is the request's
+/// [`target_name`].
 pub(super) fn choose(
     hosts: &[(Host, String)],
     server_name: Option<&str>,
     target: Option<&str>,
 ) -> Option<Host> {
-    if let [(host, _)] = hosts {
+    if let Some(((host, _), others)) = hosts.split_first()
+        && others.iter().all(|(other, _)| other == host)
+    {
         return Some(*host);
     }
     let target = target?;
@@ -104,6 +109,29 @@ mod tests {
             Some(Host::Authority)
         );
         assert_eq!(choose(&hosts, None, None), Some(Host::Authority));
+        // The same holds for one host with two names.
+        let hosts = [
+            (Host::Authority, "localhost".to_owned()),
+            (Host::Authority, "login.microsoftonline.com".to_owned()),
+        ];
+        assert_eq!(
+            choose(&hosts, None, Some("127.0.0.1")),
+            Some(Host::Authority)
+        );
+        assert_eq!(choose(&hosts, None, None), Some(Host::Authority));
+    }
+
+    #[test]
+    fn a_shared_listener_routes_each_name_of_a_host_to_it() {
+        let mut hosts = shared();
+        hosts.push((Host::Authority, "localhost".to_owned()));
+        hosts.push((Host::Authority, "login.microsoftonline.com".to_owned()));
+        assert_eq!(
+            by_name(&hosts, "login.microsoftonline.com"),
+            Some(Host::Authority)
+        );
+        assert_eq!(by_name(&hosts, "localhost"), Some(Host::Authority));
+        assert_eq!(by_name(&hosts, GRAPH), Some(Host::Graph));
     }
 
     #[test]

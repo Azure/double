@@ -4,6 +4,7 @@
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,6 @@ use std::sync::Arc;
 
 use azure_double_provider::{Host, Provider, usage_error};
 use azure_double_tls::{HostCertificate, HostResolver, InstallationRoot, server_config};
-use tokio_rustls::TlsAcceptor;
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::faults::Faults;
@@ -89,6 +89,14 @@ const SERVICES: [Service; 5] = [
     },
 ];
 
+/// The name MSAL.NET sends instance discovery to for an authority whose host isn't a Microsoft
+/// cloud's. It sends the request to `https://login.microsoftonline.com/common/discovery/instance`
+/// on port 443, and adds the authority's port only for an authority whose host is this name
+/// (`NetworkMetadataProvider.ComputeHttpEndpoint` in MSAL.NET 4.93.0). The authority's listener
+/// serves this name too, and no other listener does, so a request for it reaches the authority or
+/// is refused.
+const AUTHORITY_DISCOVERY_HOST: &str = "login.microsoftonline.com";
+
 const HELP_COMMAND: &str = "azure-double start --help";
 
 /// An option `start` takes, each followed by a value.
@@ -161,42 +169,13 @@ pub(super) fn run(
             }
         }
     }
-    let tls = if plan.origins.iter().any(Option::is_some) {
-        match tls_acceptor(&plan.host_certificates) {
-            Ok(tls) => Some(tls),
-            Err(message) => {
-                writeln!(io::stderr().lock(), "{message}")?;
-                return Ok(ExitCode::FAILURE);
-            }
+    let listeners = match listeners(&plan) {
+        Ok(listeners) => listeners,
+        Err(message) => {
+            writeln!(io::stderr().lock(), "{message}")?;
+            return Ok(ExitCode::FAILURE);
         }
-    } else {
-        None
     };
-    let listeners: Vec<Listener> = plan
-        .listeners
-        .iter()
-        .map(|listener| {
-            let first = listener.services[0];
-            let transport = match (&plan.origins[first], &tls) {
-                (Some(_), Some(tls)) => Transport::Https {
-                    hosts: listener
-                        .services
-                        .iter()
-                        .filter_map(|&index| {
-                            let origin = plan.origins[index].as_ref()?;
-                            Some((SERVICES[index].host, origin.host.clone()))
-                        })
-                        .collect(),
-                    tls: tls.clone(),
-                },
-                _ => Transport::Http(SERVICES[first].host),
-            };
-            Listener {
-                port: listener.port,
-                transport,
-            }
-        })
-        .collect();
     let reported = server::run(
         listeners,
         providers,
@@ -356,20 +335,68 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
     Ok(ExitCode::from(2))
 }
 
-/// The TLS acceptor every HTTPS listener shares. It presents an operator's certificate to a
-/// client that asks for that certificate's host, and a new leaf from the installation root to
-/// every other client. The first HTTPS listener creates the installation root. An `Err` holds
-/// the message that explains why HTTPS can't start.
-fn tls_acceptor(host_certificates: &[HostCertificateFiles]) -> Result<TlsAcceptor, String> {
-    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
-    https_acceptor(&state, host_certificates)
-        .map_err(|error| format!("Azure Double can't serve HTTPS: {error}"))
+/// The listeners to run, in the plan's order, each HTTPS listener with a TLS acceptor for its own
+/// hosts. An `Err` holds the message that explains why HTTPS can't start.
+fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
+    let resolver = if plan.origins.iter().any(Option::is_some) {
+        Some(host_resolver(&plan.host_certificates)?)
+    } else {
+        None
+    };
+    plan.listeners
+        .iter()
+        .map(|listener| {
+            let first = listener.services[0];
+            let transport = match (&plan.origins[first], &resolver) {
+                (Some(_), Some(resolver)) => {
+                    let hosts = https_hosts(plan, &listener.services);
+                    let names = hosts.iter().map(|(_, name)| name.clone());
+                    let config = server_config(Arc::new(resolver.for_names(names)))
+                        .map_err(https_problem)?;
+                    Transport::Https {
+                        hosts,
+                        tls: server::tls_acceptor(config),
+                    }
+                }
+                _ => Transport::Http(SERVICES[first].host),
+            };
+            Ok(Listener {
+                port: listener.port,
+                transport,
+            })
+        })
+        .collect()
 }
 
-fn https_acceptor(
+/// The hosts an HTTPS listener serves, each with the name of its origin. The sign-in authority
+/// also has [`AUTHORITY_DISCOVERY_HOST`], whatever its origin.
+fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
+    let mut hosts = Vec::with_capacity(services.len() + 1);
+    for &index in services {
+        let Some(origin) = &plan.origins[index] else {
+            continue;
+        };
+        let host = SERVICES[index].host;
+        hosts.push((host, origin.host.clone()));
+        if host == Host::Authority && origin.host != AUTHORITY_DISCOVERY_HOST {
+            hosts.push((host, AUTHORITY_DISCOVERY_HOST.to_owned()));
+        }
+    }
+    hosts
+}
+
+/// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
+/// root, and each operator's certificate. The first HTTPS listener creates the installation root.
+/// An `Err` holds the message that explains why HTTPS can't start.
+fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<HostResolver, String> {
+    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
+    load_resolver(&state, host_certificates).map_err(https_problem)
+}
+
+fn load_resolver(
     state: &Path,
     host_certificates: &[HostCertificateFiles],
-) -> Result<TlsAcceptor, Box<dyn Error>> {
+) -> Result<HostResolver, Box<dyn Error>> {
     let now = now();
     let root = InstallationRoot::load_or_create(state, now)?;
     let leaf = root.issue_authority_leaf(now)?;
@@ -380,6 +407,10 @@ fn https_acceptor(
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let resolver = HostResolver::new(leaf, hosts)?;
-    Ok(server::tls_acceptor(server_config(Arc::new(resolver))?))
+    Ok(HostResolver::new(leaf, hosts)?)
+}
+
+/// The message that explains why HTTPS can't start.
+fn https_problem(error: impl Display) -> String {
+    format!("Azure Double can't serve HTTPS: {error}")
 }
