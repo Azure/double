@@ -5,6 +5,7 @@ import test from "node:test";
 import { webDarkTheme, webLightTheme } from "@fluentui/tokens";
 import { chromium } from "playwright-core";
 import { startPortal, themes } from "../launch.mjs";
+import { contrast, readRing } from "./focus.mjs";
 
 const dist = new URL("../dist/", import.meta.url);
 const prefix = "/forwarded/portal/";
@@ -121,7 +122,7 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     assert.equal(await current.getAttribute("aria-current"), "page");
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
-    assert.deepEqual(labels.slice(0, 2), ["Overview", "About"]);
+    assert.deepEqual(labels, ["Overview", "Management", "Directory", "Faults", "About"]);
     const order = ["Skip to content", "Azure Double", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {
@@ -136,8 +137,11 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
         assert.ok(parseFloat(style.outlineWidth) >= 2, `${label} in ${theme}: ${style.outlineWidth}`);
       }
       if (key === "Tab") {
+        // After the navigation, focus moves into the page's own controls, or past the end of a page
+        // that has none.
         await page.keyboard.press("Tab");
-        assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+        assert.equal(await page.evaluate(() => document.activeElement === document.body
+          || document.querySelector("main").contains(document.activeElement)), true, `${file} in ${theme}`);
       }
     }
     await page.keyboard.press("Enter");
@@ -178,46 +182,6 @@ test("workspace_navigation_uses_history_without_reloading", async (t) => {
   assert.equal(await page.getByRole("heading", { name: "Overview", level: 1 }).isVisible(), true);
   assert.equal(loads, 0);
 });
-
-// WCAG 2.2 contrast ratio of two opaque sRGB colors.
-function contrast(first, second) {
-  const luminance = (color) => {
-    const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
-      const channel = value / 255;
-      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
-// Reads the focused element's outline color and, at the middle of each edge of the outline inside
-// the viewport, the background of the element painted under it. Where no element paints a
-// background, the page background shows through.
-function readRing() {
-  const focused = document.activeElement;
-  if (focused === document.body) return null;
-  const label = focused.localName === "main" ? "main" : focused.innerText.trim();
-  const style = getComputedStyle(focused);
-  if (style.outlineStyle === "none") return { label, outline: "none", edges: [] };
-  const transparent = "rgba(0, 0, 0, 0)";
-  const canvas = [document.body, document.documentElement]
-    .map((element) => getComputedStyle(element).backgroundColor)
-    .find((color) => color !== transparent) ?? "rgb(255, 255, 255)";
-  const box = focused.getBoundingClientRect();
-  const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
-  const [midX, midY] = [box.left + box.width / 2, box.top + box.height / 2];
-  const points = { top: [midX, box.top - out], right: [box.right + out, midY], bottom: [midX, box.bottom + out], left: [box.left - out, midY] };
-  const edges = [];
-  for (const [edge, [x, y]] of Object.entries(points)) {
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-    let under = document.elementsFromPoint(x, y).find((element) => element === focused || !focused.contains(element));
-    while (under && getComputedStyle(under).backgroundColor === transparent) under = under.parentElement;
-    edges.push({ edge, background: under ? getComputedStyle(under).backgroundColor : canvas });
-  }
-  return { label, outline: style.outlineColor, edges };
-}
 
 eachTheme("focus_ring_contrasts_with_its_background", async (t, theme) => {
   const { page, base, pages, waitForStatus } = await openPortal(t, theme);
@@ -307,6 +271,8 @@ test("local_files_navigate_offline", async (t) => {
   const page = await context.newPage();
   await page.goto(new URL("index.html", dist).href);
   await page.getByRole("link", { name: "About", exact: true }).click();
+  // The click returns once the navigation starts; wait for About to load before reading it.
+  await page.waitForURL((url) => url.href === new URL("about.html", dist).href);
   assert.equal(page.url(), new URL("about.html", dist).href);
   assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
   const notice = page.getByRole("note", { name: "Test double" });
