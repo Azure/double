@@ -159,6 +159,7 @@ dependencies = [
 name = "azure-double-tls"
 version = "0.1.0"
 dependencies = [
+ "azure-double-windows-security",
  "pem",
  "rcgen",
  "ring",
@@ -166,6 +167,14 @@ dependencies = [
  "rustls",
  "rustls-webpki",
  "time",
+]
+
+[[package]]
+name = "azure-double-windows-security"
+version = "0.1.0"
+dependencies = [
+ "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

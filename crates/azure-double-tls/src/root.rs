@@ -20,7 +20,7 @@ use rustls::sign::CertifiedKey;
 use crate::der;
 use crate::key::{EcdsaKey, random_bytes};
 use crate::local_names::{AUTHORITY_NAMES, name_constraints};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::storage::StateDirectory;
 
 /// The file in the state directory that holds the root's private key and certificate.
@@ -80,16 +80,19 @@ impl InstallationRoot {
     /// user can read the file or change the directory's entries. Symbolic links are refused
     /// rather than followed.
     ///
-    /// Only Unix systems, such as Linux and macOS, keep a root. Elsewhere this returns
-    /// [`RootError::Unsupported`], because the crate can't check who can read or change a file
-    /// there.
+    /// On Windows, the counterpart of owner-only is an access list that grants access only to
+    /// the current user, `SYSTEM`, and Administrators, the way Unix lets the owner and the
+    /// superuser in. Junctions are refused too. Only Unix and Windows systems keep a root.
+    /// Elsewhere this returns [`RootError::Unsupported`], because the crate can't check who can
+    /// read or change a file there.
     ///
     /// # Errors
     ///
     /// Returns [`RootError::NotPrivate`] when the directory or the file fails those checks,
     /// [`RootError::Io`] when either cannot be read or written, [`RootError::Malformed`] when
-    /// the file does not hold a root, and [`RootError::Unsupported`] on a system that isn't Unix.
-    #[cfg(unix)]
+    /// the file does not hold a root, and [`RootError::Unsupported`] on a system that is neither
+    /// Unix nor Windows.
+    #[cfg(any(unix, windows))]
     pub fn load_or_create(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
         let state = StateDirectory::open(directory)?;
         match state.read(ROOT_FILE_NAME)? {
@@ -107,7 +110,7 @@ impl InstallationRoot {
     /// # Errors
     ///
     /// Returns the errors [`InstallationRoot::load_or_create`] returns.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn load(directory: &Path) -> Result<Option<Self>, RootError> {
         let Some(state) = StateDirectory::open_existing(directory)? else {
             return Ok(None);
@@ -129,7 +132,7 @@ impl InstallationRoot {
     /// Returns [`RootError::NotPrivate`] when the directory fails those checks,
     /// [`RootError::Io`] when the file can't be written, and [`RootError::Certificate`] when
     /// generating the root fails.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn replace(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
         let state = StateDirectory::open(directory)?;
         let root = Self::generate(now)?;
@@ -142,12 +145,12 @@ impl InstallationRoot {
         Ok(root)
     }
 
-    /// Returns [`RootError::Unsupported`]: only Unix systems keep a root.
+    /// Returns [`RootError::Unsupported`]: only Unix and Windows systems keep a root.
     ///
     /// # Errors
     ///
     /// Always returns [`RootError::Unsupported`] for `directory`.
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn load_or_create(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
         let _ = now;
         Err(RootError::Unsupported {
@@ -157,7 +160,7 @@ impl InstallationRoot {
 
     /// Generates a root and publishes it in `state` without replacing a root file that is
     /// already there. When another process published one first, returns that root instead.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn create(state: &StateDirectory, now: SystemTime) -> Result<Self, RootError> {
         let root = Self::generate(now)?;
         let temporary = temporary_name(ROOT_FILE_NAME)?;
@@ -179,8 +182,8 @@ impl InstallationRoot {
     /// the root certifies. The issuer name is derived from the key, so the loaded root signs leaves
     /// that chain to the stored certificate.
     #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "only Unix systems keep a root file")
+        all(not(unix), not(windows), not(test)),
+        expect(dead_code, reason = "only Unix and Windows systems keep a root file")
     )]
     fn from_file_contents(path: &Path, contents: &[u8]) -> Result<Self, RootError> {
         let malformed = |reason: String| RootError::Malformed {
@@ -199,8 +202,8 @@ impl InstallationRoot {
 
     /// The root file's contents: the private key, then the certificate, in PEM form.
     #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "only Unix systems keep a root file")
+        not(any(unix, windows)),
+        expect(dead_code, reason = "only Unix and Windows systems keep a root file")
     )]
     fn file_contents(&self) -> String {
         let key = pem::Pem::new("PRIVATE KEY", self.key.pkcs8());
@@ -389,7 +392,7 @@ fn random_serial() -> Result<SerialNumber, RootError> {
 }
 
 /// A random name for the temporary file that becomes `name`.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn temporary_name(name: &str) -> Result<String, RootError> {
     let suffix = hex(&random_bytes::<8>().map_err(RootError::Certificate)?, "");
     Ok(format!(".{name}.{suffix}.tmp"))
@@ -444,8 +447,8 @@ pub enum RootError {
         /// What makes it unsafe.
         reason: String,
     },
-    /// The system isn't a Unix system, so Azure Double can't check who can read or change the
-    /// root file, and keeps no root.
+    /// The system is neither Unix nor Windows, so Azure Double can't check who can read or
+    /// change the root file, and keeps no root.
     Unsupported {
         /// The state directory.
         path: PathBuf,
@@ -478,8 +481,8 @@ impl fmt::Display for RootError {
             Self::Unsupported { path } => write!(
                 f,
                 "Azure Double keeps an installation root only on Unix systems, such as Linux and \
-                 macOS, where it can check that no other user can read or change it. It leaves \
-                 {} unchanged.",
+                 macOS, and on Windows, where it can check that no other user can read or change \
+                 it. It leaves {} unchanged.",
                 path.display()
             ),
             Self::Certificate(source) => {
@@ -513,7 +516,7 @@ mod tests {
         InstallationRoot, ROOT_FILE_NAME, RootError, issuer_params, pem_config, root_params,
     };
     use crate::key::EcdsaKey;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use crate::storage::StateDirectory;
     use crate::test_support::{ScratchDirectory, now, verify_server_certificate};
 
@@ -714,7 +717,7 @@ mod tests {
 
     /// A second process that loses the race to link the root file gets the first process's root
     /// and leaves no temporary file behind.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn create_returns_the_root_another_process_linked_first() {
         let directory = ScratchDirectory::new("root-linked-first");
@@ -734,10 +737,10 @@ mod tests {
         assert_eq!(names, [ROOT_FILE_NAME]);
     }
 
-    /// A system that isn't Unix keeps no root, and the state directory stays as it was.
-    #[cfg(not(unix))]
+    /// A system that is neither Unix nor Windows keeps no root, and the state directory stays as it was.
+    #[cfg(not(any(unix, windows)))]
     #[test]
-    fn load_or_create_keeps_no_root_on_a_system_that_is_not_unix() {
+    fn load_or_create_keeps_no_root_on_a_system_that_is_neither_unix_nor_windows() {
         let directory = ScratchDirectory::new("root-unsupported");
         let refused = InstallationRoot::load_or_create(directory.path(), now());
         assert!(

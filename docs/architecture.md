@@ -215,4 +215,16 @@ The `[workspace.lints]` table in [Cargo.toml](../Cargo.toml) applies to every me
 - **[No locks](design/principles.md#p9-no-locks).** `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock` are disallowed types. Shared state uses ownership, a channel, or an atomic version check.
 - **[Tests control every input](design/principles.md#p7-tests-control-every-input).** `SystemTime::now`, `Instant::now`, and their `elapsed` methods are disallowed. Code reads time from an injected clock.
 
+### The one crate with unsafe code
+
+[`azure-double-windows-security`](../crates/azure-double-windows-security/src/lib.rs) is the only crate that may contain `unsafe` code. It builds only on Windows. The installation root's key must be readable only by the user who created it, and on Windows that rule lives in the file's access list. The standard library can't read a file's owner or access list, and it can't create a file or directory with an access list of its own: `std::os::windows::fs::OpenOptionsExt::security_qos_flags` sets only impersonation flags. Each of those needs a Win32 call through `windows-sys`.
+
+The crate's public API is safe and does only these three things:
+
+- open a path without following a symbolic link or junction;
+- read the owner and access list of an open file;
+- create a file or directory with a protected access list.
+
+[`azure-double-tls`](../crates/azure-double-tls/src/windows_storage.rs) decides what access is acceptable and keeps `unsafe_code = "forbid"`, as every other crate does. The crate repeats the workspace lints instead of inheriting them, because Cargo doesn't let a member that inherits the workspace lints change one of them. It also denies `unsafe_op_in_unsafe_fn`, `clippy::undocumented_unsafe_blocks`, and `clippy::multiple_unsafe_ops_per_block`, so each `unsafe` block makes one call and has a `SAFETY` comment that cites the Microsoft Learn page for that call.
+
 The [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml) covers the crates the workspace depends on: their licenses, versions, sources, and security advisories. The [design principles](design/principles.md) define both principles. The `cargo xtask lint-fixtures` task proves that each lint in the policy still fires; the [xtask page](xtask.md#cargo-xtask-lint-fixtures) shows its output.

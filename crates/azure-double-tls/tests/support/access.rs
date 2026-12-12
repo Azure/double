@@ -192,8 +192,10 @@ mod platform {
         let bytes = fs::read(&saved).expect("icacls wrote the access list");
         fs::remove_file(&saved).expect("the saved access list is removable");
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let text = String::from_utf16(&units).expect("UTF-16 text");
         text.lines()

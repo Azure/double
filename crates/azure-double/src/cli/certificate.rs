@@ -43,9 +43,16 @@ Options:
 
 const HELP_COMMAND: &str = "azure-double certificate --help";
 
+#[cfg(not(windows))]
 pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation root in \
 $XDG_STATE_HOME/azure-double, or in $HOME/.local/state/azure-double when XDG_STATE_HOME isn't \
 an absolute path. Neither XDG_STATE_HOME nor HOME is an absolute path, so set one of them.";
+
+#[cfg(windows)]
+pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation root in \
+%XDG_STATE_HOME%\\azure-double, or in %LOCALAPPDATA%\\azure-double when XDG_STATE_HOME isn't \
+an absolute path. Neither XDG_STATE_HOME nor LOCALAPPDATA is an absolute path, so set one of \
+them.";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -136,8 +143,9 @@ fn refused_under_sudo(sudo_uid: Option<&OsStr>) -> bool {
 }
 
 /// The directory for Azure Double's state: `$XDG_STATE_HOME/azure-double` when
-/// `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double`. The
-/// XDG Base Directory Specification says to ignore a relative `XDG_STATE_HOME`.
+/// `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double`, or
+/// `%LOCALAPPDATA%\azure-double` on Windows. The XDG Base Directory Specification says to
+/// ignore a relative `XDG_STATE_HOME`.
 pub(super) fn state_directory() -> Option<PathBuf> {
     let absolute = |name| {
         env::var_os(name)
@@ -146,7 +154,13 @@ pub(super) fn state_directory() -> Option<PathBuf> {
     };
     absolute("XDG_STATE_HOME")
         .map(|state| state.join("azure-double"))
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/state/azure-double")))
+        .or_else(|| {
+            if cfg!(windows) {
+                absolute("LOCALAPPDATA").map(|local| local.join("azure-double"))
+            } else {
+                absolute("HOME").map(|home| home.join(".local/state/azure-double"))
+            }
+        })
 }
 
 #[expect(
@@ -192,19 +206,90 @@ fn env_settings(state: &Path) -> io::Result<ExitCode> {
     }
     io::stdout().lock().write_all(&output)?;
     if let Some(other) = other_file {
-        writeln!(
-            io::stderr().lock(),
-            "NODE_EXTRA_CA_CERTS already names {}, and Node.js reads only one such file, so the \
-             settings leave it unchanged. Node.js programs trust the installation root only if \
-             that file also holds the certificate in {}.",
-            Path::new(&other).display(),
-            published.file().display()
-        )?;
+        keeps_node_file(Path::new(&other), published.file())?;
     }
     Ok(ExitCode::SUCCESS)
 }
 
-#[cfg(not(unix))]
+/// Prints PowerShell lines for `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` that name the
+/// published root certificate. `SSL_CERT_DIR` keeps the directories it already names after ours.
+#[cfg(windows)]
+fn env_settings(state: &Path) -> io::Result<ExitCode> {
+    let published = match InstallationRoot::load_or_create(state, now())
+        .and_then(|root| root.publish_certificate(state))
+    {
+        Ok(published) => published,
+        Err(error) => return fail(error),
+    };
+    let not_unicode = |path: &Path| {
+        fail(format!(
+            "azure-double certificate env can't write {} as PowerShell text, because the name \
+             isn't valid Unicode.",
+            path.display()
+        ))
+    };
+    let Some(ours) = published.directory().to_str() else {
+        return not_unicode(published.directory());
+    };
+    let Some(file) = published.file().to_str() else {
+        return not_unicode(published.file());
+    };
+    let existing = env::var_os("SSL_CERT_DIR").unwrap_or_default();
+    let Some(existing) = existing.to_str() else {
+        return fail(
+            "SSL_CERT_DIR isn't valid Unicode, so azure-double certificate env can't keep the \
+             directories it names.",
+        );
+    };
+    let mut directories = vec![ours];
+    for directory in existing.split(';') {
+        if !directory.is_empty() && !directories.contains(&directory) {
+            directories.push(directory);
+        }
+    }
+    let mut output = powershell_line("SSL_CERT_DIR", &directories.join(";"));
+
+    let other_file = env::var_os("NODE_EXTRA_CA_CERTS")
+        .filter(|other| !other.is_empty() && other.as_os_str() != published.file().as_os_str());
+    if other_file.is_none() {
+        output.push_str(&powershell_line("NODE_EXTRA_CA_CERTS", file));
+    }
+    io::stdout().lock().write_all(output.as_bytes())?;
+    if let Some(other) = other_file {
+        keeps_node_file(Path::new(&other), published.file())?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Says that the settings leave `NODE_EXTRA_CA_CERTS` naming `other` rather than `ours`.
+#[cfg(any(unix, windows))]
+fn keeps_node_file(other: &Path, ours: &Path) -> io::Result<()> {
+    writeln!(
+        io::stderr().lock(),
+        "NODE_EXTRA_CA_CERTS already names {}, and Node.js reads only one such file, so the \
+         settings leave it unchanged. Node.js programs trust the installation root only if that \
+         file also holds the certificate in {}.",
+        other.display(),
+        ours.display()
+    )
+}
+
+/// `$env:NAME = 'value'`, with each quotation mark PowerShell treats as `'` doubled, so
+/// PowerShell sets the variable to exactly `value`.
+#[cfg(windows)]
+fn powershell_line(name: &str, value: &str) -> String {
+    let mut line = format!("$env:{name} = '");
+    for character in value.chars() {
+        if matches!(character, '\'' | '\u{2018}'..='\u{201B}') {
+            line.push(character);
+        }
+        line.push(character);
+    }
+    line.push_str("'\n");
+    line
+}
+
+#[cfg(not(any(unix, windows)))]
 fn env_settings(state: &Path) -> io::Result<ExitCode> {
     fail(azure_double_tls::RootError::Unsupported {
         path: state.to_owned(),
@@ -280,5 +365,15 @@ mod tests {
     fn export_lines_quote_for_a_posix_shell() {
         assert_eq!(export_line("A", b"/x y"), b"export A='/x y'\n");
         assert_eq!(export_line("A", b"it's"), b"export A='it'\\''s'\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_lines_double_every_single_quotation_mark() {
+        assert_eq!(powershell_line("A", r"C:\x y"), "$env:A = 'C:\\x y'\n");
+        assert_eq!(
+            powershell_line("A", "it's \u{2019}$HOME"),
+            "$env:A = 'it''s \u{2019}\u{2019}$HOME'\n"
+        );
     }
 }
