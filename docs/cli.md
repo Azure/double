@@ -8,6 +8,53 @@ For scripts, use `azure-double --version`. It writes one line to standard output
 
 An unknown command, unknown option, or extra argument exits with status `2`. The CLI names the unexpected argument on standard error and leaves standard output empty. Run `azure-double --help` to check the spelling and syntax.
 
+## Install the CLI
+
+A release of Azure Double for Linux on x86-64 has three files, which [cargo xtask package](xtask.md#cargo-xtask-package) builds:
+
+| File | What it holds |
+|---|---|
+| `azure-double-<version>-x86_64-unknown-linux-gnu-install.sh` | The installer: a shell script followed by the files it installs |
+| `azure-double-<version>-x86_64-unknown-linux-gnu.tar.gz` | The same files in a `tar.gz` archive |
+| `SHA256SUMS` | The SHA-256 checksum of the other two files |
+
+Both install the same files under a prefix: the executable `bin/azure-double`, and `share/doc/azure-double/LICENSE` and `share/doc/azure-double/THIRD-PARTY-NOTICES.txt`.
+
+To install, check the files and run the installer with `sh`. The installer needs no network, compiler, or container engine. It needs only `sh` and the core utilities `id`, `mkdir`, `tail`, `head`, `chmod`, `mv`, and `rm`, so it also works where `tar` and `gzip` aren't installed, as in the Azure Linux 4 core image. Then run `azure-double` in the same shell:
+
+```console
+$ sha256sum --check SHA256SUMS
+azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh: OK
+azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
+$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+$ azure-double --version
+azure-double 0.1.0
+```
+
+Where the installer puts the files depends on the account that runs it:
+
+- As root, it installs under `/usr/local`, so `azure-double` is in `/usr/local/bin`, which is on the default `PATH` of every account.
+- As any other account, it installs under `~/.local`, so `azure-double` is in `~/.local/bin`. On Azure Linux, the `~/.bashrc` that a new account gets from `/etc/skel` puts `~/.local/bin` on the `PATH` of every Bash login shell.
+
+The installer installs only into a directory that's already on `PATH`, so the command works by name right away. When `~/.local/bin` isn't on `PATH`, it installs nothing, names the directory, and exits with status `1`:
+
+```console
+$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+azure-double: /home/dev/.local/bin is not on PATH, so nothing was installed.
+Add /home/dev/.local/bin to PATH and run this installer again, or run it as root to install into /usr/local/bin.
+$ echo "exit $?"
+exit 1
+```
+
+Running the installer again replaces the installed files. To uninstall, delete `bin/azure-double` and the `share/doc/azure-double` directory under the prefix.
+
+On a machine with `tar`, the archive unpacks into a prefix in one command. It holds one directory, named like the archive without `.tar.gz`, and `--strip-components=1` drops that directory's name:
+
+```shell
+tar -xzf azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz -C /usr/local --strip-components=1
+```
+
 ## Build the CLI
 
 The [Rust workspace](../CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the executable. From the repository root:
