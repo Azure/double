@@ -26,6 +26,7 @@ mod respond;
 mod routes;
 mod stop;
 
+pub(crate) use respond::BODY_LIMIT;
 use respond::Served;
 use routes::Routes;
 use stop::Stop;
