@@ -180,8 +180,8 @@ fn configure(portal: &str, authority: &Value) {
         }), None).0, 200);
     assert_eq!(request_at(portal, "PUT", "/api/management/key-vault/configuration", &json!({
             "document": {
-                "tenant": tenant, "authority": authority["origin"], "authorityCertificate": authority["root"],
-                "time": 1_800_000_000,
+                "tenant": tenant, "authority": authority["origin"],
+                "time": authority["time"],
                 "grants": {principal: ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]}
             }
         }), None).0, 200);

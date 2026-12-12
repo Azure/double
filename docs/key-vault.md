@@ -10,7 +10,6 @@ Import a synthetic tenant through [the shared tenant management API](management.
 | --- | --- |
 | `tenant` | The imported tenant's synthetic ID. |
 | `authority` | The test issuer's HTTP or HTTPS loopback origin, with a trailing slash. |
-| `authorityCertificate` | The issuer's public PEM root certificate when its origin uses HTTPS. |
 | `grants` | An object mapping user, service-principal object or direct-member group IDs to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
 | `time` | An optional fixed UTC epoch integer for service time and token validation. Without it, the provider follows the host clock. |
 | `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |
@@ -25,7 +24,9 @@ The provider implements the request and response fields in the pinned [secrets c
 
 Disabled versions deny retrieval. Secret `exp` and `nbf` properties alone do not deny retrieval, following [About Azure Key Vault secrets](https://learn.microsoft.com/en-us/azure/key-vault/secrets/about-secrets). Deletion retains every version and returns recovery metadata using service time. Recovery restores those versions. Purge removes the deleted name. Backup bytes use an opaque local emulator format; restoring them into the same vault preserves version identifiers, values and properties. Azure backup interoperability is not implemented.
 
-The tests under `tests/acceptance/key-vault/` use `azure-keyvault-secrets` `4.7.0` and `4.12.0`, and `Azure.Security.KeyVault.Secrets` `4.12.0`. Their issuer generates RSA keys in memory and serves discovery and signing keys over HTTP. HTTPS tests export the product's installation root and keep certificate validation enabled. The public HTTP backup regressions also need the .NET 10 SDK for their test issuer.
+The tests under `tests/acceptance/key-vault/` target `azure-keyvault-secrets` `4.7.0` and `4.12.0`, and `Azure.Security.KeyVault.Secrets` `4.12.0`. Their issuer generates RSA keys in memory, serves discovery and signing keys over HTTP, and serves the SDK's token endpoint over HTTPS. The issuer validates its SDK tokens with `Microsoft.IdentityModel.JsonWebTokens` `8.23.0`, fetching discovery and its `jwks_uri` before checking signatures, issuer, audience and lifetime. The tests keep token validity within host-time bounds and set service time explicitly. HTTPS tests export the product's installation root and keep certificate validation enabled. The public HTTP backup regressions also need the .NET 10 SDK for their test issuer.
+
+The .NET permission test uses separate application principals for the caller and an observer. For each secret operation it seeds independent state, checks the denied request, compares every active version and deleted-secret response through the observer, then grants the required permission and checks the result. The deleted-secret error test deletes 2 versions before checking `RequestFailedException`. Retry tests create rules through `azure-double fault set` with `Retry-After: 0` and check 4 status attempts without imposing a delay.
 
 ## Client settings
 
@@ -33,6 +34,8 @@ For this data-plane unit, local HTTPS clients may use the documented [`verify_ch
 
 ## Not implemented
 
+- `dotnet-secret-lifecycle-current` and `dotnet-secret-lifecycle-seven-five` await review of their page-size requirement. The pinned client's [collection result](https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/CollectionResults/KeyVaultSecretsClientGetSecretsAsyncCollectionResultOfT.cs) accepts `pageSizeHint` but builds requests with `_maxresults`, which [SecretClient](https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/SecretClient.cs) sets to `default`. A hint of 1 does not request `maxresults=1`.
+- `python-secret-lifecycle-current` and `python-secret-lifecycle-seven-four` await review of `results_per_page=1`. Both pinned releases consume `max_page_size`, not `results_per_page`: see the [4.12.0 client source](https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_client.py) and [4.7.0 client source](https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_client.py). A result from `max_page_size` does not establish the locked action.
 - `token-version-and-audience-matrix` remains open because its validation record leaves the complete audience and issuer matrix undetermined. The v1 resource and application-ID audiences required by the operator are covered by the named regression test.
 - `disabled-secret-error-and-reenable` remains open because its validation record does not establish the disabled-secret HTTP error or latest-version selection behavior.
 - `missing-and-unsupported-api-version-errors` remains open because its validation record does not establish the proprietary error responses.

@@ -6,25 +6,32 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 
 sealed class Authority : IDisposable
 {
   internal const string Tenant = "11111111-1111-4111-8111-111111111111";
   internal const string Application = "22222222-2222-4222-8222-222222222222";
   internal const string Principal = "33333333-3333-4333-8333-333333333333";
+  internal const string ObserverApplication = "66666666-6666-4666-8666-666666666666";
+  internal const string ObserverPrincipal = "77777777-7777-4777-8777-777777777777";
   internal const string User = "44444444-4444-4444-8444-444444444444";
   internal const string Group = "55555555-5555-4555-8555-555555555555";
-  internal const long Time = 1800000000;
+  internal static readonly long Time = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
   readonly RSA signing = RSA.Create(2048);
   readonly RSA tlsKey = RSA.Create(2048);
   readonly TcpListener listener = new(IPAddress.Loopback, 0);
+  readonly TcpListener metadataListener = new(IPAddress.Loopback, 0);
   readonly CancellationTokenSource stop = new();
   readonly X509Certificate2 certificate;
   readonly bool secure;
   readonly ConcurrentDictionary<string, int> requests = new();
   readonly ConcurrentQueue<string> scopes = new();
   internal string Origin { get; }
+  internal string MetadataOrigin { get; }
   internal string Root { get; }
+  internal bool VersionOne { get; set; }
 
   internal Authority(bool secure = true)
   {
@@ -50,7 +57,10 @@ sealed class Authority : IDisposable
     Root = root.ExportCertificatePem();
     listener.Start();
     Origin = $"{(secure ? "https" : "http")}://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}/";
-    _ = Listen();
+    metadataListener.Start();
+    MetadataOrigin = $"http://localhost:{((IPEndPoint)metadataListener.LocalEndpoint).Port}/";
+    _ = Listen(listener, secure);
+    _ = Listen(metadataListener, false);
   }
 
   internal static string Encode(byte[] bytes) =>
@@ -70,6 +80,13 @@ sealed class Authority : IDisposable
       ["exp"] = Time + 600,
       ["iat"] = Time - 600
     };
+    if (VersionOne)
+    {
+      claims["ver"] = "1.0";
+      claims["appid"] = Application;
+      claims.Remove("azp");
+      claims["iss"] = $"https://sts.windows.net/{Tenant}/";
+    }
     if (changes is not null)
       foreach (var pair in changes)
         claims[pair.Key] = pair.Value?.DeepClone();
@@ -86,30 +103,53 @@ sealed class Authority : IDisposable
     ["scopes"] = new JsonArray(scopes.Select(scope => (JsonNode?)JsonValue.Create(scope)).ToArray())
   };
 
-  async Task Listen()
+  internal async Task Verify(string token, bool versionOne = false)
+  {
+    using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+    var discovery = JsonNode.Parse(await http.GetStringAsync(
+        $"{MetadataOrigin}{Tenant}/v2.0/.well-known/openid-configuration"))!;
+    var keys = new JsonWebKeySet(await http.GetStringAsync(discovery["jwks_uri"]!.GetValue<string>()));
+    var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, new TokenValidationParameters
+    {
+      RequireSignedTokens = true,
+      ValidateIssuerSigningKey = true,
+      IssuerSigningKeys = keys.GetSigningKeys(),
+      ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+      ValidateIssuer = true,
+      ValidIssuer = versionOne ? $"https://sts.windows.net/{Tenant}/" : discovery["issuer"]!.GetValue<string>(),
+      ValidateAudience = true,
+      ValidAudiences = ["https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"],
+      ValidateLifetime = true,
+      RequireExpirationTime = true,
+      ClockSkew = TimeSpan.Zero
+    });
+    if (!result.IsValid) throw new InvalidOperationException("The generated test token failed validation.");
+  }
+
+  async Task Listen(TcpListener source, bool useTls)
   {
     while (!stop.IsCancellationRequested)
     {
       TcpClient client;
-      try { client = await listener.AcceptTcpClientAsync(stop.Token); }
+      try { client = await source.AcceptTcpClientAsync(stop.Token); }
       catch (OperationCanceledException) { break; }
-      _ = ServeReported(client);
+      _ = ServeReported(client, useTls);
     }
   }
 
-  async Task ServeReported(TcpClient client)
+  async Task ServeReported(TcpClient client, bool useTls)
   {
-    try { await Serve(client); }
+    try { await Serve(client, useTls); }
     catch (Exception error)
     {
       Console.Error.WriteLine($"Test authority connection failed ({error.GetType().Name}: {error.Message}).");
     }
   }
 
-  async Task Serve(TcpClient client)
+  async Task Serve(TcpClient client, bool useTls)
   {
     using (client)
-    using (var stream = secure ? new SslStream(client.GetStream()) : (Stream)client.GetStream())
+    using (var stream = useTls ? new SslStream(client.GetStream()) : (Stream)client.GetStream())
     {
       if (stream is SslStream tls)
         await tls.AuthenticateAsServerAsync(certificate, false, false);
@@ -134,7 +174,7 @@ sealed class Authority : IDisposable
         response = new JsonObject
         {
           ["issuer"] = $"{Origin}{Tenant}/v2.0",
-          ["jwks_uri"] = $"{Origin}{Tenant}/discovery/v2.0/keys",
+          ["jwks_uri"] = $"{MetadataOrigin}{Tenant}/discovery/v2.0/keys",
           ["authorization_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/authorize",
           ["token_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/token"
         };
@@ -160,9 +200,16 @@ sealed class Authority : IDisposable
             field.Split('=', 2)).ToDictionary(field => field[0],
             field => Uri.UnescapeDataString(field[1].Replace('+', ' ')));
         scopes.Enqueue(form["scope"]);
+        var caller = form["client_id"];
+        var token = Mint(new JsonObject
+        {
+          ["oid"] = caller == ObserverApplication ? ObserverPrincipal : Principal,
+          [VersionOne ? "appid" : "azp"] = caller
+        });
+        await Verify(token, VersionOne);
         response = new JsonObject
         {
-          ["access_token"] = Mint(),
+          ["access_token"] = token,
           ["token_type"] = "Bearer",
           ["expires_in"] = 3600
         };
@@ -183,6 +230,7 @@ sealed class Authority : IDisposable
   {
     stop.Cancel();
     listener.Stop();
+    metadataListener.Stop();
     certificate.Dispose();
     signing.Dispose();
     tlsKey.Dispose();

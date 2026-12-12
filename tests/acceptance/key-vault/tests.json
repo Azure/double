@@ -28,11 +28,11 @@
     "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_retries_transient_reads"
   ],
   "access-policy-secret-permissions": [
-    "tests/acceptance/key-vault/run.py::test_operation_permissions_and_principal_grants"
+    "tests/acceptance/key-vault/dotnet/Permissions.cs::test_access_policy_secret_permissions"
   ],
   "portal-cli-and-sdk-share-secret-state": [],
   "deleted-secret-not-found-error": [
-    "tests/acceptance/key-vault/run.py::test_missing_secret_client_error"
+    "tests/acceptance/key-vault/dotnet/Permissions.cs::test_deleted_secret_not_found"
   ],
   "python-secret-lifecycle-seven-four": [
     "tests/acceptance/key-vault/run.py::test_secret_version_lifecycle_legacy"

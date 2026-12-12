@@ -24,7 +24,7 @@ APPLICATION = "22222222-2222-4222-8222-222222222222"
 PRINCIPAL = "33333333-3333-4333-8333-333333333333"
 USER = "44444444-4444-4444-8444-444444444444"
 GROUP = "55555555-5555-4555-8555-555555555555"
-TIME = 1800000000
+TIME = int(time.time())
 PERMISSIONS = ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]
 
 
@@ -45,9 +45,12 @@ class Observe(RequestsTransport):
         response = super().send(request, **kwargs)
         call["status"] = response.status_code
         call["challenge"] = response.headers.get("WWW-Authenticate")
+        call["retry_after"] = response.headers.get("Retry-After")
         call["empty"] = not response.body()
         if response.body():
             document = json.loads(response.text())
+            call["error_body"] = isinstance(document.get("error"), dict)
+            call["secret_value"] = "value" in document and isinstance(document["value"], str)
             items = document.get("value")
             if isinstance(items, list):
                 call["list_values"] = any("value" in item for item in items)
@@ -96,7 +99,7 @@ class Cases(unittest.TestCase):
         response = self.http.post(self.portal + "api/management/tenants", json={"document": document}, timeout=10)
         self.assertEqual(response.status_code, 200)
         self.configuration = {
-            "tenant": TENANT, "authority": self.authority, "authorityCertificate": authority["root"],
+            "tenant": TENANT, "authority": authority["metadata"],
             "time": TIME, "grants": {PRINCIPAL: PERMISSIONS, USER: PERMISSIONS},
         }
         self.etag = None
@@ -268,25 +271,35 @@ class Cases(unittest.TestCase):
     def test_get_outside_secret_validity_window(self):
         from datetime import datetime, timezone
         for name, properties in [
-            ("expired-secret", {"expires_on": datetime.fromtimestamp(TIME - 1, timezone.utc)}),
-            ("future-secret", {"not_before": datetime.fromtimestamp(TIME + 1, timezone.utc)}),
+            ("expired-secret", {"expires_on": datetime.fromtimestamp(TIME - 3600, timezone.utc)}),
+            ("future-secret", {"not_before": datetime.fromtimestamp(TIME + 3600, timezone.utc)}),
         ]:
             secret = self.client.set_secret(name, "synthetic-validity", **properties)
-            self.assertEqual(self.client.get_secret(name).value, secret.value)
-            self.assertEqual(self.client.get_secret(name, secret.properties.version).value, secret.value)
+            for version in [None, secret.properties.version]:
+                read = self.client.get_secret(name, version)
+                self.assertEqual(read.value, secret.value)
+                for attribute, expected in properties.items():
+                    self.assertEqual(getattr(read.properties, attribute), expected)
 
     def test_https_challenge_restores_write_content(self):
-        created = self.client.set_secret("sample-secret", "synthetic-challenge")
-        self.assertTrue(created.get_raw_response().headers.get("x-ms-request-id"))
+        headers = {}
+        self.client.set_secret(
+            "sample-secret", "synthetic-challenge", content_type="text/plain",
+            tags={"purpose": "acceptance"},
+            raw_response_hook=lambda response: headers.update(response.http_response.headers))
+        self.assertTrue(headers.get("x-ms-request-id"))
         writes = [call for call in self.observer.calls if call["method"] == "PUT"]
         self.assertGreaterEqual(len(writes), 2)
         self.assertEqual((writes[0]["authenticated"], writes[0]["content"], writes[0]["status"]),
                          (False, False, 401))
+        self.assertTrue(writes[0]["challenge"].lower().startswith("bearer "))
         self.assertIn("authorization=", writes[0]["challenge"])
         self.assertIn('resource="https://vault.azure.net"', writes[0]["challenge"])
         self.assertEqual((writes[-1]["authenticated"], writes[-1]["content"], writes[-1]["status"]),
                          (True, True, 200))
-        self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-challenge")
+        read = self.client.get_secret("sample-secret")
+        self.assertEqual((read.value, read.properties.content_type, read.properties.tags),
+                         ("synthetic-challenge", "text/plain", {"purpose": "acceptance"}))
         self.assertEqual(len(list(self.client.list_properties_of_secret_versions("sample-secret"))), 1)
         stats = self.http.get(self.authority + "stats", timeout=10).json()
         self.assertIn("https://vault.azure.net/.default", stats["scopes"])
@@ -347,9 +360,11 @@ class Cases(unittest.TestCase):
         return active, deleted, values
 
     def test_rejected_bearer_tokens_do_not_mutate(self):
+        baseline = self.client.set_secret("sample-secret", "synthetic-baseline")
+        self.assertEqual(self.client.get_secret(baseline.name).value, baseline.value)
         good = self.mint()
         forged = good.rsplit(".", 1)[0] + "." + base64.urlsafe_b64encode(bytes(256)).decode().rstrip("=")
-        tokens = [None, self.mint(aud="https://invalid.example"), forged,
+        tokens = [None, "malformed-bearer", self.mint(aud="https://invalid.example"), forged,
                   self.mint(iss="https://invalid.example"), self.mint(tid=str(uuid.uuid4())),
                   self.mint(exp=TIME - 1), self.mint(nbf=TIME + 1)]
         for index in range(12):
@@ -359,6 +374,7 @@ class Cases(unittest.TestCase):
                     before = self.snapshot()
                     response = self.call(method, path, body, token)
                     self.assertEqual(response.status_code, 401)
+                    self.assertTrue(response.headers["WWW-Authenticate"].lower().startswith("bearer "))
                     self.assertIn("authorization=", response.headers["WWW-Authenticate"])
                     self.assertIn('resource="https://vault.azure.net"', response.headers["WWW-Authenticate"])
                     self.assertIsInstance(response.json()["error"]["message"], str)
@@ -403,11 +419,14 @@ class Cases(unittest.TestCase):
 
     def fault(self, status, path):
         name = "fault-" + uuid.uuid4().hex
-        response = self.http.put(self.portal + "api/management/faults/" + name, json={
-            "host": "keyVault", "path": path, "method": "GET", "status": status,
-            "count": 1000, "retryAfter": 1,
-            "body": {"error": {"code": "SyntheticFault", "message": "Injected test fault."}},
-        }, timeout=10)
+        subprocess.run([
+            os.environ.get("AZURE_DOUBLE_BIN", "azure-double"), "fault", "set",
+            "--name", name, "--host", "keyVault", "--path", path, "--method", "GET",
+            "--status", str(status), "--count", "1000", "--retry-after", "0",
+            "--body", '{"error":{"code":"SyntheticFault","message":"Injected test fault."}}',
+            "--portal", self.portal, "--output", "json",
+        ], check=True, capture_output=True, text=True, timeout=30)
+        response = self.http.get(self.portal + "api/management/faults/" + name, timeout=10)
         self.assertEqual(response.status_code, 200)
         return name, response.headers["ETag"]
 
@@ -425,12 +444,13 @@ class Cases(unittest.TestCase):
         for status in [429, 503]:
             rule = self.fault(status, "/secrets/sample-secret/")
             self.observer.calls.clear()
-            start = time.monotonic()
             with self.assertRaises(HttpResponseError) as error:
                 self.client.get_secret("sample-secret")
             self.assertEqual(error.exception.status_code, status)
             self.assertEqual(len(self.observer.calls), 4)
-            self.assertGreaterEqual(time.monotonic() - start, 3)
+            self.assertTrue(all(call["status"] == status and call["retry_after"] == "0"
+                                and call["error_body"] and not call["secret_value"]
+                                for call in self.observer.calls))
             self.remove_fault(rule)
             self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-retries")
 
@@ -480,7 +500,11 @@ class Cases(unittest.TestCase):
         self.client.begin_delete_secret(secret.name).wait()
         with self.assertRaises(HttpResponseError):
             self.client.purge_deleted_secret(secret.name)
-        self.assertEqual(self.client.get_deleted_secret(secret.name).name, secret.name)
+        deleted = self.client.get_deleted_secret(secret.name)
+        self.assertEqual(deleted.name, secret.name)
+        self.assertEqual(deleted.properties.version, secret.properties.version)
+        self.assertEqual(int(deleted.deleted_date.timestamp()), TIME)
+        self.assertEqual(int(deleted.scheduled_purge_date.timestamp()), TIME + 90 * 86400)
         self.client.begin_recover_deleted_secret(secret.name).wait()
         self.assertEqual(self.client.get_secret(secret.name, secret.properties.version).value,
                          "synthetic-protected")

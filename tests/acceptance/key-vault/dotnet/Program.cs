@@ -11,7 +11,10 @@ using Azure.Security.KeyVault.Secrets;
 if (args.Length == 1 && args[0] == "issuer")
 {
   using var issuer = new Authority();
-  Console.WriteLine(new JsonObject { ["origin"] = issuer.Origin, ["root"] = issuer.Root }.ToJsonString());
+  Console.WriteLine(new JsonObject
+  {
+    ["origin"] = issuer.Origin, ["metadata"] = issuer.MetadataOrigin, ["root"] = issuer.Root
+  }.ToJsonString());
   await Task.Delay(Timeout.Infinite);
   return;
 }
@@ -23,9 +26,10 @@ catch (Exception error)
   Environment.ExitCode = 1;
 }
 
-static class Tests
+static partial class Tests
 {
   internal static readonly List<Uri> Requests = [];
+  internal static readonly List<(int Status, string? RetryAfter, bool DisclosesValue)> FaultResponses = [];
   internal static void Check(bool condition, string message)
   {
     if (!condition) throw new InvalidOperationException(message);
@@ -78,6 +82,13 @@ static class Tests
         await test_dotnet_retries_transient_reads(client, server, http); break;
       case "test_local_application_https_origin":
         await test_local_application_https_origin(client, server); break;
+      case "test_deleted_secret_not_found":
+        await test_deleted_secret_not_found(client); break;
+      case "test_access_policy_secret_permissions":
+        await test_access_policy_secret_permissions(client, server, http, issuer); break;
+      case "test_version_one_access_token":
+        issuer.VersionOne = true;
+        await test_version_one_access_token(client); break;
       default: throw new ArgumentException($"Unknown test: {test}");
     }
     Console.WriteLine($"{test}: passed");
@@ -133,10 +144,18 @@ static class Tests
 
   sealed class TraceHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
   {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
       Tests.Requests.Add(request.RequestUri!);
-      return base.SendAsync(request, cancellationToken);
+      var response = await base.SendAsync(request, cancellationToken);
+      if ((int)response.StatusCode is 429 or 503)
+      {
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        FaultResponses.Add(((int)response.StatusCode,
+            response.Headers.TryGetValues("Retry-After", out var values) ? values.Single() : null,
+            body.Contains("synthetic-retry")));
+      }
+      return response;
     }
   }
 
@@ -195,12 +214,14 @@ static class Tests
     {
       var rule = await server.Fault(http, status, "/secrets/sample-secret");
       Requests.Clear();
-      var started = Stopwatch.StartNew();
+      FaultResponses.Clear();
       try { await client.GetSecretAsync("sample-secret"); throw new InvalidOperationException("Persistent fault succeeded."); }
       catch (RequestFailedException error) { Check(error.Status == status, "The injected status reaches the client."); }
       Check(Requests.Count(uri => uri.AbsolutePath == "/secrets/sample-secret") == 4,
           "Each persistent fault causes the initial attempt and 3 retries.");
-      Check(started.Elapsed >= TimeSpan.FromSeconds(3), "Retry-After controls retry delays.");
+      Check(FaultResponses.Count == 4 && FaultResponses.All(
+          response => response.Status == status && response.RetryAfter == "0" && !response.DisclosesValue),
+          "Every fault preserves the injected status and Retry-After without returning a secret value.");
       await server.RemoveFault(http, rule);
       Check((await client.GetSecretAsync("sample-secret")).Value.Value == "synthetic-retry", "Removing a fault preserves state.");
     }
@@ -262,24 +283,30 @@ sealed class Product : IDisposable
         ["displayName"] = "Synthetic Tenant",
         ["verifiedDomains"] = new JsonArray(new JsonObject { ["name"] = "synthetic.example", ["isDefault"] = true })
       },
-      ["servicePrincipals"] = new JsonArray(new JsonObject
-      {
-        ["id"] = Authority.Principal,
-        ["appId"] = Authority.Application,
-        ["displayName"] = "Synthetic Application"
-      })
+      ["servicePrincipals"] = new JsonArray(
+        new JsonObject
+        {
+          ["id"] = Authority.Principal, ["appId"] = Authority.Application,
+          ["displayName"] = "Synthetic Application"
+        },
+        new JsonObject
+        {
+          ["id"] = Authority.ObserverPrincipal, ["appId"] = Authority.ObserverApplication,
+          ["displayName"] = "Synthetic Observer"
+        })
     };
     var imported = await http.PostAsync($"{Portal}api/management/tenants", Json(new JsonObject { ["document"] = document }));
     Tests.Check(imported.IsSuccessStatusCode, "The shared tenant imports.");
     var config = new JsonObject
     {
       ["tenant"] = Authority.Tenant,
-      ["authority"] = authority.Origin,
-      ["authorityCertificate"] = authority.Root,
+      ["authority"] = authority.MetadataOrigin,
       ["time"] = Authority.Time,
       ["grants"] = new JsonObject
       {
         [Authority.Principal] =
+            new JsonArray("set", "get", "list", "delete", "recover", "purge", "backup", "restore"),
+        [Authority.ObserverPrincipal] =
             new JsonArray("set", "get", "list", "delete", "recover", "purge", "backup", "restore")
       }
     };
@@ -292,26 +319,38 @@ sealed class Product : IDisposable
   internal async Task<(string Name, string Version)> Fault(HttpClient http, int status, string path)
   {
     var name = $"retry-{Guid.NewGuid():N}";
-    var body = new JsonObject
+    var command = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var argument in new[]
     {
-      ["host"] = "keyVault",
-      ["path"] = path,
-      ["method"] = "GET",
-      ["status"] = status,
-      ["count"] = 1000,
-      ["retryAfter"] = 1,
-      ["body"] = new JsonObject
-      {
-        ["error"] = new JsonObject
-        {
-          ["code"] = "SyntheticFault",
-          ["message"] = "Injected test fault."
-        }
-      }
-    };
-    var response = await http.PutAsync($"{Portal}api/management/faults/{name}", Json(body));
-    Tests.Check(response.IsSuccessStatusCode, "The fault configures through the base surface.");
+      "fault", "set", "--name", name, "--host", "keyVault", "--method", "GET",
+      "--path", path, "--status", status.ToString(), "--count", "1000",
+      "--retry-after", "0", "--body",
+      """{"error":{"code":"SyntheticFault","message":"Injected test fault."}}""",
+      "--portal", Portal, "--output", "json"
+    }) command.ArgumentList.Add(argument);
+    using var process = Process.Start(command)!;
+    var output = process.StandardOutput.ReadToEndAsync();
+    var errors = process.StandardError.ReadToEndAsync();
+    await process.WaitForExitAsync();
+    await output;
+    Tests.Check(process.ExitCode == 0, $"The fault CLI succeeds: {await errors}");
+    using var response = await http.GetAsync($"{Portal}api/management/faults/{name}");
+    Tests.Check(response.IsSuccessStatusCode, "The configured rule can be read.");
     return (name, response.Headers.ETag!.ToString());
+  }
+
+  internal async Task Permissions(HttpClient http, params string[] permissions)
+  {
+    using var current = await http.GetAsync($"{Portal}api/management/key-vault/configuration");
+    Tests.Check(current.IsSuccessStatusCode, "The test reads its vault configuration.");
+    var record = JsonNode.Parse(await current.Content.ReadAsStringAsync())!;
+    var document = record["document"]!.DeepClone();
+    document["grants"]![Authority.Principal] = new JsonArray(
+        permissions.Select(permission => (JsonNode?)JsonValue.Create(permission)).ToArray());
+    using var request = new HttpRequestMessage(HttpMethod.Put, $"{Portal}api/management/key-vault/configuration");
+    request.Headers.TryAddWithoutValidation("If-Match", current.Headers.ETag!.ToString());
+    request.Content = Json(new JsonObject { ["document"] = document });
+    Tests.Check((await http.SendAsync(request)).IsSuccessStatusCode, "The test updates operation permissions.");
   }
 
   internal async Task RemoveFault(HttpClient http, (string Name, string Version) rule)

@@ -54,6 +54,16 @@ class Handler(BaseHTTPRequestHandler):
     self.reply(product.ready)
 
   def do_POST(self):
+    if self.path == "/command":
+      body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+      args = body["args"]
+      if args[:2] != ["fault", "set"]:
+        self.send_error(400)
+        return
+      result = subprocess.run(["/usr/local/bin/azure-double", *args],
+                  capture_output=True, text=True, timeout=20)
+      self.reply({"stdout": result.stdout, "stderr": result.stderr, "exit_code": result.returncode})
+      return
     if self.path != "/start":
       self.send_error(404)
       return
