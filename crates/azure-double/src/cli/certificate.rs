@@ -43,7 +43,7 @@ Options:
 
 const HELP_COMMAND: &str = "azure-double certificate --help";
 
-const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation root in \
+pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation root in \
 $XDG_STATE_HOME/azure-double, or in $HOME/.local/state/azure-double when XDG_STATE_HOME isn't \
 an absolute path. Neither XDG_STATE_HOME nor HOME is an absolute path, so set one of them.";
 
@@ -138,7 +138,7 @@ fn refused_under_sudo(sudo_uid: Option<&OsStr>) -> bool {
 /// The directory for Azure Double's state: `$XDG_STATE_HOME/azure-double` when
 /// `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double`. The
 /// XDG Base Directory Specification says to ignore a relative `XDG_STATE_HOME`.
-fn state_directory() -> Option<PathBuf> {
+pub(super) fn state_directory() -> Option<PathBuf> {
     let absolute = |name| {
         env::var_os(name)
             .map(PathBuf::from)
@@ -151,9 +151,9 @@ fn state_directory() -> Option<PathBuf> {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "a new installation root is valid from the current time"
+    reason = "a new installation root, and each leaf it issues, is valid from the current time"
 )]
-fn now() -> SystemTime {
+pub(super) fn now() -> SystemTime {
     SystemTime::now()
 }
 
