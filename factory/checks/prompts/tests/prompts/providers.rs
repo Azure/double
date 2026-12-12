@@ -78,6 +78,9 @@ fn vault_discovery() -> Value {
             "examples": []
         }));
     discovery["dependencies"] = json!([dependency()]);
+    for form in discovery["credential_forms"].as_array_mut().unwrap() {
+        form["operations"] = json!(["GetSecret"]);
+    }
     discovery
 }
 

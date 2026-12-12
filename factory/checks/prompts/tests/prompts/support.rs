@@ -191,7 +191,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        self.check_under(Some("3"), step, output, inputs)
+        self.check_under(Some("4"), step, output, inputs)
     }
 
     /// Checks `output` as a run pinned to the first workflow does: without `--contract`.
@@ -204,7 +204,8 @@ impl Tree {
         self.check_under(None, step, output, inputs)
     }
 
-    fn check_under(
+    /// Checks `output` as a run that started under `contract` does; `None` passes no version.
+    pub(crate) fn check_under(
         &self,
         contract: Option<&str>,
         step: &str,

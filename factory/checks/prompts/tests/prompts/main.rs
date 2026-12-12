@@ -18,6 +18,7 @@ mod coverage;
 mod docs;
 mod early;
 mod external;
+mod forms;
 mod late;
 mod proof;
 mod providers;
@@ -162,6 +163,22 @@ const TESTS: &[(&str, fn())] = &[
     (
         "scenarios_cover_every_use_case_item",
         usecase::scenarios_cover_every_use_case_item,
+    ),
+    (
+        "every_credential_form_is_locked_or_unsupported",
+        forms::every_credential_form_is_locked_or_unsupported,
+    ),
+    (
+        "credential_bearing_scenario_names_its_form",
+        forms::credential_bearing_scenario_names_its_form,
+    ),
+    (
+        "credential_form_cites_its_client_source",
+        forms::credential_form_cites_its_client_source,
+    ),
+    (
+        "in_flight_runs_keep_their_credential_contract",
+        forms::in_flight_runs_keep_their_credential_contract,
     ),
     (
         "other_service_operation_is_recorded_as_provided",

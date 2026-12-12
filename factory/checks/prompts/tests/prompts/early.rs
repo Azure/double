@@ -139,10 +139,15 @@ pub(crate) fn locked_scenario_names_its_client() {
     tree.check("write-and-validate-scenarios", &open)
         .passes("write-and-validate-scenarios");
 
-    // A raw-protocol case names the tool that sends the request, at its exact version.
+    // A raw-protocol case names the tool that sends the request, at its exact version. The
+    // tool sends no form a pinned client library builds, so the case names none, and the
+    // library's own case still covers the operation's forms.
     let mut curl = fixture("write-and-validate-scenarios");
-    scenario(&mut curl, "rg-delete")["case"]["client"] =
-        json!({"name": "curl", "version": "8.5.0"});
+    let mut raw = scenario(&mut curl, "rg-delete").clone();
+    raw["case"]["id"] = json!("rg-delete-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw.as_object_mut().unwrap().remove("credential_form");
+    curl["scenarios"].as_array_mut().unwrap().push(raw);
     tree.check("write-and-validate-scenarios", &curl)
         .passes("write-and-validate-scenarios");
 }

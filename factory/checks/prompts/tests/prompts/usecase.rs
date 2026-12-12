@@ -241,18 +241,18 @@ pub(crate) fn scenarios_cover_every_use_case_item() {
     let list = complete["scenarios"].as_array_mut().unwrap();
     list.extend([added[0].clone(), added[1].clone(), ids]);
     let read = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
-    complete["unsupported"] = json!([
-        {
+    complete["unsupported"].as_array_mut().unwrap().extend([
+        json!({
             "item": "unsupported-api-version",
             "reason": "The specification read publishes no body for an unsupported api-version.",
             "sources": [read]
-        },
-        {
+        }),
+        json!({
             "item": "rg-operations",
             "names": ["$top"],
             "reason": "The use case's application never sets top, so no released-client call sends it.",
             "sources": [read]
-        }
+        }),
     ]);
     check(&complete).passes("write-and-validate-scenarios");
 

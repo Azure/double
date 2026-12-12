@@ -15,7 +15,7 @@ steps:
     agent: Iris
     inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, run-acceptance]
     output_schema: schemas/docs.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "3", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "4", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
     checks: [docs]
     transitions: { success: complete, failure: write-service-docs }
     limits: { attempts: 3, minutes: 90, spending: 15 }

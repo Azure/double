@@ -31,6 +31,14 @@ Every entry in `{input:select-scope}`'s `requirements` is a block of the use cas
 
 A requirement with no covering required scenario and no `unsupported` entry fails the step, and so does each name that no covering scenario mentions and no `unsupported` entry lists.
 
+Every form in `{input:discover-behavior}`'s `credential_forms` reaches the build on each operation it lists, so cover each form on each of those operations:
+
+- Give every locked or required scenario whose client sends a form to an operation it covers a `credential_form` naming that form's `id`, with that form's client release as the case's `client`. A raw-protocol case through a tool such as curl names no form; it doesn't cover the pinned client's forms. A scenario that leaves it out, names a form discovery didn't record, or names another client release's form fails the step.
+- A locked or required scenario that names the form and covers the operation covers that pair. An open scenario doesn't, because acceptance doesn't run it.
+- When the build won't accept a form, add an `unsupported` entry with the form's `id` as `item`, the `reason`, and the `sources` that `{input:discover-behavior}` read that show it. An `unsupported` entry for a whole operation covers every form it receives.
+
+A form on an operation with no scenario that sends it and no `unsupported` entry fails the step. A build that passes on the one form its scenarios use still rejects every client that sends another.
+
 ## Validate each case
 
 Choose exactly one validation for each case, in this order:
@@ -55,4 +63,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, and `scenarios` with each one's `covers`.
+Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, and `scenarios` with each one's `covers` and, where it covers an operation that receives a credential form, its `credential_form`.

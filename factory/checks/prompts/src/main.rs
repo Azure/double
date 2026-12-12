@@ -8,7 +8,7 @@
 //!   2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The current workflow passes `--contract 3`. A run keeps the contract its workflow named
+//!   The current workflow passes `--contract 4`. A run keeps the contract its workflow named
 //!   when it started; one pinned to a workflow from before contracts were numbered passes none
 //!   and is checked under contract 1. The fields and rules a later contract adds don't fail
 //!   steps that ran under the prompts of their time.
@@ -31,6 +31,7 @@
 mod coverage;
 mod docs;
 mod external;
+mod forms;
 mod late;
 mod markdown;
 mod proof;
@@ -77,7 +78,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 3;
+const CURRENT: u8 = 4;
 
 /// What the command line asks for.
 enum Mode {
@@ -231,6 +232,7 @@ fn check_step(
             let registry = Registry::load(workflow)?;
             let scope = input("select-scope");
             defects.extend(scope::discover(&output, scope, &conditions, &registry));
+            defects.extend(forms::discovered(&output, scope));
         }
         "write-and-validate-scenarios" => {
             defects.extend(scenarios::check(
@@ -238,6 +240,7 @@ fn check_step(
                 input("references"),
                 input("discover-behavior"),
             ));
+            defects.extend(forms::covered(&output, input("discover-behavior")));
             if let Some(scope) = input("select-scope") {
                 if current {
                     defects.extend(coverage::check(&output, scope, input("discover-behavior")));

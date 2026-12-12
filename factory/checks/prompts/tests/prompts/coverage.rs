@@ -160,16 +160,21 @@ pub(crate) fn every_scope_item_has_a_scenario() {
 
     let read = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
     let mut declared = uncovered.clone();
-    declared["unsupported"] = json!([{
+    declared["unsupported"].as_array_mut().unwrap().push(json!({
         "item": "ResourceGroups_List",
         "reason": "Paging is out of this build's scope.",
         "sources": [read]
-    }]);
+    }));
     tree.check("write-and-validate-scenarios", &declared)
         .passes("write-and-validate-scenarios");
 
     let mut unread = declared;
-    unread["unsupported"][0]["sources"] = json!(["https://example.org/unread.md"]);
+    let last = unread["unsupported"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    last["sources"] = json!(["https://example.org/unread.md"]);
     tree.check("write-and-validate-scenarios", &unread)
         .names("write-and-validate-scenarios: untraced-source: unsupported ResourceGroups_List");
 
