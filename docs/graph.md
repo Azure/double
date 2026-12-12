@@ -28,9 +28,9 @@ A missing user returns a Graph JSON error with status 404. Error details use `er
 
 ## Local authentication
 
-The resource server fetches `/{tenant}/v2.0/.well-known/openid-configuration` from the authority origin, then fetches the document's `jwks_uri` over HTTP. The advertised key URL must use the configured authority's scheme and authority. Connections use IPv4 loopback and the configured port, while HTTP and TLS retain the configured hostname. No DNS lookup or redirect can send an authority request to another machine.
+The resource server fetches `/{tenant}/.well-known/openid-configuration` for v1.0 tokens or `/{tenant}/v2.0/.well-known/openid-configuration` for v2.0 tokens from the authority origin, then fetches the document's `jwks_uri` over HTTP. The advertised key URL must use the configured authority's scheme and authority. Connections use IPv4 loopback and the configured port, while HTTP and TLS retain the configured hostname. No DNS lookup or redirect can send an authority request to another machine.
 
-These token rules are **emulator-only**. Do not use them as production guidance for validating Microsoft's proprietary Graph tokens. Graph verifies RS256 with `ring` against the fetched RSA key, the discovery issuer, audience, `nbf` and `exp`. The accepted audiences are `https://graph.microsoft.com` and `00000003-0000-0000-c000-000000000000`. The `tid` must identify a loaded tenant. A delegated token has a nonempty `scp`; its `oid` must resolve to a user in that tenant. An application token has nonempty `roles` and cannot read `/me`. Missing or invalid authentication returns 401 without a user representation.
+These token rules are **emulator-only**. Do not use them as production guidance for validating Microsoft's proprietary Graph tokens. Graph verifies RS256 with `ring` against the fetched RSA key, the discovery issuer, audience, `nbf` and `exp`. A v1.0 token uses the v1 issuer and may use either Graph resource URI audience spelling; a v2.0 token uses the v2 issuer. The accepted audiences are `https://graph.microsoft.com`, `https://graph.microsoft.com/` and `00000003-0000-0000-c000-000000000000`. The `tid` must identify a loaded tenant. A delegated token has a nonempty `scp`; its `oid` must resolve to a user in that tenant. An application token has nonempty `roles` and cannot read `/me`. Missing or invalid authentication returns 401 without a user representation.
 
 The selected scenarios provide sufficient consent explicitly. Route-specific permission enforcement and conditional-access challenge selection are not modeled. No token-signature, issuer, audience, lifetime or HTTPS certificate check is disabled.
 
@@ -60,6 +60,9 @@ The tests also check the authority request paths, continuation origins, action m
 | All groups and security-only user groups | `test_get_transitive_group_ids` |
 | User, group and membership continuation | `test_follow_collection_continuations` |
 | Delegated profile over HTTPS with both audiences and discovery/key fetches | `test_read_own_profile_over_trusted_https` |
+| v1.0 delegated profile | `test_v1_delegated_profile` |
+| v1.0 application-only user read | `test_v1_application_user_read` |
+| v1.0 token with a v2.0 issuer rejected | `test_v1_wrong_issuer_rejected` |
 | Missing, malformed, tampered, wrong-issuer, wrong-audience, expired and future tokens | `test_reject_invalid_authentication` |
 | Missing user and deserialized error details | `test_read_missing_user_error` |
 | Application-only profile rejection | `test_reject_app_only_own_profile` |

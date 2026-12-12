@@ -100,6 +100,15 @@ sealed class Fixture : IAsyncDisposable
         jwks_uri = Issuer + "/" + tenant + "/discovery/v2.0/keys"
       });
     });
+    authority.MapGet("/{tenant}/.well-known/openid-configuration", (string tenant, HttpContext context) =>
+    {
+      AuthorityRequests.Add(context.Request.Path);
+      return Results.Json(new
+      {
+        issuer = Issuer + "/" + tenant + "/",
+        jwks_uri = Issuer + "/" + tenant + "/discovery/v2.0/keys"
+      });
+    });
     authority.MapGet("/{tenant}/discovery/v2.0/keys", (HttpContext context) =>
     {
       AuthorityRequests.Add(context.Request.Path);
@@ -166,18 +175,21 @@ sealed class Fixture : IAsyncDisposable
 
   public string Token(string audience = "https://graph.microsoft.com", string? issuer = null,
       long exp = Now + 3600, long nbf = Now - 60, bool appOnly = false, bool badSignature = false,
-      string? oid = null, string? tenant = null)
+      string? oid = null, string? tenant = null, string version = "2.0")
   {
     var header = B64(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", kid = "test-key" }));
     var claims = new Dictionary<string, object>
     {
       ["tid"] = tenant ?? Tenant,
       ["oid"] = oid ?? U,
-      ["iss"] = issuer ?? Issuer + "/" + Tenant + "/v2.0",
+      ["ver"] = version,
+      ["iss"] = issuer ?? (version == "1.0" ? Issuer + "/" + Tenant + "/" : Issuer + "/" + Tenant + "/v2.0"),
       ["aud"] = audience,
       ["exp"] = exp,
       ["nbf"] = nbf
     };
+    if (version == "1.0") claims["appid"] = "synthetic-client";
+    else if (!appOnly) claims["azp"] = "synthetic-client";
     if (appOnly) claims["roles"] = new[] { "Directory.Read.All" };
     else claims["scp"] = "User.Read Directory.Read.All Group.Read.All User.Read.All";
     var message = header + "." + B64(JsonSerializer.SerializeToUtf8Bytes(claims));

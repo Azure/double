@@ -54,10 +54,16 @@ fn validate(call: &Call<'_>, directory: &Directory) -> Option<Identity> {
         .ok()
         .or_else(|| call.origins.get(Host::Authority).map(str::to_owned))?;
     let authority: http::Uri = authority.parse().ok()?;
+    let version = claims["ver"].as_str().unwrap_or("2.0");
+    let discovery_path = match version {
+        "1.0" => format!("{}/.well-known/openid-configuration", tenant.id()),
+        "2.0" => format!("{}/v2.0/.well-known/openid-configuration", tenant.id()),
+        _ => return None,
+    };
     let discovery = authority_json(&format!(
-        "{}/{}/v2.0/.well-known/openid-configuration",
+        "{}/{}",
         authority.to_string().trim_end_matches('/'),
-        tenant.id()
+        discovery_path
     ))?;
     let keys_url = discovery["jwks_uri"].as_str()?;
     let advertised: http::Uri = keys_url.parse().ok()?;
@@ -85,7 +91,9 @@ fn validate(call: &Call<'_>, directory: &Directory) -> Option<Identity> {
     if claims["iss"].as_str()? != issuer
         || !matches!(
             claims["aud"].as_str()?,
-            "https://graph.microsoft.com" | "00000003-0000-0000-c000-000000000000"
+            "https://graph.microsoft.com"
+                | "https://graph.microsoft.com/"
+                | "00000003-0000-0000-c000-000000000000"
         )
     {
         return None;

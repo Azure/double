@@ -252,8 +252,38 @@ static class Scenarios
       Check(user["id"]!.ToString() == f.U && user["displayName"]!.ToString() == "Before"
           && user["userPrincipalName"]!.ToString() == "member@example.test", "Profile differs");
     }
+
     Check(f.AuthorityRequests.Contains($"/{f.Tenant}/v2.0/.well-known/openid-configuration")
         && f.AuthorityRequests.Contains($"/{f.Tenant}/discovery/v2.0/keys"), "Authority HTTP destinations differ");
+  }
+
+  public static async Task test_v1_delegated_profile(Fixture f)
+  {
+    f.Bearer = f.Token(version: "1.0");
+    var user = await f.Graph.Me.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+    Check(user?.Id == f.U && user.DisplayName == "Before", "v1 delegated profile differs");
+    Check(f.AuthorityRequests.Contains($"/{f.Tenant}/.well-known/openid-configuration"), "v1 discovery was not requested");
+  }
+
+  public static async Task test_v1_application_user_read(Fixture f)
+  {
+    f.Bearer = f.Token(version: "1.0", appOnly: true);
+    var user = await f.Graph.Users[f.U].GetAsync(c => f.Auth(c.Headers));
+    Check(user?.Id == f.U, "v1 application read differs");
+  }
+
+  public static async Task test_v1_wrong_issuer_rejected(Fixture f)
+  {
+    f.Bearer = f.Token(version: "1.0", issuer: f.Issuer + "/" + f.Tenant + "/v2.0");
+    try
+    {
+      await f.Graph.Users[f.U].GetAsync(c => f.Auth(c.Headers));
+      throw new InvalidOperationException("v1 token with v2 issuer succeeded");
+    }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 401 && error.Error?.Code != null, "v1 issuer rejection differs");
+    }
   }
 
   public static async Task test_reject_invalid_authentication(Fixture f)
