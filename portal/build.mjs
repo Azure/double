@@ -7,10 +7,7 @@ const root = new URL("./", import.meta.url);
 const dist = new URL("dist/", root);
 const services = `<section aria-labelledby="services">
         <h2 id="services">Services</h2>
-        <div class="empty">
-          <p class="empty-title">No services installed</p>
-          <p>Installed services appear here.</p>
-        </div>
+        <div id="services-content"><p>Loading the services…</p></div>
       </section>`;
 const status = '<div id="page-status" role="status" aria-live="polite" data-state="loading">Loading…</div>';
 // Each page: its file, its title and navigation label, its content, and the page script, if any,
