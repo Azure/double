@@ -1247,6 +1247,28 @@ fn supply_never_replaces_an_input_version_another_writer_kept() {
     assert_eq!(fs::read_to_string(kept).unwrap(), "gadgets\n");
 }
 
+#[test]
+fn submit_never_replaces_an_output_another_writer_kept() {
+    let s = Scratch::new("kept-output");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    s.next("r");
+    // Another `submit` for the same step kept its output and hasn't written its record yet.
+    let other = s.state.join("runs/r/steps/write/1");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other\n").unwrap();
+
+    s.submit("r", "write", "{\"scenarios\": 1}\n", "2");
+
+    assert_eq!(fs::read_to_string(&other).unwrap(), "other\n");
+    let cited = s.results("r", "write")[0]["output"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(cited, "runs/r/steps/write/1");
+    let kept = fs::read_to_string(s.state.join(&cited)).unwrap();
+    assert_eq!(kept, "{\"scenarios\": 1}\n");
+}
+
 /// Starts run `r` with the state directory given exactly as `state`, from the working tree.
 fn start_with_state(s: &Scratch, state: &str) -> Output {
     fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();

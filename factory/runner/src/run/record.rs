@@ -211,19 +211,21 @@ impl Store {
         }
     }
 
-    /// Retains a step output at `runs/<run-id>/<relative>` and returns that cited location. A
-    /// command step interrupted after this write runs again as the same attempt and replaces the
-    /// file, which no record version cites yet.
-    pub(crate) fn retain(&self, relative: &str, bytes: &[u8]) -> Result<String, String> {
-        let cited = format!("runs/{}/{relative}", self.run);
-        let path = self.path(&cited);
-        let temporary = path.with_extension(format!("{}.tmp", process::id()));
-        path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| synced(&temporary, bytes))
-            .and_then(|()| fs::rename(&temporary, &path))
-            .map_err(|error| format!("cannot retain `{cited}`: {error}"))?;
-        Ok(cited)
+    /// Keeps a step output at `runs/<run-id>/steps/<step>/<number>` and returns that cited
+    /// location. Like an input version, the output takes the first free number from `first` on,
+    /// so a kept output is never replaced. A number already holding the same bytes is reused; a
+    /// number holding other bytes belongs to another `submit` for the step or to a command that
+    /// stopped before writing its record.
+    pub(crate) fn keep_output(
+        &self,
+        step: &str,
+        first: u32,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let cited = format!("runs/{}/steps/{step}", self.run);
+        let number = claim(&self.path(&cited), first, bytes)
+            .map_err(|error| format!("cannot retain an output of step `{step}`: {error}"))?;
+        Ok(format!("{cited}/{number}"))
     }
 
     /// Keeps `bytes` as input `name` at `runs/<run-id>/inputs/<name>/<version>` and returns the
@@ -233,29 +235,37 @@ impl Store {
     /// stopped before writing its record, so the next free version is used.
     pub(crate) fn retain_input(&self, name: &str, first: u32, bytes: &[u8]) -> Result<u32, String> {
         let dir = self.dir().join("inputs").join(name);
-        let temporary = dir.join(format!("{first}.{}.tmp", process::id()));
-        let failed = |error: io::Error| format!("cannot retain input `{name}`: {error}");
-        let written = fs::create_dir_all(&dir).and_then(|()| synced(&temporary, bytes));
-        let claimed = written.map_err(failed).and_then(|()| {
-            let mut version = first;
-            loop {
-                match fs::hard_link(&temporary, dir.join(version.to_string())) {
-                    Ok(()) => return Ok(version),
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                        if fs::read(dir.join(version.to_string())).is_ok_and(|kept| kept == bytes) {
-                            return Ok(version);
-                        }
-                        version = version
-                            .checked_add(1)
-                            .ok_or_else(|| format!("input `{name}` has no free version"))?;
-                    }
-                    Err(error) => return Err(failed(error)),
-                }
-            }
-        });
-        let _ = fs::remove_file(&temporary);
-        claimed
+        claim(&dir, first, bytes).map_err(|error| format!("cannot retain input `{name}`: {error}"))
     }
+}
+
+/// Links `bytes` to the first free numbered file in `dir` from `first` on, or to a file that
+/// already holds the same bytes, and returns its number. The file is complete and synced under
+/// a temporary name before it's linked, and linking fails if the name exists, so no file is
+/// ever replaced.
+fn claim(dir: &Path, first: u32, bytes: &[u8]) -> Result<u32, String> {
+    let temporary = dir.join(format!("{first}.{}.tmp", process::id()));
+    let written = fs::create_dir_all(dir).and_then(|()| synced(&temporary, bytes));
+    let claimed = written.map_err(|error| error.to_string()).and_then(|()| {
+        let mut number = first;
+        loop {
+            let path = dir.join(number.to_string());
+            match fs::hard_link(&temporary, &path) {
+                Ok(()) => return Ok(number),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if fs::read(&path).is_ok_and(|kept| kept == bytes) {
+                        return Ok(number);
+                    }
+                    number = number
+                        .checked_add(1)
+                        .ok_or_else(|| "no number is free".to_owned())?;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    });
+    let _ = fs::remove_file(&temporary);
+    claimed
 }
 
 fn synced(path: &Path, bytes: &[u8]) -> io::Result<()> {

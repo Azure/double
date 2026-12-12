@@ -368,8 +368,9 @@ impl Run {
             .iter()
             .filter(|result| result.step == pending.step)
             .count();
-        let relative = format!("steps/{}/{}", pending.step, kept + 1);
-        self.store.retain(&relative, bytes)
+        let first = u32::try_from(kept + 1)
+            .map_err(|error| format!("step `{}` has too many results: {error}", pending.step))?;
+        self.store.keep_output(&pending.step, first, bytes)
     }
 
     /// Settles spending, runs the validation command on the retained output, and takes the
