@@ -23,6 +23,7 @@ For each pinned client in `{input:select-scope}`:
 - Verify the dependency set with the package's lockfile and the registry's integrity hashes. Record the lockfile, how you verified integrity, and every resolved dependency version you analyzed.
 - Follow the selected operations into the reachable core, identity, transport, and generated-client code. List the files or modules you read in each group. Write `none: <reason>` for a group the client doesn't have.
 - Record each call shape: operation, method, path template, query parameters, headers, body, and the source file and line that builds it.
+- Record each operation a client calls on another service under `external_operations`, not `contract.operations`. Examples are the token endpoint, the OpenID configuration and its `jwks_uri` signing keys, and Azure Resource Manager `/metadata/endpoints`. Give its `name` as `{input:select-scope}` writes it, the `method` and `path` the client sends, `provided_by` naming the service that answers it, and in `sources` the client file that sends it, as `https://github.com/<owner>/<name>/blob/<commit>/<path>` for a client you analyzed here. A scope operation with `provided_by` is discovered only there. An entry without such a client source, or that names this service as its provider, fails the step.
 - Find the response handling for errors, retries, pagination, polling, authentication challenges, and token acquisition. Group paths by what the application observes. Record the analysis settings, and list dynamic dispatch or paths you couldn't resolve in `unresolved`. Static reading doesn't prove every path is known.
 
 ## 3. Find observed behavior
@@ -71,4 +72,4 @@ You have no real credentials and must not obtain or use any. Don't sign in to Az
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, and `gaps`. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.
+Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, `gaps`, and `external_operations` when a client calls another service. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.
