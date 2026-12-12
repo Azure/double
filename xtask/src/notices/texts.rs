@@ -16,7 +16,14 @@ pub const OVERRIDES: &str = "THIRD-PARTY-NOTICES.overrides.toml";
 
 /// File name prefixes, compared in uppercase, of the license and notice files
 /// a crate ships.
-const PREFIXES: [&str; 4] = ["LICENSE", "LICENCE", "COPYING", "NOTICE"];
+const PREFIXES: [&str; 6] = [
+    "LICENSE",
+    "LICENCE",
+    "COPYING",
+    "COPYRIGHT",
+    "NOTICE",
+    "UNLICENSE",
+];
 
 /// One license or notice text and the heading that says where it came from.
 #[derive(Debug)]
@@ -116,9 +123,10 @@ pub fn for_crate(krate: &Crate, overrides: &mut Overrides) -> Result<Vec<Text>, 
         (false, None) => Ok(shipped),
         (true, Some(text)) => Ok(vec![text]),
         (true, None) => Err(format!(
-            "{id} ships no license text: its published source has no LICENSE*, LICENCE*, \
-             COPYING*, or NOTICE* file and no license-file. Add a reviewed entry with the \
-             license text and its source URL to {OVERRIDES}."
+            "{id} ships no license text: its published source has no {}* file and no \
+             license-file. Add a reviewed entry with the license text and its source URL \
+             to {OVERRIDES}.",
+            PREFIXES.join("*, ")
         )),
         (false, Some(_)) => Err(format!(
             "{id} ships its own license text, so its entry in {OVERRIDES} is no longer \
@@ -162,7 +170,7 @@ fn shipped(krate: &Crate) -> Result<Vec<Text>, Box<dyn Error>> {
 /// Keeps every line's text and drops only line-ending differences, trailing
 /// whitespace, and blank lines at the start and end, so the output is the
 /// same on every platform and passes `git diff --check`.
-fn normalize(text: &str) -> String {
+pub fn normalize(text: &str) -> String {
     let lines: Vec<&str> = text
         .split('\n')
         .map(|line| line.trim_end_matches(|c: char| c.is_whitespace()))

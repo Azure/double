@@ -5,6 +5,7 @@ mod deny;
 mod lint_fixtures;
 mod notices;
 mod portal_assets;
+mod release;
 mod run;
 mod workspace_lints;
 
@@ -26,8 +27,9 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
-  notices        Write THIRD-PARTY-NOTICES.txt from the dependency graph.
-                 --check fails when the committed file is stale
+  notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
+                 from the portal's notices and the dependency graph.
+                 --check fails when either committed file is stale
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)";
 
