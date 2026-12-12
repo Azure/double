@@ -465,6 +465,7 @@ fn example_body(operation: &Operation) -> String {
                 Kind::Text => Value::from("text"),
                 Kind::Integer => Value::from(1),
                 Kind::Boolean => Value::from(true),
+                Kind::Document => Value::Object(Map::new()),
             };
             (field.name.to_owned(), sample)
         })
@@ -474,7 +475,7 @@ fn example_body(operation: &Operation) -> String {
 
 fn article(kind: Kind) -> &'static str {
     match kind {
-        Kind::Integer => "an",
+        Kind::Integer | Kind::Document => "an",
         Kind::Text | Kind::Boolean => "a",
     }
 }

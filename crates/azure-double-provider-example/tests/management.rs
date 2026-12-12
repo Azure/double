@@ -84,11 +84,17 @@ const STEPS: [Step; 7] = [
         body: Some(r#"{"value":"green"}"#),
     },
     Step {
-        args: &["example", "item", "set", "--name", "beta", "--value", "red"],
-        method: "PUT",
-        path: "/api/management/example/items/beta",
+        args: &[
+            "example",
+            "item",
+            "import",
+            "--items",
+            "tests/management/items.json",
+        ],
+        method: "POST",
+        path: "/api/management/example/items",
         if_match: None,
-        body: Some(r#"{"value":"red"}"#),
+        body: Some(r#"{"items":{"beta":"red"}}"#),
     },
     Step {
         args: &[
@@ -166,7 +172,7 @@ struct Failure {
     next_step: &'static str,
 }
 
-const FAILURES: [Failure; 10] = [
+const FAILURES: [Failure; 12] = [
     Failure {
         args: &[
             "example",
@@ -311,6 +317,38 @@ const FAILURES: [Failure; 10] = [
         code: "VersionRequired",
         next_step: "--if-match 2",
     },
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "import",
+            "--items",
+            "tests/management/taken.json",
+        ],
+        method: "POST",
+        path: "/api/management/example/items",
+        if_match: None,
+        body: Some(r#"{"items":{"alpha":"x"}}"#),
+        status: 409,
+        code: "AlreadyExists",
+        next_step: "azure-double example item set --name alpha --value <text> --if-match 2",
+    },
+    Failure {
+        args: &[
+            "example",
+            "item",
+            "import",
+            "--items",
+            "tests/management/not-an-object.json",
+        ],
+        method: "POST",
+        path: "/api/management/example/items",
+        if_match: None,
+        body: Some(r#"{"items":["beta"]}"#),
+        status: 400,
+        code: "InvalidInput",
+        next_step: "--items <file>",
+    },
 ];
 
 /// Invalid input, a missing item, and a stale version each get a stable code and a message that
@@ -401,6 +439,77 @@ fn actionable_errors() {
     assert_eq!(
         item.json(),
         json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+    );
+}
+
+/// A document field's command reads JSON from the file it names, or from standard input for `-`,
+/// and a file it can't read or parse is a usage error that sends nothing.
+#[test]
+fn documents_come_from_a_file_or_standard_input() {
+    let help =
+        String::from_utf8(run(&["example", "item", "import", "--help"]).stdout).expect("UTF-8");
+    assert!(help.contains("--items <file>"), "{help}");
+    assert!(help.contains("- for standard input"), "{help}");
+
+    let usage = "Run 'azure-double example item import --help' for usage.\n";
+    for (file, problem) in [
+        (
+            "tests/management/missing.json",
+            "--items needs a readable JSON file (",
+        ),
+        (
+            "tests/management/not-json.txt",
+            "--items needs a JSON file (expected",
+        ),
+    ] {
+        let output = run(&["example", "item", "import", "--items", file]);
+        let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+        assert_eq!(output.status.code(), Some(2), "{file}: {stderr}");
+        assert_eq!(output.stdout, b"", "{file}");
+        assert!(stderr.starts_with(problem), "{file}: {stderr}");
+        assert!(
+            stderr.ends_with(&format!(", not \"{file}\". {usage}")),
+            "{stderr}"
+        );
+    }
+
+    let server = Server::start();
+    let portal = server.ready["endpoints"]["portal"]
+        .as_str()
+        .expect("a portal endpoint")
+        .to_owned();
+    let mut child = Command::new(BIN)
+        .args([
+            "example", "item", "import", "--items", "-", "--portal", &portal,
+        ])
+        .args(["--output", "json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("azure-double-example starts");
+    child
+        .stdin
+        .take()
+        .expect("standard input is piped")
+        .write_all(br#"{"gamma":"gold","delta":"teal"}"#)
+        .expect("the command reads standard input");
+    let output = child.wait_with_output().expect("the command finishes");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let listed = server.call("GET", "/api/management/example/items", None, None);
+    assert_eq!(printed, listed.json());
+    assert_eq!(
+        listed.json(),
+        json!([
+            { "name": "delta", "value": "teal", "etag": "\"1\"" },
+            { "name": "gamma", "value": "gold", "etag": "\"2\"" },
+        ])
     );
 }
 
@@ -699,7 +808,7 @@ fn loopback_only() {
     }
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    assert_eq!(operations(&server).len(), 4);
+    assert_eq!(operations(&server).len(), 5);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

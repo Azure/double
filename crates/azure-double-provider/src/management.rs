@@ -121,17 +121,21 @@ pub enum Kind {
     Integer,
     /// `true` or `false`.
     Boolean,
+    /// A JSON object, such as a file of records to import. The command line reads it from the
+    /// file its option names, or from standard input for `-`. It can't be a path field.
+    Document,
 }
 
 impl Kind {
-    /// The type's name in the listing and the reference: `string`, `integer`, or `boolean`, as
-    /// JSON Schema names them.
+    /// The type's name in the listing and the reference: `string`, `integer`, `boolean`, or
+    /// `object`, as JSON Schema names them.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Text => "string",
             Self::Integer => "integer",
             Self::Boolean => "boolean",
+            Self::Document => "object",
         }
     }
 
@@ -142,6 +146,7 @@ impl Kind {
             Self::Text => value.is_string(),
             Self::Integer => value.is_i64() || value.is_u64(),
             Self::Boolean => value.is_boolean(),
+            Self::Document => value.is_object(),
         }
     }
 }
@@ -188,6 +193,12 @@ impl Manage<'_> {
     #[must_use]
     pub fn boolean(&self, name: &str) -> Option<bool> {
         self.input.get(name).and_then(Value::as_bool)
+    }
+
+    /// Returns the document input field `name`, or `None` when the call left it out.
+    #[must_use]
+    pub fn document(&self, name: &str) -> Option<&Map<String, Value>> {
+        self.input.get(name).and_then(Value::as_object)
     }
 }
 
@@ -354,6 +365,9 @@ mod tests {
         assert!(!Kind::Integer.accepts(&Value::from(1.5)));
         assert!(Kind::Boolean.accepts(&Value::from(true)));
         assert!(!Kind::Boolean.accepts(&Value::from("true")));
+        assert!(Kind::Document.accepts(&serde_json::json!({ "beta": "red" })));
+        assert!(!Kind::Document.accepts(&serde_json::json!(["beta"])));
+        assert!(!Kind::Document.accepts(&Value::from("{}")));
     }
 
     #[test]
