@@ -254,6 +254,50 @@
     },
     {
       "case": {
+        "id": "read-missing-membership-target",
+        "kind": "negative",
+        "initial_state": "A synthetic tenant exists. The requested synthetic user and group GUID is absent. Authentication and permissions are otherwise valid.",
+        "action": "Call Users[absentId].MemberOf, Users[absentId].TransitiveMemberOf, Groups[absentId].MemberOf and Groups[absentId].TransitiveMemberOf GetAsync through Microsoft.Graph 5.99.0 and inspect each deserialized ODataError.",
+        "expected_result": "Each response is 404. The SDK throws ODataError with ResponseStatusCode 404, code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}, and innerError carries request-id.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435",
+          "license": "GitHub Terms of Service; short quotation for reference",
+          "retrieved_on": "2026-12-12",
+          "content": "A maintainer reproduced a membership read for a non-existing user in Graph Explorer and quoted the response: {\"error\": {\"code\": \"Request_ResourceNotFound\", \"message\": \"Resource 'XXXXXX@YYY.ZZZ' does not exist or one of its queried reference-property objects are not present.\", \"innerError\": {\"date\": ..., \"request-id\": ..., \"client-request-id\": ...}}}. https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290 shows the same code and message on a 404 for Users[id].MemberOf. https://learn.microsoft.com/en-us/graph/errors defines 404 Not Found as: The requested resource doesn't exist."
+        },
+        "comparison_rules": "Compare status, code and message exactly, with the absent ID as the path gives it. Treat request-id as opaque.",
+        "api_version": "v1.0",
+        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, a definitely absent ID, no injected faults and stable tenant state. Azure validation stays open: the evidence is a public issue report, not a recorded session.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "check-missing-membership-target",
+        "kind": "negative",
+        "initial_state": "A synthetic tenant exists. The requested synthetic directory-object GUID is absent; the submitted group ID exists. Authentication and permissions are otherwise valid.",
+        "action": "POST checkMemberGroups with a one-ID groupIds body and getMemberGroups with securityEnabledOnly false to DirectoryObjects[absentId], Users[absentId] and Groups[absentId] through Microsoft.Graph 5.99.0 and inspect each deserialized ODataError.",
+        "expected_result": "Each response is 404. The SDK throws ODataError with ResponseStatusCode 404, code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}, and innerError carries request-id.",
+        "source": {
+          "location": "https://community.powerplatform.com/forums/thread/details/?threadid=63866d0d-e239-4b05-b968-854add296573",
+          "license": "Microsoft Power Platform Community terms; short quotation for reference",
+          "retrieved_on": "2026-12-12",
+          "content": "A checkMemberGroups call through the Azure AD connector's CheckMemberGroupsV2 for a target that isn't in the directory failed with: Resource 'testing' does not exist or one of its queried reference-property objects are not present. The thread doesn't show the status or code; they are inferred from the same message on membership reads in https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435 and https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290 (404, Request_ResourceNotFound), and from https://learn.microsoft.com/en-us/graph/errors, which defines 404 Not Found as: The requested resource doesn't exist."
+        },
+        "comparison_rules": "Compare status, code and message exactly, with the absent ID as the path gives it. Treat request-id as opaque. The status and code for the actions are inferred, not observed.",
+        "api_version": "v1.0",
+        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, a definitely absent target, an existing group ID, no injected faults and stable tenant state. Azure validation stays open.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "reject-app-only-own-profile",
         "kind": "negative",
         "initial_state": "The tenant and test authority exist. A valid locally generated application-only token has sufficient application permissions for supported directory reads but no delegated user authorization.",

@@ -17,6 +17,8 @@ required = [
     "read-own-profile-over-trusted-https",
     "reject-invalid-authentication",
     "read-missing-user-error",
+    "read-missing-membership-target",
+    "check-missing-membership-target",
     "reject-app-only-own-profile",
     "injected-throttling-envelope",
     "retry-throttling-and-recover",

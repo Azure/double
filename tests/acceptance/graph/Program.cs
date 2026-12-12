@@ -353,6 +353,42 @@ static class Scenarios
     }
   }
 
+  static async Task MissingTarget(string absent, Func<Task> call)
+  {
+    try { await call(); throw new InvalidOperationException("Missing membership target succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 404 && error.Error?.Code == "Request_ResourceNotFound",
+          $"Missing target answered {error.ResponseStatusCode} {error.Error?.Code}");
+      Check(error.Error!.Message == $"Resource '{absent}' does not exist or one of its queried reference-property objects are not present.",
+          "Missing target message differs");
+      Check(error.Error.InnerError?.RequestId != null, "Missing target inner error differs");
+    }
+  }
+
+  public static async Task test_read_missing_membership_target(Fixture f)
+  {
+    await f.Read();
+    var absent = Values.Guid("missing-target");
+    await MissingTarget(absent, () => f.Graph.Users[absent].MemberOf.GetAsync(c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Users[absent].TransitiveMemberOf.GetAsync(c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Groups[absent].MemberOf.GetAsync(c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Groups[absent].TransitiveMemberOf.GetAsync(c => f.Auth(c.Headers)));
+  }
+
+  public static async Task test_check_missing_membership_target(Fixture f)
+  {
+    await f.Read();
+    var absent = Values.Guid("missing-target");
+    List<string> ids = [f.Groups[0]];
+    await MissingTarget(absent, () => f.Graph.DirectoryObjects[absent].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new OCheck { GroupIds = ids }, c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Users[absent].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new UCheck { GroupIds = ids }, c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Groups[absent].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new GCheck { GroupIds = ids }, c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.DirectoryObjects[absent].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new OGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Users[absent].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new UGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)));
+    await MissingTarget(absent, () => f.Graph.Groups[absent].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new GGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)));
+  }
+
   public static async Task test_reject_app_only_own_profile(Fixture f)
   {
     f.Bearer = f.Token(appOnly: true);
