@@ -85,12 +85,10 @@ impl Walk {
         }
         let script_path = tree.write("answers", &Value::Object(script));
         let mut inputs = Vec::new();
+        let use_case = fixture("use-case");
         for (name, text) in [
             ("service", "Azure Resource Manager resource groups\n"),
-            (
-                "use-case",
-                "Create, check, list, and delete a resource group.\n",
-            ),
+            ("use-case", use_case.as_str().unwrap()),
             ("target-base", "main\n"),
         ] {
             let path = tree.root.join("files").join(format!("{name}.txt"));

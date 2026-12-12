@@ -20,7 +20,7 @@
         "conditions": "Default ambient conditions; no injected faults.",
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
-      "covers": ["ResourceGroups_CreateOrUpdate", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1."],
+      "covers": ["ResourceGroups_CreateOrUpdate", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
       "required": true,
       "validation": {
         "kind": "contract",
@@ -78,7 +78,7 @@
         "conditions": "Default ambient conditions; no injected faults.",
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
-      "covers": ["ResourceGroups_CheckExistence", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1."],
+      "covers": ["ResourceGroups_CheckExistence", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
       "required": true,
       "validation": {
         "kind": "contract",
@@ -108,7 +108,7 @@
         "conditions": "Default ambient conditions; no injected faults.",
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
-      "covers": ["ResourceGroups_CheckExistence", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1."],
+      "covers": ["ResourceGroups_CheckExistence", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
       "required": true,
       "validation": {
         "kind": "contract",
@@ -138,7 +138,7 @@
         "conditions": "Default ambient conditions; no injected faults.",
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
-      "covers": ["ResourceGroups_List", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1."],
+      "covers": ["ResourceGroups_List", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
       "required": true,
       "validation": {
         "kind": "contract",
@@ -169,7 +169,7 @@
         "conditions": "Default ambient conditions; no injected faults.",
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
-      "covers": ["ResourceGroups_Delete", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1."],
+      "covers": ["ResourceGroups_Delete", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-delete"],
       "required": true,
       "validation": {
         "kind": "contract",

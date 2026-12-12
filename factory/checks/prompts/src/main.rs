@@ -8,7 +8,7 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 2` to every step except build-the-fake,
+//!   The service-build workflow passes `--contract 3` to every step except build-the-fake,
 //!   which it checks under contract 4. A validation that passes none is checked under
 //!   contract 1, which holds a step to the base fields and rules and not to the fields and
 //!   rules a later contract adds.
@@ -17,11 +17,15 @@
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
 //!   service the scenarios describe, or matches a `--shared` path: a file any service build may
 //!   change. A path is a repository-relative file, or a directory followed by `/**`.
+//!
+//!   An input named `use-case` is the run's use case as markdown text; every other input is
+//!   JSON.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 mod coverage;
 mod external;
 mod late;
+mod markdown;
 mod proof;
 mod record;
 mod registry;
@@ -30,6 +34,7 @@ mod scenarios;
 mod schema;
 mod scope;
 mod sources;
+mod usecase;
 mod workflow;
 
 use registry::Registry;
@@ -172,6 +177,12 @@ fn check_step(
     };
     let mut read = Vec::new();
     for (name, path) in inputs {
+        if name == "use-case" {
+            let text = fs::read_to_string(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            read.push((name.clone(), Value::String(text)));
+            continue;
+        }
         match read_json(path)? {
             Ok(value) => read.push((name.clone(), value)),
             Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
@@ -187,6 +198,8 @@ fn check_step(
     match step {
         "select-scope" => {
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
+            let use_case = input("use-case").and_then(Value::as_str);
+            defects.extend(usecase::account(&output, use_case, contract >= 3));
         }
         "discover-behavior" => {
             let conditions = workflow::ambient_conditions(workflow)?;
@@ -200,13 +213,16 @@ fn check_step(
                 input("references"),
                 input("discover-behavior"),
             ));
-            if current && let Some(scope) = input("select-scope") {
-                defects.extend(coverage::check(
-                    &output,
-                    scope,
-                    input("discover-behavior"),
-                    &Registry::load(workflow)?,
-                ));
+            if let Some(scope) = input("select-scope") {
+                if current {
+                    defects.extend(coverage::check(
+                        &output,
+                        scope,
+                        input("discover-behavior"),
+                        &Registry::load(workflow)?,
+                    ));
+                }
+                defects.extend(usecase::cover(&output, scope));
             }
         }
         "build-the-fake" => {
@@ -232,7 +248,7 @@ fn check_step(
                 input("write-and-validate-scenarios"),
             ));
         }
-        "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
+        "run-acceptance" => defects.extend(accepted(&output, retained, &input)),
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
@@ -243,9 +259,11 @@ fn check_step(
     Ok(defects)
 }
 
-/// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
-/// inputs here, so the check reads what the run accepted from its record, and fails without it.
-fn run_acceptance<'v>(
+/// Checks the run-acceptance output: its claims against the evaluation and the scenarios, then
+/// each implemented claim's proof. Every contract proves implemented claims. A pinned run passes
+/// no inputs here, so the check reads what the run accepted from its record, and fails without
+/// it.
+fn accepted<'v>(
     output: &Value,
     retained: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,

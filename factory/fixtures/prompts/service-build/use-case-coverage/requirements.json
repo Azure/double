@@ -1,0 +1,60 @@
+{
+  "requirements": [
+    {
+      "id": "metadata-fields",
+      "quote": "The CLI maps the response in `_arm_to_cli_mapper` (`src/azure-cli-core/azure/cli/core/cloud.py` from line 254): it reads `name`, `authentication.loginEndpoint`, `authentication.audiences[0]`, `resourceManager`, `microsoftGraphResourceId`, and the `suffixes` (including `keyVaultDns`).",
+      "names": ["name", "authentication.loginEndpoint", "authentication.audiences[0]", "resourceManager", "microsoftGraphResourceId", "suffixes", "keyVaultDns"],
+      "context": ["_arm_to_cli_mapper", "src/azure-cli-core/azure/cli/core/cloud.py"]
+    },
+    {
+      "id": "signin-dotnet",
+      "quote": "Azure.Identity `ClientSecretCredential` (.NET) getting a token from the local authority and calling Resource Manager through Azure.ResourceManager.",
+      "names": ["Azure.Identity", "ClientSecretCredential", "Azure.ResourceManager"],
+      "context": []
+    },
+    {
+      "id": "signin-python",
+      "quote": "azure-identity `ClientSecretCredential` (Python) getting a token from the local authority and calling Resource Manager through azure-mgmt-resource.",
+      "names": ["azure-identity", "ClientSecretCredential", "azure-mgmt-resource"],
+      "context": []
+    },
+    {
+      "id": "rg-operations",
+      "quote": "Create or update, get, head (check existence), update, list with `$filter` and `$top` where the specification or docs define them, and delete.",
+      "names": ["create", "check existence", "list", "$filter", "$top", "delete"],
+      "context": []
+    },
+    {
+      "id": "unsupported-api-version",
+      "quote": "The documented unsupported-api-version error body.",
+      "names": ["unsupported-api-version"],
+      "context": []
+    },
+    {
+      "id": "request-ids",
+      "quote": "`x-ms-request-id` on every response, and `x-ms-correlation-request-id`, echoed when the client sends one.",
+      "names": ["x-ms-request-id", "x-ms-correlation-request-id"],
+      "context": []
+    },
+    {
+      "id": "correlation-echo",
+      "quote": "| `x-ms-correlation-request-id` | the client, echoed in the response |",
+      "names": ["x-ms-correlation-request-id"],
+      "context": []
+    }
+  ],
+  "set_aside": [
+    {
+      "quote": "This use case keeps the items one scenarios step dropped or narrowed without listing them as open.",
+      "reason": "It describes the use case; it puts nothing in scope."
+    },
+    {
+      "quote": "Every item below is required and locks as a required scenario, unless a cited source shows it can't be.",
+      "reason": "A rule for how the items below are covered, which the scenarios step's `unsupported` entries follow; it names no item of its own."
+    },
+    {
+      "heading": "References to cite",
+      "reason": "Sources to read, not behavior to emulate."
+    }
+  ]
+}
