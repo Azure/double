@@ -77,8 +77,9 @@ impl InstallationRoot {
     ///
     /// The directory, and any missing parent this creates, is openable only by its owner. The
     /// root is read from and written to it only when both belong to the current user and no other
-    /// user can read the file or change the directory's entries. Symbolic links are refused
-    /// rather than followed.
+    /// user can read the file or change the directory. Symbolic links are refused rather than
+    /// followed. The folders above the directory aren't checked, so it must not sit under a
+    /// folder another user can change.
     ///
     /// On Windows, the counterpart of owner-only is an access list that grants access only to
     /// the current user, `SYSTEM`, and Administrators, the way Unix lets the owner and the

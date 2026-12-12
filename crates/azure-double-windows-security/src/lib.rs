@@ -194,6 +194,7 @@ pub struct Security {
 pub fn open_no_follow(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
+        // Without FILE_SHARE_DELETE, nobody can delete or rename the path while it is open.
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
@@ -226,6 +227,12 @@ pub fn security_of(file: &File) -> io::Result<Security> {
     };
     if status != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(status.cast_signed()));
+    }
+    if owner.is_null() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the security descriptor names no owner",
+        ));
     }
     let owner = sid_string(owner)?;
     let dacl = if dacl.is_null() {

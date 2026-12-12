@@ -95,6 +95,49 @@ fn a_state_directory_that_inherits_change_access_for_everyone_is_refused() {
     assert!(!directory.join(ROOT_FILE_NAME).exists());
 }
 
+/// Any right beyond reading a directory lets another user change it: with only the right to
+/// write its attributes, a user can make an empty directory a junction.
+#[test]
+fn a_state_directory_others_can_write_the_attributes_of_is_refused() {
+    let shared = scratch("inherited-attributes");
+    inherit(&shared, "*S-1-1-0:(OI)(CI)(WA)");
+    let directory = shared.join("state");
+    fs::create_dir(&directory).unwrap();
+
+    let refused = InstallationRoot::load_or_create(&directory, now());
+    assert_not_private(&refused, &directory, "other users can change its contents");
+}
+
+/// The refusal ends with a PowerShell command, and running it lets the root load.
+#[test]
+fn the_command_in_a_refusal_makes_the_state_directory_private() {
+    let shared = scratch("suggested-command");
+    inherit(&shared, "*S-1-1-0:(OI)(CI)(M)");
+    let directory = shared.join("it's \u{2018}(state)\u{2019} `$HOME");
+    fs::create_dir(&directory).unwrap();
+    let Err(RootError::NotPrivate { reason, .. }) =
+        InstallationRoot::load_or_create(&directory, now())
+    else {
+        panic!("a directory Everyone can change is refused");
+    };
+    let (_, command) = reason
+        .split_once("in PowerShell: ")
+        .unwrap_or_else(|| panic!("the refusal names a PowerShell command: {reason}"));
+
+    let script = shared.join("fix.ps1");
+    // A UTF-8 byte order mark makes Windows PowerShell read the script as UTF-8.
+    fs::write(&script, format!("\u{feff}{command}\nexit $LASTEXITCODE\n")).unwrap();
+    let output = Command::new("powershell")
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-File"])
+        .arg(&script)
+        .output()
+        .expect("PowerShell runs");
+    assert!(output.status.success(), "{command}: {output:?}");
+
+    InstallationRoot::load_or_create(&directory, now()).unwrap();
+    assert_private(&directory);
+}
+
 /// Azure Double creates its directories and the root file with access lists of their own, so a
 /// broad entry on a parent it did not create doesn't reach them.
 #[test]

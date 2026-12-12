@@ -274,19 +274,13 @@ fn keeps_node_file(other: &Path, ours: &Path) -> io::Result<()> {
     )
 }
 
-/// `$env:NAME = 'value'`, with each quotation mark PowerShell treats as `'` doubled, so
-/// PowerShell sets the variable to exactly `value`.
+/// `$env:NAME = 'value'`, which PowerShell reads as setting the variable to exactly `value`.
 #[cfg(windows)]
 fn powershell_line(name: &str, value: &str) -> String {
-    let mut line = format!("$env:{name} = '");
-    for character in value.chars() {
-        if matches!(character, '\'' | '\u{2018}'..='\u{201B}') {
-            line.push(character);
-        }
-        line.push(character);
-    }
-    line.push_str("'\n");
-    line
+    format!(
+        "$env:{name} = {}\n",
+        azure_double_tls::powershell_string(value)
+    )
 }
 
 #[cfg(not(any(unix, windows)))]

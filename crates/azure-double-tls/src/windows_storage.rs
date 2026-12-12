@@ -29,12 +29,11 @@ const DIRECTORY: u32 = 0x10;
 /// `FILE_ATTRIBUTE_REPARSE_POINT`, which symbolic links and junctions have.
 const REPARSE_POINT: u32 = 0x400;
 
-/// Access rights that let a user change a directory's entries or its access list:
-/// `FILE_ADD_FILE`, `FILE_ADD_SUBDIRECTORY`, `FILE_DELETE_CHILD`, `DELETE`, `WRITE_DAC`,
-/// `WRITE_OWNER`, `GENERIC_ALL`, and `GENERIC_WRITE`, from
+/// The only access rights another user may have on a directory, which let them list and read it:
+/// `FILE_LIST_DIRECTORY`, `FILE_READ_EA`, `FILE_TRAVERSE`, `FILE_READ_ATTRIBUTES`,
+/// `READ_CONTROL`, `SYNCHRONIZE`, `GENERIC_EXECUTE`, and `GENERIC_READ`, from
 /// <https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants>.
-const CHANGE_ENTRIES: u32 =
-    0x2 | 0x4 | 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+const READ_ONLY: u32 = 0x1 | 0x8 | 0x20 | 0x80 | 0x2_0000 | 0x10_0000 | 0x2000_0000 | 0x8000_0000;
 
 /// What another user may have on a checked path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,14 +171,22 @@ impl StateDirectory {
     ) -> Result<bool, RootError> {
         let temporary_path = self.path_of(temporary);
         let target = self.path_of(name);
-        let written = self.write_new(&temporary_path, contents);
-        let linked = written.and_then(|()| match std::fs::hard_link(&temporary_path, &target) {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(io_error(&target)(error)),
+        let linked = self.write_new(&temporary_path, contents).and_then(|()| {
+            match std::fs::hard_link(&temporary_path, &target) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+                Err(error) => Err(io_error(&target)(error)),
+            }
         });
-        std::fs::remove_file(&temporary_path).map_err(io_error(&temporary_path))?;
-        linked
+        let removed = match std::fs::remove_file(&temporary_path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(io_error(&temporary_path)(error))
+            }
+            _ => Ok(()),
+        };
+        // The first error explains what went wrong; a failed removal after it adds nothing.
+        let published = linked?;
+        removed.map(|()| published)
     }
 
     /// Writes `contents` as the file `name` in `into`, readable only by the current user,
@@ -357,7 +364,7 @@ fn entry_problem(entry: &Ace, users: &Users, kind: Kind) -> Option<String> {
         return None;
     }
     let (rights, what) = match kind {
-        Kind::Directory => (entry.mask & CHANGE_ENTRIES, "change its contents"),
+        Kind::Directory => (entry.mask & !READ_ONLY, "change its contents"),
         Kind::File => (entry.mask, "read or change it"),
     };
     if rights == 0 {
@@ -375,7 +382,7 @@ fn entry_problem(entry: &Ace, users: &Users, kind: Kind) -> Option<String> {
 }
 
 /// The `icacls` command that removes every inherited entry from `path` and grants full control
-/// only to `users`, ready to paste into PowerShell or a command prompt.
+/// only to `users`, ready to paste into PowerShell.
 fn fix(users: &Users, kind: Kind, path: &Path) -> String {
     let inheritance = match kind {
         Kind::Directory => "(OI)(CI)",
@@ -384,14 +391,30 @@ fn fix(users: &Users, kind: Kind, path: &Path) -> String {
     let grants: Vec<String> = users
         .full_control()
         .iter()
-        .map(|sid| format!("*{sid}:{inheritance}F"))
+        .map(|sid| powershell_string(&format!("*{sid}:{inheritance}F")))
         .collect();
     format!(
-        ". To keep only your own access, review and remove any other entries, then run: icacls \
-         \"{}\" /inheritance:r /grant:r {}",
-        path.display(),
+        ". To keep only your own access, review and remove any other entries, then run in \
+         PowerShell: icacls {} /inheritance:r /grant:r {}",
+        powershell_string(&path.to_string_lossy()),
         grants.join(" ")
     )
+}
+
+/// `value` as a PowerShell string literal: in single quotation marks, with each character
+/// PowerShell treats as a single quotation mark doubled, so PowerShell reads exactly `value`.
+#[must_use]
+pub fn powershell_string(value: &str) -> String {
+    let mut literal = String::with_capacity(value.len() + 2);
+    literal.push('\'');
+    for character in value.chars() {
+        if matches!(character, '\'' | '\u{2018}'..='\u{201B}') {
+            literal.push(character);
+        }
+        literal.push(character);
+    }
+    literal.push('\'');
+    literal
 }
 
 fn not_private(path: &Path, reason: String) -> RootError {

@@ -47,3 +47,5 @@ pub use host_name::host_matches;
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
+#[cfg(windows)]
+pub use storage::powershell_string;
