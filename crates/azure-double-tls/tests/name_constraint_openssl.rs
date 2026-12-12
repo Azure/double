@@ -144,8 +144,11 @@ fn openssl_refuses_the_root_for_a_leaf_that_signs_email() {
     assert!(output.contains("error 26 at 1 depth lookup"), "{output}");
 }
 
+/// The root's `localhost` constraint covers the leaf's `*.vault.localhost` name, so OpenSSL
+/// accepts the leaf for a vault's host name, as it does for `localhost` and the loopback
+/// addresses.
 #[test]
-fn openssl_accepts_the_authority_leaf_for_localhost_and_loopback() {
+fn openssl_accepts_the_authority_leaf_for_localhost_vaults_and_loopback() {
     let (directory, root) = root_in("authority");
     #[expect(
         clippy::disallowed_methods,
@@ -169,12 +172,26 @@ fn openssl_accepts_the_authority_leaf_for_localhost_and_loopback() {
     assert!(converted.status.success(), "{}", text(&converted));
     for check in [
         ["-verify_hostname", "localhost"],
+        ["-verify_hostname", "contoso.vault.localhost"],
         ["-verify_ip", "127.0.0.1"],
         ["-verify_ip", "::1"],
     ] {
         let verified = verify(&directory, "authority.pem", &check);
         assert!(verified.status.success(), "{check:?}: {}", text(&verified));
     }
+    // A wildcard covers exactly one label, so the leaf doesn't certify a name two labels below
+    // vault.localhost.
+    let deeper = verify(
+        &directory,
+        "authority.pem",
+        &["-verify_hostname", "a.contoso.vault.localhost"],
+    );
+    assert!(!deeper.status.success(), "{}", text(&deeper));
+    assert!(
+        text(&deeper).contains("hostname mismatch"),
+        "{}",
+        text(&deeper)
+    );
 }
 
 /// The text form of a certificate's fields, one trimmed line each, as `openssl x509 -text` prints
@@ -242,7 +259,8 @@ fn openssl_reads_the_root_and_authority_leaf_fields() {
         "Not Before: Jan 15 07:00:00 2027 GMT\nNot After : Feb 16 08:00:00 2028 GMT",
         "Subject: CN=localhost",
         "NIST CURVE: P-256",
-        "X509v3 Subject Alternative Name:\nDNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1",
+        "X509v3 Subject Alternative Name:\nDNS:localhost, DNS:*.vault.localhost, IP Address:127.0.0.1, \
+         IP Address:0:0:0:0:0:0:0:1",
         "X509v3 Key Usage: critical\nDigital Signature",
         "X509v3 Extended Key Usage:\nTLS Web Server Authentication",
         "X509v3 Basic Constraints: critical\nCA:FALSE",

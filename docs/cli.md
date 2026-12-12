@@ -149,7 +149,7 @@ The [directory tests](../crates/azure-double/tests/directory.rs) run the check o
 
 ## Start Azure Double
 
-`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener. A *listener* is one TCP port that accepts HTTP connections. Every listener binds only to `127.0.0.1`, the loopback address that only programs on the same machine can reach, and speaks plain HTTP, so no certificate is needed. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener. A *listener* is one TCP port that accepts connections. Every listener binds only to `127.0.0.1`, the loopback address that only programs on the same machine can reach. By default each one speaks plain HTTP, which needs no certificate; [Serve a listener over HTTPS](#serve-a-listener-over-https) describes how to make a listener speak HTTPS instead. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 The following table lists the listeners. Each one uses a fixed port by default, so a cloud registered with the Azure CLI keeps working each time Azure Double starts. Set a port to `0` to let the operating system choose a free one.
 
@@ -207,6 +207,91 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 --portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
 ```
 
+### Serve a listener over HTTPS
+
+Some released clients refuse plain HTTP. They ask for sign-in metadata, keys, and tokens only over HTTPS. The Microsoft Graph .NET client takes a base address from the application ([`GraphServiceClient` constructors at 5.99.0](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93)), but when the application's code passes none, it calls `https://graph.microsoft.com/v1.0` ([`BaseGraphServiceClient.cs`](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/Generated/BaseGraphServiceClient.cs#L477-L480)). Such an application reaches Azure Double only through a listener at `graph.microsoft.com` with a certificate for that name. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes them. For these clients, give a listener an *origin*, the scheme, host, and port that clients use to reach it, in place of its port option. The listener then speaks HTTPS, and each listener without an origin keeps speaking plain HTTP. The portal has no origin option, because the [management commands](#manage-a-running-azure-double) reach it only over plain HTTP.
+
+| Listener | Option |
+|---|---|
+| Resource Manager | `--resource-manager-origin <origin>` |
+| Sign-in authority | `--authority-origin <origin>` |
+| Microsoft Graph | `--graph-origin <origin>` |
+| Key Vault | `--key-vault-origin <origin>` |
+
+An origin is `https://<host>` or `https://<host>:<port>`. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. The listener still binds only to `127.0.0.1`, and Azure Double doesn't resolve the host name, so a client must reach `127.0.0.1` through that name, for example through a hosts file entry or `curl --resolve`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit.
+
+In each TLS handshake, the client names the host it wants, through *server name indication* (SNI). Each HTTPS listener presents the certificate for that name:
+
+- An operator's certificate, when one has that name. `--host-certificate <name>=<certificate>,<key>` supplies one from a PEM certificate file and a PEM key file. Repeat the option for each name. The [certificates design](design/certificates.md#host-certificates) lists the checks a host certificate must pass.
+- Otherwise, a certificate from the installation root. When a listener speaks HTTPS, the command creates the root if it doesn't exist, as [Manage the installation root](#manage-the-installation-root) describes. Each time it starts, it issues a new certificate for `localhost`, every name one label below `vault.localhost`, `127.0.0.1`, and `::1`. A client accepts that certificate once it trusts the root, for example through the settings that `azure-double certificate env` prints or the file that `azure-double certificate export` writes.
+
+Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Every HTTPS listener presents every operator certificate, so with a certificate for `login.microsoftonline.com`, the sign-in authority listener also completes a handshake for that name on its own port. A listener serves its own service's routes, whatever name the client connects with.
+
+In this run, the root user starts Azure Double in a Linux container. `login.pem` and `graph.pem` are certificates for `login.microsoftonline.com` and `graph.microsoft.com` that the test run's own root, `run-root.pem`, issued, and `login-key.pem` and `graph-key.pem` hold their keys:
+
+```console
+# azure-double certificate export > root.pem
+# azure-double start --authority-origin https://localhost:18443 --graph-origin https://graph.microsoft.com --key-vault-origin https://localhost:18444 --host-certificate login.microsoftonline.com=login.pem,login-key.pem --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://127.0.0.1:7401/
+  Sign-in authority  https://localhost:18443/
+  Microsoft Graph    https://graph.microsoft.com/
+  Key Vault          https://localhost:18444/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory https://localhost:18443 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://graph.microsoft.com/ --suffix-keyvault-dns .vault.localhost:18444 --skip-endpoint-discovery
+  az cloud set --name AzureDouble
+
+Press Ctrl+C to stop.
+```
+
+From another shell in the same container, curl reaches each HTTPS listener and checks its certificate against the root that issued it. `--resolve` sends a name to `127.0.0.1` without a hosts file entry. This build has no providers, so each listener answers `501` with an Azure error body that names the method and path. The last request trusts only the installation root, which never certifies `graph.microsoft.com`, so curl refuses the connection and exits with status `60`:
+
+```console
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem https://localhost:18443/
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve login.microsoftonline.com:18443:127.0.0.1 https://login.microsoftonline.com:18443/
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
+501
+# curl -sS --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+{"error":{"code":"NotImplemented","message":"Azure Double doesn't emulate GET /v1.0/me."}}
+# curl -sS -o /dev/null --cacert root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the webpage mentioned above.
+# echo $?
+60
+```
+
+For scripts, `--output json` reports each HTTPS endpoint by its origin, such as `"authority":"https://localhost:18443/"`.
+
+These problems are usage errors, which exit with status `2`:
+
+- An origin that isn't `https://` followed by a host and an optional port. The host is a DNS name or an IPv4 address. An IPv6 address such as `[::1]` is refused, because the listener binds only to `127.0.0.1`.
+- A port option and an origin option for the same listener.
+- An origin whose host is neither `localhost` nor `127.0.0.1` and has no `--host-certificate`.
+- A `--host-certificate` when no listener has an origin.
+
+```text
+The Microsoft Graph origin https://graph.microsoft.com names a host Azure Double has no certificate for. Give its certificate with --host-certificate graph.microsoft.com=<certificate>,<key>, or use localhost or 127.0.0.1. Run 'azure-double start --help' for usage.
+```
+
+When the command can't create or read the installation root, or can't load a host certificate, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
+
+```console
+# azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
+Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot read graph.pem: I/O error: No such file or directory (os error 2)
+```
+
 ### Register with the Azure CLI
 
 `az cloud register` records the endpoints of a cloud in the Azure CLI's configuration, and `az cloud set` selects the cloud that later commands use. `az cloud set --name AzureCloud` switches back to public Azure. The command that `azure-double start` prints gives a value only for each endpoint that the Azure CLI uses with a service Azure Double emulates. The following table lists those options and what the Azure CLI uses each one for, as [Azure CLI 2.94.1](https://github.com/Azure/azure-cli/tree/4e50574c20036bc712cf918e63d211c2a35eb32a) defines them in [`cloud/__init__.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/__init__.py#L46-L61) and [`core/cloud.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py).
@@ -232,10 +317,10 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 
 The Azure CLI reaches a vault at `https://`, followed by the vault's name and the Key Vault suffix, as its [`_get_base_url_type`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_validators.py#L536-L551) function builds it. In public Azure the suffix is [`.vault.azure.net`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L388), and with the suffix above the vault `contoso` is `https://contoso.vault.localhost:7404`. Every vault shares the Key Vault listener, which tells them apart by the request's `Host` header. Before an `az keyvault` command reaches a vault, two more things must hold:
 
-- The listener must accept HTTPS, which the Azure CLI uses for every vault. Azure Double's listeners speak plain HTTP, so an `az keyvault` command that sends a request to a vault doesn't reach the Key Vault listener, whether or not the vault's name resolves. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach Azure Double over TLS.
+- The listener must accept HTTPS, which the Azure CLI uses for every vault. Start the Key Vault listener with an HTTPS origin, such as `--key-vault-origin https://localhost:7404`, as [Serve a listener over HTTPS](#serve-a-listener-over-https) describes. Its certificate covers every name one label below `vault.localhost`, such as `contoso.vault.localhost`.
 - The vault's host name must resolve to `127.0.0.1`. [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves every name under `localhost` for the loopback address, but not every resolver applies that. On Windows, the Python that the Azure CLI 2.94.1 installer bundles fails to resolve `contoso.vault.localhost`. On Azure Linux 3, the Azure CLI 2.94.1 package runs the system's Python, which asks only the hosts file and then DNS, as `hosts: files dns` in `/etc/nsswitch.conf` sets, so the name resolves only if the DNS server answers for it. Azure Double doesn't answer name lookups, so where the resolver doesn't resolve a vault's name, an `az keyvault` command fails before it reaches the listener. Azure Double asks for no hosts file entries.
 
-`az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` doesn't sign in against the plain-HTTP sign-in authority listener. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach Azure Double over TLS.
+`az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` reaches the sign-in authority listener only when the listener has an HTTPS origin, such as `--authority-origin https://localhost:7402`. The Azure CLI must also trust the listener's certificate, and `azure-double certificate env` doesn't set the variable that the Azure CLI reads, as the [certificates design](design/certificates.md#certificate-commands) explains.
 
 A managed identity isn't part of a cloud's configuration, so the printed command doesn't register one. `az login --identity` gets its token through the managed identity client of MSAL for Python. In [version 1.39.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L427-L472), that client first looks for the settings of Service Fabric (`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, and `IDENTITY_SERVER_THUMBPRINT`), App Service (`IDENTITY_ENDPOINT` and `IDENTITY_HEADER`), Azure Machine Learning (`MSI_ENDPOINT` and `MSI_SECRET`), and [Azure Arc](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L385-L395) (`IDENTITY_ENDPOINT` and `IMDS_ENDPOINT`, or an installed Arc agent), and asks the endpoint the first one it finds names. Only when none is present does it [ask the Azure Instance Metadata Service](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L482-L493) at `http://169.254.169.254`, or the origin that the `AZURE_POD_IDENTITY_AUTHORITY_HOST` environment variable names.
 
@@ -489,7 +574,7 @@ flowchart TD
 | Status | Meaning |
 |---|---|
 | `0` | Help or version was written to standard output, `directory check` found the tenant document valid, a `certificate` command finished or found nothing to change, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
-| `1` | `directory check` found the file unreadable or the tenant document invalid, a `certificate` command couldn't use the state directory or change the trust store, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
+| `1` | `directory check` found the file unreadable or the tenant document invalid, a `certificate` command couldn't use the state directory or change the trust store, `start` couldn't set up HTTPS, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
@@ -502,7 +587,7 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [HTTPS tests](../crates/azure-double-provider-example/tests/https.rs) run it with HTTPS origins and connect with TLS clients that trust only the exported installation root or an operator's own root. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli
