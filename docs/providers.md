@@ -40,6 +40,20 @@ A released client reaches a listener at the public host name built into it, such
 
 A hosts file can't hold a wildcard, so a provider whose service gives each resource its own host name, as Key Vault gives each vault one, implements `host_names`. It receives `origins` and returns a `(Host, String)` pair for each resource that exists now, with the host whose listener serves the name. Azure Double asks on every request to `host name list`, so the list follows the provider's data, and a person runs `hosts apply` again after a resource is created or deleted. Azure Double leaves out a name that isn't a valid DNS name, `localhost`, a name for a host that isn't running, and a name listed before. The default returns no names. The example provider gives each item a name on the Key Vault listener: the item's name in place of the `*` of a wildcard origin, such as `contoso.vault.azure.net`, or `contoso.example.test` when the origin has no wildcard.
 
+### Call another host
+
+A provider sometimes needs a document from another host while it answers a request. For example, a service that checks access tokens reads the sign-in authority's signing keys from its `jwks_uri`. `call.origins.fetch(url)` sends `GET url` to a running listener and returns the response, with its status, headers, and body. The provider needs no setting, environment variable, or certificate file of its own to make the call:
+
+- **HTTPS.** `azure-double start` records the installation root in `call.origins`, and `fetch` trusts that root and no other. Every HTTPS listener's own certificate chains to it, so the call succeeds without an entry in the system's trust store.
+- **Plain HTTP.** `fetch` sends the request as it is.
+- **Name resolution.** `fetch` connects to the address that `start` recorded for the listener, so a public host name such as `login.microsoftonline.com` needs no hosts file entry for the call.
+
+`fetch` refuses a URL whose scheme, host, and port aren't the origin of a running listener, without connecting. A wildcard origin, such as `https://*.vault.azure.net/`, covers each name one label under it. Each step of the call times out after 5 seconds (`FETCH_TIMEOUT`), and a body over 1 MiB (`FETCH_LIMIT`) is an error. A response with any status, such as `404`, is `Ok`. The error names the URL and the problem, such as `can't fetch https://example.com/keys: its scheme, host, and port aren't the origin of a running Azure Double listener`.
+
+`fetch` trusts only the installation root. A name served with an operator's certificate, which `start --host-certificate` sets, chains to the operator's own root, so `fetch` refuses that listener's certificate.
+
+The example provider's `GET /example/v1.0/fetch?url=<url>` route, on the Resource Manager host, answers with what `fetch` returned for `url`, or `502` with the error. Its [fetch tests](../crates/azure-double-provider-example/tests/fetch.rs) fetch the sign-in authority's discovery document over HTTPS and over plain HTTP.
+
 ## Routes
 
 A `Route` names one method and one path template on one host. The server reads every provider's routes once, when it starts. The following table lists the fields of a route.
@@ -93,9 +107,9 @@ The following table lists what a `Call` holds.
 | `params` | Every segment that the route's `{name}` segments captured, as `&[(&'static str, String)]` pairs of name and segment in template order, still percent-encoded as the client sent them |
 | `param(name)` | The segment that `{name}` captured, still percent-encoded as the client sent it, or `None` if the route has no such segment |
 | `request` | The request as an `http::Request<Bytes>`, with its body read in full |
-| `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes |
+| `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes. `origins.fetch(url)` calls another host, as [call another host](#call-another-host) describes. |
 
-`handle` is synchronous and runs on the server's only thread. While one call runs, the server answers no other request, so `handle` doesn't wait on the network or on another process.
+`handle` is synchronous and runs on a thread of its own, so the server keeps answering other requests while it runs. A provider can therefore wait on another host, even its own listener, with `call.origins.fetch`. Calls can run at the same time, one for each request, so a provider keeps its data in a store that handles concurrent writes, such as the state engine.
 
 ## Command groups
 

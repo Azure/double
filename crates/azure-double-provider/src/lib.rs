@@ -15,8 +15,10 @@ pub use bytes::Bytes;
 pub use http;
 pub use serde_json;
 
+mod fetch;
 mod management;
 
+pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
@@ -250,10 +252,14 @@ impl Host {
 /// An origin can name a public host, such as `https://graph.microsoft.com/`, that this machine's
 /// resolver maps to a listener only through an entry in its hosts file. Each host's address is the
 /// one such an entry names.
+///
+/// The origins also carry the root certificates that the HTTPS listeners' certificates chain to,
+/// so that a provider can call another host with [`Origins::fetch`] and no setting of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
     addresses: Vec<(Host, IpAddr)>,
+    roots: Vec<Vec<u8>>,
 }
 
 impl Origins {
@@ -264,6 +270,7 @@ impl Origins {
         Self {
             entries,
             addresses: Vec::new(),
+            roots: Vec::new(),
         }
     }
 
@@ -272,6 +279,14 @@ impl Origins {
     #[must_use]
     pub fn with_addresses(mut self, addresses: Vec<(Host, IpAddr)>) -> Self {
         self.addresses = addresses;
+        self
+    }
+
+    /// Records the root certificates, each DER encoded, that the HTTPS listeners' certificates
+    /// chain to. [`Origins::fetch`] trusts these roots and no others.
+    #[must_use]
+    pub fn with_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
+        self.roots = roots;
         self
     }
 
