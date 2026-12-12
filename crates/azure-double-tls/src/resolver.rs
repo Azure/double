@@ -9,13 +9,15 @@ use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 
 use crate::host_certificate::{HostCertificate, HostCertificateError};
+use crate::host_name::host_matches;
 
 /// Picks the certificate for each TLS handshake from the client's server name indication (SNI).
 ///
-/// An exact match on a named host's name, ignoring case, picks that host's certificate. Every
-/// other handshake, including one for `localhost`, one for an IP address, and one without a
-/// server name, gets the authority leaf. A client that asked for another name then rejects the
-/// authority leaf through its own name check.
+/// An exact match on a named host's name, ignoring case, picks that host's certificate. Otherwise
+/// a wildcard host such as `*.vault.azure.net` picks its certificate for a name one label under
+/// it. Every other handshake, including one for `localhost`, one for an IP address, and one
+/// without a server name, gets the authority leaf. A client that asked for another name then
+/// rejects the authority leaf through its own name check.
 #[derive(Debug)]
 pub struct HostResolver {
     authority: Arc<CertifiedKey>,
@@ -53,13 +55,19 @@ impl HostResolver {
         self.hosts.iter().map(HostCertificate::name)
     }
 
-    /// The certificate for a server name.
+    /// The certificate for a server name: the named host's certificate for an exact match, else
+    /// the first wildcard host's certificate that matches, else the authority leaf.
     fn select(&self, server_name: Option<&str>) -> &Arc<CertifiedKey> {
         server_name
             .and_then(|server_name| {
                 self.hosts
                     .iter()
                     .find(|host| host.name().eq_ignore_ascii_case(server_name))
+                    .or_else(|| {
+                        self.hosts
+                            .iter()
+                            .find(|host| host_matches(host.name(), server_name))
+                    })
             })
             .map_or(&self.authority, HostCertificate::certified_key)
     }
@@ -110,6 +118,7 @@ mod tests {
     use crate::test_support::{OperatorAuthority, ScratchDirectory, client_config, handshake, now};
 
     const GRAPH: &str = "graph.microsoft.com";
+    const VAULTS: &str = "*.vault.azure.net";
 
     struct Fixture {
         root: InstallationRoot,
@@ -198,6 +207,57 @@ mod tests {
             ),
             "{refused:?}"
         );
+    }
+
+    /// Loads an operator's certificate for each name, in order.
+    fn resolver_for(test: &str, root: &InstallationRoot, names: &[&str]) -> HostResolver {
+        let directory = ScratchDirectory::new(test);
+        let operator = OperatorAuthority::new();
+        let hosts = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let issued = operator.issue(&[name]);
+                HostCertificate::load(
+                    name,
+                    &directory.write(&format!("{index}.pem"), &issued.certificate),
+                    &directory.write(&format!("{index}-key.pem"), &issued.key),
+                )
+                .unwrap()
+            })
+            .collect();
+        HostResolver::new(root.issue_authority_leaf(now()).unwrap(), hosts).unwrap()
+    }
+
+    #[test]
+    fn a_wildcard_host_gets_its_certificate_for_one_label_only() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let resolver = resolver_for("resolver-wildcard", &root, &[VAULTS]);
+        let wildcard = resolver.hosts[0].certified_key();
+        for name in ["contoso-kv.vault.azure.net", "Fabrikam.Vault.Azure.Net"] {
+            assert!(Arc::ptr_eq(resolver.select(Some(name)), wildcard), "{name}");
+        }
+        for name in ["vault.azure.net", "a.b.vault.azure.net"] {
+            assert!(
+                Arc::ptr_eq(resolver.select(Some(name)), &resolver.authority),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_exact_name_wins_over_a_wildcard() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let exact = "special.vault.azure.net";
+        let resolver = resolver_for("resolver-exact-wins", &root, &[VAULTS, exact]);
+        assert!(Arc::ptr_eq(
+            resolver.select(Some(exact)),
+            resolver.hosts[1].certified_key()
+        ));
+        assert!(Arc::ptr_eq(
+            resolver.select(Some("other.vault.azure.net")),
+            resolver.hosts[0].certified_key()
+        ));
     }
 
     #[test]

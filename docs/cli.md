@@ -199,7 +199,7 @@ The [directory tests](../crates/azure-double/tests/directory.rs) run the check o
 
 ## Start Azure Double
 
-`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener. A *listener* is one TCP port that accepts connections. Every listener binds only to `127.0.0.1`, the loopback address that only programs on the same machine can reach. By default each one speaks plain HTTP, which needs no certificate; [Serve a listener over HTTPS](#serve-a-listener-over-https) describes how to make a listener speak HTTPS instead. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener unless HTTPS services [share a port](#share-a-port-among-https-services). A *listener* is one TCP port that accepts connections. Every listener binds only to `127.0.0.1`, the loopback address that only programs on the same machine can reach. By default each one speaks plain HTTP, which needs no certificate; [Serve a listener over HTTPS](#serve-a-listener-over-https) describes how to make a listener speak HTTPS instead. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 The following table lists the listeners. Each one uses a fixed port by default, so a cloud registered with the Azure CLI keeps working each time Azure Double starts. Set a port to `0` to let the operating system choose a free one.
 
@@ -241,10 +241,21 @@ For scripts, `--output json` writes one JSON object when every listener is ready
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
-{"endpoints":{"authority":"http://127.0.0.1:53630/","graph":"http://127.0.0.1:53631/","keyVault":"http://127.0.0.1:53632/","portal":"http://127.0.0.1:53628/","resourceManager":"http://127.0.0.1:53629/"},"ready":true}
+{"endpoints":{"authority":"http://127.0.0.1:43229/","graph":"http://127.0.0.1:43167/","keyVault":"http://127.0.0.1:33551/","portal":"http://127.0.0.1:45957/","resourceManager":"http://127.0.0.1:34489/"},"hosts":[{"host":"127.0.0.1","port":45957,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":34489,"scheme":"http","service":"resourceManager"},{"host":"127.0.0.1","port":43229,"scheme":"http","service":"authority"},{"host":"127.0.0.1","port":43167,"scheme":"http","service":"graph"},{"host":"127.0.0.1","port":33551,"scheme":"http","service":"keyVault"}],"ready":true}
 ```
 
-The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the option that moves that listener to standard error, and exits with status `1`. In this run, another `azure-double start` already uses the default ports:
+`endpoints` maps each service to the address that clients use. `hosts` holds one entry for each service, in the order of the listener table, with these fields:
+
+| Field | Value |
+|---|---|
+| `service` | `portal`, `resourceManager`, `authority`, `graph`, or `keyVault` |
+| `scheme` | `http` or `https` |
+| `host` | The host name that clients use: `127.0.0.1` for a plain-HTTP listener, and the origin's host for an HTTPS listener, which can be a wildcard such as `*.vault.azure.net` |
+| `port` | The port that the listener accepts connections on |
+
+Services that [share a port](#share-a-port-among-https-services) each have their own entry, with the same port.
+
+The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the options that move that listener to standard error, and exits with status `1`. When services share the port, the error names each of them and each option that sets the port. In this run, another `azure-double start` already uses the default ports:
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --authority-port 0 --graph-port 0
@@ -253,7 +264,13 @@ $ echo "exit $?"
 exit 1
 ```
 
-An unknown option, a missing value, an invalid port, two listeners given the same port other than `0`, or an output format other than `json` exits with status `2`, as other [usage errors](#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
+When the Resource Manager and sign-in authority origins share port 18443 and another program holds it, the error names both:
+
+```text
+Port 18443 is already in use, so the listener that Resource Manager and sign-in authority share can't start. Stop the program that uses it, or choose another port with --resource-manager-origin and --authority-origin.
+```
+
+An unknown option, a missing value, an invalid port, two listeners given the same port other than `0` (unless both are HTTPS services that [share the port](#share-a-port-among-https-services)), or an output format other than `json` exits with status `2`, as other [usage errors](#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
 
 ```text
 --portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
@@ -270,14 +287,14 @@ Some released clients refuse plain HTTP. They ask for sign-in metadata, keys, an
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
 
-An origin is `https://<host>` or `https://<host>:<port>`. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. The listener still binds only to `127.0.0.1`, and Azure Double doesn't resolve the host name, so a client must reach `127.0.0.1` through that name, for example through a hosts file entry or `curl --resolve`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit.
+An origin is `https://<host>` or `https://<host>:<port>`. The host can also be a *wildcard*: `*.` followed by a DNS name, such as `*.vault.azure.net`. A wildcard covers each name exactly one label below that DNS name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). Quote an origin with a wildcard, so that the shell passes the `*` through. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. The listener still binds only to `127.0.0.1`, and Azure Double doesn't resolve the host name, so a client must reach `127.0.0.1` through that name, for example through a hosts file entry or `curl --resolve`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit.
 
 In each TLS handshake, the client names the host it wants, through *server name indication* (SNI). Each HTTPS listener presents the certificate for that name:
 
-- An operator's certificate, when one has that name. `--host-certificate <name>=<certificate>,<key>` supplies one from a PEM certificate file and a PEM key file. Repeat the option for each name. The [certificates design](design/certificates.md#host-certificates) lists the checks a host certificate must pass.
+- An operator's certificate, when its name is the name the client asks for, or a wildcard that covers that name. A certificate for the exact name wins over a wildcard. `--host-certificate <name>=<certificate>,<key>` supplies one from a PEM certificate file and a PEM key file. The name can be a wildcard such as `*.vault.azure.net`, and the certificate must then list that same wildcard. Repeat the option for each name. The [certificates design](design/certificates.md#host-certificates) lists the checks a host certificate must pass.
 - Otherwise, a certificate from the installation root. When a listener speaks HTTPS, the command creates the root if it doesn't exist, as [Manage the installation root](#manage-the-installation-root) describes. Each time it starts, it issues a new certificate for `localhost`, every name one label below `vault.localhost`, `127.0.0.1`, and `::1`. A client accepts that certificate once it trusts the root, for example through the settings that `azure-double certificate env` prints or the file that `azure-double certificate export` writes.
 
-Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Every HTTPS listener presents every operator certificate, so with a certificate for `login.microsoftonline.com`, the sign-in authority listener also completes a handshake for that name on its own port. A listener serves its own service's routes, whatever name the client connects with.
+Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Every HTTPS listener presents every operator certificate, so with a certificate for `login.microsoftonline.com`, the sign-in authority listener also completes a handshake for that name on its own port. A listener with one service serves that service's routes, whatever name the client connects with. A listener that several services share chooses the service by name, as [Share a port among HTTPS services](#share-a-port-among-https-services) describes.
 
 In this run, the root user starts Azure Double in a Linux container. `login.pem` and `graph.pem` are certificates for `login.microsoftonline.com` and `graph.microsoft.com` that the test run's own root, `run-root.pem`, issued, and `login-key.pem` and `graph-key.pem` hold their keys:
 
@@ -328,13 +345,16 @@ For scripts, `--output json` reports each HTTPS endpoint by its origin, such as 
 
 These problems are usage errors, which exit with status `2`:
 
-- An origin that isn't `https://` followed by a host and an optional port. The host is a DNS name or an IPv4 address. An IPv6 address such as `[::1]` is refused, because the listener binds only to `127.0.0.1`.
+- An origin that isn't `https://` followed by a host and an optional port. The host is a DNS name, a wildcard, or an IPv4 address. An IPv6 address such as `[::1]` is refused, because the listener binds only to `127.0.0.1`.
 - A port option and an origin option for the same listener.
-- An origin whose host is neither `localhost` nor `127.0.0.1` and has no `--host-certificate`.
+- An origin whose host is neither `localhost` nor `127.0.0.1` and has no `--host-certificate` whose name is that host or a wildcard that covers it. A wildcard origin needs a `--host-certificate` with the same wildcard.
 - A `--host-certificate` when no listener has an origin.
+- Two HTTPS origins with the same host and port, or an HTTPS origin and a plain-HTTP listener on the same port.
 
 ```text
 The Microsoft Graph origin https://graph.microsoft.com names a host Azure Double has no certificate for. Give its certificate with --host-certificate graph.microsoft.com=<certificate>,<key>, or use localhost or 127.0.0.1. Run 'azure-double start --help' for usage.
+--authority-origin and --graph-origin both serve localhost on port "18443". Run 'azure-double start --help' for usage.
+--authority-origin and --graph-port both choose port "18443". Run 'azure-double start --help' for usage.
 ```
 
 When the command can't create or read the installation root, or can't load a host certificate, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
@@ -342,6 +362,69 @@ When the command can't create or read the installation root, or can't load a hos
 ```console
 # azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
 Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot read graph.pem: I/O error: No such file or directory (os error 2)
+```
+
+#### Share a port among HTTPS services
+
+Released clients reach Microsoft Graph at `https://graph.microsoft.com` and each vault at `https://<vault>.vault.azure.net`, so both need port 443. HTTPS services whose origins give the same port share one listener on that port. Each service on it needs its own host. A plain-HTTP listener can't use the port, and port `0` is never shared, because the operating system chooses a different port for each listener.
+
+The shared listener presents the certificate for the name in the handshake, as every HTTPS listener does. It then sends each request to the service whose host the request names. A request names its host in the `Host` header, or in the request target when the target is an absolute URL, which takes precedence ([RFC 9112, section 3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2)). A service whose host is the exact name wins over a service whose wildcard covers it. The listener answers `421 Misdirected Request`, with the body `Misdirected request.`, in either of these cases ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)):
+
+- No service on the listener has the host that the request names.
+- The request names a host other than the one the client named in the handshake, because the certificate that the client accepted might not cover it. A client that connects to an IP address names no host in the handshake ([RFC 6066, section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3)), so on such a connection the request must name an IP address too.
+
+A handshake for a name that no certificate on the listener covers gets the installation root's certificate, which a client that checks the name rejects before it sends a request.
+
+To serve the sign-in authority on a shared port, give it the origin with the name that clients use, such as `https://login.microsoftonline.com`. On a shared port, a request for `login.microsoftonline.com` reaches the authority only when that name is the authority's host. A listener with only the authority answers every name, so an authority at `https://localhost:18443` still answers `login.microsoftonline.com` on port 18443.
+
+In this run, `vault.pem` is a certificate for `*.vault.azure.net` that `run-root.pem` issued, and `vault-key.pem` holds its key. The other files are the ones from the previous run. Azure Double serves the sign-in authority, Microsoft Graph, and every vault on port 443:
+
+```console
+# azure-double start --authority-origin https://login.microsoftonline.com --graph-origin https://graph.microsoft.com --key-vault-origin 'https://*.vault.azure.net' --host-certificate login.microsoftonline.com=login.pem,login-key.pem --host-certificate graph.microsoft.com=graph.pem,graph-key.pem --host-certificate '*.vault.azure.net=vault.pem,vault-key.pem'
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://127.0.0.1:7401/
+  Sign-in authority  https://login.microsoftonline.com/
+  Microsoft Graph    https://graph.microsoft.com/
+  Key Vault          https://*.vault.azure.net/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory https://login.microsoftonline.com --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://graph.microsoft.com/ --suffix-keyvault-dns .vault.azure.net --skip-endpoint-discovery
+  az cloud set --name AzureDouble
+
+Press Ctrl+C to stop.
+```
+
+From another shell, each name reaches its own service. This build has no providers for these services, so each one answers `501`. A request whose `Host` header names a vault, on a connection that the client made for `graph.microsoft.com`, gets `421`. So does a request for `localhost`, which no service on the listener has. No certificate covers a name two labels below `vault.azure.net`, so curl refuses the installation root's certificate and exits with status `60`:
+
+```console
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve login.microsoftonline.com:443:127.0.0.1 'https://login.microsoftonline.com/common/discovery/instance?api-version=1.1'
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve contoso.vault.azure.net:443:127.0.0.1 https://contoso.vault.azure.net/secrets
+501
+# curl -sS -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 -H 'Host: contoso.vault.azure.net' https://graph.microsoft.com/secrets
+Misdirected request.
+421
+# curl -sS -w '%{http_code}\n' --cacert root.pem --resolve localhost:443:127.0.0.1 https://localhost/
+Misdirected request.
+421
+# curl -sS -o /dev/null --cacert run-root.pem --resolve a.b.vault.azure.net:443:127.0.0.1 https://a.b.vault.azure.net/
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the webpage mentioned above.
+```
+
+With `--output json`, the `hosts` array gives each service on the shared port its own entry:
+
+```json
+{"endpoints":{"authority":"https://login.microsoftonline.com/","graph":"https://graph.microsoft.com/","keyVault":"https://*.vault.azure.net/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"host":"login.microsoftonline.com","port":443,"scheme":"https","service":"authority"},{"host":"graph.microsoft.com","port":443,"scheme":"https","service":"graph"},{"host":"*.vault.azure.net","port":443,"scheme":"https","service":"keyVault"}],"ready":true}
 ```
 
 ### Register with the Azure CLI
@@ -354,7 +437,7 @@ Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot
 | `--endpoint-active-directory` | The sign-in authority listener, without a trailing slash, as the Azure CLI writes the public cloud's authority | `az login` and every token request |
 | `--endpoint-active-directory-resource-id` | `https://management.core.windows.net/`, the public cloud's value, which Resource Manager accepts as a token audience | The audience of the tokens that the Azure CLI [requests](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py#L141) for Resource Manager |
 | `--endpoint-microsoft-graph-resource-id` | The Microsoft Graph listener | Both the address and the token audience of the requests that [`az ad` and `az role`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L36-L44) send to Microsoft Graph |
-| `--suffix-keyvault-dns` | `.vault.localhost:` followed by the Key Vault listener's port | The host name of each vault that the `az keyvault` commands reach |
+| `--suffix-keyvault-dns` | `.vault.localhost:` followed by the Key Vault listener's port. With a wildcard Key Vault origin, such as `https://*.vault.azure.net`, the origin's host without the `*`, followed by `:` and the port unless the port is 443 | The host name of each vault that the `az keyvault` commands reach |
 
 `az cloud register` [requires](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/custom.py#L96-L105) only the first three options. When a cloud leaves its `management` endpoint unset, the Azure CLI [fills it in](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L685-L688) from the Resource Manager endpoint. `--skip-endpoint-discovery` keeps the Azure CLI from asking Resource Manager for the other endpoints. The command leaves every other endpoint and suffix unset, because the Azure CLI reads them only for services that Azure Double doesn't emulate, such as Azure Storage, Azure Data Lake, and the retired Azure AD Graph. Most commands that read an unset endpoint or suffix stop there with the Azure CLI's own [error](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L140-L147) that it "is not set but is used". Two kinds of command reach an address anyway, and neither reaches a service that Azure Double emulates:
 
@@ -369,7 +452,7 @@ Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot
 
 The Azure CLI reaches a vault at `https://`, followed by the vault's name and the Key Vault suffix, as its [`_get_base_url_type`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_validators.py#L536-L551) function builds it. In public Azure the suffix is [`.vault.azure.net`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L388), and with the suffix above the vault `contoso` is `https://contoso.vault.localhost:7404`. Every vault shares the Key Vault listener, which tells them apart by the request's `Host` header. Before an `az keyvault` command reaches a vault, two more things must hold:
 
-- The listener must accept HTTPS, which the Azure CLI uses for every vault. Start the Key Vault listener with an HTTPS origin, such as `--key-vault-origin https://localhost:7404`, as [Serve a listener over HTTPS](#serve-a-listener-over-https) describes. Its certificate covers every name one label below `vault.localhost`, such as `contoso.vault.localhost`.
+- The listener must accept HTTPS, which the Azure CLI uses for every vault. Start the Key Vault listener with an HTTPS origin, such as `--key-vault-origin https://localhost:7404`, as [Serve a listener over HTTPS](#serve-a-listener-over-https) describes. Its certificate covers every name one label below `vault.localhost`, such as `contoso.vault.localhost`. To reach each vault at its public host name instead, use `--key-vault-origin 'https://*.vault.azure.net'` with a `--host-certificate` for `*.vault.azure.net`; the printed suffix is then `.vault.azure.net`.
 - The vault's host name must resolve to `127.0.0.1`. [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves every name under `localhost` for the loopback address, but not every resolver applies that. On Windows, the Python that the Azure CLI 2.94.1 installer bundles fails to resolve `contoso.vault.localhost`. On Azure Linux 3, the Azure CLI 2.94.1 package runs the system's Python, which asks only the hosts file and then DNS, as `hosts: files dns` in `/etc/nsswitch.conf` sets, so the name resolves only if the DNS server answers for it. Azure Double doesn't answer name lookups, so where the resolver doesn't resolve a vault's name, an `az keyvault` command fails before it reaches the listener. Azure Double asks for no hosts file entries.
 
 `az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` reaches the sign-in authority listener only when the listener has an HTTPS origin, such as `--authority-origin https://localhost:7402`. The Azure CLI must also trust the listener's certificate, and `azure-double certificate env` doesn't set the variable that the Azure CLI reads, as the [certificates design](design/certificates.md#certificate-commands) explains.
