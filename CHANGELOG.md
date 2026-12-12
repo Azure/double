@@ -29,6 +29,7 @@ These changes are waiting for the next release.
 - Dependabot checks weekly for new versions of the CI workflow's actions and of the crates the workspace depends on, and proposes a version update only after that version has been public for 7 days. ([#28](https://github.com/Azure/double/pull/28) by [@nihaue](https://github.com/nihaue))
 - The `azure-double-ambient` crate supplies test-controlled sources for an environment's time, location, Azure region, and caller network address, and identifiers that a recorded seed reproduces. ([#27](https://github.com/Azure/double/pull/27) by [@nihaue](https://github.com/nihaue))
 - `azure-double directory check <file>` checks a JSON directory configuration of tenants, users, groups, and applications. It reports the counts, or each field to fix, including fields it doesn't recognize, as JSON without echoing the file's values. ([#30](https://github.com/Azure/double/pull/30) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask ci --runtime podman` runs the standard CI suite on the committed `HEAD` in a pinned Azure Linux container with no network and no host mounts. A CI job checks that two of these runs from separate worktrees can overlap without sharing container names, ports, or run records. ([#37](https://github.com/Azure/double/pull/37) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
