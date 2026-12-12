@@ -1,0 +1,81 @@
+//! `copilot-dispatch` runs a work order's agent through the Copilot command-line program.
+//!
+//! This test binary is also the stand-in for that program. When `STAND_IN_COPILOT` names a
+//! directory, the binary records its arguments there and answers from that directory instead of
+//! running an agent. A plain test harness lets one binary play both parts.
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
+              tests and stand-in fail by panicking, as libtest tests do."
+)]
+mod dispatch;
+mod stand_in;
+mod support;
+
+use std::{env, panic, path::Path, process::ExitCode};
+
+/// Each test, by name.
+const TESTS: &[(&str, fn())] = &[
+    (
+        "runs_the_step_agent_with_its_prompt",
+        dispatch::runs_the_step_agent_with_its_prompt,
+    ),
+    (
+        "missing_usage_charges_the_reservation",
+        dispatch::missing_usage_charges_the_reservation,
+    ),
+    (
+        "failed_copilot_still_reports_its_spending",
+        dispatch::failed_copilot_still_reports_its_spending,
+    ),
+    (
+        "step_without_a_prompt_is_refused",
+        dispatch::step_without_a_prompt_is_refused,
+    ),
+    (
+        "child_workflow_step_is_refused",
+        dispatch::child_workflow_step_is_refused,
+    ),
+    (
+        "missing_copilot_spends_nothing",
+        dispatch::missing_copilot_spends_nothing,
+    ),
+];
+
+fn main() -> ExitCode {
+    if let Some(dir) = env::var_os(stand_in::VAR) {
+        return stand_in::copilot(Path::new(&dir));
+    }
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--list") {
+        for (name, _) in TESTS {
+            println!("{name}: test");
+        }
+        return ExitCode::SUCCESS;
+    }
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
+    let selected: Vec<_> = TESTS
+        .iter()
+        .filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())))
+        .collect();
+    println!("running {} tests", selected.len());
+    let mut failed = Vec::new();
+    for (name, test) in &selected {
+        let outcome = panic::catch_unwind(test);
+        println!(
+            "test {name} ... {}",
+            if outcome.is_ok() { "ok" } else { "FAILED" }
+        );
+        if outcome.is_err() {
+            failed.push(*name);
+        }
+    }
+    let passed = selected.len() - failed.len();
+    println!("test result: {passed} passed; {} failed", failed.len());
+    if failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
