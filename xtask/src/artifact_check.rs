@@ -1,0 +1,793 @@
+//! Installs a release in a clean Azure Linux 4 container and checks the installed CLI and the
+//! listeners `azure-double start` runs.
+//!
+//! The container runs the pinned base image unchanged, with no network, no source tree, no
+//! compiler, and no container-engine socket. The checks add a `dev` account, as a first login on
+//! a new machine finds it, and run the installer and the CLI as `dev`.
+
+use std::collections::hash_map::{DefaultHasher, RandomState};
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs;
+use std::hash::{BuildHasher, Hash, Hasher};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::package::{self, PACKAGE, SUMS};
+use crate::workspace_root;
+
+const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>]";
+/// The container engine the check runs.
+const ENGINE: &str = "podman";
+/// Azure Linux 4 core, tag `4-2026120601`, pinned by digest so every run starts from the same
+/// files. `.github/workflows/ci.yml` pins the same image.
+const IMAGE: &str = "mcr.microsoft.com/azurelinux/core@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5";
+const LABEL: &str = "org.azure.double.run";
+const HOME: &str = "/home/dev";
+/// The documented default ports of `azure-double start`, in the order it reports them.
+const ENDPOINTS: [(&str, u16); 5] = [
+    ("portal", 7400),
+    ("resourceManager", 7401),
+    ("authority", 7402),
+    ("graph", 7403),
+    ("keyVault", 7404),
+];
+const CHECKS: usize = 11;
+/// A path that no Azure service API uses, so no provider route serves it.
+const UNROUTED: &str = "azure-double-artifact-check/unrouted";
+
+type Check = Result<(), String>;
+
+/// Checks the release in `--dir`, or in `target/package` by default.
+///
+/// # Errors
+///
+/// Returns an error when the arguments are invalid, Podman isn't on `PATH`, a checksum doesn't
+/// match `SHA256SUMS`, the container can't start, any check fails, or cleanup fails.
+pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
+    let dir = parse(args)?;
+    let engine = ENGINE;
+    if !Command::new(engine)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        return Err("artifact-check needs Podman on PATH".into());
+    }
+    let metadata = package::metadata()?;
+    let dir = dir.unwrap_or_else(|| package::default_out_dir(&metadata));
+    let version = metadata.version;
+    let sums = fs::read_to_string(dir.join(SUMS))
+        .map_err(|error| format!("could not read {}: {error}", dir.join(SUMS).display()))?;
+    let mut files = Vec::new();
+    for name in [
+        package::installer_name(&version),
+        package::archive_name(&version),
+    ] {
+        let path = dir.join(&name);
+        let bytes = fs::read(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let hash = package::sha256_hex(&bytes);
+        if !sums.lines().any(|line| line == format!("{hash}  {name}")) {
+            return Err(format!("{name} has SHA-256 {hash}, which {SUMS} does not list").into());
+        }
+        files.push((name, bytes, hash));
+    }
+
+    let id = run_id();
+    let mut run = Run {
+        engine,
+        id: id.clone(),
+        manifest: metadata
+            .target_dir
+            .join("hermetic")
+            .join(&id)
+            .join("manifest.json"),
+        containers: Vec::new(),
+    };
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "run {id}")?;
+    writeln!(stdout, "engine {engine}")?;
+    writeln!(stdout, "image {IMAGE}")?;
+    for (name, _, hash) in &files {
+        writeln!(stdout, "sha256 {hash}  {name}")?;
+    }
+    stdout.flush()?;
+    drop(stdout);
+
+    let release = Release {
+        version,
+        files,
+        sums,
+    };
+    let result = check(&mut run, &release);
+    let cleanup = run.cleanup();
+    let failed = result?;
+    cleanup?;
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("artifact checks failed: {failed} of {CHECKS}").into())
+    }
+}
+
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
+    let mut dir = None;
+    let mut args = args.into_iter();
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(USAGE)?;
+        if flag == "--dir" && dir.is_none() {
+            dir = Some(PathBuf::from(value));
+        } else {
+            return Err(USAGE.into());
+        }
+    }
+    Ok(dir)
+}
+
+/// A stable hash of the workspace path followed by a fresh random value.
+fn run_id() -> String {
+    let mut workspace = DefaultHasher::new();
+    fs::canonicalize(workspace_root())
+        .unwrap_or_else(|_| workspace_root().to_path_buf())
+        .hash(&mut workspace);
+    let random = RandomState::new().build_hasher().finish();
+    format!("{:08x}{:08x}", workspace.finish() >> 32, random >> 32)
+}
+
+/// The files the check installs: the installer and the archive, with their checksums.
+struct Release {
+    version: String,
+    files: Vec<(String, Vec<u8>, String)>,
+    sums: String,
+}
+
+impl Release {
+    fn installer(&self) -> &str {
+        &self.files[0].0
+    }
+}
+
+/// The containers one check creates, recorded in its manifest before each is created.
+struct Run {
+    engine: &'static str,
+    id: String,
+    manifest: PathBuf,
+    containers: Vec<String>,
+}
+
+impl Run {
+    fn engine(&self, args: &[&str]) -> Result<Output, String> {
+        Command::new(self.engine)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("could not start {}: {error}", self.engine))
+    }
+
+    fn engine_ok(&self, args: &[&str]) -> Result<Output, String> {
+        let output = self.engine(args)?;
+        if output.status.success() {
+            Ok(output)
+        } else {
+            Err(format!(
+                "{} {} failed: {}",
+                self.engine,
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
+    }
+
+    fn record(&mut self, container: &str) -> Result<(), Box<dyn Error>> {
+        self.containers.push(container.to_owned());
+        let resources: Vec<Value> = self
+            .containers
+            .iter()
+            .map(|name| json!({ "kind": "container", "name": name }))
+            .collect();
+        let manifest = json!({ "run": self.id, "runtime": self.engine, "resources": resources });
+        if let Some(dir) = self.manifest.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&self.manifest, serde_json::to_vec_pretty(&manifest)?)?;
+        Ok(())
+    }
+
+    /// Removes exactly the recorded containers. The base image stays, since other runs share it.
+    fn cleanup(&self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for name in &self.containers {
+            let remove = self.engine(&["rm", "--force", name])?;
+            let stderr = String::from_utf8_lossy(&remove.stderr);
+            if !remove.status.success() && !stderr.to_lowercase().contains("no such") {
+                errors.push(format!(
+                    "could not remove container {name}: {}",
+                    stderr.trim()
+                ));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}; the manifest is {}",
+                errors.join("; "),
+                self.manifest.display()
+            ))
+        }
+    }
+}
+
+/// Starts the container and runs each check. Returns the number of checks that failed.
+fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
+    // The base image is pulled by digest only when it is missing. A run never removes it.
+    if !run.engine(&["image", "inspect", IMAGE])?.status.success() {
+        run.engine_ok(&["pull", IMAGE])?;
+    }
+    let container = format!("double-{}-artifact", run.id);
+    run.record(&container)?;
+    let label = format!("{LABEL}={}", run.id);
+    run.engine_ok(&[
+        "run",
+        "--detach",
+        "--name",
+        &container,
+        "--label",
+        &label,
+        "--network",
+        "none",
+        "--pull=never",
+        IMAGE,
+        "sleep",
+        "infinity",
+    ])?;
+    let target = Target {
+        engine: run.engine,
+        container: &container,
+    };
+    target.add_dev()?;
+
+    let checks: [(&str, &dyn Fn() -> Check); CHECKS] = [
+        ("environment", &|| target.environment()),
+        ("archive", &|| target.archive(release)),
+        ("install-refused", &|| target.install_refused(release)),
+        ("install", &|| target.install(release)),
+        ("install-root", &|| target.install_root(release)),
+        ("version", &|| target.version(&release.version)),
+        ("help", &|| target.help()),
+        ("unknown-command", &|| target.unknown_command()),
+        ("headless", &|| target.headless()),
+        ("portal", &|| target.portal()),
+        ("start", &|| target.start(&release.version)),
+    ];
+    let mut failed = 0;
+    let mut stdout = io::stdout().lock();
+    for (name, check) in checks {
+        match check() {
+            Ok(()) => writeln!(stdout, "ok {name}")?,
+            Err(reason) => {
+                failed += 1;
+                writeln!(stdout, "FAILED {name}: {}", reason.replace('\n', "\\n"))?;
+            }
+        }
+        stdout.flush()?;
+    }
+    Ok(failed)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn describe(output: &Output) -> String {
+    format!(
+        "exit {:?}, stdout {:?}, stderr {:?}",
+        output.status.code(),
+        text(&output.stdout),
+        text(&output.stderr)
+    )
+}
+
+fn expect(condition: bool, what: &str, output: &Output) -> Check {
+    if condition {
+        Ok(())
+    } else {
+        Err(format!("{what}; {}", describe(output)))
+    }
+}
+
+/// The running container.
+struct Target<'a> {
+    engine: &'static str,
+    container: &'a str,
+}
+
+/// A listener's response to one GET.
+struct Response {
+    status: String,
+    content_type: String,
+    body: String,
+}
+
+impl Target<'_> {
+    /// Runs `args` in the container as `user`, with the engine's default `PATH`.
+    fn exec_as(&self, user: &str, args: &[&str]) -> Result<Output, String> {
+        let workdir = if user == "root" { "/" } else { HOME };
+        let home = if user == "root" {
+            "HOME=/root"
+        } else {
+            "HOME=/home/dev"
+        };
+        Command::new(self.engine)
+            .args(["exec", "--user", user, "--workdir", workdir, "--env", home])
+            .arg(self.container)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("could not start {}: {error}", self.engine))
+    }
+
+    /// Runs `script` as `dev` in a login shell, as a terminal on the machine would.
+    fn login(&self, script: &str, args: &[&str]) -> Result<Output, String> {
+        let mut all = vec!["bash", "-l", "-c", script, "bash"];
+        all.extend_from_slice(args);
+        self.exec_as("dev", &all)
+    }
+
+    /// Adds the `dev` account, with a home directory copied from `/etc/skel`. The image has no
+    /// `useradd`, so the check writes the account entries directly.
+    fn add_dev(&self) -> Result<(), String> {
+        let output = self.exec_as(
+            "root",
+            &[
+                "sh",
+                "-c",
+                "echo 'dev:x:1000:1000::/home/dev:/bin/bash' >> /etc/passwd && \
+                 echo 'dev:x:1000:' >> /etc/group && \
+                 cp -R /etc/skel /home/dev && chown -R 1000:1000 /home/dev",
+            ],
+        )?;
+        expect(output.status.success(), "adding dev failed", &output)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Check {
+        let mut child = Command::new(self.engine)
+            .args(["exec", "--interactive", "--user", "dev", "--workdir", HOME])
+            .args([self.container, "sh", "-c", "cat > \"$1\"", "sh", name])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("could not start {}: {error}", self.engine))?;
+        let mut stdin = child.stdin.take().ok_or("no standard input")?;
+        stdin.write_all(bytes).map_err(|error| error.to_string())?;
+        drop(stdin);
+        let output = child
+            .wait_with_output()
+            .map_err(|error| error.to_string())?;
+        expect(
+            output.status.success(),
+            &format!("copying {name} failed"),
+            &output,
+        )
+    }
+
+    fn environment(&self) -> Check {
+        let user = self.login("id -un", &[])?;
+        expect(
+            text(&user.stdout) == "dev\n",
+            "the account is not dev",
+            &user,
+        )?;
+        let net = self.login("ls /sys/class/net", &[])?;
+        expect(
+            text(&net.stdout) == "lo\n",
+            "an interface other than lo exists",
+            &net,
+        )?;
+        let tools = self.login("command -v cargo rustc cc gcc c++ tar gzip || true", &[])?;
+        expect(
+            tools.stdout.is_empty(),
+            "a compiler or an archive tool is installed",
+            &tools,
+        )?;
+        // Any Unix socket under /run could be an engine API, so none may exist.
+        let sockets = self.login(
+            "for s in /run/* /run/*/* /run/*/*/* /run/*/*/*/*; do \
+             test -S \"$s\" && echo \"$s\"; done; true",
+            &[],
+        )?;
+        expect(
+            sockets.stdout.is_empty(),
+            "a Unix socket exists under /run",
+            &sockets,
+        )?;
+        let home = self.login("ls \"$HOME\"; command -v azure-double || true", &[])?;
+        expect(
+            home.stdout.is_empty(),
+            "the home directory holds files, or azure-double is already installed",
+            &home,
+        )
+    }
+
+    fn archive(&self, release: &Release) -> Check {
+        for (name, bytes, _) in &release.files {
+            self.write(name, bytes)?;
+        }
+        self.write(SUMS, release.sums.as_bytes())?;
+        let sums = self.login("sha256sum --check --strict SHA256SUMS", &[])?;
+        expect(sums.status.success(), "sha256sum --check failed", &sums)
+    }
+
+    /// Without its install directory on `PATH`, the installer installs nothing and says why.
+    fn install_refused(&self, release: &Release) -> Check {
+        let output = self.exec_as(
+            "dev",
+            &["env", "PATH=/usr/bin:/bin", "sh", release.installer()],
+        )?;
+        expect(
+            output.status.code() == Some(1)
+                && text(&output.stderr).contains("/home/dev/.local/bin is not on PATH"),
+            "the installer did not refuse a directory that is not on PATH",
+            &output,
+        )?;
+        let left = self.login("ls -A \"$HOME/.local\" 2>/dev/null || true", &[])?;
+        expect(
+            left.stdout.is_empty(),
+            "the refused install left files",
+            &left,
+        )
+    }
+
+    /// The documented command, then the CLI in the same shell with no other step.
+    fn install(&self, release: &Release) -> Check {
+        let output = self.login(
+            "sh \"$1\" && azure-double --version && command -v azure-double && \
+             ls \"$HOME/.local/share/doc/azure-double\"",
+            &[release.installer()],
+        )?;
+        let version = &release.version;
+        expect(
+            output.status.success()
+                && text(&output.stdout)
+                    == format!(
+                        "Installed {PACKAGE} {version} in {HOME}/.local/bin/{PACKAGE}.\n\
+                         {PACKAGE} {version}\n{HOME}/.local/bin/{PACKAGE}\n\
+                         LICENSE\nTHIRD-PARTY-NOTICES.txt\n"
+                    ),
+            "sh <installer> did not install azure-double on dev's PATH",
+            &output,
+        )
+    }
+
+    /// As root, the installer installs into `/usr/local`, on the default `PATH` of every account.
+    fn install_root(&self, release: &Release) -> Check {
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.exec_as(
+            "root",
+            &[
+                "sh",
+                "-c",
+                // /usr/local/sbin, first on the default PATH, can be a link to /usr/local/bin.
+                "sh \"$1\" && readlink -f \"$(command -v azure-double)\" && azure-double --version && \
+                 ls /usr/local/share/doc/azure-double",
+                "sh",
+                &installer,
+            ],
+        )?;
+        let version = &release.version;
+        expect(
+            output.status.success()
+                && text(&output.stdout)
+                    == format!(
+                        "Installed {PACKAGE} {version} in /usr/local/bin/{PACKAGE}.\n\
+                         /usr/local/bin/{PACKAGE}\n{PACKAGE} {version}\n\
+                         LICENSE\nTHIRD-PARTY-NOTICES.txt\n"
+                    ),
+            "sh <installer> as root did not install into /usr/local",
+            &output,
+        )
+    }
+
+    fn version(&self, version: &str) -> Check {
+        let output = self.login("azure-double --version", &[])?;
+        expect(
+            output.status.success()
+                && text(&output.stdout) == format!("{PACKAGE} {version}\n")
+                && output.stderr.is_empty(),
+            &format!("--version is not exactly \"{PACKAGE} {version}\" with exit 0"),
+            &output,
+        )
+    }
+
+    fn help(&self) -> Check {
+        let output = self.login("azure-double --help", &[])?;
+        let stdout = text(&output.stdout);
+        expect(
+            output.status.success()
+                && output.stderr.is_empty()
+                && stdout.contains("Usage: azure-double")
+                && stdout.contains("test double"),
+            "--help does not show usage and the test-double notice with exit 0",
+            &output,
+        )
+    }
+
+    fn unknown_command(&self) -> Check {
+        let output = self.login("azure-double nonesuch", &[])?;
+        let stderr = text(&output.stderr);
+        expect(
+            output.status.code() == Some(2)
+                && output.stdout.is_empty()
+                && stderr.contains("\"nonesuch\"")
+                && stderr.contains("azure-double --help"),
+            "an unknown command does not exit 2 naming it and the help command",
+            &output,
+        )
+    }
+
+    /// Closed standard input, redirected standard error, and `NO_COLOR`, each under a 5 s limit.
+    fn headless(&self) -> Check {
+        let script = "timeout 5 azure-double \"$@\" <&- 2>\"$HOME/.stderr\"; status=$?; \
+                      cat \"$HOME/.stderr\" >&2; rm -f \"$HOME/.stderr\"; exit $status";
+        for args in [
+            &[][..],
+            &["--help"],
+            &["--version"],
+            &["portal", "--help"],
+            &["start", "--help"],
+        ] {
+            let output = self.login(script, args)?;
+            expect(
+                output.status.success(),
+                &format!("{args:?} with closed standard input did not exit 0 within 5 s"),
+                &output,
+            )?;
+            expect(
+                !output.stdout.contains(&0x1b) && !output.stderr.contains(&0x1b),
+                &format!("{args:?} wrote ANSI escapes without a terminal"),
+                &output,
+            )?;
+        }
+        let output = self.login("NO_COLOR=1 timeout 5 azure-double --help <&-", &[])?;
+        expect(
+            output.status.success() && !output.stdout.contains(&0x1b),
+            "NO_COLOR=1 --help wrote ANSI escapes",
+            &output,
+        )
+    }
+
+    /// Starts `azure-double <args>` in the background as `dev` and waits up to 10 s for its first
+    /// line of standard output. Returns the process ID, the time from launch to that line in
+    /// milliseconds, and the line.
+    fn launch(&self, name: &str, args: &[&str]) -> Result<(String, u64, Value), String> {
+        let script = "name=$1; shift
+            rm -f \"$name\".*
+            start=$(date +%s%N)
+            sh -c 'name=$1; shift; azure-double \"$@\" >\"$name.out\" 2>\"$name.err\" & \
+                   echo $! >\"$name.pid\"; wait $!; echo $? >\"$name.status\"' sh \"$name\" \"$@\" \
+                   >/dev/null 2>&1 &
+            i=0
+            until [ -s \"$name.out\" ]; do
+              if [ -e \"$name.status\" ] || [ $i -ge 1000 ]; then
+                echo \"no readiness line; exit $(cat \"$name.status\" 2>/dev/null)\" >&2
+                cat \"$name.err\" >&2
+                exit 1
+              fi
+              i=$((i + 1))
+              sleep 0.01
+            done
+            ready=$(date +%s%N)
+            cat \"$name.pid\"
+            echo $(( (ready - start) / 1000000 ))
+            head -n 1 \"$name.out\"";
+        let mut all = vec![name];
+        all.extend_from_slice(args);
+        let output = self.login(script, &all)?;
+        expect(
+            output.status.success(),
+            "the process did not report readiness",
+            &output,
+        )?;
+        let stdout = text(&output.stdout);
+        let mut lines = stdout.lines();
+        let (Some(pid), Some(ms), Some(ready)) = (lines.next(), lines.next(), lines.next()) else {
+            return Err(format!("unexpected launch output; {}", describe(&output)));
+        };
+        let ms = ms.parse().map_err(|error| format!("{ms:?}: {error}"))?;
+        let ready = serde_json::from_str(ready)
+            .map_err(|error| format!("readiness line {ready:?} is not JSON: {error}"))?;
+        Ok((pid.to_owned(), ms, ready))
+    }
+
+    /// Sends SIGINT to the process [`Self::launch`] started and waits up to 5 s for exit 0.
+    fn interrupt(&self, name: &str, pid: &str) -> Check {
+        let output = self.login(
+            "kill -INT \"$2\" || exit 1
+             i=0
+             until [ -e \"$1.status\" ]; do
+               [ $i -ge 500 ] && { echo 'still running 5 s after SIGINT' >&2; exit 1; }
+               i=$((i + 1)); sleep 0.01
+             done
+             cat \"$1.status\"",
+            &[name, pid],
+        )?;
+        expect(
+            output.status.success() && text(&output.stdout) == "0\n",
+            "the process did not exit with status 0 after SIGINT",
+            &output,
+        )
+    }
+
+    /// Stops the process `launch` started, then reports `result`, or the stop's failure.
+    fn stopping(&self, name: &str, pid: &str, result: Check) -> Check {
+        let stopped = self.interrupt(name, pid);
+        result.and(stopped)
+    }
+
+    fn get(&self, url: &str) -> Result<Response, String> {
+        let output = self.login(
+            "curl -sS --max-time 5 -w '\\n%{http_code}\\n%{content_type}' \"$1\"",
+            &[url],
+        )?;
+        expect(
+            output.status.success(),
+            &format!("GET {url} failed"),
+            &output,
+        )?;
+        let stdout = text(&output.stdout);
+        let mut parts = stdout.rsplitn(3, '\n');
+        let (Some(content_type), Some(status), Some(body)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(format!("GET {url}: unexpected curl output {stdout:?}"));
+        };
+        Ok(Response {
+            status: status.to_owned(),
+            content_type: content_type.to_owned(),
+            body: body.to_owned(),
+        })
+    }
+
+    /// Checks that each port listens on 127.0.0.1 only, from the kernel's socket tables.
+    fn loopback_only(&self, ports: &[u16]) -> Check {
+        let sockets = self.login("cat /proc/net/tcp /proc/net/tcp6", &[])?;
+        for port in ports {
+            let listening: Vec<String> = text(&sockets.stdout)
+                .lines()
+                .filter_map(|line| {
+                    let fields: Vec<&str> = line.split_whitespace().collect();
+                    let (address, local) = fields.get(1)?.split_once(':')?;
+                    (fields.get(3) == Some(&"0A")
+                        && u16::from_str_radix(local, 16).ok() == Some(*port))
+                    .then(|| address.to_owned())
+                })
+                .collect();
+            if listening.is_empty() || listening.iter().any(|address| address != "0100007F") {
+                return Err(format!(
+                    "port {port} listens on {listening:?}, not 127.0.0.1 only"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn shell_page(&self, url: &str) -> Check {
+        let page = self.get(url)?;
+        if page.status == "200"
+            && page.content_type.starts_with("text/html")
+            && page.body.to_lowercase().starts_with("<!doctype html")
+            && page.body.contains("Test double")
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "GET {url} gave {} {} instead of the portal shell",
+                page.status, page.content_type
+            ))
+        }
+    }
+
+    fn portal(&self) -> Check {
+        let (pid, _, ready) = self.launch(
+            "portal",
+            &["portal", "start", "--port", "0", "--output", "json"],
+        )?;
+        let result = (|| {
+            let url = ready["url"].as_str().unwrap_or_default();
+            let port = url
+                .strip_prefix("http://127.0.0.1:")
+                .and_then(|rest| rest.strip_suffix('/'))
+                .and_then(|port| port.parse::<u16>().ok())
+                .filter(|_| ready["ready"] == true)
+                .ok_or_else(|| {
+                    format!("readiness line {ready} has no loopback URL and ready: true")
+                })?;
+            self.shell_page(url)?;
+            self.loopback_only(&[port])
+        })();
+        self.stopping("portal", &pid, result)
+    }
+
+    /// Runs `azure-double start` with its default ports, reports the cold-start time, and checks
+    /// the documented response of every listener it reports.
+    fn start(&self, version: &str) -> Check {
+        let (pid, ms, ready) = self.launch("start", &["start", "--output", "json"])?;
+        // The cold-start time is evidence, not a gate: from launch to the readiness line, which
+        // `start` prints once every listener accepts connections.
+        let mut stdout = io::stdout().lock();
+        let _ = writeln!(stdout, "cold-start-ms {ms}");
+        let _ = stdout.flush();
+        drop(stdout);
+        let result = (|| {
+            if ready["ready"] != true {
+                return Err(format!("readiness line {ready} lacks ready: true"));
+            }
+            let mut ports = Vec::new();
+            for (key, port) in ENDPOINTS {
+                let expected = format!("http://127.0.0.1:{port}/");
+                if ready["endpoints"][key] != expected.as_str() {
+                    return Err(format!(
+                        "readiness line {ready} does not report {key} at {expected}"
+                    ));
+                }
+                ports.push(port);
+            }
+            let portal = format!("http://127.0.0.1:{}/", ENDPOINTS[0].1);
+            self.shell_page(&portal)?;
+            let status = self.get(&format!("{portal}api/status"))?;
+            let report: Value = serde_json::from_str(&status.body)
+                .map_err(|error| format!("/api/status is not JSON: {error}"))?;
+            if status.status != "200"
+                || status.content_type != "application/json"
+                || report["status"] != "ready"
+                || report["version"] != version
+                || report["portal"]["address"] != portal.as_str()
+            {
+                return Err(format!("GET /api/status gave {} {report}", status.status));
+            }
+            // The image has no cmp, so the check compares checksums.
+            let notices = self.login(
+                "set -o pipefail
+                 curl -sS --max-time 5 --fail \"$1\" | sha256sum
+                 sha256sum < \"$HOME/.local/share/doc/azure-double/THIRD-PARTY-NOTICES.txt\"",
+                &[&format!("{portal}notices.txt")],
+            )?;
+            let sums = text(&notices.stdout);
+            let mut lines = sums.lines();
+            expect(
+                notices.status.success()
+                    && lines.next().is_some()
+                    && lines.next() == sums.lines().next(),
+                "/notices.txt differs from the installed THIRD-PARTY-NOTICES.txt",
+                &notices,
+            )?;
+            // Every service listener answers a path that no provider route serves with the `501`
+            // that docs/providers.md documents, naming the method and the path without its query.
+            for (key, port) in &ENDPOINTS[1..] {
+                let url = format!("http://127.0.0.1:{port}/{UNROUTED}?probe=1");
+                let response = self.get(&url)?;
+                let expected = json!({ "error": {
+                    "code": "NotImplemented",
+                    "message": format!("Azure Double doesn't emulate GET /{UNROUTED}."),
+                }});
+                if response.status != "501"
+                    || response.content_type != "application/json"
+                    || serde_json::from_str::<Value>(&response.body).ok() != Some(expected)
+                {
+                    return Err(format!(
+                        "GET {url} ({key}) gave {} {} {:?}, not 501 NotImplemented",
+                        response.status, response.content_type, response.body
+                    ));
+                }
+            }
+            self.loopback_only(&ports)
+        })();
+        self.stopping("start", &pid, result)
+    }
+}

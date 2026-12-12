@@ -83,6 +83,19 @@ UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test m
 
 [Manage Azure Double](docs/management.md#declare-management-operations-in-a-provider) describes how a provider declares its operations.
 
+`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. Run both after a change to the release, the installer, or what the CLI prints or serves:
+
+```shell
+cargo xtask package
+cargo xtask artifact-check
+```
+
+The check prints `ok` for each of its 11 checks and exits with status 0. [Development tasks](docs/xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](docs/cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with each engine on the `PATH`, and fail when there's none:
+
+```shell
+cargo test --locked -p xtask --features engine --test artifact
+```
+
 ## Continuous integration
 
 The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
