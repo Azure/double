@@ -232,7 +232,8 @@ fn write_suite(tree: &Tree, left_out: &str, edit: impl Fn(&mut Value)) -> PathBu
              tools = \"{CLIENT}\"\nhosts = [\"management.azure.com\"]\nrequired = {required}\n\n\
              [product]\nready = 8443\n\n[[client]]\nname = \"python\"\nimage = \"{CLIENT}\"\n\
              results = \"/tmp/results.json\"\nargs = [\"python3\", \"/acceptance/run.py\"]\n\
-             versions = {{ azure-mgmt-resource = \"23.1.1\" }}\n"
+             versions = {{ azure-mgmt-resource = \"23.1.1\" }}\n\
+             version_command = [\"python3\", \"/acceptance/versions.py\"]\n"
         ),
     )
     .unwrap();

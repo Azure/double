@@ -211,6 +211,47 @@ fn no_credentials_or_socket() {
 }
 
 #[test]
+fn client_versions_come_from_the_image() {
+    // The pinned image holds Python 3.12.16. The app declares another version, and the runner
+    // still declares 3.12.16, so every required scenario traces and only the image disagrees.
+    let declared = check(
+        &edited(
+            "pass.toml",
+            "versions.toml",
+            &[(
+                "versions = { python = \"3.12.16\" }",
+                "versions = { python = \"3.12.9\" }",
+            )],
+        ),
+        "versions",
+    );
+    assert_eq!(declared.status.code(), Some(1), "{}", declared.stderr);
+    assert_eq!(
+        reasons(&declared.report),
+        ["client app has python 3.12.16 installed, but the suite declares 3.12.9"]
+    );
+    assert_eq!(declared.report["missing"], 3);
+    assert!(declared.report["runners"].is_null(), "no client ran");
+    let containers: Vec<&str> = declared.report["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["container"].as_str().unwrap())
+        .collect();
+    for role in ["-version-app", "-version-runner"] {
+        assert!(
+            containers.iter().any(|c| c.ends_with(role)),
+            "{containers:?}"
+        );
+    }
+    let id = declared.report["run"].as_str().unwrap();
+    for role in ["app", "runner", "boundary"] {
+        let name = format!("double-{id}-{role}");
+        assert!(!containers.contains(&name.as_str()), "{containers:?}");
+    }
+}
+
+#[test]
 fn counts_must_match() {
     let counts = check(&fixture("counts.toml"), "counts");
     assert_eq!(counts.status.code(), Some(1), "{}", counts.stderr);

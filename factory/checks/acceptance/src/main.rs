@@ -12,6 +12,7 @@ mod engine;
 mod suite;
 mod trace;
 mod verdict;
+mod versions;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -197,6 +198,23 @@ fn exercise(
             .args(["-d", tools, TOOLS, "recorder"])
             .args(&suite.hosts),
     )?;
+
+    // No client runs unless each image holds the versions the suite declares.
+    let mut mismatched = Vec::new();
+    for client in &suite.client {
+        let image = images[&client.image].as_str();
+        match versions::verify(run, client, image, &args.timeout) {
+            Ok(found) => mismatched.extend(found),
+            Err(error) => mismatched.push(format!(
+                "the version command of client {} failed: {error}",
+                client.name
+            )),
+        }
+    }
+    if !mismatched.is_empty() {
+        reasons.extend(mismatched);
+        return Ok(Vec::new());
+    }
 
     let wait = suite.ready_seconds.to_string();
     let mut probe = |run: &mut Run, mode: &str, ports: &[u16]| -> Result<bool, String> {

@@ -67,6 +67,10 @@ pub struct Client {
     /// Released versions the client contains, recorded in the report.
     #[serde(default)]
     pub versions: BTreeMap<String, String>,
+    /// The command that prints the installed version of each name in `versions`, run in place
+    /// of the image's entry point. Required when `versions` is not empty.
+    #[serde(default)]
+    pub version_command: Vec<String>,
     /// The loopback port a service client listens on once ready.
     pub ready: Option<u16>,
     /// The file in a runner's container that holds its scenario results.
@@ -104,6 +108,16 @@ pub fn parse(text: &str) -> Result<Suite, String> {
     {
         return Err(format!(
             "client {} needs exactly one of ready or results",
+            c.name
+        ));
+    }
+    if let Some(c) = suite
+        .client
+        .iter()
+        .find(|c| !c.versions.is_empty() && c.version_command.is_empty())
+    {
+        return Err(format!(
+            "client {} declares versions, so it needs a version_command",
             c.name
         ));
     }

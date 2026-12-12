@@ -51,12 +51,13 @@ The check starts every container through the [run harness](../../../docs/hermeti
 2. The check resolves each image reference to its local image ID and records it. It starts every container from that ID.
 3. The product starts with `--network none`, so its network namespace has only a loopback interface.
 4. A name recorder starts in the product's namespace and listens on 127.0.0.1, UDP port 53. It answers the suite's `hosts` with `127.0.0.1`, reports every other name as not existing, and logs each lookup. The containers have no `/etc/resolv.conf`, so the C library sends lookups to 127.0.0.1.
-5. A boundary probe waits up to `ready_seconds` for the product's `ready` port. It then connects to 1.1.1.1 and 2606:4700:4700::1111 on port 443 and looks up `example.com`. The check stops and reports why if the product isn't listening, if either connection succeeds, or if the lookup gives any answer other than the recorder's "not found".
-6. Service clients start, and a readiness probe waits for each of their `ready` ports.
-7. Each runner runs to completion in turn. The check copies its `results` file out of the container.
-8. The check inspects every container, reads the recorder's log, and removes everything the run created.
+5. For each client that declares `versions`, the check runs its `version_command` in the client's image, in a container of its own with `--network none`. If an installed version differs from the declared one, the check stops and reports each difference, and no client runs.
+6. A boundary probe waits up to `ready_seconds` for the product's `ready` port. It then connects to 1.1.1.1 and 2606:4700:4700::1111 on port 443 and looks up `example.com`. The check stops and reports why if the product isn't listening, if either connection succeeds, or if the lookup gives any answer other than the recorder's "not found".
+7. Service clients start, and a readiness probe waits for each of their `ready` ports.
+8. Each runner runs to completion in turn. The check copies its `results` file out of the container.
+9. The check inspects every container, reads the recorder's log, and removes everything the run created.
 
-Every container joins the product's namespace. The check gives no container a mount, an `/etc/hosts` entry from the host (`--no-hosts`), or the host's proxy settings (`--http-proxy=false`).
+Every container other than the version commands joins the product's namespace. The check gives no container a mount, an `/etc/hosts` entry from the host (`--no-hosts`), or the host's proxy settings (`--http-proxy=false`).
 
 ## Suite file
 
@@ -82,7 +83,8 @@ Each `client` table has these keys:
 | `image` | Yes | The released client image. |
 | `ready` or `results` | One of them | `ready` makes the client a service that listens on that loopback port. `results` makes it a runner that writes its results to that path in its container. A suite needs one or more runners. |
 | `args`, `env` | No | The command after the image's entry point, and environment variables. |
-| `versions` | No | A table of the released versions the client contains, such as `{ python = "3.12.16" }`. The check records it in the report and matches it against each scenario's client release. |
+| `versions` | No | A table of the released versions the client contains, such as `{ python = "3.12.16" }`. The check confirms them in the image with `version_command`, records them in the report, and matches them against each scenario's client release. |
+| `version_command` | When `versions` is set | The command that prints the installed versions, run in place of the image's entry point. The check adds each name in `versions`, in sorted order, as arguments, and reads one line per name: the version installed in the image. A failed command, a missing or extra line, or a different version is a reason, and no client runs. [pass.toml](tests/fixtures/pass.toml) reads Python's version and package versions with `importlib.metadata`. A client in another language reads the same facts from its own package metadata in the image. |
 
 ## Specification pack
 
@@ -133,7 +135,7 @@ The inventory adds a reason for any mount, for a variable that gives a client th
 
 ## Limits
 
-- A client's `versions` are what the suite declares. The check doesn't inspect the image to confirm them.
+- The check confirms `versions` with the suite's `version_command`. It trusts that the command reads the installed package metadata.
 - A scenario's client release can match any client in the suite, including a client other than the runner that reports the scenario.
 - The recorder answers UDP only. A client that looks up names over TCP gets no answer.
 - The destinations list names, but not which container looked each one up.
@@ -164,4 +166,4 @@ podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Co
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 
-The container tests check the network boundary, the inventory, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. With the `engine` feature, one measured run took about 45 minutes (2,696 seconds) for `tests/acceptance.rs` and about 28 minutes (1,690 seconds) for `tests/trace.rs`.
+The container tests check the network boundary, the inventory, the client versions in each image, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. With the `engine` feature, one measured run took about 45 minutes (2,696 seconds) for `tests/acceptance.rs` and about 28 minutes (1,690 seconds) for `tests/trace.rs`.
