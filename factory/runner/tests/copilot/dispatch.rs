@@ -22,10 +22,10 @@ fn values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
 pub(crate) fn runs_the_step_agent_with_its_prompt() {
     let scratch = Scratch::new("agent");
     scratch.prompt("Plan the work for `{input:scope}`.\n\n## Output\n\nReturn one JSON object.\n");
-    scratch.answer(&json!({ "output": PLAN, "nano": 5_000_000_000_u64 }));
+    scratch.answer(&json!({ "output": PLAN, "nano": 25_000_000_000_u64 }));
     let extra = [
         "--credits-per-unit",
-        "2",
+        "10",
         "--model",
         "stand-in",
         "--allow-all",
@@ -55,7 +55,7 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     let logs = Path::new(value(args, "--log-dir"));
     assert_eq!(logs.file_name().unwrap(), "copilot-logs");
     assert!(same(logs.parent().unwrap(), dir));
-    assert_eq!(value(args, "--max-ai-credits"), "8");
+    assert_eq!(value(args, "--max-ai-credits"), "40");
     let added = values(args, "--add-dir");
     let parent = Path::new(scope).parent().unwrap();
     for needed in [dir, parent] {
@@ -75,7 +75,7 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
 
     let status = scratch.status("agent");
     assert_eq!(status["status"], "complete");
-    // 5 AI credits at 2 credits per unit is 2.5 units, rounded up.
+    // 25 AI credits at 10 credits per unit is 2.5 units, rounded up.
     let budget = json!({ "authorized": 20, "spent": 3, "reserved": 0 });
     assert_eq!(status["budget"], budget);
 }
@@ -86,7 +86,7 @@ pub(crate) fn missing_usage_charges_the_reservation() {
     let scratch = Scratch::new("usage");
     scratch.prompt("Plan the work for `{input:scope}`.\n");
     scratch.answer(&json!({ "output": PLAN }));
-    let out = scratch.run("usage", &[]);
+    let out = scratch.run("usage", &["--credits-per-unit", "10"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(scratch.calls().len(), 1);
     let budget = json!({ "authorized": 20, "spent": 4, "reserved": 0 });
@@ -158,4 +158,25 @@ pub(crate) fn missing_copilot_spends_nothing() {
     assert!(stderr.contains("cannot start"), "{stderr}");
     assert!(stderr.contains("absent-copilot"), "{stderr}");
     assert_eq!(text(&out.stdout), "{\"spent\":0}");
+}
+
+/// Copilot refuses a spending limit under 30 AI credits without doing any work. The dispatch
+/// program refuses the order first, so the runner charges nothing for a call that never ran.
+pub(crate) fn limit_under_copilot_minimum_is_refused() {
+    let scratch = Scratch::new("minimum");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN }));
+    let mut order = scratch.order(Some(&prompt));
+    order["reserved"] = json!(5);
+    let mut options = options();
+    options.extend(["--credits-per-unit", "5"].map(str::to_owned));
+    let out = scratch.dispatch(&order, &options);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("25 AI credits"), "{stderr}");
+    assert!(stderr.contains("at least 30"), "{stderr}");
+    assert!(stderr.contains("--credits-per-unit 6"), "{stderr}");
+    assert_eq!(text(&out.stdout), "{\"spent\":0}");
+    assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
