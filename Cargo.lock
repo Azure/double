@@ -61,6 +61,9 @@ dependencies = [
 [[package]]
 name = "azure-double-ambient"
 version = "0.1.0"
+dependencies = [
+ "azure-double-state",
+]
 
 [[package]]
 name = "azure-double-directory"
