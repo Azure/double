@@ -183,8 +183,8 @@ pub(crate) fn interrupted_work_is_charged_its_saved_report() {
 
 /// `supply` refuses while a stopped runner's work is pending and names `runner settle`.
 /// `settle` ends that work as an interrupted attempt without dispatching anything, charges its
-/// reservation when its program saved no report, and prints what it settled. Then `supply`
-/// works, and the run completes. With nothing pending, `settle` fails.
+/// reservation when its program saved no report, and is recorded with what it settled. Then
+/// `supply` works, and the run completes. With nothing pending, `settle` fails unrecorded.
 pub(crate) fn settle_ends_a_stopped_runners_work() {
     let scratch = Scratch::new("settle");
     scratch.answers(&json!({
@@ -214,9 +214,25 @@ pub(crate) fn settle_ends_a_stopped_runners_work() {
         status["budget"],
         json!({ "authorized": 30, "spent": 7, "reserved": 0 })
     );
+    let last = status["invocations"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        last["command"],
+        json!(scratch.line("settle", "settle", &[]))
+    );
+    assert_eq!(last["changed"], settled);
+    let summary = scratch.ok("settle", "summary", &[]);
+    assert!(
+        summary.contains("Settled attempt 1 of step `build`, charging 5 units"),
+        "{summary}"
+    );
 
     let again = scratch.invoke("settle", "settle", &[]);
     assert_eq!(again.status.code(), Some(1), "{}", text(&again.stdout));
+    let recorded = scratch.status("settle")["invocations"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(recorded, status["invocations"].as_array().unwrap().len());
 
     scratch.release();
     scratch.wait_for("done");

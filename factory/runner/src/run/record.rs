@@ -34,10 +34,40 @@ pub(crate) struct Record {
     pub(crate) actions: Vec<Followup>,
 }
 
-/// A runner command that started or resumed the run, with every argument as it was given.
+/// A runner command that started, resumed, or changed the run, with every argument as it was
+/// given.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Invocation {
     pub(crate) command: Vec<String>,
+    /// When the runner received the command, in RFC 3339 UTC form. Absent in records written
+    /// before the runner kept the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) at: Option<String>,
+    /// What a command other than `start` or `run` changed in the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) changed: Option<Change>,
+}
+
+/// A change made to a run from outside it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Change {
+    /// `supply`: the input's latest version before and after. `from` is absent for an input
+    /// that had no version, and equals `to` when the file matched the latest version.
+    Input {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<u32>,
+        to: u32,
+    },
+    /// `authorize`: the authorized spending before and after.
+    Budget { from: u64, to: u64 },
+    /// `settle`: the attempt a stopped runner left pending, and what it was charged.
+    Settled {
+        step: String,
+        attempt: u32,
+        spent: u64,
+    },
 }
 
 /// Something done after the run ended, such as a recovery or a service-specific addition.

@@ -1,7 +1,10 @@
-//! The run's evidence for a reviewer: the commands that started and resumed it, the state it
-//! ended in, and each action taken after it ended with the commit that action produced.
+//! The run's evidence for a reviewer: the commands that started, resumed, and changed it, the
+//! state it ended in, and each action taken after it ended with the commit that action produced.
 use super::Run;
-use crate::run::record::{Cause, Ending, Followup, Invocation, Record, Status};
+use crate::run::{
+    clock,
+    record::{Cause, Change, Ending, Followup, Invocation, Record, Status},
+};
 use std::{
     env,
     fmt::Write as _,
@@ -9,10 +12,29 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// `command` as the record keeps it, with the time the runner received it.
+pub(super) fn invocation(command: Vec<String>, changed: Option<Change>) -> Invocation {
+    let at = Some(clock::now());
+    Invocation {
+        command,
+        at,
+        changed,
+    }
+}
+
 impl Run {
     /// Records the command that resumed the run before it takes any step.
     pub(crate) fn resumed(&mut self, command: Vec<String>) -> Result<(), String> {
-        self.record.invocations.push(Invocation { command });
+        self.invoked(command, None)
+    }
+
+    /// Records `command` and what it changed, and saves the record.
+    pub(super) fn invoked(
+        &mut self,
+        command: Vec<String>,
+        changed: Option<Change>,
+    ) -> Result<(), String> {
+        self.record.invocations.push(invocation(command, changed));
         self.save()
     }
 
@@ -51,11 +73,8 @@ impl Run {
     pub(crate) fn summary(&self) -> String {
         let record = &self.record;
         let mut text = format!("### Workflow run `{}`\n\n", record.run);
-        if let Some((first, rest)) = record.invocations.split_first() {
-            commands(&mut text, "Started with:", std::slice::from_ref(first));
-            if !rest.is_empty() {
-                commands(&mut text, "Resumed with:", rest);
-            }
+        if !record.invocations.is_empty() {
+            commands(&mut text, &record.invocations);
         }
         let ended = ending(record);
         let (state, _) = words(ended);
@@ -137,13 +156,14 @@ fn cause(cause: Cause) -> String {
         .unwrap_or_default()
 }
 
-/// Each command as a reviewer reads it. A pull request description is public, so the program
-/// is shown by its name, and a path under the home directory starts with `~`.
-fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
+/// Each command in the order it ran, with what it did and when, as a reviewer reads it. A pull
+/// request description is public, so the program is shown by its name, and a path under the
+/// home directory starts with `~`.
+fn commands(text: &mut String, invocations: &[Invocation]) {
     let home = env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
     let home = home.filter(|home| home.trim_end_matches(['/', '\\']).len() > 1);
-    let _ = writeln!(text, "{title}\n\n```text");
-    for invocation in invocations {
+    text.push_str("Commands, in the order they ran:\n\n");
+    for (number, invocation) in invocations.iter().enumerate() {
         let line: Vec<String> = invocation
             .command
             .iter()
@@ -154,9 +174,67 @@ fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
                 (_, None) => quoted(arg),
             })
             .collect();
-        let _ = writeln!(text, "{}", line.join(" "));
+        let at = invocation
+            .at
+            .as_ref()
+            .map(|at| format!(" at {at}"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            text,
+            "{}. {}{at}:\n   {}",
+            number + 1,
+            did(number, invocation.changed.as_ref()),
+            code(&line.join(" ")),
+        );
     }
-    text.push_str("```\n\n");
+    text.push('\n');
+}
+
+/// What a command did: the first started the run, and a later one without a change resumed it.
+fn did(number: usize, changed: Option<&Change>) -> String {
+    match changed {
+        None if number == 0 => "Started the run".to_owned(),
+        None => "Resumed the run".to_owned(),
+        Some(Change::Input {
+            name,
+            from: None,
+            to,
+        }) => format!("Supplied input `{name}` as version {to}"),
+        Some(Change::Input {
+            name,
+            from: Some(from),
+            to,
+        }) if from == to => format!("Supplied input `{name}` unchanged from version {to}"),
+        Some(Change::Input {
+            name,
+            from: Some(from),
+            to,
+        }) => format!("Changed input `{name}` from version {from} to version {to}"),
+        Some(Change::Budget { from, to }) => {
+            format!("Raised the spending authorization from {from} to {to} units")
+        }
+        Some(Change::Settled {
+            step,
+            attempt,
+            spent,
+        }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
+    }
+}
+
+/// `text` as Markdown inline code, fenced with more backticks than any run inside it.
+fn code(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
 }
 
 /// The program's name without its directory or extension, such as `runner`.

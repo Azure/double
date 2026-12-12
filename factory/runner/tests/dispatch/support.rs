@@ -136,6 +136,23 @@ impl Scratch {
         args
     }
 
+    /// The command line the runner receives for `invoke`, starting with its own path.
+    pub(crate) fn line(&self, run: &str, command: &str, rest: &[&str]) -> Vec<String> {
+        let state = self.state.to_str().unwrap();
+        [
+            env!("CARGO_BIN_EXE_runner"),
+            command,
+            "--state",
+            state,
+            "--run",
+            run,
+        ]
+        .iter()
+        .chain(rest)
+        .map(|arg| (*arg).to_owned())
+        .collect()
+    }
+
     /// The command line the runner receives for `run_command`, starting with its own path.
     pub(crate) fn run_line(&self, run: &str, rest: &[&str]) -> Vec<String> {
         let mut line = vec![env!("CARGO_BIN_EXE_runner").to_owned()];
