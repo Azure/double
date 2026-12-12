@@ -94,6 +94,19 @@ static partial class Acceptance
     }
   }
 
+  /// <summary>
+  /// The profile scope adds name and preferred_username to the ID token. MSAL.NET takes the
+  /// account's username from preferred_username.
+  /// </summary>
+  public static async Task test_account_username_from_profile_claims()
+  {
+    var result = await Redeem(await Code());
+    await CheckResult(result);
+    Check(result.Account.Username == $"member@{Domain}");
+    var identity = await Validate(result.IdToken, Client, Nonce);
+    Check(identity.TryGetClaim("name", out var name) && name.Value == DisplayName);
+  }
+
   public static async Task test_guest_resource_tenant_sign_in()
   {
     Document["users"]![0]!["userType"] = "Guest";

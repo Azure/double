@@ -431,6 +431,13 @@ impl<D: DirectoryRead> Entra<D> {
             if let Some(nonce) = &grant.nonce {
                 identity["nonce"] = json!(nonce);
             }
+            if grant
+                .scopes
+                .split_whitespace()
+                .any(|scope| scope == "profile")
+            {
+                profile(&mut identity, tenant, &grant.user);
+            }
             if let Some(home) = tenant.home_tenant(&grant.user) {
                 identity["idp"] = json!(format!("{origin}{home}/v2.0"));
             }
@@ -573,6 +580,26 @@ fn text<'a>(object: &'a serde_json::Map<String, Value>, property: &str) -> &'a s
 
 fn value<'a>(fields: &'a HashMap<String, String>, name: &str) -> &'a str {
     fields.get(name).map_or("", String::as_str)
+}
+
+/// Adds the claims the `profile` scope grants to a v2.0 ID token.
+///
+/// The ID token claims reference requires `profile` for `name` and `preferred_username`.
+/// `preferred_username` is the name the user signs in with; here that is the imported
+/// `userPrincipalName`, for guests too, because a guest signs in with its resource-tenant name.
+/// `name` is the user's `displayName`, omitted when none is imported.
+fn profile(identity: &mut Value, tenant: &impl TenantRead, user: &str) {
+    let Some(user) = tenant.user(user) else {
+        return;
+    };
+    for (claim, property) in [
+        ("name", "displayName"),
+        ("preferred_username", "userPrincipalName"),
+    ] {
+        if let Some(value) = user.graph().get(property).and_then(Value::as_str) {
+            identity[claim] = json!(value);
+        }
+    }
 }
 
 fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {

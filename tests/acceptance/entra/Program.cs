@@ -30,6 +30,7 @@ static partial class Acceptance
   internal static string Secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
   internal static string Password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
   internal static string Domain = $"tenant-{Guid.NewGuid():N}.example";
+  internal const string DisplayName = "Synthetic Member";
   internal static string Authority => $"{Origin}/{Tenant}";
   internal static string Scope => $"api://{Resource}/access_as_user";
   internal static string DefaultScope => $"api://{Resource}/.default";
@@ -100,6 +101,7 @@ static partial class Acceptance
       ["users"] = new JsonArray(new JsonObject
       {
         ["id"] = User,
+        ["displayName"] = DisplayName,
         ["userPrincipalName"] = $"member@{Domain}",
         ["accountEnabled"] = true,
         ["userType"] = "Member",
