@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
+using Microsoft.Identity.Client;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
@@ -63,6 +64,31 @@ static partial class Acceptance
       Check(response["token_type"]!.GetValue<string>() == "Bearer" && response["refresh_token"] == null);
       var token = await Validate(response["access_token"]!.GetValue<string>(), Resource);
       Check(token.GetClaim("roles").Value.Contains("Data.Read"));
+    }
+  }
+
+  /// <summary>
+  /// MSAL.NET's own certificate credential, with a Microsoft Entra authority and with a generic
+  /// OpenID Connect authority, with and without the certificate chain (<c>x5c</c>).
+  /// </summary>
+  public static async Task test_msal_certificate_client_credentials()
+  {
+    var (rsa, certificate) = await Certificate();
+    using (rsa) using (certificate)
+    {
+      foreach (bool entra in new[] { true, false })
+        foreach (bool x5c in new[] { false, true })
+        {
+          Phase = $"{(entra ? "Microsoft Entra" : "OpenID Connect")} authority, x5c {(x5c ? "sent" : "not sent")}";
+          var sink = new AssertionSink();
+          var builder = ConfidentialClientApplicationBuilder.Create(Client)
+              .WithCertificate(certificate, x5c).WithHttpClientFactory(new RecordingMsalHttp(sink));
+          builder = entra ? builder.WithAuthority(Authority) : builder.WithOidcAuthority($"{Authority}/v2.0");
+          var result = await builder.Build().AcquireTokenForClient(new[] { DefaultScope }).ExecuteAsync();
+          var token = await Validate(result.AccessToken, Resource);
+          Check(token.GetClaim("roles").Value.Contains("Data.Read"));
+          CheckAssertion(sink.Assertion, certificate, entra, x5c);
+        }
     }
   }
 
