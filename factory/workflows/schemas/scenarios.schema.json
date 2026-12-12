@@ -12,7 +12,7 @@
       "type": "boolean"
     },
     "unsupported": {
-      "description": "Each in-scope operation, experience, or use-case requirement the build doesn't serve, with why and the sources discovery read that show it. Every other in-scope item is covered by a scenario.",
+      "description": "Each in-scope operation or experience the build doesn't serve, with why and the sources discovery read that show it. Every other in-scope item is covered by a scenario.",
       "type": "array",
       "items": {
         "type": "object",
@@ -20,12 +20,8 @@
         "required": ["item", "reason", "sources"],
         "properties": {
           "item": {
-            "description": "The scope operation's name, experience text, or requirement ID, exactly as select-scope writes it.",
+            "description": "The scope operation's name or experience text, exactly as select-scope writes it.",
             "$ref": "common.schema.json#/$defs/text"
-          },
-          "names": {
-            "description": "For a requirement that scenarios cover in part: the names it lists that no scenario asserts. Without names, the entry covers the whole item.",
-            "$ref": "common.schema.json#/$defs/cited"
           },
           "reason": { "$ref": "common.schema.json#/$defs/text" },
           "sources": { "$ref": "common.schema.json#/$defs/cited" }
@@ -43,7 +39,7 @@
         "properties": {
           "case": { "$ref": "../../schemas/pack.schema.json#/$defs/case" },
           "covers": {
-            "description": "The scope operations, experiences, and use-case requirements this scenario exercises, each written exactly as select-scope writes its name, experience text, or requirement ID.",
+            "description": "The scope operations and experiences this scenario exercises, each written exactly as select-scope writes its name or experience text.",
             "$ref": "common.schema.json#/$defs/cited"
           },
           "required": { "type": "boolean" },

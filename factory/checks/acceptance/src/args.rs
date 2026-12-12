@@ -2,8 +2,8 @@
 //!
 //! The current form names the product image and the suite file. The first workflow passed the
 //! evaluation file as `--image`, the word `required` as `--suite`, and `-` as `--report`; the
-//! check reads that form as the evaluation's `package.image` and `package.suite` and the
-//! control run, with the report on standard output only.
+//! check reads that form as the evaluation's `package.image` and `package.suite`, every faulty
+//! image the evaluation built, and the control run, with the report on standard output only.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -24,12 +24,15 @@ pub struct Args {
     pub timeout: String,
     /// Whether to run the suite against a control product that answers nothing.
     pub control: bool,
+    /// Faulty fake images to run the suite against, by example name.
+    pub faulty: Vec<(String, String)>,
 }
 
 /// Reads the arguments after the program name.
 pub fn parse() -> Result<Args, String> {
     let mut found = BTreeMap::new();
     let mut control = false;
+    let mut faulty = Vec::new();
     let mut args = env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--control" {
@@ -37,7 +40,13 @@ pub fn parse() -> Result<Args, String> {
             continue;
         }
         let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
-        if found.insert(flag.clone(), value).is_some() {
+        if flag == "--faulty" {
+            let (name, image) = value
+                .split_once('=')
+                .filter(|(name, image)| !name.is_empty() && !image.is_empty())
+                .ok_or_else(|| format!("--faulty takes NAME=IMAGE, not {value}"))?;
+            faulty.push((name.to_owned(), image.to_owned()));
+        } else if found.insert(flag.clone(), value).is_some() {
             return Err(format!("{flag} is given twice"));
         }
     }
@@ -59,11 +68,12 @@ pub fn parse() -> Result<Args, String> {
         report,
         timeout,
         control,
+        faulty,
     })
 }
 
-/// The arguments the first workflow's form names: the evaluation at `path` supplies the image
-/// and the suite relative to the current directory.
+/// The arguments the first workflow's form names: the evaluation at `path` supplies the image,
+/// the suite relative to the current directory, and the faulty images.
 fn evaluation(
     path: &Path,
     suite: &str,
@@ -93,11 +103,21 @@ fn evaluation(
             path.display()
         ));
     }
+    let faulty = evaluation["faulty_examples"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, example)| {
+            let image = example["image"].as_str()?;
+            Some((name.clone(), image.to_owned()))
+        })
+        .collect();
     Ok(Args {
         image: image.to_owned(),
         suite: suite.into(),
         report,
         timeout,
         control: true,
+        faulty,
     })
 }

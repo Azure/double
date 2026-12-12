@@ -1,5 +1,5 @@
-//! The control run that shows the required scenarios test the product: a control product that
-//! closes every connection must fail them.
+//! The control and faulty runs that show the required scenarios test the product: a control
+//! product that closes every connection must fail them, and each faulty example must be rejected.
 
 use std::env;
 use std::fs;
@@ -48,7 +48,7 @@ fn outcome<'a>(list: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
-fn control_product_fails_the_scenarios_that_reach_the_product() {
+fn control_and_faulty_products_are_rejected() {
     let suite = named_suite();
     let report = env::temp_dir().join(format!("extra-{}-report.json", std::process::id()));
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
@@ -56,7 +56,7 @@ fn control_product_fails_the_scenarios_that_reach_the_product() {
         .arg(&suite)
         .arg("--report")
         .arg(&report)
-        .arg("--control")
+        .args(["--control", "--faulty", &format!("same={IMAGE}")])
         .output()
         .expect("start the acceptance check");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -84,11 +84,21 @@ fn control_product_fails_the_scenarios_that_reach_the_product() {
     );
     assert!(report["control"]["run"].is_string(), "{report:#}");
 
-    assert!(report.get("faulty").is_none(), "{report:#}");
+    // The faulty example is the correct product, so it passes everything and is accepted.
+    assert_eq!(
+        report["faulty"]["same"],
+        json!({
+            "run": report["faulty"]["same"]["run"],
+            "accepted": true,
+            "passed": 3,
+            "required": 3
+        })
+    );
     assert_eq!(
         report["reasons"],
         json!([
-            "required scenario app-answers passed against a control product that closes every connection, so its test never reaches the product"
+            "required scenario app-answers passed against a control product that closes every connection, so its test never reaches the product",
+            "faulty example same passed every required scenario"
         ])
     );
 }
