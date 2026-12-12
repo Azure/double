@@ -1,14 +1,31 @@
-//! Builds a release with `cargo xtask package`, as a maintainer runs it.
+//! Builds a release with `cargo xtask package` and checks it with `cargo xtask artifact-check`,
+//! as a maintainer runs them.
 //!
-//! The tests need an x86-64 Linux host with `tar` and `sha256sum`.
+//! The tests need an x86-64 Linux host with `tar` and `sha256sum`. `artifact_check_with_podman`
+//! also needs Podman on `PATH`, and fails without it.
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 const TARGET: &str = "x86_64-unknown-linux-gnu";
+const LABEL: &str = "org.azure.double.run";
+const CHECKS: [&str; 11] = [
+    "environment",
+    "archive",
+    "install-refused",
+    "install",
+    "install-root",
+    "version",
+    "help",
+    "unknown-command",
+    "headless",
+    "portal",
+    "start",
+];
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -247,4 +264,87 @@ fn archive_contents() {
             "two packages of the same build differ in {name}"
         );
     }
+}
+
+#[test]
+fn checksum_mismatch_stops_the_check_before_any_container() {
+    let scratch = Scratch::new("mismatch");
+    let release = package(&scratch.path("out"));
+    let installer = release.dir.join(release.installer());
+    let mut bytes = fs::read(&installer).expect("the installer");
+    bytes.extend_from_slice(b"# changed after packaging\n");
+    fs::write(&installer, bytes).expect("the installer is rewritten");
+
+    let result = xtask(&["artifact-check", "--dir", utf8(&release.dir)]);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result.stderr));
+    assert!(
+        text(&result.stderr).contains(&format!("{} has SHA-256", release.installer())),
+        "{}",
+        text(&result.stderr)
+    );
+    assert!(
+        !text(&result.stdout).contains("run "),
+        "the check started a run: {}",
+        text(&result.stdout)
+    );
+}
+
+#[test]
+fn engine_option_is_rejected() {
+    let result = xtask(&["artifact-check", "--engine", "docker"]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty(), "{}", text(&result.stdout));
+    assert!(
+        text(&result.stderr).contains("Usage: cargo xtask artifact-check [--dir <directory>]"),
+        "{}",
+        text(&result.stderr)
+    );
+}
+
+#[test]
+fn artifact_check_with_podman() {
+    let present = Command::new("podman")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    assert!(present, "the artifact check needs Podman on PATH");
+    let scratch = Scratch::new("runtime");
+    let release = package(&scratch.path("out"));
+    let result = xtask(&["artifact-check", "--dir", utf8(&release.dir)]);
+    let stdout = text(&result.stdout);
+    // The output is the evidence of the run, so the test shows it.
+    let _ = writeln!(io::stderr(), "artifact-check:\n{stdout}");
+    assert!(result.status.success(), "{stdout}{}", text(&result.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(lines.contains(&"engine podman"), "{stdout}");
+    let checks: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("ok "))
+        .collect();
+    assert_eq!(checks, CHECKS);
+    assert!(
+        lines.iter().any(|line| line
+            .strip_prefix("cold-start-ms ")
+            .is_some_and(|ms| ms.parse::<u64>().is_ok())),
+        "the check reports no cold-start time"
+    );
+    let id = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("run "))
+        .expect("the check reports its run");
+    let left = succeeded(
+        &run(
+            "podman",
+            &[
+                "ps",
+                "--all",
+                "--quiet",
+                "--filter",
+                &format!("label={LABEL}={id}"),
+            ],
+            &scratch.0,
+        ),
+        "ps",
+    );
+    assert!(left.trim().is_empty(), "the check left containers: {left}");
 }

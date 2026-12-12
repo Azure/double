@@ -13,6 +13,9 @@ $ cargo xtask
 Usage: cargo xtask <task>
 
 Tasks:
+  artifact-check Install the release in a clean Azure Linux 4 container with
+                 Podman and check the CLI and each listener.
+                 --dir <directory>
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -38,6 +41,61 @@ Tasks:
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
 $ echo "exit $?"
 exit 1
+```
+
+## cargo xtask artifact-check
+
+This task checks a release the way a user installs it. It runs the pinned Azure Linux 4 core image unchanged in a container with no network, no source tree, no compiler, no `tar` or `gzip`, and no container-engine socket, and adds a `dev` account with the home directory a new account gets. It copies in the files that [cargo xtask package](#cargo-xtask-package) wrote, installs them as the [install section of the CLI guide](cli.md#install-the-cli) describes, and checks the installed CLI and every listener that `azure-double start` runs. [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) holds the image digest and the checks.
+
+The task reads the files from `target/package`, or from the directory after `--dir`. It first checks each file's SHA-256 against `SHA256SUMS`, and stops before it creates a container when one doesn't match. It runs Podman from `PATH`, and stops before it reads the files when Podman isn't there. It pulls the image by digest only when Podman doesn't have it.
+
+Each check prints `ok <check>` or `FAILED <check>: <reason>`. The task runs every check even after one fails, and exits with status 1 when any check fails.
+
+| Check | What it checks |
+|---|---|
+| `environment` | The checks run as `dev`, with only the loopback network interface, no compiler, `tar`, or `gzip`, no Unix socket under `/run`, and no `azure-double` installed |
+| `archive` | `sha256sum --check --strict SHA256SUMS` passes in the container |
+| `install-refused` | With `~/.local/bin` not on `PATH`, the installer exits with status 1, names the directory, and installs nothing |
+| `install` | In one login shell, `sh <installer>` installs into `~/.local`, then `azure-double --version` runs from `~/.local/bin` with no other step |
+| `install-root` | As root, the installer installs into `/usr/local`, and `azure-double` runs from `/usr/local/bin` |
+| `version`, `help`, `unknown-command` | `--version`, `--help`, and an unknown command print what the [CLI guide](cli.md) documents and exit with status 0, 0, and 2 |
+| `headless` | With standard input closed and no terminal, the CLI exits within 5 seconds and writes no ANSI escape codes, also with `NO_COLOR=1` |
+| `portal` | `azure-double portal start --port 0` serves the portal page on `127.0.0.1` only and exits with status 0 after SIGINT |
+| `start` | `azure-double start --output json` reports the five default endpoints and each one answers as the [CLI guide](cli.md#start-azure-double) documents: the portal serves its page, `/api/status`, and `/notices.txt` with the installed notices, and each service listener answers a path that no provider serves with the `501` `NotImplemented` error that the [provider guide](providers.md#matching-order) documents. Every listener is on `127.0.0.1` only, and the command exits with status 0 after SIGINT |
+
+The `start` check also prints `cold-start-ms <milliseconds>`: the time from launching `azure-double start` to its readiness line, which it prints once every listener accepts connections. The number is a measurement, and no check compares it with a limit.
+
+The task records its container in `target/hermetic/<run>/manifest.json` before creating it, labels it `org.azure.double.run=<run>`, and removes exactly that container when the checks end, whether they pass or fail. It never removes the image. `cargo xtask ci` doesn't run this task, since a CI step needs no container engine.
+
+```console
+$ cargo xtask artifact-check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask artifact-check`
+run e2b2afa8f556a6bf
+engine podman
+image mcr.microsoft.com/azurelinux/core@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+sha256 466731fc65b28db72c7190486b01d83c371bc23126f7e97eaaa61ab5cdbda960  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+sha256 56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+ok environment
+ok archive
+ok install-refused
+ok install
+ok install-root
+ok version
+ok help
+ok unknown-command
+ok headless
+ok portal
+cold-start-ms 21
+ok start
+$ echo "exit $?"
+exit 0
+```
+
+The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. They build only with the `engine` feature of `xtask`:
+
+```shell
+cargo test --locked -p xtask --features engine --test artifact
 ```
 
 ## cargo xtask ci

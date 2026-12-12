@@ -1,5 +1,6 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
 
+mod artifact_check;
 mod ci;
 mod deny;
 mod dev_container;
@@ -23,6 +24,9 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  artifact-check Install the release in a clean Azure Linux 4 container with
+                 Podman and check the CLI and each listener.
+                 --dir <directory>
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -52,6 +56,7 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("artifact-check") => artifact_check::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }
