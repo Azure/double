@@ -47,6 +47,7 @@ These changes are waiting for the next release.
 - A run checks its steps only with the check program files it pinned at `runner start`. A changed file blocks the run with cause `check-binary-changed` before it judges anything, and `runner pin` accepts the files found now. ([#65](https://github.com/Azure/double/pull/65) by [@nihaue](https://github.com/nihaue))
 - `factory/checks/evidence` fails a service pull request whose description doesn't show its factory run's commands, terminal state, and the actions taken after the run with the commits they produced. ([#72](https://github.com/Azure/double/pull/72) by [@nihaue](https://github.com/nihaue))
 - `factory/workflows/service-build.yaml` defines the service-build workflow: its eight steps, the prompt each step's agent gets, and the schema each step's output must match. ([#76](https://github.com/Azure/double/pull/76) by [@nihaue](https://github.com/nihaue))
+- The `prompts` check holds each service-build step's output to its schema and to the rules its prompt states. Select-scope records, for each experience users test, whether Azure Double emulates it, a local runtime or an official emulator serves it, or it's left out. ([#80](https://github.com/Azure/double/pull/80) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
