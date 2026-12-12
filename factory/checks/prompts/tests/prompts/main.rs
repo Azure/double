@@ -15,6 +15,13 @@
 mod adapter;
 mod contract;
 mod coverage;
+#[path = "../../../../runner/src/run/digest.rs"]
+#[expect(
+    unused_imports,
+    reason = "The file's own unit tests don't run under this plain harness, so their import of \
+              `sha256` goes unused here; the runner and the prompts binary run them."
+)]
+mod digest;
 mod docs;
 mod early;
 mod external;
