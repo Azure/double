@@ -180,6 +180,7 @@ applications            1
 servicePrincipals       1
 appRoleAssignments      0
 oauth2PermissionGrants  0
+subscriptions           0
 etag                    "1"
 
 changes:
@@ -196,7 +197,7 @@ The command sends one request to the *management API*, the HTTP routes under `/a
 $ curl -sS -X POST http://127.0.0.1:7400/api/management/tenants \
   -H 'Content-Type: application/json' \
   -d '{"document":{"organization":{"id":"2b2134c0-3c61-489c-b772-e4b148903e1c","displayName":"Fabrikam","verifiedDomains":[{"name":"fabrikam.example","isDefault":true,"isInitial":true,"type":"Managed"}]}}}'
-{"appRoleAssignments":0,"applications":0,"changes":{},"displayName":"Fabrikam","etag":"\"2\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
+{"appRoleAssignments":0,"applications":0,"changes":{},"displayName":"Fabrikam","etag":"\"2\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"subscriptions":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
 ```
 
 The `etag` is the tenant's version. To replace a tenant, send the version you read, as [Versions and If-Match](management.md#versions-and-if-match) describes. [Tenants](management.md#tenants) lists every key a tenant document can hold.
@@ -237,9 +238,9 @@ Each management command reads or changes the running Azure Double through the ma
 
 ```console runnable
 $ azure-double tenant list
-TENANT                                DISPLAY-NAME  USERS  GROUPS  APPLICATIONS  SERVICE-PRINCIPALS  APP-ROLE-ASSIGNMENTS  OAUTH2-PERMISSION-GRANTS  ETAG
-2b2134c0-3c61-489c-b772-e4b148903e1c  Fabrikam      0      0       0             0                   0                     0                         "2"
-975b7a10-c962-476d-89ce-5bbafa8c8941  Contoso       1      1       1             1                   0                     0                         "1"
+TENANT                                DISPLAY-NAME  USERS  GROUPS  APPLICATIONS  SERVICE-PRINCIPALS  APP-ROLE-ASSIGNMENTS  OAUTH2-PERMISSION-GRANTS  SUBSCRIPTIONS  ETAG
+2b2134c0-3c61-489c-b772-e4b148903e1c  Fabrikam      0      0       0             0                   0                     0                         0              "2"
+975b7a10-c962-476d-89ce-5bbafa8c8941  Contoso       1      1       1             1                   0                     0                         0              "1"
 ```
 
 `azure-double tenant resource list` lists one kind of resource in a tenant, and `azure-double tenant show` prints a whole tenant as a tenant document, shortened here:
