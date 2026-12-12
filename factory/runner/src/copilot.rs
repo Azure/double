@@ -1,0 +1,236 @@
+//! Runs a work order's agent through the Copilot command-line program.
+//!
+//! `runner run` starts this program with a work order as its last argument. The program gives
+//! the order's prompt to the plugin agent the step names, says where the agent writes its
+//! result, limits the call to the step's spending reservation, and reports the AI credits the
+//! call used as the step's spending. Every option it doesn't know goes to Copilot unchanged.
+//!
+//! ```text
+//! copilot-dispatch [--copilot <program>] [--plugin-dir <directory>]
+//!                  [--credits-per-unit <credits>] [<Copilot argument>...] <work order>
+//! ```
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+};
+
+const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir <directory>] \
+                     [--credits-per-unit <credits>] [<Copilot argument>...] <work order>";
+
+/// The sentence after the prompt that says where the agent's result goes.
+const WRITE: &str = "Write the JSON object to this file, with nothing else in it: ";
+
+/// Copilot reports AI credits in billionths.
+const NANO: u64 = 1_000_000_000;
+
+/// The exit code for a work order this program refuses before calling Copilot.
+const REFUSED: u8 = 2;
+
+struct Options {
+    copilot: String,
+    plugin: PathBuf,
+    /// The AI credits one unit of the runner's budget stands for.
+    per_unit: u64,
+    /// The arguments passed to Copilot unchanged.
+    extra: Vec<String>,
+    order: PathBuf,
+}
+
+/// A Copilot call, ready to start.
+struct Call {
+    args: Vec<OsString>,
+    usage: PathBuf,
+}
+
+fn main() -> ExitCode {
+    let options = match options(env::args().skip(1).collect()) {
+        Ok(options) => options,
+        Err(error) => return refuse(&error),
+    };
+    let call = match call(&options) {
+        Ok(call) => call,
+        Err(error) => return refuse(&error),
+    };
+    // A usage file left from an earlier call would report someone else's spending.
+    let _ = fs::remove_file(&call.usage);
+    let status = Command::new(&options.copilot)
+        .args(&call.args)
+        .stdin(Stdio::null())
+        .status();
+    let status = match status {
+        Ok(status) => status,
+        Err(error) => return refuse(&format!("cannot start `{}`: {error}", options.copilot)),
+    };
+    match spent(&call.usage, options.per_unit) {
+        Some(spent) => report(spent),
+        None => warn(&format!(
+            "Copilot reported no AI credits in `{}`, so the runner charges the reservation",
+            call.usage.display()
+        )),
+    }
+    status
+        .code()
+        .and_then(|code| u8::try_from(code).ok())
+        .map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+/// Reads this program's options. The last argument is the work order, and the first argument
+/// that isn't one of this program's options starts the arguments passed to Copilot.
+fn options(mut args: Vec<String>) -> Result<Options, String> {
+    let order = args
+        .pop()
+        .filter(|order| !order.starts_with('-'))
+        .ok_or_else(|| USAGE.to_owned())?;
+    let mut options = Options {
+        copilot: "copilot".to_owned(),
+        plugin: PathBuf::from("factory"),
+        per_unit: 1,
+        extra: Vec::new(),
+        order: PathBuf::from(order),
+    };
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--copilot" => options.copilot = value(&mut args, &arg)?,
+            "--plugin-dir" => options.plugin = PathBuf::from(value(&mut args, &arg)?),
+            "--credits-per-unit" => {
+                options.per_unit = value(&mut args, &arg)?
+                    .parse()
+                    .ok()
+                    .filter(|credits| *credits > 0)
+                    .ok_or("--credits-per-unit needs a whole number above 0")?;
+            }
+            _ => {
+                options.extra.push(arg);
+                options.extra.extend(args);
+                break;
+            }
+        }
+    }
+    Ok(options)
+}
+
+fn value(args: &mut impl Iterator<Item = String>, option: &str) -> Result<String, String> {
+    args.next()
+        .ok_or_else(|| format!("{option} needs a value\n{USAGE}"))
+}
+
+/// The Copilot call for the work order: its agent, prompt, spending limit, files, and logs.
+fn call(options: &Options) -> Result<Call, String> {
+    let read = |path: &Path| {
+        fs::read(path).map_err(|error| format!("cannot read `{}`: {error}", path.display()))
+    };
+    let order: Value = serde_json::from_slice(&read(&options.order)?)
+        .map_err(|error| format!("the work order isn't JSON: {error}"))?;
+    let field = |name: &str| {
+        order[name]
+            .as_str()
+            .ok_or_else(|| format!("the work order has no `{name}`"))
+    };
+    let step = field("step")?;
+    if let Some(workflow) = order["workflow"].as_str() {
+        return Err(format!(
+            "step `{step}` runs workflow `{workflow}`, which the runner starts; it isn't an \
+             agent's work"
+        ));
+    }
+    let agent = field("agent")?;
+    let Some(prompt) = order["prompt"].as_str() else {
+        return Err(format!(
+            "step `{step}` has no prompt to give its agent; the runner looks for its template \
+             in `factory/prompts/<workflow>/{step}.md` under the working directory"
+        ));
+    };
+    let prompt = String::from_utf8(read(Path::new(prompt))?)
+        .map_err(|error| format!("the prompt isn't UTF-8: {error}"))?;
+    let output = PathBuf::from(field("output")?);
+    let credits = order["reserved"]
+        .as_u64()
+        .and_then(|reserved| reserved.checked_mul(options.per_unit))
+        .ok_or("the work order has no spending reservation")?;
+    let current = env::current_dir()
+        .map_err(|error| format!("cannot read the working directory: {error}"))?;
+    let plugin = current.join(&options.plugin);
+    let manifest: Value = serde_json::from_slice(&read(&plugin.join("plugin.json"))?)
+        .map_err(|error| format!("the plugin manifest isn't JSON: {error}"))?;
+    let name = manifest["name"]
+        .as_str()
+        .ok_or("the plugin manifest has no `name`")?;
+    let dir = options.order.parent().unwrap_or(Path::new("."));
+    let usage = dir.join("usage.json");
+
+    let mut args: Vec<OsString> = vec![
+        "-p".into(),
+        format!("{}\n\n{WRITE}{}", prompt.trim_end(), output.display()).into(),
+        "--agent".into(),
+        format!("{name}:{}", agent.to_lowercase()).into(),
+        "--plugin-dir".into(),
+        plugin.into(),
+        "--no-ask-user".into(),
+        "-s".into(),
+        "--max-ai-credits".into(),
+        credits.to_string().into(),
+        "--usage-output-file".into(),
+        usage.clone().into(),
+        "--log-dir".into(),
+        dir.join("copilot-logs").into(),
+    ];
+    for added in reachable(&order, &output) {
+        args.push("--add-dir".into());
+        args.push(added.into());
+    }
+    args.extend(options.extra.iter().map(OsString::from));
+    Ok(Call { args, usage })
+}
+
+/// The directories the agent needs beyond the working directory: the one its result goes in,
+/// and each input directory, or the directory holding each input file.
+fn reachable(order: &Value, output: &Path) -> BTreeSet<PathBuf> {
+    let inputs = order["inputs"].as_object().into_iter().flatten();
+    let inputs = inputs.filter_map(|(_, path)| path.as_str()).map(Path::new);
+    let mut dirs: BTreeSet<PathBuf> = inputs
+        .filter_map(|path| {
+            if path.is_dir() {
+                Some(path)
+            } else {
+                path.parent()
+            }
+        })
+        .map(Path::to_path_buf)
+        .collect();
+    dirs.extend(output.parent().map(Path::to_path_buf));
+    dirs.retain(|dir| !dir.as_os_str().is_empty());
+    dirs
+}
+
+/// The call's AI credits in the runner's units, rounded up, from Copilot's usage file.
+fn spent(usage: &Path, per_unit: u64) -> Option<u64> {
+    let usage: Value = serde_json::from_slice(&fs::read(usage).ok()?).ok()?;
+    let nano = usage.get("totalNanoAiu")?.as_u64()?;
+    Some(nano.div_ceil(NANO.checked_mul(per_unit)?))
+}
+
+/// Reports spending on a line of its own, after whatever the agent printed. The runner reads
+/// the last line that reports spending.
+fn report(spent: u64) {
+    let mut stdout = io::stdout().lock();
+    let _ = writeln!(stdout, "\n{}", json!({ "spent": spent }));
+    let _ = stdout.flush();
+}
+
+/// Refuses the work order without spending anything.
+fn refuse(error: &str) -> ExitCode {
+    warn(error);
+    report(0);
+    ExitCode::from(REFUSED)
+}
+
+fn warn(message: &str) {
+    let _ = writeln!(io::stderr().lock(), "copilot-dispatch: {message}");
+}
