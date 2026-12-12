@@ -24,7 +24,13 @@ const STOP_LIMIT: Duration = Duration::from_secs(3);
 /// How often a test checks whether a child process has exited.
 const POLL: Duration = Duration::from_millis(10);
 /// The endpoint names in `--output json`, in the order the tests list them.
-const ENDPOINTS: [&str; 4] = ["portal", "resourceManager", "authority", "graph"];
+const ENDPOINTS: [&str; 5] = [
+    "portal",
+    "resourceManager",
+    "authority",
+    "graph",
+    "keyVault",
+];
 
 #[test]
 fn start_reports_every_endpoint_as_json() {
@@ -36,7 +42,13 @@ fn start_reports_every_endpoint_as_json() {
     assert_eq!(keys(&ready), ["endpoints", "ready"], "{ready}");
     assert_eq!(
         keys(&ready["endpoints"]),
-        ["authority", "graph", "portal", "resourceManager"],
+        [
+            "authority",
+            "graph",
+            "keyVault",
+            "portal",
+            "resourceManager"
+        ],
         "{ready}"
     );
     let ports: Vec<u16> = ENDPOINTS
@@ -68,7 +80,7 @@ fn only_the_portal_listener_serves_the_portal() {
     assert_eq!(report["portal"]["address"], endpoints["portal"], "{report}");
 
     // This build has no providers, so the other listeners have nothing to serve yet.
-    for name in ["resourceManager", "authority", "graph"] {
+    for name in ["resourceManager", "authority", "graph", "keyVault"] {
         let port = port_of(&endpoints[name]);
         for path in ["/", "/api/status"] {
             let (status, head, body) = request(port, "GET", path);
@@ -109,14 +121,16 @@ fn start_prints_the_endpoints_and_the_azure_cli_registration() {
     let resource_manager = endpoint("Resource Manager");
     let authority = endpoint("Sign-in authority");
     let graph = endpoint("Microsoft Graph");
+    let key_vault = port_of(&Value::from(endpoint("Key Vault")));
 
     // The Azure CLI writes the public cloud's sign-in authority without a trailing slash, and
-    // the other endpoints with one.
+    // the other endpoints with one. It reaches a vault at its name followed by the Key Vault DNS
+    // suffix, so the suffix names the Key Vault listener's port.
     let register = format!(
         "az cloud register --name AzureDouble --endpoint-resource-manager {resource_manager} \
          --endpoint-active-directory {} --endpoint-active-directory-resource-id \
          {resource_manager} --endpoint-microsoft-graph-resource-id {graph} \
-         --skip-endpoint-discovery",
+         --suffix-keyvault-dns .vault.localhost:{key_vault} --skip-endpoint-discovery",
         authority.trim_end_matches('/')
     );
     assert!(
@@ -151,7 +165,8 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
             "--resource-manager-port",
             "0",
         ])
-        .args(["--authority-port", "0", "--graph-port", &port])
+        .args(["--authority-port", "0", "--graph-port", "0"])
+        .args(["--key-vault-port", &port])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -164,8 +179,8 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
     assert_eq!(
         stderr,
         format!(
-            "Port {port} is already in use, so the Microsoft Graph listener can't start. Stop \
-             the program that uses it, or choose another port with --graph-port.\n"
+            "Port {port} is already in use, so the Key Vault listener can't start. Stop the \
+             program that uses it, or choose another port with --key-vault-port.\n"
         )
     );
 }
@@ -215,6 +230,7 @@ impl Server {
                 "0",
             ])
             .args(["--authority-port", "0", "--graph-port", "0"])
+            .args(["--key-vault-port", "0"])
             .args(output)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

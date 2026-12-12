@@ -13,7 +13,7 @@ The steps for adding a provider to the `azure-double` executable are:
 5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`.
 6. Run `cargo run --locked -p azure-double -- start` and send a request to one of the provider's routes at the endpoint that the startup banner lists for the route's host. The provider's response comes back.
 
-The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a complete provider with five routes and a command group. Two portal routes carry their version in the path, and [two](../crates/azure-double-provider-example/src/items.rs) carry it in the `api-version` query parameter. The fifth, on the Resource Manager host, answers with the origin of every running host. Its executable, `azure-double-example`, adds it through the same `providers()` function, and its [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) check each behavior on this page over HTTP and on the command line. The `azure-double` executable doesn't include it.
+The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a complete provider with six routes and a command group. Two portal routes carry their version in the path, and [two](../crates/azure-double-provider-example/src/items.rs) carry it in the `api-version` query parameter. The fifth, on the Resource Manager host, answers with the origin of every running host, and the sixth, on the Key Vault host, answers with the request's `Host` header. Its executable, `azure-double-example`, adds it through the same `providers()` function, and its [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) check each behavior on this page over HTTP and on the command line. The `azure-double` executable doesn't include it.
 
 ## Hosts
 
@@ -25,8 +25,11 @@ A *host* is one listener on `127.0.0.1`, the loopback address that only programs
 | `Host::ResourceManager` | Azure Resource Manager, the control plane that creates and manages resources | 7401 | `--resource-manager-port` |
 | `Host::Authority` | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port` |
 | `Host::Graph` | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port` |
+| `Host::KeyVault` | Azure Key Vault, which stores secrets, keys, and certificates | 7404 | `--key-vault-port` |
 
 `azure-double start` runs every host, and `azure-double portal start` runs only `Host::Portal`. Every listener speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so a listener that adds TLS changes only how a connection is accepted.
+
+A client reaches each Azure key vault at its own host name: the vault's name followed by the cloud's Key Vault DNS suffix, such as `contoso.vault.azure.net` in public Azure. Every vault shares the `Host::KeyVault` listener, and the Key Vault suffix in the `az cloud register` command that `azure-double start` prints is `.vault.localhost:<port>`, as the [CLI guide](cli.md#register-with-the-azure-cli) describes. A Key Vault provider therefore tells vaults apart by the request's `Host` header, such as `contoso.vault.localhost:7404`, which `call.request.headers()` holds.
 
 An *origin* is the scheme, host, and port that a client uses to reach a listener, such as `http://127.0.0.1:7401/`. Azure services put addresses in their responses: a sign-in authority names its token endpoint in its discovery document, and a list response links to its next page. A provider builds those addresses from `call.origins`, which holds the origin each running listener actually bound, rather than from the request's `Host` header. `call.origins.get(host)` returns `None` for a host that isn't running, as with every host but the portal under `azure-double portal start`.
 

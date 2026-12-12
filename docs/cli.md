@@ -164,6 +164,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Resource Manager | Azure Resource Manager, the control plane that creates and manages resources | 7401 | `--resource-manager-port <port>` |
 | Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
+| Key Vault | Azure Key Vault, which stores secrets, keys, and certificates. A client reaches each vault at its own host name, as [Register with the Azure CLI](#register-with-the-azure-cli) describes | 7404 | `--key-vault-port <port>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `404` on every listener but the portal, which serves its own pages for it.
 
@@ -177,10 +178,11 @@ Azure Double is running on this machine. It never stands in for Azure in product
   Resource Manager   http://127.0.0.1:7401/
   Sign-in authority  http://127.0.0.1:7402/
   Microsoft Graph    http://127.0.0.1:7403/
+  Key Vault          http://127.0.0.1:7404/
 
 To use the Azure CLI with Azure Double, register it as a cloud and select it:
 
-  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory http://127.0.0.1:7402 --endpoint-active-directory-resource-id http://127.0.0.1:7401/ --endpoint-microsoft-graph-resource-id http://127.0.0.1:7403/ --skip-endpoint-discovery
+  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory http://127.0.0.1:7402 --endpoint-active-directory-resource-id http://127.0.0.1:7401/ --endpoint-microsoft-graph-resource-id http://127.0.0.1:7403/ --suffix-keyvault-dns .vault.localhost:7404 --skip-endpoint-discovery
   az cloud set --name AzureDouble
 
 Press Ctrl+C to stop.
@@ -188,13 +190,11 @@ $ echo "exit $?"
 exit 0
 ```
 
-The `az cloud register` command names each endpoint with the option the Azure CLI uses for it. It writes the sign-in authority without a trailing slash, as the Azure CLI writes the public cloud's authority, and it uses the Resource Manager endpoint as the audience of the tokens that the Azure CLI requests for Resource Manager. `--skip-endpoint-discovery` keeps the Azure CLI from asking Resource Manager for the other endpoints. Registering a cloud only records the endpoints in the Azure CLI's configuration; `az cloud set --name AzureCloud` switches back to public Azure.
-
 For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner:
 
 ```console
-$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --output json
-{"endpoints":{"authority":"http://127.0.0.1:39079/","graph":"http://127.0.0.1:42211/","portal":"http://127.0.0.1:34339/","resourceManager":"http://127.0.0.1:41941/"},"ready":true}
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
+{"endpoints":{"authority":"http://127.0.0.1:53630/","graph":"http://127.0.0.1:53631/","keyVault":"http://127.0.0.1:53632/","portal":"http://127.0.0.1:53628/","resourceManager":"http://127.0.0.1:53629/"},"ready":true}
 ```
 
 The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the option that moves that listener to standard error, and exits with status `1`. In this run, another `azure-double start` already uses the default ports:
@@ -211,6 +211,27 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 ```text
 --portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
 ```
+
+### Register with the Azure CLI
+
+`az cloud register` records the endpoints of a cloud in the Azure CLI's configuration, and `az cloud set` selects the cloud that later commands use. `az cloud set --name AzureCloud` switches back to public Azure. The command that `azure-double start` prints gives a value only for each endpoint that the Azure CLI uses with a service Azure Double emulates. The following table lists those options and what the Azure CLI uses each one for, as [Azure CLI 2.94.1](https://github.com/Azure/azure-cli/tree/4e50574c20036bc712cf918e63d211c2a35eb32a) defines them in [`cloud/__init__.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/__init__.py#L46-L61) and [`core/cloud.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py).
+
+| Option | Value | What the Azure CLI uses it for |
+|---|---|---|
+| `--endpoint-resource-manager` | The Resource Manager listener | Every request to Azure Resource Manager |
+| `--endpoint-active-directory` | The sign-in authority listener, without a trailing slash, as the Azure CLI writes the public cloud's authority | `az login` and every token request |
+| `--endpoint-active-directory-resource-id` | The Resource Manager listener | The audience of the tokens that the Azure CLI requests for Resource Manager |
+| `--endpoint-microsoft-graph-resource-id` | The Microsoft Graph listener | Both the address and the token audience of the requests that [`az ad` and `az role`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L36-L44) send to Microsoft Graph |
+| `--suffix-keyvault-dns` | `.vault.localhost:` followed by the Key Vault listener's port | The host name of each vault that the `az keyvault` commands reach |
+
+`az cloud register` [requires](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/custom.py#L96-L105) only the first three options. When a cloud leaves its `management` endpoint unset, the Azure CLI [fills it in](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L685-L688) from the Resource Manager endpoint. `--skip-endpoint-discovery` keeps the Azure CLI from asking Resource Manager for the other endpoints. The command leaves every other endpoint and suffix unset, because the Azure CLI reads them only for services that Azure Double doesn't emulate, such as Azure Storage, Azure Data Lake, and the retired Azure AD Graph. A command that reads an unset endpoint or suffix stops there with the Azure CLI's own [error](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L140-L147) that it "is not set but is used", so the Azure CLI never contacts an address for it.
+
+The Azure CLI reaches a vault at `https://`, followed by the vault's name and the Key Vault suffix, as its [`_get_base_url_type`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_validators.py#L536-L551) function builds it. In public Azure the suffix is [`.vault.azure.net`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L388), and with the suffix above the vault `contoso` is `https://contoso.vault.localhost:7404`. Every vault shares the Key Vault listener, which tells them apart by the request's `Host` header. Before an `az keyvault` command reaches a vault, two more things must hold:
+
+- The listener must accept HTTPS, which the Azure CLI uses for every vault. Azure Double's listeners speak plain HTTP, and [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach it over TLS.
+- The vault's host name must resolve to `127.0.0.1`. [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves every name under `localhost` for the loopback address, but not every resolver applies that: on Windows, the Python that the Azure CLI 2.94.1 installer bundles fails to resolve `contoso.vault.localhost`.
+
+A managed identity isn't part of a cloud's configuration, so the printed command doesn't register one. `az login --identity` gets its token through the managed identity client of MSAL for Python. In [version 1.39.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L427-L472), that client first looks for the settings of Service Fabric (`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, and `IDENTITY_SERVER_THUMBPRINT`), App Service (`IDENTITY_ENDPOINT` and `IDENTITY_HEADER`), Azure Machine Learning (`MSI_ENDPOINT` and `MSI_SECRET`), and [Azure Arc](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L385-L395) (`IDENTITY_ENDPOINT` and `IMDS_ENDPOINT`, or an installed Arc agent), and asks the endpoint the first one it finds names. Only when none is present does it [ask the Azure Instance Metadata Service](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L482-L493) at `http://169.254.169.254`, or the origin that the `AZURE_POD_IDENTITY_AUTHORITY_HOST` environment variable names.
 
 ## Start the portal
 

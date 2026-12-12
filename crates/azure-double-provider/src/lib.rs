@@ -99,6 +99,12 @@ pub enum Host {
     /// Microsoft Graph, the API for directory objects such as users, groups, and applications.
     /// The Azure CLI calls this endpoint `--endpoint-microsoft-graph-resource-id`.
     Graph,
+    /// Azure Key Vault, which stores secrets, keys, and certificates. A client reaches each vault
+    /// at its own host name: the vault's name followed by the Key Vault DNS suffix, which the
+    /// Azure CLI calls `--suffix-keyvault-dns`. The suffix that `azure-double start` prints is
+    /// `.vault.localhost:<port>`, so a provider tells the vaults apart by the request's `Host`
+    /// header.
+    KeyVault,
 }
 
 /// The origin at which each running host is reached, such as `http://127.0.0.1:7401/`.

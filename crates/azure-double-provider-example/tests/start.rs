@@ -26,6 +26,8 @@ fn each_listener_serves_the_routes_on_its_host() {
         "0",
         "--graph-port",
         "0",
+        "--key-vault-port",
+        "0",
         "--output",
         "json",
     ]);
@@ -50,11 +52,11 @@ fn each_listener_serves_the_routes_on_its_host() {
     assert_eq!(status, 405, "{head}");
     assert!(head.lines().any(|line| line == "allow: get"), "{head}");
 
-    for name in ["portal", "authority", "graph"] {
+    for name in ["portal", "authority", "graph", "keyVault"] {
         let (status, head, _) = request(port(name), "GET", "/example/v1.0/origins");
         assert_eq!(status, 404, "{name}: {head}");
     }
-    for name in ["resourceManager", "authority", "graph"] {
+    for name in ["resourceManager", "authority", "graph", "keyVault"] {
         let (status, head, _) = request(port(name), "GET", "/example/v1.0/echo/hi");
         assert_eq!(status, 404, "{name}: {head}");
         let (status, head, _) = request(port(name), "GET", "/");
@@ -65,6 +67,41 @@ fn each_listener_serves_the_routes_on_its_host() {
     }
     let (status, head, _) = request(port("portal"), "GET", "/");
     assert_eq!(status, 200, "{head}");
+}
+
+/// A client reaches a vault at the vault's name followed by the Key Vault DNS suffix that `start`
+/// prints, so the Key Vault listener gets one host name for each vault, and a provider tells the
+/// vaults apart by the request's `Host` header.
+#[test]
+fn a_provider_on_the_key_vault_host_receives_the_vault_host_name() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let key_vault = port_of(&endpoints["keyVault"]);
+
+    for vault in ["contoso", "fabrikam"] {
+        let host = format!("{vault}.vault.localhost:{key_vault}");
+        let (status, head, body) = request_to(key_vault, &host, "GET", "/example/v1.0/host");
+        assert_eq!(status, 200, "{host}: {head}");
+        assert_eq!(body, host.as_bytes(), "{host}");
+    }
+    for name in ["portal", "resourceManager", "authority", "graph"] {
+        let (status, head, _) = request(port_of(&endpoints[name]), "GET", "/example/v1.0/host");
+        assert_eq!(status, 404, "{name}: {head}");
+    }
 }
 
 /// `portal start` runs only the portal listener, so a route on another host isn't served there.
@@ -139,12 +176,17 @@ fn port_of(endpoint: &Value) -> u16 {
 /// Sends one HTTP/1.1 request and returns the status code, the lowercase header block, and the
 /// body.
 fn request(port: u16, method: &str, path: &str) -> (u16, String, Vec<u8>) {
+    request_to(port, &format!("127.0.0.1:{port}"), method, path)
+}
+
+/// Sends one HTTP/1.1 request with the `Host` header `host` to the listener on `port`.
+fn request_to(port: u16, host: &str, method: &str, path: &str) -> (u16, String, Vec<u8>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
     stream
         .set_read_timeout(Some(HANG_LIMIT))
         .expect("the timeout is valid");
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\n\
          Connection: close\r\n\r\n"
     );
     stream

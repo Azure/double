@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use azure_double_provider::{Host, Origins, Provider, usage_error};
+use hyper::Uri;
 use serde_json::{Map, Value, json};
 
 use crate::server::{self, Failure};
@@ -27,7 +28,7 @@ struct Service {
 }
 
 /// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 4] = [
+const SERVICES: [Service; 5] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -60,6 +61,14 @@ const SERVICES: [Service; 4] = [
         port: 7403,
         key: "graph",
     },
+    Service {
+        host: Host::KeyVault,
+        label: "Key Vault",
+        listener: "Key Vault",
+        option: "--key-vault-port",
+        port: 7404,
+        key: "keyVault",
+    },
 ];
 
 /// The name the printed Azure CLI commands register the endpoints under.
@@ -67,7 +76,8 @@ const CLOUD: &str = "AzureDouble";
 
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--portal-port <port>] [--resource-manager-port <port>]
-                          [--authority-port <port>] [--graph-port <port>] [--output json]
+                          [--authority-port <port>] [--graph-port <port>]
+                          [--key-vault-port <port>] [--output json]
 
 Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
 each on its own plain-HTTP listener. Once every listener accepts connections, standard output
@@ -232,6 +242,14 @@ fn ready_json(origins: &Origins) -> String {
 }
 
 /// The startup banner: each endpoint, then the Azure CLI commands that register and select them.
+///
+/// The option names, and the endpoints the Azure CLI reads, come from azure-cli 2.94.1:
+/// `azure/cli/core/cloud.py` and `azure/cli/command_modules/cloud/custom.py`. `az cloud register`
+/// requires the Resource Manager endpoint, the sign-in authority, and the audience of Resource
+/// Manager tokens. The Azure CLI also reads the Microsoft Graph endpoint for its `az ad` and
+/// `az role` commands and the Key Vault DNS suffix for its `az keyvault` commands. It fills in its
+/// management endpoint from the Resource Manager endpoint, and it reads its other endpoints and
+/// suffixes only for services that Azure Double doesn't emulate, so the commands leave them unset.
 fn banner(origins: &Origins) -> String {
     let width = SERVICES
         .iter()
@@ -249,12 +267,64 @@ fn banner(origins: &Origins) -> String {
     // its other endpoints with one, so the commands do the same.
     let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
     let graph = endpoint(origins, Host::Graph);
+    // The Azure CLI reaches a vault at `https://` followed by the vault's name and this suffix, as
+    // it reaches `https://<name>.vault.azure.net` in the public cloud. Names under `localhost`
+    // are reserved for this machine, and the port is the Key Vault listener's. The suffix names the
+    // port even when the origin leaves out its scheme's default, since `https` defaults to 443.
+    let key_vault = key_vault_port(endpoint(origins, Host::KeyVault));
     format!(
         "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
          {endpoints}\nTo use the Azure CLI with Azure Double, register it as a cloud and select \
          it:\n\n  az cloud register --name {CLOUD} --endpoint-resource-manager {resource_manager} \
          --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
          {resource_manager} --endpoint-microsoft-graph-resource-id {graph} \
-         --skip-endpoint-discovery\n  az cloud set --name {CLOUD}\n\nPress Ctrl+C to stop.\n"
+         --suffix-keyvault-dns .vault.localhost:{key_vault} --skip-endpoint-discovery\n  \
+         az cloud set --name {CLOUD}\n\nPress Ctrl+C to stop.\n"
     )
+}
+
+/// The port of the Key Vault listener's origin, which leaves out its scheme's default port.
+fn key_vault_port(origin: &str) -> u16 {
+    let uri = origin.parse::<Uri>().unwrap_or_default();
+    uri.port_u16().unwrap_or(match uri.scheme_str() {
+        Some("https") => 443,
+        _ => 80,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_provider::{Host, Origins};
+
+    use super::banner;
+
+    fn origins(key_vault: &str) -> Origins {
+        Origins::new(vec![
+            (Host::Portal, "http://127.0.0.1:7400/".to_owned()),
+            (Host::ResourceManager, "http://127.0.0.1:7401/".to_owned()),
+            (Host::Authority, "http://127.0.0.1:7402/".to_owned()),
+            (Host::Graph, "http://127.0.0.1:7403/".to_owned()),
+            (Host::KeyVault, key_vault.to_owned()),
+        ])
+    }
+
+    #[test]
+    fn the_key_vault_suffix_names_the_listener_port() {
+        let text = banner(&origins("http://127.0.0.1:7404/"));
+        assert!(
+            text.contains(" --suffix-keyvault-dns .vault.localhost:7404 "),
+            "{text}"
+        );
+    }
+
+    // An origin leaves out port 80, but the Azure CLI reaches a vault over https, whose default
+    // port is 443, so the suffix still has to name port 80.
+    #[test]
+    fn the_key_vault_suffix_names_port_80_when_the_origin_leaves_it_out() {
+        let text = banner(&origins("http://127.0.0.1/"));
+        assert!(
+            text.contains(" --suffix-keyvault-dns .vault.localhost:80 "),
+            "{text}"
+        );
+    }
 }
