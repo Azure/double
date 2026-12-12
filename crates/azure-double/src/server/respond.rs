@@ -1,9 +1,11 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
 //! portal, the management API, an embedded file, or the status report does, or it gets an error.
-//! A fault rule that matches the request answers it before any provider route does.
+//! A fault rule that matches the request answers it before any provider route does. Each answered
+//! request is recorded in the request log.
 
 use std::sync::Arc;
 
+use azure_double_ambient::SystemClock;
 use azure_double_provider::{Call, Host, Origins};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -15,6 +17,7 @@ use super::{assets, manage};
 use crate::cli;
 use crate::faults::Faults;
 use crate::management::Catalog;
+use crate::requests::{Answerer, Arrival, Requests};
 
 /// The largest request body a provider or a management operation receives. A larger body gets
 /// 413.
@@ -39,6 +42,9 @@ pub(super) struct Served {
     catalog: Catalog,
     origins: Origins,
     faults: Arc<Faults>,
+    requests: Arc<Requests>,
+    /// The reader of the host's clocks, which dates and times each request for the log.
+    clock: SystemClock,
 }
 
 impl Served {
@@ -47,12 +53,15 @@ impl Served {
         catalog: Catalog,
         origins: Origins,
         faults: Arc<Faults>,
+        requests: Arc<Requests>,
     ) -> Self {
         Self {
             routes,
             catalog,
             origins,
             faults,
+            requests,
+            clock: SystemClock::new(),
         }
     }
 
@@ -60,17 +69,38 @@ impl Served {
         &self.origins
     }
 
-    /// Answers a request that arrived on the listener for `host`.
+    /// Answers a request that arrived on the listener for `host`, and records it in the request
+    /// log before the client can see the answer.
     pub(super) async fn respond(
         &self,
         host: Host,
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
+        let arrival = Arrival {
+            host,
+            method: request.method().clone(),
+            path: request.uri().path().to_owned(),
+            query: request.uri().query().map(str::to_owned),
+            at: self.clock.now(),
+        };
+        let (response, by) = self.answer(host, request).await;
+        self.requests
+            .record(arrival, self.clock.now(), response.status(), &by);
+        response
+    }
+
+    /// Answers a request that arrived on the listener for `host`, and says what answered it.
+    async fn answer(
+        &self,
+        host: Host,
+        request: Request<Incoming>,
+    ) -> (Response<Full<Bytes>>, Answerer) {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
             let portal = self.origins.get(Host::Portal).unwrap_or_default();
-            return manage::respond(&self.catalog, portal, request).await;
+            let response = manage::respond(&self.catalog, portal, request).await;
+            return (response, Answerer::Management);
         }
-        if let Some(throttled) = self.faults.throttle(
+        if let Some((rule, throttled)) = self.faults.throttle(
             host,
             request.method(),
             request.uri().path(),
@@ -78,7 +108,7 @@ impl Served {
         ) {
             // Reading the body keeps the connection open for the client's retry.
             discard(request.into_body()).await;
-            return throttled.map(Full::new);
+            return (throttled.map(Full::new), Answerer::Fault(rule));
         }
         let (provider, id, params) =
             match self
@@ -91,34 +121,38 @@ impl Served {
                     params,
                 } => (provider, id, params),
                 Found::OtherMethods(methods) => {
-                    return answer_unread(request, method_not_allowed(&methods)).await;
+                    let response = answer_unread(request, method_not_allowed(&methods)).await;
+                    return (response, Answerer::Unrouted);
                 }
                 Found::Nothing if host == Host::Portal => {
-                    let response = self.portal(request.method(), request.uri().path());
-                    return answer_unread(request, response).await;
+                    let (response, by) = self.portal(request.method(), request.uri().path());
+                    return (answer_unread(request, response).await, by);
                 }
                 Found::Nothing => {
                     let response = not_implemented(request.method(), request.uri().path());
-                    return answer_unread(request, response).await;
+                    let response = answer_unread(request, response).await;
+                    return (response, Answerer::Unrouted);
                 }
             };
+        let by = Answerer::Route(id);
         let (parts, mut body) = request.into_parts();
         if waits_to_send_too_much(&parts.headers) {
             // Hyper asks for the body only when it is read, so answering now means the client
             // never sends it.
-            return too_large();
+            return (too_large(), by);
         }
         let body = match Limited::new(&mut body, BODY_LIMIT).collect().await {
             Ok(collected) => collected.to_bytes(),
             Err(error) if error.is::<LengthLimitError>() => {
                 discard(body).await;
-                return too_large();
+                return (too_large(), by);
             }
             Err(_) => {
-                return text(
+                let response = text(
                     StatusCode::BAD_REQUEST,
                     "The request body could not be read.\n",
                 );
+                return (response, by);
             }
         };
         let request = Request::from_parts(parts, body);
@@ -128,31 +162,32 @@ impl Served {
             request: &request,
             origins: &self.origins,
         };
-        provider.handle(&call).map(Full::new)
+        (provider.handle(&call).map(Full::new), by)
     }
 
     /// Answers a portal request that no provider route matched: the status report or an embedded
     /// file.
-    fn portal(&self, method: &Method, path: &str) -> Response<Full<Bytes>> {
+    fn portal(&self, method: &Method, path: &str) -> (Response<Full<Bytes>>, Answerer) {
         // Hyper sends HEAD with the response headers and no body.
         if method != Method::GET && method != Method::HEAD {
             let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
             response
                 .headers_mut()
                 .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
-            return response;
+            return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            return status(self.origins.get(Host::Portal).unwrap_or_default());
+            let response = status(self.origins.get(Host::Portal).unwrap_or_default());
+            return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
-            return not_found();
+            return (not_found(), Answerer::Unrouted);
         };
         let mut response = Response::new(Full::new(Bytes::from_static(asset.body)));
         response
             .headers_mut()
             .insert(CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
-        response
+        (response, Answerer::Portal)
     }
 }
 
