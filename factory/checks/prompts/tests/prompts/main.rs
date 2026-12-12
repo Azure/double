@@ -348,6 +348,10 @@ const TESTS: &[(&str, fn())] = &[
         "operation_and_client_links_have_sources",
         docs::operation_and_client_links_have_sources,
     ),
+    (
+        "differences_come_from_the_matrix",
+        docs::differences_come_from_the_matrix,
+    ),
     ("links_resolve", docs::links_resolve),
     (
         "provided_operations_have_rows",

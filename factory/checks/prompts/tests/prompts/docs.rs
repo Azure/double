@@ -717,6 +717,51 @@ pub(crate) fn operation_and_client_links_have_sources() {
         .names("write-service-docs: client-setting-unsourced: azure-mgmt-resource");
 }
 
+/// Differences from Azure names each Unsupported and Not implemented row of the matrix, and any
+/// other difference it lists carries a source link.
+pub(crate) fn differences_come_from_the_matrix() {
+    const CASCADE: &str =
+        "Deleting a resource group that still holds resources deletes those resources too.";
+    let dropped = |name: &str, start: &str| {
+        let tree = Tree::new(name);
+        let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+        let line = page.lines().find(|line| line.starts_with(start)).unwrap();
+        tree.edit(DOC, &format!("{line}\n"), "");
+        tree.check(STEP, &fixture(STEP))
+    };
+    dropped("docs-diff-open", "- `rg-created-vs-existing`")
+        .names("write-service-docs: difference-missing: rg-created-vs-existing");
+    dropped("docs-diff-cascade", &format!("- {CASCADE}")).names(&format!(
+        "write-service-docs: difference-missing: {CASCADE}"
+    ));
+
+    let tree = Tree::new("docs-diff-unsourced");
+    tree.edit(
+        DOC,
+        "## Differences from Azure\n\n",
+        "## Differences from Azure\n\n- The emulator answers faster than Azure.\n",
+    );
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: difference-unsourced: The emulator answers faster than Azure.");
+
+    let rules =
+        "https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules";
+    let sourced = Tree::new("docs-diff-sourced");
+    sourced.edit(
+        DOC,
+        "## Differences from Azure\n\n",
+        &format!(
+            "## Differences from Azure\n\n- Azure limits a group name to 90 characters ([naming rules]({rules})), and the emulator accepts any length.\n"
+        ),
+    );
+    let mut docs = fixture(STEP);
+    docs["links"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "target": rules, "kind": "external" }));
+    sourced.check(STEP, &docs).passes(STEP);
+}
+
 /// The matrix command needs every input it reads.
 pub(crate) fn coverage_matrix_needs_its_inputs() {
     let tree = Tree::new("docs-usage");

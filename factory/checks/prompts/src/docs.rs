@@ -340,6 +340,7 @@ pub(crate) fn check<'v>(
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
             defects.extend(scope_rules(&page, scope));
+            defects.extend(differences(&page, &generated));
             defects.extend(commands(docs, &page, scope));
         }
         _ => {
@@ -423,6 +424,58 @@ fn coverage(
         let start = format!("| `{operation}` | {status} |");
         if !block.lines().any(|line| line.starts_with(&start)) {
             defects.push(defect("matrix-missing-provided", &operation));
+        }
+    }
+    defects
+}
+
+/// The first cell of each matrix row that is Unsupported or Not implemented.
+fn difference_rows(generated: &str) -> Vec<String> {
+    generated
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("| ")?;
+            let mut at = 0;
+            let end = loop {
+                let found = at + rest[at..].find(" | ")?;
+                if !rest[..found].ends_with('\\') {
+                    break found;
+                }
+                at = found + 1;
+            };
+            let status = &rest[end + 3..];
+            (status.starts_with("Unsupported |") || status.starts_with("Not implemented |"))
+                .then(|| rest[..end].replace("\\|", "|"))
+        })
+        .collect()
+}
+
+/// The Differences from Azure section names each Unsupported and Not implemented row of the
+/// generated matrix, and each item it lists names such a row or links its source.
+fn differences(page: &str, generated: &str) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let section: Vec<&str> = page
+        .lines()
+        .skip_while(|line| line.trim_end() != "## Differences from Azure")
+        .skip(1)
+        .take_while(|line| !line.starts_with("# ") && !line.starts_with("## "))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| line.strip_prefix("- ").unwrap_or(line))
+        .collect();
+    let rows = difference_rows(generated);
+    for row in &rows {
+        if !section.iter().any(|item| item.contains(row.as_str())) {
+            defects.push(defect("difference-missing", row.trim_matches('`')));
+        }
+    }
+    for item in section {
+        let names_row = rows.iter().any(|row| item.contains(row.as_str()));
+        let sourced = links(item)
+            .iter()
+            .any(|link| link.target.starts_with("https://"));
+        if !names_row && !sourced {
+            defects.push(defect("difference-unsourced", item));
         }
     }
     defects
