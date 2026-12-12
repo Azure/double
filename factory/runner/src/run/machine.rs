@@ -1,5 +1,6 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
+mod evidence;
 mod interruption;
 mod process;
 mod work;
@@ -8,7 +9,9 @@ pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
+use super::record::{
+    Block, Cause, Invocation, Pending, Record, Repair, Status, StepResult, Store, Transition,
+};
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
     yaml,
@@ -50,6 +53,8 @@ pub(crate) struct Start<'a> {
     pub(crate) workdir: &'a Path,
     /// Each named input and the file that supplies it.
     pub(crate) inputs: &'a [(String, PathBuf)],
+    /// The whole command line that starts the run, as the runner received it.
+    pub(crate) command: &'a [String],
 }
 
 /// A loaded run: the store, the record's version, and the workflow it was started with.
@@ -96,8 +101,9 @@ impl Run {
         }
     }
 
-    /// Starts a run from a valid workflow. The state directory must be outside every Git
-    /// working tree, so the run never writes into the repository.
+    /// Starts a run from a valid workflow, recording the start command as the command that
+    /// started it. The state directory must be outside every Git working tree, so the run never
+    /// writes into the repository.
     pub(crate) fn start(options: &Start<'_>) -> Result<Self, String> {
         let Start {
             state,
@@ -106,6 +112,7 @@ impl Run {
             budget,
             workdir,
             inputs,
+            command,
         } = *options;
         let text = fs::read_to_string(definition)
             .map_err(|error| format!("cannot read the workflow: {error}"))?;
@@ -149,6 +156,10 @@ impl Run {
                 results: Vec::new(),
                 transitions: Vec::new(),
                 repairs: Vec::new(),
+                invocations: vec![Invocation {
+                    command: command.to_vec(),
+                }],
+                actions: Vec::new(),
             },
             workflow,
             stop_before: None,

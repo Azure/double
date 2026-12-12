@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{
     env,
     fs::{self, File},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
     thread,
     time::Duration,
@@ -110,21 +110,55 @@ impl Scratch {
         child
     }
 
+    /// The arguments of `runner run` with the stand-in as its dispatch program.
+    fn run_args(&self, run: &str, rest: &[&str]) -> Vec<String> {
+        let program = env::current_exe().unwrap();
+        let state = self.state.to_str().unwrap();
+        let mut args: Vec<String> = ["run", "--state", state, "--run", run]
+            .iter()
+            .chain(rest)
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        args.push("--".to_owned());
+        args.push(program.to_str().unwrap().to_owned());
+        args.push("stand-in".to_owned());
+        args.push(self.script.to_str().unwrap().to_owned());
+        args
+    }
+
+    /// The command line the runner receives for `run_command`, starting with its own path.
+    pub(crate) fn run_line(&self, run: &str, rest: &[&str]) -> Vec<String> {
+        let mut line = vec![env!("CARGO_BIN_EXE_runner").to_owned()];
+        line.extend(self.run_args(run, rest));
+        line
+    }
+
     /// `runner run` with the stand-in as its dispatch program.
     fn run_command(&self, run: &str, rest: &[&str]) -> Command {
-        let mut command = self.command(run, "run", rest);
-        let program = env::current_exe().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_runner"));
         command
-            .arg("--")
-            .arg(program)
-            .arg("stand-in")
-            .arg(&self.script);
+            .args(self.run_args(run, rest))
+            .current_dir(&self.work)
+            .stdin(Stdio::null());
         command
     }
 
     /// Runs `runner run` with `rest` before the dispatch program, and waits for it to finish.
     pub(crate) fn launch(&self, run: &str, rest: &[&str]) -> Output {
         self.run_command(run, rest).output().unwrap()
+    }
+
+    /// Runs `runner run` with `rest` before the dispatch program and `extra` among the dispatch
+    /// program's own arguments.
+    pub(crate) fn launch_forwarding(&self, run: &str, rest: &[&str], extra: &[&str]) -> Output {
+        let mut args = self.run_args(run, rest);
+        args.extend(extra.iter().map(|arg| (*arg).to_owned()));
+        Command::new(env!("CARGO_BIN_EXE_runner"))
+            .args(args)
+            .current_dir(&self.work)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
     }
 
     /// Starts `run` with the flow workflow and `scope.txt`, and waits for it to finish.
@@ -145,6 +179,7 @@ impl Scratch {
             .unwrap();
         (status, fs::read_to_string(stderr).unwrap())
     }
+
     /// Resumes `run` and waits for it to finish.
     pub(crate) fn resume(&self, run: &str) -> Output {
         self.run_command(run, &[]).output().unwrap()
@@ -247,11 +282,7 @@ impl Scratch {
     }
 }
 
-pub(crate) fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).trim().to_owned()
-}
-
-/// The `start` arguments for the flow workflow with `scope.txt` and `budget`.
+/// The arguments that start the flow workflow with `scope.txt` and `budget`.
 pub(crate) fn start_args(budget: &str) -> [&str; 6] {
     [
         "--workflow",
@@ -261,4 +292,55 @@ pub(crate) fn start_args(budget: &str) -> [&str; 6] {
         "--input",
         "scope=scope.txt",
     ]
+}
+
+/// Commits everything in `dir`, making it a Git repository first if needed, and returns the
+/// commit's full ID. The identity is set here, and no host Git configuration or hook applies.
+pub(crate) fn commit_all(dir: &Path, message: &str) -> String {
+    if !dir.join(".git").exists() {
+        git(dir, &["init", "--quiet"]);
+    }
+    git(dir, &["add", "--all"]);
+    git(
+        dir,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// A `git` command in `dir` that reads no host configuration and runs no hooks: the global and
+/// system configuration files are ignored, the identity is set here, and hooks are looked up in
+/// the null device.
+pub(crate) fn git_command(dir: &Path) -> Command {
+    let no_hooks = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut command = Command::new("git");
+    command
+        .args([
+            "-c",
+            "user.name=Factory Test",
+            "-c",
+            "user.email=test@example.com",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(["-c", &format!("core.hooksPath={no_hooks}")])
+        .env("GIT_CONFIG_GLOBAL", no_hooks)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(dir)
+        .stdin(Stdio::null());
+    command
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_command(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", text(&out.stderr));
+    text(&out.stdout)
+}
+
+pub(crate) fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim().to_owned()
 }
