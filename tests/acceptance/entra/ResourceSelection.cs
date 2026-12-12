@@ -13,11 +13,13 @@ static partial class Acceptance
     Document["groups"] = new JsonArray(
         new JsonObject { ["id"] = group, ["securityEnabled"] = true, ["members@odata.bind"] = new JsonArray($"https://graph.microsoft.com/v1.0/directoryObjects/{ClientSp}") },
         new JsonObject { ["id"] = parent, ["securityEnabled"] = true, ["members@odata.bind"] = new JsonArray($"https://graph.microsoft.com/v1.0/directoryObjects/{group}") });
-    var resources = new List<(string name, string app, string sp, string role, string value)>
+    // Resources without an application object requesting version 2.0 tokens get version 1.0
+    // tokens whose audience is the requested identifier, as Microsoft's first-party APIs do.
+    var resources = new List<(string name, string app, string sp, string role, string value, string audience, string version)>
         {
-            ("https://graph.microsoft.com", Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), "Directory.Read.All"),
-            ("https://monitor.azure.com", Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), "Telemetry.Read"),
-            ($"api://{Resource}", Resource, ResourceSp, Role, "Data.Read")
+            ("https://graph.microsoft.com", Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), "Directory.Read.All", "https://graph.microsoft.com", "1.0"),
+            ("https://monitor.azure.com", Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), "Telemetry.Read", "https://monitor.azure.com", "1.0"),
+            ($"api://{Resource}", Resource, ResourceSp, Role, "Data.Read", Resource, "2.0")
         };
     foreach (var resource in resources.Take(2))
     {
@@ -41,9 +43,13 @@ static partial class Acceptance
     {
       var credential = new ClientSecretCredential(Tenant, Client, Secret, new ClientSecretCredentialOptions { AuthorityHost = new Uri(Origin) });
       var access = await credential.GetTokenAsync(new TokenRequestContext(new[] { resource.name + "/.default" }));
-      var jwt = await Validate(access.Token, resource.app);
+      var jwt = await Validate(access.Token, resource.audience, version: resource.version);
       Check(jwt.GetClaim("roles").Value.Contains(resource.value));
       Check(!jwt.TryGetClaim("idtyp", out _));
+      if (resource.version == "1.0")
+        Check(jwt.GetClaim("appid").Value == Client && !jwt.TryGetClaim("azp", out _));
+      else
+        Check(jwt.GetClaim("azp").Value == Client && !jwt.TryGetClaim("appid", out _));
     }
     Document["applications"]![1]!["optionalClaims"] = new JsonObject
     {

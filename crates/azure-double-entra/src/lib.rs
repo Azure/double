@@ -26,8 +26,10 @@ mod directory;
 pub mod issuance;
 mod protocol;
 mod signing;
+mod versions;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
+use issuance::{TokenVersion, v2_issuer};
 use protocol::{encode, form, html};
 use signing::SigningKey;
 
@@ -153,6 +155,16 @@ impl<D: DirectoryRead> Entra<D> {
                         "token_endpoint_auth_methods_supported":["client_secret_post"],
                         "scopes_supported":["openid","profile","offline_access"]
                     }),
+                ))
+            }
+            "discovery-v1" => {
+                let origin = call
+                    .origins
+                    .get(Host::Authority)
+                    .ok_or("The authority origin is unavailable.")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    &versions::discovery(origin, tenant_id),
                 ))
             }
             "keys" => Ok(json_response(
@@ -376,15 +388,33 @@ impl<D: DirectoryRead> Entra<D> {
         let key = self.key(&grant.tenant)?;
         let resource = delegated_resource(tenant, &grant.scopes)
             .ok_or("The grant's resource is unavailable.")?;
-        let claims = json!({
-            "iss":format!("{origin}{}/v2.0",grant.tenant),"aud":text(resource.graph(),"appId"),
+        let requested = delegated_scopes(&grant.scopes);
+        let subject = URL_SAFE_NO_PAD.encode(digest::digest(
+            &digest::SHA256,
+            format!("{}:{}:{}", grant.tenant, grant.client, grant.user).as_bytes(),
+        ));
+        let app_id = text(resource.graph(), "appId");
+        let version = versions::requested(tenant, app_id);
+        let mut claims = json!({
+            "iss":version.issuer(origin,&grant.tenant),
             "iat":now,"nbf":now,"exp":now+3600,"tid":grant.tenant,
-            "oid":grant.user,"sub":URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256,
-                format!("{}:{}:{}",grant.tenant,grant.client,grant.user).as_bytes())),
-            "scp":delegated_scopes(&grant.scopes).iter()
+            "oid":grant.user,"sub":subject,
+            "scp":requested.iter()
                 .filter_map(|scope|scope.rsplit_once('/').map(|(_,name)|name)).collect::<Vec<_>>().join(" "),
-            "ver":"2.0"
+            "ver":version.claim()
         });
+        match version {
+            // Version 1.0 tokens name the resource as requested, and the client in `appid`.
+            TokenVersion::V1 => {
+                let name = requested
+                    .first()
+                    .and_then(|scope| scope.rsplit_once('/'))
+                    .map_or("", |(name, _)| name);
+                claims["aud"] = json!(name);
+                claims["appid"] = json!(grant.client);
+            }
+            TokenVersion::V2 => claims["aud"] = json!(app_id),
+        }
         let mut body = json!({"token_type":"Bearer","access_token":key.sign(&claims)?,
                              "expires_in":3600,"scope":grant.scopes});
         if initial
@@ -393,12 +423,12 @@ impl<D: DirectoryRead> Entra<D> {
                 .split_whitespace()
                 .any(|scope| scope == "openid")
         {
-            let mut identity = claims;
-            identity["aud"] = json!(grant.client);
-            identity
-                .as_object_mut()
-                .expect("claims object")
-                .remove("scp");
+            // The v2.0 endpoint issues v2.0 ID tokens whatever the access token's format.
+            let mut identity = json!({
+                "iss":v2_issuer(origin,&grant.tenant),"aud":grant.client,
+                "iat":now,"nbf":now,"exp":now+3600,"tid":grant.tenant,
+                "oid":grant.user,"sub":subject,"ver":"2.0"
+            });
             if let Some(nonce) = &grant.nonce {
                 identity["nonce"] = json!(nonce);
             }
@@ -502,6 +532,7 @@ impl<D: DirectoryRead> Provider for Entra<D> {
             (Method::GET, "instance", "/common/discovery/instance"),
         ]
         .into_iter()
+        .chain(versions::routes())
         .map(|(method, id, path)| Route {
             method,
             id,

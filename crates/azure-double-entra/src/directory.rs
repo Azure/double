@@ -38,6 +38,8 @@ pub trait TenantRead: Send + Sync {
     fn key_credentials(&self, app_id: &str) -> Vec<KeyCredential>;
     /// Finds a service principal by app ID.
     fn service_principal_by_app_id(&self, app_id: &str) -> Option<&Resource>;
+    /// Finds a service principal by object ID.
+    fn service_principal(&self, id: &str) -> Option<&Resource>;
     /// Finds a service principal by a registered name.
     fn service_principal_by_name(&self, name: &str) -> Option<&Resource>;
     /// Reads direct and transitive-group assignments.
@@ -88,6 +90,9 @@ impl TenantRead for Tenant {
     }
     fn service_principal_by_app_id(&self, app_id: &str) -> Option<&Resource> {
         self.service_principal_by_app_id(app_id)
+    }
+    fn service_principal(&self, id: &str) -> Option<&Resource> {
+        self.resource(azure_double_directory::Collection::ServicePrincipals, id)
     }
     fn service_principal_by_name(&self, name: &str) -> Option<&Resource> {
         self.service_principal_by_name(name)

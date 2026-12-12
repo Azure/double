@@ -65,6 +65,8 @@ pub enum IssueError {
     NotManagedIdentity,
     /// No service principal in the tenant is named by the requested resource.
     UnknownResource,
+    /// The authority could not create or use the tenant's signing key.
+    Signing,
 }
 
 impl fmt::Display for IssueError {
@@ -74,6 +76,7 @@ impl fmt::Display for IssueError {
             Self::UnknownIdentity => "the identity's service principal does not exist",
             Self::NotManagedIdentity => "the service principal is not a managed identity",
             Self::UnknownResource => "no service principal is named by the resource",
+            Self::Signing => "the authority could not sign the token",
         })
     }
 }
@@ -86,8 +89,8 @@ pub trait AppTokenIssuer: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`IssueError`] when the tenant, identity or resource cannot be resolved, or when
-    /// the identity is not a managed identity.
+    /// Returns [`IssueError`] when the tenant, identity or resource cannot be resolved, when the
+    /// identity is not a managed identity, or when the token cannot be signed.
     fn issue_app_token(&self, request: &AppTokenRequest<'_>) -> Result<TokenResponse, IssueError>;
 }
 
@@ -125,12 +128,30 @@ impl TokenVersion {
             Self::V2 => "2.0",
         }
     }
+
+    /// The `iss` claim of a token in this format: the issuer of the matching metadata document.
+    #[must_use]
+    pub fn issuer(self, authority: &str, tenant_id: &str) -> String {
+        match self {
+            Self::V1 => v1_issuer(tenant_id),
+            Self::V2 => v2_issuer(authority, tenant_id),
+        }
+    }
 }
 
 /// The issuer that the authority's v2.0 metadata document publishes for a tenant.
 #[must_use]
 pub fn v2_issuer(authority: &str, tenant_id: &str) -> String {
     format!("{authority}{tenant_id}/v2.0")
+}
+
+/// The issuer that the authority's v1.0 metadata document publishes for a tenant.
+///
+/// The global service's v1.0 metadata names its security token service, not the authority host,
+/// as the issuer, so the value does not depend on the authority origin.
+#[must_use]
+pub fn v1_issuer(tenant_id: &str) -> String {
+    format!("https://sts.windows.net/{tenant_id}/")
 }
 
 /// The resource identifier named by a `resource` value or a `/.default` scope.
@@ -308,7 +329,7 @@ mod tests {
 
     use super::{
         AppTokenSubject, IssueError, NOT_BEFORE_SKEW, TokenVersion, app_token_claims,
-        resource_identifier, v2_issuer,
+        resource_identifier, v1_issuer, v2_issuer,
     };
 
     const TENANT: &str = "8b0d3f1e-2c4a-4e6b-9d7f-1a3c5e7b9d0f";
@@ -538,19 +559,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn version_two_issuer_matches_the_published_metadata() {
+    fn metadata_issuer(route: &'static str, path: &str) -> Value {
         let directory = std::sync::Arc::new(azure_double_directory::Directory::new());
-        let tenant = json!({
-            "organization":{"id":TENANT,"verifiedDomains":[{"name":"contoso.example"}]}
-        });
+        let document = json!({"organization": {"id": TENANT}});
         directory
-            .import(tenant.as_object().expect("an object"), None)
-            .expect("the tenant imports");
+            .import(document.as_object().expect("object"), None)
+            .expect("tenant imports");
         let provider = crate::Entra::new(directory);
         let request: azure_double_provider::Request =
             azure_double_provider::http::Request::builder()
-                .uri(format!("/{TENANT}/v2.0/.well-known/openid-configuration"))
+                .uri(path)
                 .body(azure_double_provider::Bytes::new())
                 .expect("request builds");
         let origins = azure_double_provider::Origins::new(vec![(
@@ -560,15 +578,42 @@ mod tests {
         let response = azure_double_provider::Provider::handle(
             &provider,
             &azure_double_provider::Call {
-                route: "discovery",
+                route,
                 params: &[("tenant", TENANT.to_owned())],
                 request: &request,
                 origins: &origins,
             },
         );
         let document: Value = serde_json::from_slice(response.body()).expect("JSON");
+        document["issuer"].clone()
+    }
+
+    #[test]
+    fn version_two_issuer_matches_the_published_metadata() {
         assert_eq!(
-            document["issuer"],
+            metadata_issuer(
+                "discovery",
+                &format!("/{TENANT}/v2.0/.well-known/openid-configuration")
+            ),
+            v2_issuer("https://login.local/", TENANT)
+        );
+    }
+
+    #[test]
+    fn version_one_issuer_matches_the_published_metadata() {
+        assert_eq!(
+            metadata_issuer(
+                "discovery-v1",
+                &format!("/{TENANT}/.well-known/openid-configuration")
+            ),
+            v1_issuer(TENANT)
+        );
+        assert_eq!(
+            TokenVersion::V1.issuer("https://login.local/", TENANT),
+            v1_issuer(TENANT)
+        );
+        assert_eq!(
+            TokenVersion::V2.issuer("https://login.local/", TENANT),
             v2_issuer("https://login.local/", TENANT)
         );
     }
