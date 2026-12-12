@@ -1,0 +1,195 @@
+// Sends management operations the way the azure-double command line sends them, so a portal action
+// and its command make the same request, and builds the page elements that show what comes back.
+
+export const PREFIX = "/api/management";
+
+// An element with attributes, properties (camel-case names, and `value`), and listeners (function
+// values), then children. Text children become text nodes, never markup.
+export function h(tag, props = {}, ...children) {
+  const element = document.createElement(tag);
+  element.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  for (const [name, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (typeof value === "function") element.addEventListener(name.slice(2), value);
+    else if (name === "value" || /[A-Z]/.test(name)) element[name] = value;
+    else element.setAttribute(name, value === true ? "" : value);
+  }
+  return element;
+}
+
+let counter = 0;
+export const uid = (prefix) => `${prefix}-${(counter += 1)}`;
+export const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// A random version 4 GUID. crypto.randomUUID needs a secure context; getRandomValues doesn't.
+export function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// Sends one management request with the headers the command line sends, beneath the page's own
+// address so a portal served under a path prefix reaches it through the prefix. Returns the
+// answer's JSON, or throws the management error as `Code: message`.
+export async function send(method, path, body, ifMatch) {
+  const headers = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (ifMatch) headers["If-Match"] = ifMatch;
+  let response;
+  try {
+    response = await fetch(new URL(`.${path}`, document.baseURI), {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Couldn't reach Azure Double. Check that it's running, then try again.");
+  }
+  const text = await response.text();
+  let value = null;
+  try { value = text ? JSON.parse(text) : null; } catch { value = null; }
+  if (response.ok) return value;
+  const error = value?.error;
+  throw new Error(error ? `${error.code}: ${error.message}` : `Azure Double answered ${response.status} ${response.statusText}.`);
+}
+
+export const operations = async () => (await send("GET", PREFIX)).operations;
+
+// The If-Match value for a version as typed: bare digits, as `list` and `show` print a version,
+// become the quoted entity tag, as `--if-match` makes them. Anything else goes as typed.
+export const version = (value) => (/^\d+$/.test(value) ? `"${value}"` : value);
+export const bare = (etag) => (etag ?? "").replace(/^"(\d+)"$/, "$1");
+
+// The JSON value the command line sends for an input's text.
+function typed(input, text) {
+  if (input.kind === "integer" && /^[+-]?\d+$/.test(text) && Number.isSafeInteger(Number(text))) return Number(text);
+  if (input.kind === "boolean" && (text === "true" || text === "false")) return text === "true";
+  return text;
+}
+
+// The request an operation's command sends for `values`, keyed by input name: the path with each
+// path input encoded as one segment; for an operation that reads, the query string of the other
+// inputs given, as typed, in the order the operation declares them; and, for an operation that
+// changes state, a body of the other inputs given. A document input's value is JSON text or an
+// object. Throws what the command says when an input is wrong, before anything is sent.
+export function request(operation, values, ifMatch) {
+  const given = operation.input.filter((input) => values[input.name] !== undefined && values[input.name] !== "");
+  const value = new Map();
+  for (const input of given) {
+    const text = values[input.name];
+    if (input.kind !== "object" || typeof text !== "string") {
+      value.set(input.name, input.kind === "object" ? text : typed(input, text));
+      continue;
+    }
+    try {
+      value.set(input.name, JSON.parse(text.replace(/^\uFEFF/, "")));
+    } catch (error) {
+      throw new Error(`${input.option} needs a JSON file (${error.message}).`);
+    }
+  }
+  const path = operation.path.replace(/\{(\w+)\}/g, (_, name) => {
+    if (!value.has(name)) {
+      const option = operation.input.find((input) => input.name === name)?.option ?? `--${name}`;
+      throw new Error(`Missing a value for "${option}".`);
+    }
+    return encodeURIComponent(values[name]);
+  });
+  const query = given.filter((input) => input.in === "query")
+    .map((input) => `${encodeURIComponent(input.name)}=${encodeURIComponent(values[input.name])}`).join("&");
+  const body = operation.changesState
+    ? Object.fromEntries(given.filter((input) => input.in === "body").map((input) => [input.name, value.get(input.name)]))
+    : undefined;
+  return { method: operation.method, path: query ? `${path}?${query}` : path, body, ifMatch: operation.changesState && ifMatch ? version(ifMatch) : undefined };
+}
+
+export function call(operation, values, ifMatch) {
+  const { method, path, body, ifMatch: match } = request(operation, values, ifMatch);
+  return send(method, path, body, match);
+}
+
+// The command that sends the same request. A document input names the file that holds its JSON.
+const SAFE = /^[A-Za-z0-9_\-.,/:@=+%]+$/;
+export const quote = (text) => (SAFE.test(text) ? text : `'${text.replaceAll("'", `'"'"'`)}'`);
+export function commandLine(operation, values, ifMatch, files = {}) {
+  const parts = [operation.command];
+  for (const input of operation.input) {
+    const value = values[input.name];
+    if (value === undefined || value === "") continue;
+    parts.push(input.option, quote(input.kind === "object" ? files[input.name] ?? `${input.name}.json` : String(value)));
+  }
+  if (ifMatch) parts.push("--if-match", quote(ifMatch));
+  return parts.join(" ");
+}
+
+// Runs `work` with `region` busy, then shows what it returned, or the error, with the outcome.
+// Returns whether it succeeded.
+export async function busy(region, work) {
+  delete region.dataset.outcome;
+  region.setAttribute("aria-busy", "true");
+  try {
+    region.replaceChildren(...[await work()].flat());
+    region.dataset.outcome = "ok";
+    return true;
+  } catch (error) {
+    region.replaceChildren(error.message);
+    region.dataset.outcome = "error";
+    return false;
+  } finally {
+    region.setAttribute("aria-busy", "false");
+  }
+}
+
+const text = (value) => (value !== null && typeof value === "object" ? JSON.stringify(value) : String(value ?? ""));
+
+// A table captioned `name`. Each cell is content, or a cell element the caller made.
+export function table(name, headings, rows) {
+  return h("table", {}, h("caption", {}, name),
+    h("thead", {}, h("tr", {}, headings.map((heading) => h("th", { scope: "col" }, heading)))),
+    h("tbody", {}, rows.map((cells) => h("tr", {}, cells.map((cell) =>
+      cell instanceof HTMLTableCellElement ? cell : h("td", {}, typeof cell === "object" && !(cell instanceof Node) && !Array.isArray(cell) ? text(cell) : cell))))));
+}
+
+// What an operation answered, as its output kind declares: a list as a table, an item as a
+// description list, and nothing as a sentence.
+export function shown(operation, value) {
+  if (operation.output.kind === "list") {
+    if (!value?.length) return h("p", {}, "No items.");
+    const names = [...new Set(value.flatMap((item) => Object.keys(item)))];
+    return table("Result", names, value.map((item) => names.map((name) => text(item[name]))));
+  }
+  if (operation.output.kind === "item") {
+    return h("dl", {}, Object.entries(value ?? {}).flatMap(([name, item]) => [h("dt", {}, name),
+      h("dd", {}, item !== null && typeof item === "object" ? h("pre", {}, JSON.stringify(item, null, 2)) : text(item))]));
+  }
+  return h("p", {}, "Done.");
+}
+
+export const empty = (title, detail) => h("div", { className: "empty" }, h("p", { className: "empty-title" }, title), h("p", {}, detail));
+
+// A labelled control, with an optional hint that describes it.
+export function field(label, control, hint) {
+  control.id ||= uid("field");
+  const note = hint && h("span", { className: "hint", id: uid("hint") }, hint);
+  if (note) control.setAttribute("aria-describedby", note.id);
+  return h("div", { className: "field" }, h("label", { for: control.id }, label), note, control);
+}
+
+// Loads the operation listing, then shows the page with `show` when the service declares every
+// command in `needs`, and says the service isn't installed, without sending anything, when it doesn't.
+export async function start(needs, missing, detail, show) {
+  const status = document.querySelector("#page-status");
+  try {
+    const listed = await operations();
+    const find = (command) => listed.find((operation) => operation.command === command);
+    if (!needs.every(find)) {
+      status.dataset.state = "unavailable";
+      status.replaceChildren(empty(missing, detail));
+      return;
+    }
+    await show(find, status);
+  } catch (error) {
+    status.dataset.state = "error";
+    status.textContent = `Couldn't load this page. ${error.message}`;
+  }
+}

@@ -12,8 +12,21 @@ const services = `<section aria-labelledby="services">
           <p>Installed services appear here.</p>
         </div>
       </section>`;
+const status = '<div id="page-status" role="status" aria-live="polite" data-state="loading">Loading…</div>';
+// Each page: its file, its title and navigation label, its content, and the page script, if any,
+// built from pages/<name>.js.
 const pages = [
   ["index.html", "Overview", `<p>Use the navigation to explore this local portal.</p>\n      ${services}`],
+  ["management.html", "Management",
+    `<p>Every change the installed services can make, each with the command that makes the same change.</p>
+      <p id="operations-summary" role="status" aria-live="polite" data-state="loading">Loading the management operations…</p>
+      <div id="operations"></div>`, "management"],
+  ["directory.html", "Directory",
+    `<p>The tenants, users, groups, applications, and service principals the directory service holds, in their Microsoft Graph form.</p>
+      ${status}`, "directory"],
+  ["faults.html", "Faults",
+    `<p>Rules that answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, so you can test how your app retries.</p>
+      ${status}`, "faults"],
   ["about.html", "About", "<p>Azure Double provides local test doubles for Azure applications.</p>"],
 ];
 
@@ -26,28 +39,30 @@ function themeCss() {
     + `@media (prefers-color-scheme: dark) {\n  :root {\n${declarations(dark, "    ")}\n  }\n}\n`;
 }
 
+// Every built text file has LF line endings, whatever the checkout uses, so the assets the
+// executable embeds are the same on every platform.
+const lf = (text) => text.replaceAll("\r\n", "\n");
+const write = (name, text) => writeFile(new URL(name, dist), lf(text));
+
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist);
-await build({
-  absWorkingDir: fileURLToPath(root),
-  entryPoints: ["@fluentui/web-components/link/define.js"],
-  outfile: "dist/navigation.js",
-  bundle: true,
-  minify: true,
-  legalComments: "external",
-  format: "iife",
-});
-await writeFile(new URL("shell.css", dist), themeCss() + await readFile(new URL("shell.css", root), "utf8"));
-await copyFile(new URL("portal.js", root), new URL("portal.js", dist));
-await copyFile(new URL("../THIRD-PARTY-NOTICES.txt", root), new URL("notices.txt", dist));
+const bundle = { absWorkingDir: fileURLToPath(root), bundle: true, minify: true, legalComments: "external", format: "iife" };
+await build({ ...bundle, entryPoints: ["@fluentui/web-components/link/define.js"], outfile: "dist/navigation.js" });
+const scripts = pages.filter((page) => page[3]).map(([, , , script]) => `pages/${script}.js`);
+await build({ ...bundle, entryPoints: scripts, outdir: "dist", target: "es2022" });
+await write("shell.css", themeCss() + await readFile(new URL("shell.css", root), "utf8"));
+await write("portal.js", await readFile(new URL("portal.js", root), "utf8"));
+await write("notices.txt", await readFile(new URL("../THIRD-PARTY-NOTICES.txt", root), "utf8"));
 const template = await readFile(new URL("shell.html", root), "utf8");
-for (const [file, title, content] of pages) {
+for (const [file, title, content, script] of pages) {
   const links = pages.map(([href, label]) => {
     const current = href === file ? ' aria-current="page"' : "";
     return `<fluent-link role="link" aria-label="${label}" href="./${href}"${current}>${label}</fluent-link>`;
   });
   const html = template.replaceAll("{{title}}", title)
     .replace("{{navigation}}", links.join("\n"))
+    .replace(/^([ \t]*)\{\{scripts\}\}(\r?\n)/m, (_, indent, end) =>
+      script ? `${indent}<script src="./${script}.js" defer></script>${end}` : "")
     .replace("{{content}}", content);
-  await writeFile(new URL(file, dist), html);
+  await write(file, html);
 }
