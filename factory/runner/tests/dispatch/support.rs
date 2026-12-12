@@ -334,19 +334,6 @@ impl Scratch {
         serde_json::from_str(&self.ok(run, "status", &[])).unwrap()
     }
 
-    /// The number of record versions `run` has written.
-    pub(crate) fn versions(&self, run: &str) -> usize {
-        let dir = self.state.join("runs").join(run).join("record");
-        fs::read_dir(dir)
-            .unwrap()
-            .filter(|entry| {
-                let name = entry.as_ref().unwrap().path();
-                name.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .count()
-    }
-
     /// The work orders the stand-in received, in order.
     pub(crate) fn dispatches(&self) -> Vec<Value> {
         let log = self.script.with_extension("json.log");

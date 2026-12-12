@@ -1,11 +1,8 @@
 //! Looks for each piece of a run's evidence in a pull request description, and checks that each
 //! action's commit is one the pull request adds.
 
-use crate::{
-    git,
-    record::{Record, Status},
-    summary,
-};
+use crate::git;
+use factory_runner::evidence::{Evidence, NO_ACTIONS};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 
 /// Something the description is missing, or a reason the run's evidence can't pass.
@@ -26,11 +23,9 @@ pub(crate) struct Range {
     pub(crate) head: (String, String),
 }
 
-/// What's missing from `body` for the run in `record`, version `version` of its record, in the
-/// order the summary shows it.
+/// What's missing from `body` for the run's `evidence`, in the order the summary shows it.
 pub(crate) fn problems(
-    record: &Record,
-    version: u64,
+    evidence: &Evidence,
     body: &str,
     range: &Range,
 ) -> Result<Vec<Problem>, String> {
@@ -42,9 +37,9 @@ pub(crate) fn problems(
             message,
         });
     };
-    let run = &record.run;
-    let heading = summary::heading(record);
-    let section = section(body, &heading).unwrap_or_else(|| {
+    let (run, version) = (&evidence.run, evidence.version);
+    let heading = &evidence.heading;
+    let section = section(body, heading).unwrap_or_else(|| {
         problem(
             "heading",
             "heading",
@@ -54,7 +49,7 @@ pub(crate) fn problems(
         );
         body
     });
-    let commands = summary::commands(record);
+    let commands = &evidence.commands;
     if commands.is_empty() {
         problem(
             "command",
@@ -64,7 +59,7 @@ pub(crate) fn problems(
             ),
         );
     }
-    for (number, message) in misplaced(section, &commands, "command", "ran", run)
+    for (number, message) in misplaced(section, commands, "command", "ran", run)
         .into_iter()
         .enumerate()
     {
@@ -72,18 +67,17 @@ pub(crate) fn problems(
             problem("command", &format!("command {}", number + 1), message);
         }
     }
-    if record.status == Status::Running {
+    if let Some(step) = &evidence.running {
         problem(
             "terminal",
             "status",
             format!(
-                "run `{run}` hasn't reached a terminal state: record version {version} says it's running at step `{}`. Its evidence can pass once it completes or is blocked.",
-                summary::step(record)
+                "run `{run}` hasn't reached a terminal state: record version {version} says it's running at step `{step}`. Its evidence can pass once it completes or is blocked."
             ),
         );
     } else {
-        let terminal = summary::terminal(record);
-        if !shows(section, &terminal) {
+        let terminal = &evidence.terminal;
+        if !shows(section, terminal) {
             let shown: Vec<&str> = section
                 .lines()
                 .filter(|line| line.starts_with("Terminal state:"))
@@ -102,14 +96,17 @@ pub(crate) fn problems(
             );
         }
     }
-    let actions = summary::actions(record);
-    if record.actions.is_empty() && !shows(section, summary::NO_ACTIONS) {
+    let actions: Vec<String> = evidence
+        .actions
+        .iter()
+        .map(|action| action.item.clone())
+        .collect();
+    if actions.is_empty() && !shows(section, NO_ACTIONS) {
         problem(
             "action",
             "actions",
             format!(
-                "the description doesn't say that run `{run}` keeps no actions after it ended. Under the run's heading, it needs:\n{}",
-                summary::NO_ACTIONS
+                "the description doesn't say that run `{run}` keeps no actions after it ended. Under the run's heading, it needs:\n{NO_ACTIONS}"
             ),
         );
     }
@@ -121,7 +118,7 @@ pub(crate) fn problems(
         if let Some(message) = message {
             problem("action", &subject, message);
         }
-        let commit = &record.actions[number].commit;
+        let commit = &evidence.actions[number].commit;
         if let Some(why) = outside(commit, range)? {
             problem(
                 "commit",

@@ -10,6 +10,7 @@ mod recheck;
 mod repairs;
 mod work;
 
+pub(crate) use evidence::ending;
 pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
@@ -28,6 +29,17 @@ use std::{
 
 /// How the error for a program that couldn't start begins.
 const CANNOT_START: &str = "cannot start `";
+
+/// Checks that `id` can name a run: ASCII letters, digits, and hyphens, so it is one directory
+/// under the state directory's `runs`.
+pub(crate) fn check_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(format!(
+            "run ID `{id}` must use only ASCII letters, digits, or hyphens"
+        ));
+    }
+    Ok(())
+}
 
 /// What `next` stopped at.
 #[derive(Debug)]
@@ -124,11 +136,7 @@ impl Run {
             .map_err(|error| format!("cannot read the workflow: {error}"))?;
         let folder = definition.parent().unwrap_or_else(|| Path::new("."));
         crate::validate::validate_text(&text, folder).map_err(|findings| findings.join("\n"))?;
-        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || id.is_empty() {
-            return Err(format!(
-                "run ID `{id}` must use only ASCII letters, digits, or hyphens"
-            ));
-        }
+        check_id(id)?;
         let resolved = resolve(state)?;
         if let Some(tree) = resolved.ancestors().find(|dir| dir.join(".git").exists()) {
             return Err(format!(

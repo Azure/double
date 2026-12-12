@@ -1,0 +1,463 @@
+//! A run's evidence for a reviewer, in the parts `runner summary` prints.
+//!
+//! The parts are the heading, each command that started, resumed, or changed the run, the state
+//! it ended in, and each action taken after it ended with the commit that action produced.
+use crate::{
+    run::{
+        machine::{check_id, ending},
+        record::{Cause, Change, Ending, Followup, Invocation, Recheck, Record, Status, Store},
+    },
+    schema::workflow::BLOCKED,
+};
+use std::{env, fmt::Write as _, path::Path};
+
+/// The line the summary prints when the run keeps no actions after it ended.
+pub const NO_ACTIONS: &str = "Actions after the run ended: none.";
+
+/// A run's evidence, read from the newest version of its record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evidence {
+    /// The run's ID.
+    pub run: String,
+    /// The record version the evidence comes from.
+    pub version: u64,
+    /// The state the run is in, as the summary names it: `completed`, `failed`, `stopped over
+    /// budget`, `blocked`, `interrupted`, or `not finished`.
+    pub state: &'static str,
+    /// The step a run still marked running is at: the one it had started, or else its current
+    /// step. `None` once the run completed or was blocked.
+    pub running: Option<String>,
+    /// The heading the run's evidence starts with.
+    pub heading: String,
+    /// Each command in the order it ran, as its numbered list item: what it did and when, then
+    /// the command as inline code, and under `revalidate`, a line for each step it checked
+    /// again and for the steps it sent back to pending.
+    pub commands: Vec<String>,
+    /// The line that states the run's terminal state.
+    pub terminal: String,
+    /// Each action taken after the run ended, in the order it was taken.
+    pub actions: Vec<Action>,
+}
+
+/// An action taken after the run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    /// The action as its numbered list item, ending with its commit.
+    pub item: String,
+    /// The full ID of the commit the action produced.
+    pub commit: String,
+}
+
+/// Reads the evidence of run `run` from the newest version of its record in the state
+/// directory `state`.
+///
+/// # Errors
+///
+/// When `run` isn't a valid run ID, or the run's record can't be read.
+pub fn read(state: &Path, run: &str) -> Result<Evidence, String> {
+    check_id(run)?;
+    let (version, record) = Store::open(state, run)?.load()?;
+    Ok(Evidence::of(version, &record))
+}
+
+impl Evidence {
+    /// The evidence of `record`, version `version` of the run's record.
+    pub(crate) fn of(version: u64, record: &Record) -> Self {
+        let home = env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+        let home = home.filter(|home| home.trim_end_matches(['/', '\\']).len() > 1);
+        let ended = ending(record);
+        let (state, _) = words(ended);
+        let running = (record.status == Status::Running).then(|| {
+            record
+                .pending
+                .as_ref()
+                .map_or(&record.current, |pending| &pending.step)
+                .clone()
+        });
+        Self {
+            run: record.run.clone(),
+            version,
+            state,
+            heading: format!("### Workflow run `{}`", record.run),
+            commands: record
+                .invocations
+                .iter()
+                .enumerate()
+                .map(|(number, invocation)| command(number, invocation, home.as_deref()))
+                .collect(),
+            terminal: terminal(record, ended, running.as_deref()),
+            running,
+            actions: record
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(number, action)| Action {
+                    item: item(number, action),
+                    commit: action.commit.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The evidence in Markdown that can go into a pull request description, as `runner
+    /// summary` prints it.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut text = format!("{}\n\n", self.heading);
+        if !self.commands.is_empty() {
+            text.push_str("Commands, in the order they ran:\n\n");
+            for command in &self.commands {
+                let _ = writeln!(text, "{command}");
+            }
+            text.push('\n');
+        }
+        let _ = write!(text, "{}\n\n", self.terminal);
+        if self.actions.is_empty() {
+            text.push_str(NO_ACTIONS);
+            return text;
+        }
+        text.push_str("Actions after the run ended:\n");
+        for action in &self.actions {
+            let _ = write!(text, "\n{}", action.item);
+        }
+        text
+    }
+}
+
+/// The line that states the run's terminal state, `ended`. `running` is the step a run still
+/// marked running is at.
+fn terminal(record: &Record, ended: Ending, running: Option<&str>) -> String {
+    let (state, _) = words(ended);
+    match (&record.blocked, ended, running) {
+        (Some(block), Ending::Failed | Ending::StoppedOverBudget | Ending::Blocked, _) => format!(
+            "Terminal state: {state} at step `{}` (`{}`). The run continues after {}.",
+            block.step,
+            cause(block.cause),
+            block.resume_when
+        ),
+        (_, Ending::Interrupted, Some(step)) => format!(
+            "Terminal state: interrupted at step `{step}`. The runner stopped before the run completed or was blocked."
+        ),
+        (_, Ending::NotFinished, Some(step)) => format!(
+            "Terminal state: not finished at step `{step}`. No work is pending, and the run continues when the runner runs it again."
+        ),
+        _ => format!("Terminal state: {state}."),
+    }
+}
+
+/// The state's name, and how it reads after "the run".
+fn words(ending: Ending) -> (&'static str, &'static str) {
+    match ending {
+        Ending::Completed => ("completed", "completed"),
+        Ending::Failed => ("failed", "failed"),
+        Ending::StoppedOverBudget => ("stopped over budget", "stopped over budget"),
+        Ending::Blocked => ("blocked", "was blocked"),
+        Ending::Interrupted => ("interrupted", "was interrupted"),
+        Ending::NotFinished => ("not finished", "was not finished"),
+    }
+}
+
+/// The cause as the record spells it.
+fn cause(cause: Cause) -> String {
+    serde_json::to_value(cause)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Command `number` as its list item. A pull request description is public, so the program is
+/// shown by its name, a path under the home directory starts with `~`, and the arguments after
+/// the dispatch program, which can hold a token, are counted and not shown.
+fn command(number: usize, invocation: &Invocation, home: Option<&str>) -> String {
+    let command = &invocation.command;
+    let end = command
+        .iter()
+        .position(|arg| arg == "--")
+        .map_or(command.len(), |split| (split + 2).min(command.len()));
+    let mut line: Vec<String> = command[..end]
+        .iter()
+        .enumerate()
+        .map(|(index, arg)| match (index, home) {
+            (0, _) => quoted(&program(arg)),
+            (_, Some(home)) => quoted(&homed(arg, home)),
+            (_, None) => quoted(arg),
+        })
+        .collect();
+    match command.len() - end {
+        0 => {}
+        1 => line.push("(1 argument not shown)".to_owned()),
+        hidden => line.push(format!("({hidden} arguments not shown)")),
+    }
+    let at = invocation
+        .at
+        .as_ref()
+        .map(|at| format!(" at {at}"))
+        .unwrap_or_default();
+    let mut item = format!(
+        "{}. {}{at}:\n   {}",
+        number + 1,
+        did(command, invocation.changed.as_ref()),
+        code(&line.join(" ")),
+    );
+    if let Some(Change::Revalidate { steps, reset }) = &invocation.changed {
+        rechecks(&mut item, steps, reset, home);
+    }
+    item
+}
+
+/// One line for each step `revalidate` checked, naming the check program's file and its
+/// SHA-256, then the steps that went back to pending.
+fn rechecks(item: &mut String, steps: &[Recheck], reset: &[String], home: Option<&str>) {
+    for recheck in steps {
+        let path = recheck.check.path.display().to_string();
+        let path = home.map_or_else(|| path.clone(), |home| homed(&path, home));
+        let verdict = if recheck.passed { "passed" } else { "failed" };
+        let sent = match recheck.next.as_deref() {
+            None => String::new(),
+            Some(BLOCKED) => ", and blocked the run".to_owned(),
+            Some(next) => format!(", and went back to `{next}`"),
+        };
+        let _ = write!(
+            item,
+            "\n   - `{}`, attempt {}: {verdict} with {} at {}, SHA-256 `{}`{sent}",
+            recheck.step,
+            recheck.attempt,
+            code(&recheck.check.program),
+            code(&path),
+            recheck.check.sha256,
+        );
+    }
+    if !reset.is_empty() {
+        let names: Vec<String> = reset.iter().map(|step| code(step)).collect();
+        let _ = write!(item, "\n   - Back to pending: {}", names.join(", "));
+    }
+}
+
+/// Action `number` as its list item, with the commit it produced.
+fn item(number: usize, action: &Followup) -> String {
+    let (_, after) = words(action.after);
+    format!(
+        "{}. {}, after the run {after}:\n   - Action: {}\n   - Why: {}\n   - Commit: {}",
+        number + 1,
+        flat(&action.by),
+        flat(&action.action),
+        flat(&action.reason),
+        action.commit,
+    )
+}
+
+/// What a command did: `start`, or a `run` that names the workflow, started the run, and any
+/// other command without a change resumed it.
+fn did(command: &[String], changed: Option<&Change>) -> String {
+    match changed {
+        None if starts(command) => "Started the run".to_owned(),
+        None => "Resumed the run".to_owned(),
+        Some(Change::Input {
+            name,
+            from: None,
+            to,
+        }) => format!("Supplied input `{name}` as version {to}"),
+        Some(Change::Input {
+            name,
+            from: Some(from),
+            to,
+        }) if from == to => format!("Supplied input `{name}` unchanged from version {to}"),
+        Some(Change::Input {
+            name,
+            from: Some(from),
+            to,
+        }) => format!("Changed input `{name}` from version {from} to version {to}"),
+        Some(Change::Budget { from, to }) => {
+            format!("Raised the spending authorization from {from} to {to} units")
+        }
+        Some(Change::Settled {
+            step,
+            attempt,
+            spent,
+        }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
+        Some(Change::Submitted {
+            step,
+            attempt,
+            spent,
+        }) => format!("Submitted attempt {attempt} of step `{step}`, reporting {spent} units"),
+        Some(Change::Acted { action }) => format!("Recorded action {action}"),
+        Some(Change::Revalidate { steps, .. }) if steps.len() == 1 => {
+            "Checked 1 passing step again".to_owned()
+        }
+        Some(Change::Revalidate { steps, .. }) => {
+            format!("Checked {} passing steps again", steps.len())
+        }
+        Some(Change::Pin { checks }) if checks.is_empty() => {
+            "Kept every check program's pin".to_owned()
+        }
+        Some(Change::Pin { checks }) => {
+            let pinned: Vec<String> = checks
+                .iter()
+                .map(|repin| format!("`{}` to SHA-256 `{}`", repin.to.program, repin.to.sha256))
+                .collect();
+            format!("Pinned {}", pinned.join(", "))
+        }
+    }
+}
+
+/// `text` as Markdown inline code, fenced with more backticks than any run inside it.
+fn code(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+/// Whether `command` started the run: `start`, or a `run` that names the workflow before the
+/// dispatch program.
+fn starts(command: &[String]) -> bool {
+    let own = &command[..command
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(command.len())];
+    own.get(1).is_some_and(|name| {
+        name == "start" || (name == "run" && own.iter().any(|arg| arg == "--workflow"))
+    })
+}
+
+/// The program's name without its directory or extension, such as `runner`.
+fn program(arg: &str) -> String {
+    Path::new(arg)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(arg)
+        .to_owned()
+}
+
+/// `arg` with each `home` that begins a path replaced by `~`. A longer name that only starts
+/// the same way, such as a sibling directory, stays as written.
+fn homed(arg: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    let mut shown = String::new();
+    let mut rest = arg;
+    while let Some(at) = rest.find(home) {
+        let after = &rest[at + home.len()..];
+        let whole = after.is_empty() || after.starts_with(['/', '\\']);
+        shown.push_str(&rest[..at]);
+        shown.push_str(if whole { "~" } else { home });
+        rest = after;
+    }
+    shown.push_str(rest);
+    shown
+}
+
+/// An argument for one line of code: in double quotes when it is empty or has whitespace, a
+/// quote, or a control character, with a backslash before each quote and backslash inside, and
+/// a line break, tab, or other control character spelled out, so it can't end the line.
+fn quoted(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c.is_control());
+    if plain {
+        return arg.to_owned();
+    }
+    let mut text = String::from("\"");
+    for c in arg.chars() {
+        match c {
+            '"' | '\\' => {
+                text.push('\\');
+                text.push(c);
+            }
+            '\n' => text.push_str("\\n"),
+            '\r' => text.push_str("\\r"),
+            '\t' => text.push_str("\\t"),
+            c if c.is_control() || (c.is_whitespace() && c != ' ') => {
+                let _ = write!(text, "\\u{{{:x}}}", u32::from(c));
+            }
+            c => text.push(c),
+        }
+    }
+    text.push('"');
+    text
+}
+
+/// Text on one line, so a list item stays one item.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Invocation, code, command, homed, quoted};
+
+    fn shown(args: &[&str]) -> String {
+        let invocation = Invocation {
+            command: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            at: None,
+            changed: None,
+        };
+        command(0, &invocation, None)
+    }
+
+    /// An argument with a backtick, a pipe, a quote, and blank lines stays on its command's one
+    /// line, so it can't end the code span or add Markdown to the pull request description.
+    #[test]
+    fn awkward_arguments_stay_on_one_line() {
+        let text = shown(&["runner", "start", "a `b` | \"c\"\n\n# Heading", "", "x\\y"]);
+        let line = "``runner start \"a `b` | \\\"c\\\"\\n\\n# Heading\" \"\" x\\y``";
+        assert!(text.contains(line), "{text}");
+        assert_eq!(text.lines().count(), 2, "{text}");
+    }
+
+    /// The first command of a record from before `start` and `run --workflow` were told apart
+    /// may be a resumption, so only those two commands are labeled as starting the run.
+    #[test]
+    fn only_start_and_run_with_a_workflow_start_the_run() {
+        let resumed = shown(&["runner", "run", "--run", "r", "--", "pwsh"]);
+        assert!(resumed.contains("1. Resumed the run"), "{resumed}");
+        let started = shown(&["runner", "run", "--workflow", "f.yaml", "--", "pwsh"]);
+        assert!(started.contains("1. Started the run"), "{started}");
+        let started = shown(&["runner", "start", "--workflow", "f.yaml"]);
+        assert!(started.contains("1. Started the run"), "{started}");
+    }
+
+    /// Arguments forwarded to the dispatch program, such as a token, are counted, not shown.
+    #[test]
+    fn forwarded_arguments_are_not_shown() {
+        let text = shown(&["runner", "run", "--", "pwsh", "-token", "SECRET"]);
+        assert!(!text.contains("SECRET"), "{text}");
+        assert!(text.contains("-- pwsh (2 arguments not shown)"), "{text}");
+    }
+
+    /// Inline code uses a fence longer than any backtick run inside it, and pads text that
+    /// starts or ends with a backtick.
+    #[test]
+    fn code_fences_outlast_backticks_inside() {
+        assert_eq!(code("runner run"), "`runner run`");
+        assert_eq!(code("a `b` c"), "``a `b` c``");
+        assert_eq!(code("`a``"), "``` `a`` ```");
+    }
+
+    /// Only the home directory itself, or a path under it, becomes `~`.
+    #[test]
+    fn only_whole_home_paths_become_tilde() {
+        let home = "/home/operator/";
+        assert_eq!(homed("/home/operator", home), "~");
+        assert_eq!(homed("/home/operator/bin/x", home), "~/bin/x");
+        assert_eq!(homed("x=/home/operator\\a", home), "x=~\\a");
+        assert_eq!(homed("/home/operator2/bin", home), "/home/operator2/bin");
+    }
+
+    /// An empty argument or one with whitespace is quoted; others aren't.
+    #[test]
+    fn arguments_with_whitespace_are_quoted() {
+        assert_eq!(quoted(""), "\"\"");
+        assert_eq!(quoted("a b"), "\"a b\"");
+        assert_eq!(quoted("a\tb"), "\"a\\tb\"");
+        assert_eq!(quoted("--run"), "--run");
+    }
+}

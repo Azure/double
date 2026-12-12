@@ -6,8 +6,6 @@
 
 mod check;
 mod git;
-mod record;
-mod summary;
 
 use serde_json::json;
 use std::{
@@ -80,21 +78,20 @@ fn read(path: &Path) -> Result<String, String> {
 /// the report and whether it found no problems.
 fn evidence(options: &Options) -> Result<(serde_json::Value, bool), String> {
     let body = read(&options.body)?;
-    let (version, record) = record::load(&options.state, &options.run)?;
+    let evidence = factory_runner::evidence::read(&options.state, &options.run)?;
     let range = check::Range {
         base: (options.base.clone(), git::commit(&options.base)?),
         head: (options.head.clone(), git::commit(&options.head)?),
     };
-    let problems = check::problems(&record, version, &body, &range)?;
-    let (state, _) = summary::words(summary::ending(&record));
+    let problems = check::problems(&evidence, &body, &range)?;
     let report = json!({
-        "run": record.run,
-        "version": version,
-        "state": state,
+        "run": evidence.run,
+        "version": evidence.version,
+        "state": evidence.state,
         "base": range.base.1,
         "head": range.head.1,
-        "commands": record.invocations.len(),
-        "actions": record.actions.len(),
+        "commands": evidence.commands.len(),
+        "actions": evidence.actions.len(),
         "problems": problems.iter().map(|problem| json!({
             "kind": problem.kind,
             "subject": problem.subject,

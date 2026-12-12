@@ -734,6 +734,30 @@ fn symbolic_link_at_the_next_record_version_is_a_write_error() {
     assert!(stderr.contains("cannot write the run record"), "{stderr}");
 }
 
+/// A `supply` whose file matches the latest input version keeps no new version of the input,
+/// and editing the workflow file after `start` doesn't change the run.
+#[test]
+fn unchanged_supply_and_later_workflow_edit_leave_the_run_alone() {
+    let s = Scratch::new("unchanged");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    let kept = || {
+        let dir = s.state.join("runs/r/inputs/scope");
+        fs::read_dir(dir).unwrap().count()
+    };
+    let before = s.status("r");
+
+    let same = s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(same.trim(), "input `scope` is unchanged");
+    let after = s.status("r");
+    assert_eq!((kept(), &after["inputs"]), (1, &before["inputs"]));
+    assert_eq!(after["current"], before["current"]);
+
+    let edited = SAMPLE.replace("start: write", "start: record");
+    fs::write(s.work.join("r.yaml"), edited).unwrap();
+    assert_eq!(s.status("r")["workflow"], SAMPLE);
+    assert_eq!(s.next("r")["step"], "write");
+}
+
 #[test]
 fn reuse_checks_inputs() {
     let s = Scratch::new("reuse");
@@ -1182,6 +1206,25 @@ fn interrupted_command_step_follows_its_mode() {
     );
     assert_eq!(s.results("r", "record"), Vec::<Value>::new());
     assert_eq!(runs(&s), "run\n");
+}
+
+/// `supply` of a changed input lifts an `unknown-outcome` block, as the guide says, and the step
+/// then runs again on the changed input; an unchanged file doesn't lift it.
+#[cfg(unix)]
+#[test]
+fn changed_input_continues_an_unknown_outcome() {
+    let (s, next) = interrupted("unknown-supply", VERIFY, "3");
+    assert_eq!(next["blocked"]["cause"], "unknown-outcome");
+
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.status("r")["blocked"]["cause"], "unknown-outcome");
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.status("r")["blocked"], Value::Null);
+    assert_eq!(s.next("r"), "run `r` is complete");
+    let runs = fs::read_to_string(s.work.join("runs.log")).unwrap();
+    assert_eq!(runs, "run\nrun\n");
 }
 
 /// `supply` while a stopped command step is pending names `next`, which settles that step.

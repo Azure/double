@@ -412,8 +412,8 @@ dependencies = [
 name = "factory-evidence-check"
 version = "0.1.0"
 dependencies = [
+ "factory-runner",
  "pulldown-cmark",
- "serde",
  "serde_json",
 ]
 
