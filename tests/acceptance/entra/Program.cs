@@ -145,29 +145,32 @@ static partial class Acceptance
     Check(response.IsSuccessStatusCode);
   }
 
-  internal static Task<OpenIdConnectConfiguration> Configuration(string? tenant = null) =>
-      OpenIdConnectConfigurationRetriever.GetAsync($"{Origin}/{tenant ?? Tenant}/v2.0/.well-known/openid-configuration",
+  internal static Task<OpenIdConnectConfiguration> Configuration(string? tenant = null, string version = "2.0") =>
+      OpenIdConnectConfigurationRetriever.GetAsync(version == "1.0"
+              ? $"{Origin}/{tenant ?? Tenant}/.well-known/openid-configuration"
+              : $"{Origin}/{tenant ?? Tenant}/v2.0/.well-known/openid-configuration",
           new HttpDocumentRetriever(Http) { RequireHttps = true }, CancellationToken.None);
 
-  internal static async Task<JsonWebToken> Validate(string token, string audience, string? nonce = null)
+  internal static async Task<JsonWebToken> Validate(string token, string audience, string? nonce = null, string version = "2.0")
   {
-    var configuration = await Configuration();
-    var parameters = Parameters(configuration, audience);
+    var configuration = await Configuration(version: version);
+    var parameters = Parameters(configuration, audience, version == "1.0" ? $"https://sts.windows.net/{Tenant}/" : null);
     var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, parameters);
     Check(result.IsValid);
     var jwt = (JsonWebToken)result.SecurityToken;
     Check(jwt.Alg == "RS256" && configuration.SigningKeys.Any(k => k.KeyId == jwt.Kid));
     Check(jwt.GetClaim("tid").Value == Tenant);
+    Check(jwt.GetClaim("ver").Value == version);
     if (nonce != null) Check(jwt.GetClaim("nonce").Value == nonce);
     return jwt;
   }
 
-  internal static TokenValidationParameters Parameters(OpenIdConnectConfiguration configuration, string audience) => new()
+  internal static TokenValidationParameters Parameters(OpenIdConnectConfiguration configuration, string audience, string? issuer = null) => new()
   {
     ValidateIssuerSigningKey = true,
     RequireSignedTokens = true,
     IssuerSigningKeys = configuration.SigningKeys,
-    ValidIssuer = $"{Authority}/v2.0",
+    ValidIssuer = issuer ?? $"{Authority}/v2.0",
     ValidAudience = audience,
     ValidateIssuer = true,
     ValidateAudience = true,

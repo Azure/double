@@ -26,6 +26,9 @@ The [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-p
 | `POST /{tenant}/oauth2/v2.0/token` | Authenticates confidential clients on every grant; serves authorization_code, refresh_token, and client_credentials |
 | `GET /{tenant}/oauth2/v2.0/logout` | Ends the local session and returns to a registered callback with the original state, without requiring client_id |
 | `GET /common/discovery/instance` | Returns the configured authority's discovery endpoint and host aliases for api-version 1.1 |
+| `GET /{tenant}/.well-known/openid-configuration` | Returns the tenant's v1.0 metadata: issuer `https://sts.windows.net/{tenant-id}/` and the same signing keys as v2.0 |
+| `GET /{tenant}/discovery/keys` | Returns the same RSA public key as the v2.0 keys route |
+| `GET` and `POST /{tenant}/oauth2/authorize`, `POST /{tenant}/oauth2/token` | Listed in the v1.0 metadata; return `unsupported_operation`. Clients use the v2.0 endpoints |
 
 Authorization codes bind to tenant, client, callback, user, scopes, nonce, and S256 challenge. A code expires after 600 seconds and redeems once. Refresh records bind to tenant, client, user, and scopes. A refresh response supplies a new refresh token without revoking the previous one. Unknown, expired, cross-tenant, and incorrectly bound grants return errors without tokens.
 
@@ -60,6 +63,8 @@ sequenceDiagram
 Tokens are compact RS256 JWS values. Each `kid` selects the private key behind the tenant's published public key. An initial delegated response includes an ID token only for `openid` and a refresh token only for `offline_access`. The refresh path issues no ID token. The [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference) defines the identity fields.
 
 Application tokens select a resource from its requested `/.default` scope. Roles come from that resource's direct and transitive-group assignments. A resource allowing ACL-based access can receive a role-less token. A resource application requesting the optional `idtyp` access-token claim receives `idtyp=app`. Application responses have no refresh token. Graph, Azure Monitor, and other resource operations remain separate services. This authority issues their tokens.
+
+The resource, not the endpoint the client calls, selects the [access token format](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#token-formats). A resource application whose `api.requestedAccessTokenVersion` is `2` receives v2.0 tokens: issuer `{authority}/{tenant-id}/v2.0`, `aud` set to the resource's application ID, and `azp` for the client. A null value, `1`, or a resource with no imported application object receives v1.0 tokens: issuer `https://sts.windows.net/{tenant-id}/`, `aud` set to the requested resource identifier, and `appid` for the client. ID tokens are always v2.0. Validate a v1.0 token against the v1.0 metadata issuer.
 
 Signing keys, codes, refresh records, and browser sessions stay in provider memory, isolated by tenant. Restarting discards them. The service clock controls credential dates, grant expiry, token times, and error timestamps. `Entra::with_clock` accepts an explicit clock for embedded hosts; the executable follows host time.
 

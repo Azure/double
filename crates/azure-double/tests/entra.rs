@@ -24,6 +24,8 @@ const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
 const CLIENT_SP: &str = "77777777-7777-4777-8777-777777777777";
 const USER: &str = "44444444-4444-4444-8444-444444444444";
 const RESOURCE: &str = "55555555-5555-4555-8555-555555555555";
+const LEGACY: &str = "99999999-9999-4999-8999-999999999999";
+const LEGACY_NAME: &str = "https://legacy.example";
 const CALLBACK: &str = "http://127.0.0.1:5381/callback?application=test";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const SCOPE: &str = "api://synthetic/read";
@@ -120,12 +122,57 @@ impl Server {
                 "web":{"redirectUris":[CALLBACK]},
                 "passwordCredentials":[{"keyId":"66666666-6666-4666-8666-666666666666",
                     "secretText":self.secret,"startDateTime":"2020-01-01T00:00:00Z",
-                    "endDateTime":"2099-01-01T00:00:00Z"}]}],
+                    "endDateTime":"2099-01-01T00:00:00Z"}]},
+                {"id":"88888888-8888-4888-8888-888888888888","appId":RESOURCE,
+                    "api":{"requestedAccessTokenVersion":2}}],
             "servicePrincipals":[{"id":CLIENT_SP,"appId":CLIENT},
-                {"id":RESOURCE,"appId":RESOURCE,"servicePrincipalNames":["api://synthetic"]}],
+                {"id":RESOURCE,"appId":RESOURCE,"servicePrincipalNames":["api://synthetic"]},
+                {"id":LEGACY,"appId":LEGACY,"servicePrincipalNames":[LEGACY_NAME]}],
             "oauth2PermissionGrants":[{"id":"delegated-consent","clientId":CLIENT_SP,
-                "resourceId":RESOURCE,"consentType":"AllPrincipals","scope":"read"}]
+                "resourceId":RESOURCE,"consentType":"AllPrincipals","scope":"read"},
+                {"id":"legacy-consent","clientId":CLIENT_SP,
+                "resourceId":LEGACY,"consentType":"AllPrincipals","scope":"read"}]
         })
+    }
+
+    fn discovery(&self, path: &str) -> Value {
+        let answer = send(&self.authority, "GET", path, "", &[]);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()
+    }
+
+    /// Checks the token's signature with the keys at the document's `jwks_uri` and its issuer
+    /// against the document's `issuer`, then returns the claims.
+    fn signed(&self, token: &str, discovery: &Value) -> Value {
+        let uri = discovery["jwks_uri"].as_str().expect("JWKS URI");
+        let path = format!(
+            "/{}",
+            uri.strip_prefix(&self.authority).expect("local JWKS")
+        );
+        let keys = send(&self.authority, "GET", &path, "", &[]).json();
+        let parts: Vec<_> = token.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let header: Value = serde_json::from_slice(&decode(parts[0])).expect("JWS header");
+        assert_eq!(header["alg"], "RS256");
+        let key = keys["keys"]
+            .as_array()
+            .expect("keys")
+            .iter()
+            .find(|key| key["kid"] == header["kid"])
+            .expect("served signing key");
+        signature::RsaPublicKeyComponents {
+            n: decode(key["n"].as_str().expect("modulus")),
+            e: decode(key["e"].as_str().expect("exponent")),
+        }
+        .verify(
+            &signature::RSA_PKCS1_2048_8192_SHA256,
+            format!("{}.{}", parts[0], parts[1]).as_bytes(),
+            &decode(parts[2]),
+        )
+        .expect("signature verifies with discovered key");
+        let claims: Value = serde_json::from_slice(&decode(parts[1])).expect("claims");
+        assert_eq!(claims["iss"], discovery["issuer"]);
+        claims
     }
 
     fn authorize(tenant: &str, scopes: &str, callback: &str) -> String {
@@ -193,14 +240,7 @@ impl Server {
     }
 
     fn verify(&self, token: &str, tenant: &str, audience: &str, nonce: Option<&str>) -> Value {
-        let discovery = send(
-            &self.authority,
-            "GET",
-            &format!("/{tenant}/v2.0/.well-known/openid-configuration"),
-            "",
-            &[],
-        )
-        .json();
+        let discovery = self.discovery(&format!("/{tenant}/v2.0/.well-known/openid-configuration"));
         for (field, path) in [
             ("issuer", format!("{tenant}/v2.0")),
             (
@@ -216,34 +256,8 @@ impl Server {
         ] {
             assert_eq!(discovery[field], format!("{}{path}", self.authority));
         }
-        let uri = discovery["jwks_uri"].as_str().expect("JWKS URI");
-        let path = format!(
-            "/{}",
-            uri.strip_prefix(&self.authority).expect("local JWKS")
-        );
-        let keys = send(&self.authority, "GET", &path, "", &[]).json();
-        let parts: Vec<_> = token.split('.').collect();
-        assert_eq!(parts.len(), 3);
-        let header: Value = serde_json::from_slice(&decode(parts[0])).expect("JWS header");
-        assert_eq!(header["alg"], "RS256");
-        let key = keys["keys"]
-            .as_array()
-            .expect("keys")
-            .iter()
-            .find(|key| key["kid"] == header["kid"])
-            .expect("served signing key");
-        signature::RsaPublicKeyComponents {
-            n: decode(key["n"].as_str().expect("modulus")),
-            e: decode(key["e"].as_str().expect("exponent")),
-        }
-        .verify(
-            &signature::RSA_PKCS1_2048_8192_SHA256,
-            format!("{}.{}", parts[0], parts[1]).as_bytes(),
-            &decode(parts[2]),
-        )
-        .expect("signature verifies with discovered key");
-        let claims: Value = serde_json::from_slice(&decode(parts[1])).expect("claims");
-        assert_eq!(claims["iss"], discovery["issuer"]);
+        let claims = self.signed(token, &discovery);
+        assert_eq!(claims["ver"], "2.0");
         assert_eq!(claims["aud"], audience);
         assert_eq!(claims["tid"], tenant);
         assert_eq!(claims["oid"], USER);
@@ -521,6 +535,148 @@ fn shared_directory_updates_and_deletion_change_authority_responses() {
         &[],
     );
     assert_eq!(other.status, 200);
+}
+
+#[test]
+fn version_one_discovery_publishes_the_sts_issuer_and_the_shared_keys() {
+    let server = Server::start();
+    let current = server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration"));
+    let current_keys = send(
+        &server.authority,
+        "GET",
+        &format!("/{TENANT}/discovery/v2.0/keys"),
+        "",
+        &[],
+    )
+    .json();
+    for selector in [TENANT.to_owned(), format!("{TENANT}.example")] {
+        let document = server.discovery(&format!("/{selector}/.well-known/openid-configuration"));
+        assert_eq!(
+            document["issuer"],
+            format!("https://sts.windows.net/{TENANT}/")
+        );
+        for (field, path) in [
+            ("authorization_endpoint", "oauth2/authorize"),
+            ("token_endpoint", "oauth2/token"),
+            ("jwks_uri", "discovery/keys"),
+        ] {
+            assert_eq!(
+                document[field],
+                format!("{}{TENANT}/{path}", server.authority)
+            );
+        }
+        assert_eq!(document["response_types_supported"], json!(["code"]));
+        assert_eq!(document["subject_types_supported"], json!(["pairwise"]));
+        assert_eq!(
+            document["id_token_signing_alg_values_supported"],
+            json!(["RS256"])
+        );
+        assert_ne!(document["issuer"], current["issuer"]);
+        let keys = send(
+            &server.authority,
+            "GET",
+            &format!("/{selector}/discovery/keys"),
+            "",
+            &[],
+        );
+        assert_eq!(keys.status, 200);
+        assert_eq!(keys.json(), current_keys);
+    }
+    let authorize = send(
+        &server.authority,
+        "GET",
+        &format!(
+            "/{TENANT}/oauth2/authorize?{}",
+            form(&[("client_id", CLIENT), ("response_type", "code")])
+        ),
+        "",
+        &[],
+    );
+    assert_eq!(authorize.status, 400);
+    assert_eq!(authorize.json()["error"], "unsupported_operation");
+    assert_eq!(authorize.header("location"), None);
+    let token = send(
+        &server.authority,
+        "POST",
+        &format!("/{TENANT}/oauth2/token"),
+        &form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", CLIENT),
+            ("client_secret", &server.secret),
+            ("resource", LEGACY_NAME),
+        ]),
+        &[],
+    );
+    assert_eq!(token.status, 400);
+    assert_eq!(token.json()["error"], "unsupported_operation");
+    no_tokens(&token.json());
+}
+
+#[test]
+fn client_credentials_follow_the_resource_token_version() {
+    let server = Server::start();
+    let credentials = |scope: &str| {
+        let answer = server.token(
+            TENANT,
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &server.secret),
+                ("scope", scope),
+            ],
+        );
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()["access_token"]
+            .as_str()
+            .expect("access")
+            .to_owned()
+    };
+    let legacy = server.signed(
+        &credentials(&format!("{LEGACY_NAME}/.default")),
+        &server.discovery(&format!("/{TENANT}/.well-known/openid-configuration")),
+    );
+    assert_eq!(legacy["iss"], format!("https://sts.windows.net/{TENANT}/"));
+    assert_eq!(legacy["ver"], "1.0");
+    assert_eq!(legacy["aud"], LEGACY_NAME);
+    assert_eq!(legacy["appid"], CLIENT);
+    assert_eq!(legacy.get("azp"), None);
+    assert_eq!(legacy["oid"], CLIENT_SP);
+    assert_eq!(legacy["tid"], TENANT);
+    let current = server.signed(
+        &credentials("api://synthetic/.default"),
+        &server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration")),
+    );
+    assert_eq!(current["ver"], "2.0");
+    assert_eq!(current["aud"], RESOURCE);
+    assert_eq!(current["azp"], CLIENT);
+    assert_eq!(current.get("appid"), None);
+}
+
+#[test]
+fn delegated_version_one_access_tokens_keep_a_version_two_identity_token() {
+    let server = Server::start();
+    let login = server.login(TENANT, &format!("{LEGACY_NAME}/read openid"));
+    let code = parameter(login.header("location").expect("callback"), "code");
+    let response = server.redeem(TENANT, &code, VERIFIER, &server.secret);
+    assert_eq!(response.status, 200, "{}", response.body);
+    let tokens = response.json();
+    let access = server.signed(
+        tokens["access_token"].as_str().expect("access"),
+        &server.discovery(&format!("/{TENANT}/.well-known/openid-configuration")),
+    );
+    assert_eq!(access["ver"], "1.0");
+    assert_eq!(access["aud"], LEGACY_NAME);
+    assert_eq!(access["appid"], CLIENT);
+    assert_eq!(access["scp"], "read");
+    assert_eq!(access["oid"], USER);
+    let identity = server.verify(
+        tokens["id_token"].as_str().expect("ID"),
+        TENANT,
+        CLIENT,
+        Some("request-specific-nonce"),
+    );
+    assert_eq!(identity.get("scp"), None);
+    assert_eq!(identity.get("appid"), None);
 }
 
 fn no_tokens(body: &Value) {
