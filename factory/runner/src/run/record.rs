@@ -144,12 +144,17 @@ impl Store {
         self.state.join(cited)
     }
 
-    /// The newest record version, or 0 when there is none.
+    /// The newest record version, or 0 when there is none. Only files are versions; any other
+    /// entry with a version's name is ignored here, and `save` reports it if it blocks a write.
     fn latest(&self) -> Result<u64, String> {
         let unreadable = |error: io::Error| format!("cannot read the run record: {error}");
         let mut latest = 0;
         for entry in fs::read_dir(self.dir().join("record")).map_err(unreadable)? {
-            let name = entry.map_err(unreadable)?.file_name();
+            let entry = entry.map_err(unreadable)?;
+            if !entry.file_type().map_err(unreadable)?.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
             let version = name.to_str().and_then(|name| name.strip_suffix(".json"));
             if let Some(version) = version.and_then(|version| version.parse::<u64>().ok()) {
                 latest = latest.max(version);
@@ -191,11 +196,18 @@ impl Store {
         let _ = fs::remove_file(&temporary);
         match written {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(
-                "the run record changed while this command ran; read it again before retrying"
-                    .into(),
-            ),
-            Err(error) => Err(format!("cannot write the run record: {error}")),
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    && self.version(version).is_file() =>
+            {
+                Err(
+                    "the run record changed while this command ran; read it again before retrying"
+                        .into(),
+                )
+            }
+            Err(error) => Err(format!(
+                "cannot write the run record `record/{version}.json`: {error}"
+            )),
         }
     }
 
