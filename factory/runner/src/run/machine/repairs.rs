@@ -2,7 +2,7 @@
 //! run again to act on them, and how they appear in its work order and prompt.
 use super::Run;
 use crate::{
-    run::record::Repair,
+    run::record::{Repair, Revalidated},
     schema::workflow::{Kind, Step},
 };
 use serde_json::{Value, json};
@@ -27,7 +27,8 @@ impl Run {
     /// Whether dispatched step `step` was reached by another step's failure since it last
     /// passed. Such a step runs again to act on the repair task even when its inputs are
     /// unchanged, instead of reusing the output the failing check rejected. Its own failed or
-    /// interrupted attempts in between leave the repair task open.
+    /// interrupted attempts in between leave the repair task open. A result that `revalidate`
+    /// reset only because it read a rejected output is no failure and leads nowhere.
     pub(super) fn repairing(&self, step: &Step) -> bool {
         if step.kind == Some(Kind::Command) {
             return false;
@@ -38,7 +39,10 @@ impl Run {
             .rev()
             .find(|result| {
                 (result.step == step.id && result.passed)
-                    || (result.step != step.id && !result.passed && result.next == step.id)
+                    || (result.step != step.id
+                        && !result.passed
+                        && result.next == step.id
+                        && result.revalidated != Some(Revalidated::Reset))
             })
             .is_some_and(|result| result.step != step.id)
     }

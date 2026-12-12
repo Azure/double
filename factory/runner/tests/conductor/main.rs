@@ -3,6 +3,7 @@
 //! This test binary is also the stand-in dispatch program. The runner starts it as
 //! `<this binary> stand-in <script> <order>`, and it answers from the script instead of an agent.
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
+//! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -15,6 +16,7 @@ mod folder;
 mod interruption;
 mod pinned;
 mod repair;
+mod revalidate;
 mod run;
 mod stand_in;
 mod support;
@@ -97,6 +99,30 @@ const TESTS: &[(&str, fn())] = &[
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
         pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
     ),
+    (
+        "revalidate_keeps_a_passing_step",
+        revalidate::revalidate_keeps_a_passing_step,
+    ),
+    (
+        "revalidate_sends_a_failing_step_to_repair",
+        revalidate::revalidate_sends_a_failing_step_to_repair,
+    ),
+    (
+        "revalidate_step_limits_the_scope",
+        revalidate::revalidate_step_limits_the_scope,
+    ),
+    (
+        "revalidate_records_each_check_and_its_hash",
+        revalidate::revalidate_records_each_check_and_its_hash,
+    ),
+    (
+        "revalidate_rejects_what_it_cannot_check",
+        revalidate::revalidate_rejects_what_it_cannot_check,
+    ),
+    (
+        "revalidate_reports_a_block_when_the_failure_has_no_repair",
+        revalidate::revalidate_reports_a_block_when_the_failure_has_no_repair,
+    ),
 ];
 
 fn main() -> ExitCode {
@@ -105,6 +131,11 @@ fn main() -> ExitCode {
         && mode == "stand-in"
     {
         return stand_in::dispatch(script, order);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "judge"
+    {
+        return stand_in::judge(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

@@ -88,12 +88,15 @@ runner submit --state STATE --run RUN --step STEP --output FILE --spent UNITS
 runner supply --state STATE --run RUN --input NAME=FILE
 runner authorize --state STATE --run RUN --amount UNITS
 runner settle --state STATE --run RUN
+runner revalidate --state STATE --run RUN [--step STEP]
 runner status --state STATE --run RUN
 runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit COMMIT
 runner summary --state STATE --run RUN
 ```
 
 `start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Commands and validators run in `--workdir`, which defaults to the current directory. Each supplied input is copied into the run.
+
+The runner finds each command, validator, and verification program the way the platform does, then starts that file in `--workdir`. A program with a directory part, such as `./check` or an absolute path, is that file, relative to `--workdir`; on Windows the runner tries the name with `.exe` added first. A bare name such as `prompts` is searched for: on Windows in the runner's own directory, the Windows system directories, and then each `PATH` entry, with `.exe` added when the name has no extension; on Linux and macOS in each `PATH` entry, for an executable file, with an empty or relative entry taken from `--workdir`. On Windows a program beside `runner.exe` comes before one on `PATH`.
 
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
@@ -165,15 +168,40 @@ To continue after `run` stops for any reason, run `runner run --state STATE --ru
 
 `settle` ends that interrupted work the same way, without dispatching anything, so you can `supply` a changed input before you resume. It prints `{"settled":{"step":"STEP","attempt":N,"spent":UNITS}}` with the charge, and fails when nothing is pending. Like `run`, it treats the pending work as abandoned, so use it only when no process can still submit the work's result.
 
+### Check passed steps again
+
+When a check program changes, such as a stricter `prompts`, `revalidate` runs the checks of a run's passed steps again with the programs found now, without repeating any work:
+
+```text
+runner revalidate --state STATE --run RUN [--step STEP]
+```
+
+It takes each step's latest result that passed, in the order the results were recorded, or only `STEP`'s. For each, it runs the step's validation command from the run's workflow on the retained output, as `submit` does, with the program found as described above. It stops at the first check that fails.
+
+- A step whose check passes stays passed, and nothing in the run changes except the record of the command.
+- A step whose check fails goes to repair exactly as if its first check had failed. The runner adds a repair task with the attempt's number, the failing check's output, and the retained output; marks the result failed with `"revalidated": "failed"`; and takes the step's `failure` transition; when that transition is `blocked`, the run blocks instead, as after a first failed check. Otherwise the next `runner run` dispatches the repair as the step's next attempt under its own attempt, time, and spending limits, and the work order carries the repair task. Steps before it keep their results and don't run again. Each later passed result that read the rejected output, directly or through another such result, is marked `"revalidated": "reset"` and goes back to pending, so that step runs again on the repaired output. The budget doesn't change until the repair is dispatched.
+
+`revalidate` prints `{"revalidate": ...}`, the entry it recorded, and exits:
+
+| Status | Meaning |
+|---|---|
+| `0` | Every check passed. |
+| `5` | A check failed and its step went to repair. Run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` to carry out the repair. |
+| `3` | A check failed and its step's `failure` transition is `blocked`, so the run is blocked with cause `failure-transition`, as after a first failed check, and nothing goes to repair. |
+| `1` | An error, and the record is unchanged: `STEP` isn't a step of the workflow or has no passed result, a check program can't be found, or a dispatched step awaits its result. |
+| `2` | A usage error. |
+
+The record keeps the command in `invocations` with `changed.revalidate`: in `steps`, each step checked, with its `attempt`, the checked `output`, and `check`, the program's name in the workflow, the `path` of the file the runner found, and that file's `sha256`; whether it `passed`; and for a failure, `next`, where its `failure` transition sent the run. `reset` lists the steps that went back to pending.
+
 ### Show what happened in a pull request
 
 A pull request for a workflow's result shows how the workflow ran: the exact command, the state the run ended in, and each change made after it ended. The record keeps all three.
 
-- Every command that starts, resumes, or changes the run is recorded in `invocations`, in the order the runner received it: `start` and `run`, and `supply`, `authorize`, and `settle`, which change the run from outside it. Each entry keeps the whole command line, every argument as the runner received it, and `at`, the time in UTC to the second. The first entry started the run. A `supply` entry also keeps `changed.input`: the input's `name`, its latest version before the command as `from` (absent when it had none), and after it as `to`; `from` equals `to` when the file matched the latest version. An `authorize` entry keeps `changed.budget`, the authorized total before and after. A `settle` entry keeps `changed.settled`: the `step`, the `attempt` it ended, and what it charged as `spent`. A command the runner rejects isn't recorded. `next`, `submit`, `status`, and `summary` aren't listed, and `act` is recorded in `actions`.
+- Every command that starts, resumes, or changes the run is recorded in `invocations`, in the order the runner received it: `start` and `run`, and `supply`, `authorize`, `settle`, and `revalidate`, which change the run from outside it. Each entry keeps the whole command line, every argument as the runner received it, and `at`, the time in UTC to the second. The first entry started the run. A `supply` entry also keeps `changed.input`: the input's `name`, its latest version before the command as `from` (absent when it had none), and after it as `to`; `from` equals `to` when the file matched the latest version. An `authorize` entry keeps `changed.budget`, the authorized total before and after. A `settle` entry keeps `changed.settled`: the `step`, the `attempt` it ended, and what it charged as `spent`. A `revalidate` entry keeps `changed.revalidate`, described in [Check passed steps again](#check-passed-steps-again). A command the runner rejects isn't recorded. `next`, `submit`, `status`, and `summary` aren't listed, and `act` is recorded in `actions`.
 - The run's terminal state is `completed`; `failed`, when a step's check failed and its transition is `blocked`, or the step used its attempt limit; `stopped over budget`; `blocked`, for any other cause in the table above; or `interrupted`, when the runner stopped before the run completed or was blocked.
 - `act` adds an entry to `actions` for something done after the run ended, such as a recovery or a service-specific addition the workflow didn't anticipate: who did it, what they did, why, and the commit it produced in `--workdir`, which must be a Git repository. The runner keeps the commit's full ID and the state the run was in. Entries are only added, never changed.
 
-`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, or settled an attempt. A record written before the runner kept times shows its commands without one.
+`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled an attempt, or checked passing steps again. Under a `revalidate` command, a line for each step checked gives its attempt, whether its check passed, the check program, the file the runner ran, and that file's SHA-256, and where a failure sent the run; a last line names the steps that went back to pending. A record written before the runner kept times shows its commands without one.
 
 ````markdown
 ### Workflow run `RUN`
@@ -188,6 +216,13 @@ Commands, in the order they ran:
    `runner supply --state STATE --run RUN --input NAME=FILE`
 4. Resumed the run at 2026-01-05T09:30:00Z:
    `runner run --state STATE --run RUN -- PROGRAM`
+5. Checked 2 passing steps again at 2026-01-05T10:00:00Z:
+   `runner revalidate --state STATE --run RUN`
+   - `plan`, attempt 1: passed with `CHECK` at `PATH`, SHA-256 `SHA-256`
+   - `build`, attempt 1: failed with `CHECK` at `PATH`, SHA-256 `SHA-256`, and went back to `build`
+   - Back to pending: `record`
+6. Resumed the run at 2026-01-05T10:05:00Z:
+   `runner run --state STATE --run RUN -- PROGRAM`
 
 Terminal state: completed.
 
@@ -201,4 +236,4 @@ Actions after the run ended:
 
 The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
 
-Run `cargo test --locked -p factory-runner --test run --test conductor` to check the record, the transitions, `run`, and the summary. The `conductor` tests use their own binary as a scripted dispatch program.
+Run `cargo test --locked -p factory-runner --test run --test conductor` to check the record, the transitions, `run`, `revalidate`, and the summary. The `conductor` tests use their own binary as a scripted dispatch program and, for `revalidate`, as two versions of a check program on `PATH`.

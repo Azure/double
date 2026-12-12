@@ -4,7 +4,9 @@ use super::Run;
 use crate::schema::workflow::Step;
 use std::{
     collections::BTreeMap,
+    env,
     io::{self, Read, Write},
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
@@ -66,7 +68,11 @@ impl Run {
     }
 
     fn command(&self, argv: &[String]) -> Command {
-        let mut command = Command::new(argv.first().map_or("", String::as_str));
+        let program = argv.first().map_or("", String::as_str);
+        let mut command = match locate(program, &self.record.workdir) {
+            Some(found) => Command::new(found),
+            None => Command::new(program),
+        };
         command
             .args(argv.iter().skip(1))
             .current_dir(&self.record.workdir);
@@ -113,6 +119,91 @@ impl Run {
 /// The step's time limit, which bounds each program the runner starts for the step.
 pub(super) fn limit(step: &Step) -> Duration {
     Duration::from_secs(u64::from(step.limits.minutes.unwrap_or(1)) * 60)
+}
+
+/// The file the runner starts for `program`, a command's first argument, when it starts the
+/// program in `workdir`; `None` when there is no such file. Every program the run starts is
+/// found here, so `revalidate` names the same file a step's check would run.
+///
+/// A program with a directory part is that path, relative to `workdir`. On Windows `.exe` is
+/// tried first when the name doesn't end in it. A bare name is searched for as the platform
+/// does: on Windows in the runner's own directory, the system directories, and then each `PATH`
+/// entry, adding `.exe` when the name has no extension; elsewhere in each `PATH` entry, with
+/// an empty or relative entry taken from `workdir`, for an executable file.
+pub(super) fn locate(program: &str, workdir: &Path) -> Option<PathBuf> {
+    let path = Path::new(program);
+    if program.is_empty() {
+        return None;
+    }
+    let found = if path.is_absolute() || path.components().count() > 1 {
+        exact(&workdir.join(path))
+    } else {
+        search(program, workdir)
+    }?;
+    std::path::absolute(found).ok()
+}
+
+#[cfg(windows)]
+fn exact(path: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+    {
+        let mut exe = path.as_os_str().to_owned();
+        exe.push(".exe");
+        candidates.push(PathBuf::from(exe));
+    }
+    candidates.push(path.to_owned());
+    candidates.into_iter().find(|candidate| runnable(candidate))
+}
+
+#[cfg(not(windows))]
+fn exact(path: &Path) -> Option<PathBuf> {
+    runnable(path).then(|| path.to_owned())
+}
+
+#[cfg(windows)]
+fn search(program: &str, _workdir: &Path) -> Option<PathBuf> {
+    let name = if program.contains('.') {
+        program.to_owned()
+    } else {
+        format!("{program}.exe")
+    };
+    let mut dirs: Vec<PathBuf> = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+        .into_iter()
+        .collect();
+    if let Some(root) = env::var_os("SystemRoot").map(PathBuf::from) {
+        dirs.push(root.join("System32"));
+        dirs.push(root);
+    }
+    dirs.extend(env::var_os("PATH").iter().flat_map(env::split_paths));
+    dirs.into_iter()
+        .map(|dir| dir.join(&name))
+        .find(|candidate| runnable(candidate))
+}
+
+#[cfg(not(windows))]
+fn search(program: &str, workdir: &Path) -> Option<PathBuf> {
+    env::var_os("PATH")
+        .iter()
+        .flat_map(env::split_paths)
+        .map(|dir| workdir.join(dir).join(program))
+        .find(|candidate| runnable(candidate))
+}
+
+#[cfg(windows)]
+fn runnable(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(not(windows))]
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// Reads a stream to its end on another thread.

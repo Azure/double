@@ -1,6 +1,7 @@
 //! A private run directory and helpers that drive `runner` as a separate process.
 use serde_json::Value;
 use std::{
+    cell::RefCell,
     env,
     fs::{self, File},
     path::{Path, PathBuf},
@@ -56,6 +57,8 @@ pub(crate) struct Scratch {
     pub(crate) state: PathBuf,
     pub(crate) work: PathBuf,
     script: PathBuf,
+    /// A folder the runner searches first for the programs a run starts, when set.
+    checks: RefCell<Option<PathBuf>>,
 }
 
 impl Drop for Scratch {
@@ -84,7 +87,45 @@ impl Scratch {
             state,
             work,
             script,
+            checks: RefCell::new(None),
         }
+    }
+
+    /// Puts `dir` first on the search path of every later runner command.
+    pub(crate) fn use_checks(&self, dir: &Path) {
+        *self.checks.borrow_mut() = Some(dir.to_owned());
+    }
+
+    /// Two copies of this binary as the check program `judge`, in `old` and `new` under the
+    /// scratch root. The new copy has extra bytes at its end, so its SHA-256 differs while it
+    /// still runs. Returns the two folders.
+    pub(crate) fn judges(&self) -> (PathBuf, PathBuf) {
+        let this = env::current_exe().unwrap();
+        let name = format!("judge{}", env::consts::EXE_SUFFIX);
+        let folders = (self.root.join("old"), self.root.join("new"));
+        for dir in [&folders.0, &folders.1] {
+            fs::create_dir_all(dir).unwrap();
+            fs::copy(&this, dir.join(&name)).unwrap();
+        }
+        let mut new = fs::OpenOptions::new()
+            .append(true)
+            .open(folders.1.join(&name))
+            .unwrap();
+        std::io::Write::write_all(&mut new, b"a newer check").unwrap();
+        folders
+    }
+
+    /// The number of record versions `run` has written.
+    pub(crate) fn versions(&self, run: &str) -> usize {
+        let dir = self.state.join("runs").join(run).join("record");
+        fs::read_dir(dir)
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().path();
+                name.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .count()
     }
 
     /// Sets the stand-in dispatch program's answers for each step.
@@ -108,6 +149,12 @@ impl Scratch {
             .env("USERPROFILE", &self.root)
             .current_dir(&self.work)
             .stdin(Stdio::null());
+        if let Some(checks) = self.checks.borrow().as_ref() {
+            let inherited = env::var_os("PATH").unwrap_or_default();
+            let mut search = vec![checks.clone()];
+            search.extend(env::split_paths(&inherited));
+            runner.env("PATH", env::join_paths(search).unwrap());
+        }
         runner
     }
 

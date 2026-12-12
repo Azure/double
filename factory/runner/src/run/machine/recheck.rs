@@ -1,0 +1,166 @@
+//! `revalidate`: checks each passing result again with the check programs found now, and sends
+//! a step whose check fails to repair as if its first check had failed.
+use super::{
+    Run,
+    process::{limit, locate, outcome},
+};
+use crate::{
+    run::{
+        digest,
+        record::{Change, Check, Recheck, Repair, Revalidated, Status},
+    },
+    schema::workflow::BLOCKED,
+};
+use std::{collections::BTreeSet, fs};
+
+impl Run {
+    /// Runs the check of each step's latest result that passed, or only step `only`'s, in record
+    /// order, and stops at the first that fails. A failure records a repair task, makes that
+    /// result failing, takes the step's failure transition, and makes every later passing result
+    /// that read the rejected output, directly or through another such result, failing too, so
+    /// those steps run again. Earlier steps and the budget don't change. The record keeps
+    /// `command` with what it checked either way. Returns what changed and, when a check failed,
+    /// where its failure transition sent the run. Nothing is recorded when a step can't be checked.
+    pub(crate) fn revalidate(
+        &mut self,
+        only: Option<&str>,
+        command: Vec<String>,
+    ) -> Result<(Change, Option<String>), String> {
+        if let Some(pending) = &self.record.pending {
+            return Err(format!(
+                "step `{}` is awaiting its result; let the run record it before checking again",
+                pending.step
+            ));
+        }
+        if let Some(id) = only {
+            self.step(id)?;
+        }
+        let latest: Vec<usize> = self
+            .workflow
+            .steps
+            .iter()
+            .filter(|step| only.is_none_or(|id| id == step.id))
+            .filter_map(|step| {
+                self.record
+                    .results
+                    .iter()
+                    .rposition(|result| result.step == step.id)
+            })
+            .filter(|&index| self.record.results[index].passed)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if let (Some(id), true) = (only, latest.is_empty()) {
+            return Err(format!("step `{id}` has no passing result to check again"));
+        }
+        let mut planned = Vec::new();
+        for &index in &latest {
+            let result = &self.record.results[index];
+            let step = self.step(&result.step)?;
+            let output = result.output.clone().ok_or_else(|| {
+                format!("step `{}` passed without a retained output", result.step)
+            })?;
+            let argv = self.expand(
+                step.validation.as_deref().unwrap_or_default(),
+                &result.inputs,
+                Some(&output),
+            );
+            let program = argv.first().cloned().unwrap_or_default();
+            let path = locate(&program, &self.record.workdir).ok_or_else(|| {
+                format!(
+                    "can't find the check program `{program}` for step `{}`",
+                    result.step
+                )
+            })?;
+            let bytes = fs::read(&path)
+                .map_err(|error| format!("can't read `{}`: {error}", path.display()))?;
+            let sha256 = digest::sha256(&bytes);
+            let check = Check {
+                program,
+                path,
+                sha256,
+            };
+            planned.push((index, argv, output, check));
+        }
+        let mut steps = Vec::new();
+        for (index, argv, output, check) in planned {
+            let result = &self.record.results[index];
+            let step = self.step(&result.step)?;
+            let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
+            let failure = outcome(&argv, self.spawn(&argv, Some(&bytes), limit(step))).1;
+            let next = failure.as_ref().map(|_| {
+                step.transitions
+                    .failure
+                    .clone()
+                    .unwrap_or_else(|| BLOCKED.to_owned())
+            });
+            steps.push(Recheck {
+                step: result.step.clone(),
+                attempt: result.attempt,
+                output,
+                check,
+                passed: failure.is_none(),
+                next: next.clone(),
+            });
+            if let (Some(actual), Some(next)) = (failure, next) {
+                let reset = self.reject(index, &argv, actual, &next);
+                let change = Change::Revalidate { steps, reset };
+                self.record
+                    .invocations
+                    .push(super::evidence::invocation(command, Some(change.clone())));
+                self.record.status = Status::Running;
+                self.record.blocked = None;
+                let from = self.record.results[index].step.clone();
+                self.advance(&from, next.clone(), false, false)?;
+                return Ok((change, Some(next)));
+            }
+        }
+        let change = Change::Revalidate {
+            steps,
+            reset: Vec::new(),
+        };
+        self.invoked(command, Some(change.clone()))?;
+        Ok((change, None))
+    }
+
+    /// Makes result `index` failing with a repair task, as if its check had just failed with
+    /// `actual`, and every later passing result that read its output, directly or through
+    /// another, pending again. Returns the steps of the results made pending, once each.
+    fn reject(
+        &mut self,
+        index: usize,
+        validation: &[String],
+        actual: String,
+        next: &str,
+    ) -> Vec<String> {
+        let result = &self.record.results[index];
+        let step = self.step(&result.step).ok();
+        let role = step.map_or_else(|| "Noor".to_owned(), |step| self.role(step, next));
+        self.record.repairs.push(Repair {
+            step: result.step.clone(),
+            attempt: result.attempt,
+            inputs: result.inputs.clone(),
+            expected: format!("`{}` exits with status 0", validation.join(" ")),
+            actual,
+            artifacts: result.output.iter().cloned().collect(),
+            role,
+        });
+        let result = &mut self.record.results[index];
+        result.passed = false;
+        next.clone_into(&mut result.next);
+        result.revalidated = Some(Revalidated::Failed);
+        let mut revoked: BTreeSet<String> = result.output.iter().cloned().collect();
+        let mut reset = Vec::new();
+        for later in self.record.results.iter_mut().skip(index + 1) {
+            if later.passed && later.inputs.values().any(|cited| revoked.contains(cited)) {
+                later.passed = false;
+                later.revalidated = Some(Revalidated::Reset);
+                revoked.extend(later.output.iter().cloned());
+                if !reset.contains(&later.step) {
+                    reset.push(later.step.clone());
+                }
+            }
+        }
+        reset
+    }
+}

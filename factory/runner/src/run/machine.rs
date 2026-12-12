@@ -4,6 +4,7 @@ mod changes;
 mod evidence;
 mod interruption;
 mod process;
+mod recheck;
 mod repairs;
 mod work;
 
@@ -404,6 +405,7 @@ impl Run {
             spent,
             prompt: pending.prompt.clone(),
             interrupted: false,
+            revalidated: None,
         });
         self.record.pending = None;
         self.advance(&pending.step, next, failure.is_none(), false)
@@ -449,6 +451,8 @@ impl Run {
         self.save()
     }
 
+    /// The required checks that no step with a passing result covers. A result that
+    /// `revalidate` turned into a failing one no longer covers its step's checks.
     fn missing_checks(&self) -> Vec<String> {
         let passed: BTreeSet<&String> = self
             .workflow
@@ -456,9 +460,9 @@ impl Run {
             .iter()
             .filter(|step| {
                 self.record
-                    .transitions
+                    .results
                     .iter()
-                    .any(|transition| transition.from == step.id && transition.passed)
+                    .any(|result| result.step == step.id && result.passed)
             })
             .flat_map(|step| &step.checks)
             .collect();

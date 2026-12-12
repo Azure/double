@@ -105,6 +105,24 @@ fn spawn(script: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// A check program, run as `judge judge <expected> <actual>`: exits 0 when the file `expected`,
+/// read from the working directory, has the same bytes as `actual`, and 1 otherwise. A file
+/// `reject` beside this program that names `expected` makes it exit 1 as well; it stands for a
+/// newer check that rejects an output the older one accepted.
+pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
+    let reject = env::current_exe().unwrap().with_file_name("reject");
+    if fs::read_to_string(reject).is_ok_and(|named| named.trim() == expected) {
+        println!("the newer check rejects `{expected}`");
+        return ExitCode::FAILURE;
+    }
+    if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
+        ExitCode::SUCCESS
+    } else {
+        println!("`{actual}` differs from `{expected}`");
+        ExitCode::FAILURE
+    }
+}
+
 /// The grandchild: appends a byte to `file` about ten times a second for about three minutes.
 /// It stops early once the test removed its folder, so a failing test leaves nothing running.
 pub(crate) fn heartbeat(file: &str) -> ExitCode {
