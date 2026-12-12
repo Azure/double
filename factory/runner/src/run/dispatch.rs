@@ -2,8 +2,9 @@
 //! agent or child-workflow work to a dispatch program.
 //!
 //! The dispatch program receives the work order's file as its last argument. It writes the
-//! work's result to the order's `output` file, may print `{"spent": N}` as its last line of
-//! standard output, and exits with status 0 when the work finished. The runner then checks the
+//! work's result to the order's `output` file, may print `{"spent": N}` on a line of standard
+//! output, of which the runner takes the last that holds `spent`, and exits with status 0 when
+//! the work finished. The runner then checks the
 //! output itself; the program's own report of success changes nothing. A program that could
 //! not start the work at all, such as when the agent host is missing, prints
 //! `{"started": false, "reason": "..."}` instead and spends nothing; the runner releases the
