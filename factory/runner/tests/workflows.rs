@@ -23,6 +23,7 @@ const SERVICE_AGENTS: &[(&str, &str)] = &[
     ("write-and-validate-scenarios", "Sage"),
     ("build-the-fake", "Rowan"),
     ("check-and-repair", "Ellis"),
+    ("write-service-docs", "Iris"),
 ];
 
 fn agent_outputs() -> Vec<(&'static str, Value)> {
@@ -48,10 +49,10 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 8 steps\n"
+        "workflow `service-build` is valid: 9 steps\n"
     );
 
-    // The passing walk follows the seven numbered steps and completes with every check.
+    // The passing walk follows the eight numbered steps and completes with every check.
     // Without a reference authorization the scenarios lock and the run continues to the build.
     let walk = Walk::new("service-build", "service-pass", &[], SERVICE_INPUTS);
     let order = walk.dispatches(&agent_outputs());
@@ -77,6 +78,7 @@ fn service_build_validates() {
             "build-the-fake",
             "check-and-repair",
             "run-acceptance",
+            "write-service-docs",
             "publish-results",
         ]
     );
@@ -90,7 +92,12 @@ fn failed_acceptance_returns_to_check_and_repair() {
         &["run-acceptance"],
         SERVICE_INPUTS,
     );
-    walk.dispatches(&agent_outputs());
+    // The docs step comes after acceptance, so a failed acceptance run never dispatches it.
+    let before_docs: Vec<_> = agent_outputs()
+        .into_iter()
+        .filter(|(step, _)| *step != "write-service-docs")
+        .collect();
+    walk.dispatches(&before_docs);
     walk.next();
     let transitions = walk.transitions();
     assert!(
@@ -100,8 +107,8 @@ fn failed_acceptance_returns_to_check_and_repair() {
     assert!(
         transitions
             .iter()
-            .all(|(_, to, ..)| to != "publish-results"),
-        "a failed acceptance run must not publish: {transitions:?}"
+            .all(|(_, to, ..)| to != "publish-results" && to != "write-service-docs"),
+        "a failed acceptance run must not document or publish: {transitions:?}"
     );
     let status = walk.status();
     let repair = &status["repairs"][0];

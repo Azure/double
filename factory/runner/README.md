@@ -26,7 +26,7 @@ Build with `cargo build --locked -p factory-runner` and put `target/debug` on `P
 
 ```console
 $ runner validate --workflow service-build.yaml
-workflow `service-build` is valid: 8 steps
+workflow `service-build` is valid: 9 steps
 $ echo $?
 0
 ```

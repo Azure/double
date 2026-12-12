@@ -15,6 +15,7 @@
 mod adapter;
 mod contract;
 mod coverage;
+mod docs;
 mod early;
 mod external;
 mod late;
@@ -310,6 +311,41 @@ const TESTS: &[(&str, fn())] = &[
     (
         "adapter_runs_the_product_and_the_control",
         proof::adapter_runs_the_product_and_the_control,
+    ),
+    (
+        "coverage_matrix_is_generated",
+        docs::coverage_matrix_is_generated,
+    ),
+    (
+        "coverage_matrix_links_resolve_from_the_page",
+        docs::coverage_matrix_links_resolve_from_the_page,
+    ),
+    (
+        "matrix_covers_every_scenario",
+        docs::matrix_covers_every_scenario,
+    ),
+    (
+        "screenshots_match_their_record",
+        docs::screenshots_match_their_record,
+    ),
+    (
+        "no_portal_page_records_why",
+        docs::no_portal_page_records_why,
+    ),
+    ("links_resolve", docs::links_resolve),
+    (
+        "provided_operations_have_rows",
+        docs::provided_operations_have_rows,
+    ),
+    (
+        "provided_rows_use_the_registry",
+        docs::provided_rows_use_the_registry,
+    ),
+    ("service_links_resolve", docs::service_links_resolve),
+    ("page_covers_scope", docs::page_covers_scope),
+    (
+        "coverage_matrix_needs_its_inputs",
+        docs::coverage_matrix_needs_its_inputs,
     ),
     (
         "production_run_completes_without_a_reference",

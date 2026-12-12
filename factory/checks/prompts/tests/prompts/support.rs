@@ -25,6 +25,9 @@ const FILES: &[&str] = &[
 /// Directories copied whole, relative to the repository root.
 const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-build"];
 
+/// The pages and images the docs fixture names, copied to the same paths under the copy's root.
+const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
+
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
 
@@ -54,6 +57,13 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
             "check-and-repair",
             "write-and-validate-scenarios",
             "build-the-fake",
+        ],
+        "write-service-docs" => &[
+            "select-scope",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "build-the-fake",
+            "run-acceptance",
         ],
         "publish-results" => &["write-and-validate-scenarios", "run-acceptance"],
         _ => &[],
@@ -119,10 +129,19 @@ impl Tree {
                 fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
             }
         }
+        copy_tree(&repo().join(DOCS), &tree.work().join("docs"));
         for dir in ["files", "state", "bin"] {
             fs::create_dir_all(tree.root.join(dir)).unwrap();
         }
         tree
+    }
+
+    /// Replaces the one occurrence of `from` with `to` in the copy's file at `path`.
+    pub(crate) fn edit(&self, path: &str, from: &str, to: &str) {
+        let file = self.work().join(path);
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches(from).count(), 1, "`{from}` in {path}");
+        fs::write(&file, text.replacen(from, to, 1)).unwrap();
     }
 
     /// The copy's root: the runner's working directory and the check's repository.
@@ -227,6 +246,20 @@ impl Tree {
     /// Checks `output` as `step`'s output with the step's fixture inputs.
     pub(crate) fn check(&self, step: &str, output: &Value) -> Checked {
         self.check_with(step, output, &[])
+    }
+}
+
+/// Copies the directory `from` and everything under it to `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
     }
 }
 

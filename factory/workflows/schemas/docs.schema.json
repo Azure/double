@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The emulated service's user documentation and Portal screenshots",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["doc", "matrix_sha256", "screenshots", "links"],
+  "properties": {
+    "doc": {
+      "description": "The service's root page, relative to the repository root.",
+      "type": "string",
+      "pattern": "^docs/services/[a-z0-9]+(-[a-z0-9]+)*\\.md$"
+    },
+    "matrix_sha256": {
+      "description": "The SHA-256 of the coverage matrix exactly as `prompts --coverage-matrix` prints it from the step's inputs.",
+      "$ref": "#/$defs/sha256"
+    },
+    "screenshots": {
+      "description": "Each Portal page the service declares, captured in the light and dark themes from the built product, or `none: <reason>` when the service has no Portal page.",
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "page", "theme", "sha256", "alt"],
+            "properties": {
+              "path": {
+                "description": "The PNG image, relative to the repository root, under `docs/services/images/<service>/`.",
+                "type": "string",
+                "pattern": "^docs/services/images/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.png$"
+              },
+              "page": { "$ref": "common.schema.json#/$defs/text" },
+              "theme": { "enum": ["light", "dark"] },
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "alt": {
+                "description": "The alt text the page gives the image: what it shows, and that the values are fictional.",
+                "$ref": "common.schema.json#/$defs/text"
+              }
+            }
+          }
+        },
+        { "type": "string", "pattern": "^none: \\S" }
+      ]
+    },
+    "capture": {
+      "description": "How the screenshots were taken, so anyone can retake them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "scenario"],
+      "properties": {
+        "command": {
+          "description": "The exact command that started the built product headless and offline and captured every page in each theme.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "scenario": {
+          "description": "The fictional data the capture seeded before capturing.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    },
+    "links": {
+      "description": "Every link in the page, each checked.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "kind"],
+        "properties": {
+          "target": { "$ref": "common.schema.json#/$defs/text" },
+          "kind": {
+            "description": "relative: a file in the repository, resolved from the page. external: an https address, such as Microsoft's documentation for an operation.",
+            "enum": ["relative", "external"]
+          }
+        }
+      }
+    }
+  },
+  "if": { "properties": { "screenshots": { "type": "array" } } },
+  "then": { "required": ["capture"] },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

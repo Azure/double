@@ -16,6 +16,7 @@ const AGENT_STEPS: &[&str] = &[
     "write-and-validate-scenarios",
     "build-the-fake",
     "check-and-repair",
+    "write-service-docs",
     "publish-results",
 ];
 
