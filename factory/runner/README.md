@@ -214,6 +214,27 @@ The record keeps the command in `invocations` with `changed.revalidate`. Its `st
 
 `reset` lists the steps that went back to pending.
 
+### Dispatch agent steps to Copilot
+
+The `copilot-dispatch` executable is a dispatch program that runs each agent step as one call to the [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli), with the step's agent loaded from the factory's plugin. The design dispatches through [Microsoft Conductor](https://github.com/microsoft/conductor) ([Workflow execution](../../docs/design/factory.md#workflow-execution)); this program is a smaller adapter for machines without Conductor, and it doesn't replace Conductor's own dispatch features.
+
+```text
+runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--credits-per-unit CREDITS] [COPILOT-ARG]...
+```
+
+For each work order, `copilot-dispatch`:
+
+- calls `PROGRAM`, `copilot` by default, with the agent `PLUGIN:AGENT`, where `PLUGIN` is the `name` in `DIR/plugin.json` and `AGENT` is the step's agent in lowercase. `DIR` defaults to `factory` under `--workdir`;
+- gives the agent the order's prompt, followed by a sentence that names the order's `output` file as the place to write the JSON result;
+- lets the agent read the directories of the order's input files and write to the directory of its output, in addition to `--workdir`;
+- limits the call with `--max-ai-credits` to the step's reservation times `CREDITS`, which defaults to 1;
+- keeps Copilot's usage report in `usage.json` and its logs in `copilot-logs/` beside the work order;
+- passes every argument after its own options to Copilot unchanged, such as `--model MODEL` and the permission options a run without a person needs, such as `--allow-all`.
+
+After the call, it prints the AI credits the call used, divided by `CREDITS` and rounded up, as `{"spent": UNITS}`, and exits with Copilot's exit status. Copilot reports AI credits in billionths, in the usage report's `totalNanoAiu`. Without a usage report it prints nothing, so the runner charges the whole reservation. It refuses a step without a prompt, and a child workflow step, which the runner starts itself: it exits 2 and prints `{"spent": 0}` without calling Copilot.
+
+Set each step's `spending` limit and the run's `--budget` in the same units as `--credits-per-unit`. With the default, one unit is one AI credit.
+
 ### Show what happened in a pull request
 
 A pull request for a workflow's result shows how the workflow ran: the exact command, the state the run ended in, and each change made after it ended. The record keeps all three.
@@ -257,4 +278,4 @@ Each time is the host's clock in UTC. When `FACTORY_RUNNER_CLOCK` holds a time i
 
 The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as the path of `git` above, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
 
-Run `cargo test --locked -p factory-runner --test run --test dispatch` to check the record, the transitions, `run`, `revalidate`, and the summary. The `dispatch` tests use their own binary as a scripted dispatch program and, for `revalidate`, as two versions of a check program on `PATH`.
+Run `cargo test --locked -p factory-runner --test run --test dispatch --test copilot` to check the record, the transitions, `run`, `revalidate`, the summary, and `copilot-dispatch`. The `dispatch` tests use their own binary as a scripted dispatch program and, for `revalidate`, as two versions of a check program on `PATH`; the `copilot` tests use theirs in place of Copilot.
