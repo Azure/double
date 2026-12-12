@@ -112,20 +112,40 @@ impl KeyVault {
         item
     }
 
-    fn page(call: &Call<'_>, items: Vec<Value>) -> Response {
-        let max = call
-            .request
-            .uri()
-            .query()
-            .and_then(|query| {
-                query
-                    .split('&')
-                    .find_map(|part| part.strip_prefix("maxresults="))
+    fn query(call: &Call<'_>, name: &str) -> Option<String> {
+        call.request.uri().query().and_then(|query| {
+            query.split('&').find_map(|part| {
+                let (key, value) = part.split_once('=')?;
+                (key == name).then(|| value.to_owned())
             })
+        })
+    }
+
+    fn page(call: &Call<'_>, items: Vec<Value>) -> Response {
+        let offset = Self::query(call, "continuation")
             .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(items.len());
-        let page = items.into_iter().take(max.max(1)).collect::<Vec<_>>();
-        Self::response(StatusCode::OK, json!({"value": page}))
+            .unwrap_or(0);
+        let max = Self::query(call, "maxresults")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(items.len())
+            .max(1);
+        let total = items.len();
+        let page = items
+            .into_iter()
+            .skip(offset)
+            .take(max)
+            .collect::<Vec<_>>();
+        let has_next = offset.saturating_add(page.len()) < total;
+        let mut body = json!({"value": page});
+        if has_next {
+            body["nextLink"] = Value::String(format!(
+                "{}{}?maxresults={max}&continuation={}",
+                Self::origin(call),
+                call.request.uri().path().trim_start_matches('/'),
+                offset + max
+            ));
+        }
+        Self::response(StatusCode::OK, body)
     }
 
     fn secret(&self, name: &str) -> Option<Secret> {
@@ -251,13 +271,16 @@ impl KeyVault {
         Self::response(StatusCode::OK, Self::item(call, &secret, &result, true))
     }
 
-    fn list(&self, call: &Call<'_>, versions: bool) -> Response {
+    fn list(&self, call: &Call<'_>, versions: bool, name: Option<&str>) -> Response {
         let items = self
             .secrets
             .snapshot()
             .iter()
             .flat_map(|(_, entry)| {
                 let secret = &entry.value;
+                if versions && name != Some(secret.name.as_str()) {
+                    return Vec::new();
+                }
                 if versions {
                     secret
                         .versions
@@ -473,8 +496,8 @@ impl Provider for KeyVault {
             "get-secret" => self.get(call, name, None),
             "get-secret-version" => self.get(call, name, call.param("version")),
             "update-secret" => self.update(call, name),
-            "list-secrets" => self.list(call, false),
-            "list-secret-versions" => self.list(call, true),
+            "list-secrets" => self.list(call, false, None),
+            "list-secret-versions" => self.list(call, true, Some(name)),
             "delete-secret" => self.delete(call, name),
             "backup-secret" => self.backup(call, name),
             "restore-secret" => self.restore(call),
@@ -488,11 +511,16 @@ impl Provider for KeyVault {
                     )
                 },
                 |entry| {
+                    let secret = &entry.value.secret;
+                    let latest = secret
+                        .versions
+                        .last()
+                        .expect("a deleted secret has a version");
                     let _ = self
                         .secrets
-                        .put(name, entry.value.secret.clone(), Precondition::None);
+                        .put(name, secret.clone(), Precondition::None);
                     let _ = self.deleted.delete(name, Precondition::None);
-                    Self::response(StatusCode::OK, json!({}))
+                    Self::response(StatusCode::OK, Self::item(call, secret, latest, true))
                 },
             ),
             "purge-secret" => {
