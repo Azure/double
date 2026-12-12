@@ -43,6 +43,8 @@ struct Grant {
     client: String,
     redirect: String,
     user: String,
+    /// The user's home account: its object ID and tenant ID there.
+    account: (String, String),
     scopes: String,
     challenge: String,
     nonce: Option<String>,
@@ -246,7 +248,7 @@ impl<D: DirectoryRead> Entra<D> {
         }
         let tenant_id = text(tenant.graph(), "id");
         let existing = self.session(call, tenant_id, now);
-        let user = if call.request.method() == Method::POST {
+        let (user, account) = if call.request.method() == Method::POST {
             let Ok(body) = std::str::from_utf8(call.request.body()) else {
                 return Ok(error("invalid_request", "The form must be UTF-8.", now));
             };
@@ -258,9 +260,9 @@ impl<D: DirectoryRead> Entra<D> {
                     now,
                 ));
             };
-            user
+            (user.clone(), (user, tenant_id.to_owned()))
         } else if let Some(session) = existing {
-            session.user.clone()
+            (session.user.clone(), session.account.clone())
         } else {
             return Ok(sign_in_form(&call.request.uri().to_string()));
         };
@@ -276,11 +278,13 @@ impl<D: DirectoryRead> Entra<D> {
             client: client.to_owned(),
             redirect: callback.to_owned(),
             user,
+            account,
             scopes: value(&query, "scope").to_owned(),
             challenge: value(&query, "code_challenge").to_owned(),
             nonce: query.get("nonce").cloned(),
             expires: now + 600,
         };
+        let info = requests_client_info(&query).then(|| tenancy::client_info(&grant.account));
         let code = opaque()?;
         self.codes
             .put(&code, grant.clone(), Precondition::Absent)
@@ -296,7 +300,7 @@ impl<D: DirectoryRead> Entra<D> {
                 Precondition::Absent,
             )
             .map_err(|error| error.to_string())?;
-        let mut response = code_response(&query, callback, &code)?;
+        let mut response = code_response(&query, callback, &code, info.as_deref())?;
         response.headers_mut().insert(
             SET_COOKIE,
             format!("azure-double-session={session}; Path=/; HttpOnly; SameSite=Lax")
@@ -402,23 +406,21 @@ impl<D: DirectoryRead> Entra<D> {
                 now,
             ));
         }
-        self.tokens(
-            call,
-            tenant,
-            grant,
-            now,
-            value(&fields, "grant_type") == "authorization_code",
-        )
+        self.tokens(call, tenant, grant, now, &fields)
     }
 
+    /// Issues the tokens for a redeemed authorization code or refresh token. Only the code's
+    /// redemption issues an ID token, and only a request carrying `client_info=1` receives the
+    /// home account identifiers MSAL.NET caches the account under.
     fn tokens(
         &self,
         call: &Call<'_>,
         tenant: &D::Tenant,
         grant: &Grant,
         now: u64,
-        initial: bool,
+        fields: &HashMap<String, String>,
     ) -> Result<Response, String> {
+        let initial = value(fields, "grant_type") == "authorization_code";
         let origin = call
             .origins
             .get(Host::Authority)
@@ -452,6 +454,9 @@ impl<D: DirectoryRead> Entra<D> {
         }
         let mut body = json!({"token_type":"Bearer","access_token":key.sign(&claims)?,
                              "expires_in":3600,"scope":grant.scopes});
+        if requests_client_info(fields) {
+            body["client_info"] = json!(tenancy::client_info(&grant.account));
+        }
         if initial
             && grant
                 .scopes
@@ -745,30 +750,43 @@ fn append(uri: &str, name: &str, value: &str) -> String {
     )
 }
 
+/// Whether a request asks for `client_info`, as MSAL.NET's authorization and token requests do
+/// with `client_info=1`.
+fn requests_client_info(fields: &HashMap<String, String>) -> bool {
+    value(fields, "client_info") == "1"
+}
+
 fn code_response(
     query: &HashMap<String, String>,
     callback: &str,
     code: &str,
+    client_info: Option<&str>,
 ) -> Result<Response, String> {
     if value(query, "response_mode") == "form_post" {
-        let state = query
-            .get("state")
-            .map(|state| {
-                format!(
-                    "<input type=\"hidden\" name=\"state\" value=\"{}\">",
-                    html(state)
-                )
-            })
-            .unwrap_or_default();
+        let hidden = |name: &str, value: &str| {
+            format!(
+                "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
+                html(value)
+            )
+        };
+        let mut fields = hidden("code", code);
+        if let Some(state) = query.get("state") {
+            fields.push_str(&hidden("state", state));
+        }
+        if let Some(info) = client_info {
+            fields.push_str(&hidden("client_info", info));
+        }
         Ok(html_response(format!(
-            "<!doctype html><html lang=\"en\"><title>Continue sign-in</title><form method=\"post\" action=\"{}\"><input type=\"hidden\" name=\"code\" value=\"{}\">{state}<button id=\"continue\" type=\"submit\">Continue</button></form><script>document.forms[0].submit()</script></html>",
-            html(callback),
-            html(code)
+            "<!doctype html><html lang=\"en\"><title>Continue sign-in</title><form method=\"post\" action=\"{}\">{fields}<button id=\"continue\" type=\"submit\">Continue</button></form><script>document.forms[0].submit()</script></html>",
+            html(callback)
         )))
     } else {
         let mut location = append(callback, "code", code);
         if let Some(state) = query.get("state") {
             location = append(&location, "state", state);
+        }
+        if let Some(info) = client_info {
+            location = append(&location, "client_info", info);
         }
         redirect(&location)
     }

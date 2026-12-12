@@ -9,7 +9,9 @@ mod authority;
 
 use std::ops::Deref;
 
-use authority::{Answer, CertificateKey, Host, form, keyed, no_tokens, parameter, random, send};
+use authority::{
+    Answer, CertificateKey, Host, decode, form, keyed, no_tokens, parameter, random, send,
+};
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -163,27 +165,26 @@ impl Server {
         keyed(token.as_str().expect("token"), &keys.json()).0
     }
 
-    fn authorize(tenant: &str, client: &str) -> String {
+    fn authorize(tenant: &str, client: &str, extra: &[(&str, &str)]) -> String {
         let challenge =
             URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, VERIFIER.as_bytes()));
-        format!(
-            "/{tenant}/oauth2/v2.0/authorize?{}",
-            form(&[
-                ("client_id", client),
-                ("redirect_uri", CALLBACK),
-                ("response_type", "code"),
-                ("scope", "openid api://synthetic/read"),
-                ("code_challenge", &challenge),
-                ("code_challenge_method", "S256"),
-                ("state", "synthetic-state"),
-                ("nonce", "synthetic-nonce"),
-            ])
-        )
+        let mut fields = vec![
+            ("client_id", client),
+            ("redirect_uri", CALLBACK),
+            ("response_type", "code"),
+            ("scope", "openid offline_access api://synthetic/read"),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+            ("state", "synthetic-state"),
+            ("nonce", "synthetic-nonce"),
+        ];
+        fields.extend_from_slice(extra);
+        format!("/{tenant}/oauth2/v2.0/authorize?{}", form(&fields))
     }
 
     /// Signs the member in at `tenant` and returns the callback response.
-    fn sign_in(&self, tenant: &str, client: &str) -> Answer {
-        let path = Self::authorize(tenant, client);
+    fn sign_in(&self, tenant: &str, client: &str, extra: &[(&str, &str)]) -> Answer {
+        let path = Self::authorize(tenant, client, extra);
         let page = send(&self.authority, "GET", &path, "", &[]);
         assert_eq!(page.status, 200, "{}", page.body);
         let body = form(&[
@@ -192,6 +193,30 @@ impl Server {
         ]);
         send(&self.authority, "POST", &path, &body, &[])
     }
+
+    /// Redeems `code` at `tenant` with the registered certificate.
+    fn redeem(&self, tenant: &str, code: &str, extra: &[(&str, &str)]) -> Answer {
+        let mut fields = vec![
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", CALLBACK),
+            ("code", code),
+            ("code_verifier", VERIFIER),
+        ];
+        fields.extend_from_slice(extra);
+        self.token(tenant, CLIENT, &self.key, &fields)
+    }
+}
+
+/// The home account a `client_info` value names, as MSAL.NET's `ClientInfo` reads it.
+fn account(client_info: &Value) -> Value {
+    serde_json::from_slice(&decode(client_info.as_str().expect("client_info"))).expect("JSON")
+}
+
+/// The value of the hidden `form_post` field `name`.
+fn posted(page: &str, name: &str) -> Option<String> {
+    let marker = format!("name=\"{name}\" value=\"");
+    let start = page.find(&marker)? + marker.len();
+    Some(page[start..start + page[start..].find('"')?].to_owned())
 }
 
 #[test]
@@ -231,22 +256,12 @@ fn a_single_tenant_client_is_unknown_outside_its_tenant() {
 #[test]
 fn a_consenting_tenant_signs_its_members_in_to_a_multitenant_client_registered_elsewhere() {
     let server = Server::start();
-    let callback = server.sign_in(HOME, CLIENT);
+    let callback = server.sign_in(HOME, CLIENT, &[]);
     assert_eq!(callback.status, 302, "{}", callback.body);
     let location = callback.header("location").expect("callback");
     assert!(location.starts_with(CALLBACK), "{location}");
     let code = parameter(location, "code");
-    let redeemed = server.token(
-        HOME,
-        CLIENT,
-        &server.key,
-        &[
-            ("grant_type", "authorization_code"),
-            ("redirect_uri", CALLBACK),
-            ("code", &code),
-            ("code_verifier", VERIFIER),
-        ],
-    );
+    let redeemed = server.redeem(HOME, &code, &[]);
     assert_eq!(redeemed.status, 200, "{}", redeemed.body);
     let body = redeemed.json();
     let identity = server.claims(HOME, &body["id_token"]);
@@ -284,9 +299,60 @@ fn a_consenting_tenant_signs_its_members_in_to_a_multitenant_client_registered_e
 #[test]
 fn a_single_tenant_client_cannot_sign_in_other_tenants_members() {
     let server = Server::start();
-    let path = Server::authorize(HOME, SINGLE);
+    let path = Server::authorize(HOME, SINGLE, &[]);
     let refused = send(&server.authority, "GET", &path, "", &[]);
     assert_eq!(refused.status, 400, "{}", refused.body);
     assert_eq!(refused.header("location"), None);
     no_tokens(&refused.json());
+}
+
+#[test]
+fn client_info_names_the_home_account_only_when_the_client_asks() {
+    let server = Server::start();
+    let home = json!({"uid":MEMBER,"utid":HOME});
+    let callback = server.sign_in(HOME, CLIENT, &[("client_info", "1")]);
+    assert_eq!(callback.status, 302, "{}", callback.body);
+    let location = callback.header("location").expect("callback");
+    assert_eq!(account(&json!(parameter(location, "client_info"))), home);
+
+    let redeemed = server.redeem(HOME, &parameter(location, "code"), &[("client_info", "1")]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let body = redeemed.json();
+    assert_eq!(account(&body["client_info"]), home);
+    let refresh = body["refresh_token"].as_str().expect("refresh token");
+    let refreshed = server.token(
+        HOME,
+        CLIENT,
+        &server.key,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_info", "1"),
+        ],
+    );
+    assert_eq!(refreshed.status, 200, "{}", refreshed.body);
+    assert_eq!(account(&refreshed.json()["client_info"]), home);
+
+    let unasked = server.sign_in(HOME, CLIENT, &[]);
+    let location = unasked.header("location").expect("callback");
+    assert!(!location.contains("client_info"), "{location}");
+    let redeemed = server.redeem(HOME, &parameter(location, "code"), &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    assert_eq!(redeemed.json().get("client_info"), None);
+}
+
+#[test]
+fn form_post_carries_client_info_beside_the_code() {
+    let server = Server::start();
+    let page = server.sign_in(
+        HOME,
+        CLIENT,
+        &[("response_mode", "form_post"), ("client_info", "1")],
+    );
+    assert_eq!(page.status, 200, "{}", page.body);
+    let code = posted(&page.body, "code").expect("posted code");
+    let info = posted(&page.body, "client_info").expect("posted client_info");
+    assert_eq!(account(&json!(info)), json!({"uid":MEMBER,"utid":HOME}));
+    let redeemed = server.redeem(HOME, &code, &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
 }

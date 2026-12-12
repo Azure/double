@@ -1,4 +1,5 @@
-//! The tenant whose application object registers the client a request names.
+//! The tenant whose application object registers the client a request names, and the home account
+//! a signed-in user belongs to.
 //!
 //! The multitenant guide (<https://learn.microsoft.com/entra/identity-platform/howto-convert-app-to-be-multi-tenant>)
 //! says the application object, with its credentials and redirect URIs, stays in the tenant that
@@ -8,7 +9,8 @@
 
 use std::sync::Arc;
 
-use super::{DirectoryRead, TenantRead, text};
+use super::{DirectoryRead, TenantRead, URL_SAFE_NO_PAD, json, text};
+use base64::Engine as _;
 
 /// The `signInAudience` values that admit work and school accounts from any organization.
 const MULTITENANT: [&str; 2] = ["AzureADMultipleOrgs", "AzureADandPersonalMicrosoftAccount"];
@@ -30,6 +32,14 @@ impl<T> Registration<T> {
             Self::Elsewhere(tenant) => tenant,
         }
     }
+}
+
+/// The home account identifiers MSAL.NET reads from a `client_info` value: base64url JSON whose
+/// `uid` is the account's object ID in its home tenant and whose `utid` is that tenant's ID
+/// (`ClientInfo.cs` and `AccountId.cs` in MSAL.NET). Microsoft.Identity.Web reads the value from
+/// the authorization response to build the account it redeems the code for.
+pub(super) fn client_info((object, home): &(String, String)) -> String {
+    URL_SAFE_NO_PAD.encode(json!({"uid":object,"utid":home}).to_string())
 }
 
 /// Finds the registration of `client` for a request at `tenant`, or `None` when that tenant
