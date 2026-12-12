@@ -27,7 +27,7 @@ A *host* is one listener on `127.0.0.1`, the loopback address that only programs
 | `Host::Graph` | Microsoft Graph |
 | `Host::KeyVault` | Key Vault |
 
-`azure-double start` runs every host, and `azure-double portal start` runs only `Host::Portal`. Every listener speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so a listener that adds TLS changes only how a connection is accepted.
+`azure-double start` runs every host, and `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](cli.md#serve-a-listener-over-https). The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
 
 `Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
 

@@ -46,6 +46,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -79,6 +80,10 @@ dependencies = [
  "azure-double",
  "azure-double-provider",
  "azure-double-state",
+ "pem",
+ "rcgen",
+ "ring",
+ "rustls",
  "serde_json",
 ]
 
@@ -998,6 +1003,16 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

@@ -7,8 +7,11 @@ use rcgen::{CidrSubnet, GeneralSubtree, NameConstraints};
 /// The DNS name of the authority host.
 const LOCAL_DNS_NAME: &str = "localhost";
 
-/// The names the authority leaf certifies: the authority host and the loopback addresses.
-pub(crate) const AUTHORITY_NAMES: [&str; 3] = [LOCAL_DNS_NAME, "127.0.0.1", "::1"];
+/// The names the authority leaf certifies: the authority host, each vault's host, and the
+/// loopback addresses. A vault's host is its name followed by `.vault.localhost`, as it is its
+/// name followed by `.vault.azure.net` in the public cloud.
+pub(crate) const AUTHORITY_NAMES: [&str; 4] =
+    [LOCAL_DNS_NAME, "*.vault.localhost", "127.0.0.1", "::1"];
 
 /// The root's name constraints: DNS `localhost` and its subdomains, IPv4 127.0.0.0/8, and IPv6
 /// `::1`.

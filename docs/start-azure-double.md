@@ -1,6 +1,6 @@
 # Start Azure Double
 
-`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port. Every listener binds only to `127.0.0.1` and speaks plain HTTP. The portal address uses `127.0.0.1`; service addresses use `localhost` and need no DNS or hosts-file setup. When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port. Every listener binds only to `127.0.0.1`. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 ## Default ports
 
@@ -64,6 +64,36 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 --portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
 ```
 
+## Serve a listener over HTTPS
+
+Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. The Microsoft Graph .NET client takes a base address from the application ([`GraphServiceClient` constructors at 5.99.0](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93)), but when the application passes none, it calls `https://graph.microsoft.com/v1.0` ([`BaseGraphServiceClient.cs`](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/Generated/BaseGraphServiceClient.cs#L477-L480)). Such an application reaches Azure Double only through a listener serving `graph.microsoft.com` with a certificate for that name. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
+
+Give a service one of the following options in place of its port option. The [management commands](cli.md#manage-a-running-azure-double) reach the portal only over plain HTTP, so the portal has no origin option.
+
+| Listener | Option |
+|---|---|
+| Resource Manager | `--resource-manager-origin <origin>` |
+| Sign-in authority | `--authority-origin <origin>` |
+| Microsoft Graph | `--graph-origin <origin>` |
+| Key Vault | `--key-vault-origin <origin>` |
+
+An origin is `https://<host>` or `https://<host>:<port>`. The port defaults to 443. A port of `0` lets the operating system choose a free port; the banner and `--output json` report the chosen port and HTTPS origin. The socket still binds to `127.0.0.1`; use a hosts entry or `curl --resolve` to send another name there. Binding port 443 may require privileges.
+
+During the TLS handshake, the listener presents the operator's certificate for the requested host, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys for multiple names. Every HTTPS listener presents every supplied certificate and continues to serve only its own service's routes. See the [host certificate checks](design/certificates.md#host-certificates).
+
+Otherwise, the listener presents a fresh leaf from the installation root for `localhost`, one label below `vault.localhost`, `127.0.0.1`, or `::1`. HTTPS startup creates the root if needed; HTTP-only startup does not. Trust the root for the client process with [`certificate env` or `certificate export`](cli.md#manage-the-installation-root). Azure Double never issues a certificate for other names, including Microsoft names; use a certificate issued by a root that the client trusts for those names.
+
+The following curl requests validate certificates against the issuing roots without changing the system's trust store. Run them in the same network namespace as Azure Double. On an executable without providers, a successful handshake still gets an HTTP `501` for an unrouted path.
+
+```console
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
+501
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+501
+```
+
+An invalid origin, a port and origin for the same listener, an unsupported host without its own certificate, or a host certificate without an HTTPS listener is a usage error (exit `2`). Origins take DNS names or IPv4 addresses, not IPv6 literals. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
+
 ## Register with the Azure CLI
 
 `az cloud register` records the endpoints of a cloud in the Azure CLI's configuration, and `az cloud set` selects the cloud that later commands use. `az cloud set --name AzureCloud` switches back to public Azure. The command that `azure-double start` prints gives a value only for each endpoint that the Azure CLI uses with a service Azure Double emulates. The following table lists those options and what the Azure CLI uses each one for, as [Azure CLI 2.94.1](https://github.com/Azure/azure-cli/tree/4e50574c20036bc712cf918e63d211c2a35eb32a) defines them in [`cloud/__init__.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/__init__.py#L46-L61) and [`core/cloud.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py).
@@ -86,7 +116,7 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
   Here `mhsm.json` contains `{"suffixes": {"mhsmDns": ".managedhsm.invalid"}}`.
 - When the cloud names no extension mirror, the Azure CLI reads extension information from its public defaults, as it does with public Azure. A command that installs or updates an extension, such as `az extension add` or the first run of `az interactive`, reads the [extension index](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/extension/_index.py#L11-L36). A command that the Azure CLI doesn't recognize, such as a misspelled one, reads the [extension command list](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/extension/dynamic_install.py#L17-L33) to find an extension that provides it, downloading the list again when its cached copy is missing or more than ten days old.
 
-The registration leaves out `--suffix-keyvault-dns`: the Key Vault listener address is a literal `localhost` with a port, not a DNS suffix that the Azure CLI can append to a vault name. The listener speaks plain HTTP and the printed registration does not make Azure CLI Key Vault data-plane commands work. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
+The printed registration leaves out `--suffix-keyvault-dns`. A Key Vault HTTPS listener can serve names like `contoso.vault.localhost` when clients use the configured listener port and trust the installation root; the registration by itself does not configure Key Vault data-plane commands. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
 
 `az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` doesn't sign in against the plain-HTTP sign-in authority listener. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach Azure Double over TLS.
 
