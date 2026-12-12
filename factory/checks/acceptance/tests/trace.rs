@@ -160,5 +160,6 @@ fn scenarios_trace_to_sources() {
             json!({"name": "python", "version": "3.12.16"})
         );
         assert_eq!(trace["level"], "inventoried", "{id}");
+        assert_eq!(trace["expected_result"], case["expected_result"], "{id}");
     }
 }

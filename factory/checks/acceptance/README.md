@@ -117,7 +117,7 @@ The report is one JSON object with these fields:
 | `run` | The run ID. Absent when a required scenario doesn't trace, since no run starts. |
 | `engine` | The `podman --version` output. Absent when no run starts. |
 | `suite`, `product`, `clients` | The suite's name, version, and file, the `--image` value, and each client's name, image, and versions. |
-| `pack`, `trace` | The specification pack's path, and for each required scenario that has a case, its source, API version, client release, and evidence level from the validator. |
+| `pack`, `trace` | The specification pack's path, and for each required scenario that has a case, its source, API version, client release, expected result, and evidence level from the validator. |
 | `images` | Each image reference and the image ID the check ran. |
 | `environment` | What each probe observed: local ports, external connections, the public name lookup, and its findings. |
 | `runners` | Each runner's exit code. |
@@ -127,7 +127,7 @@ The report is one JSON object with these fields:
 | `scenarios` | Each required scenario with its outcome and detail, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. |
 | `accepted`, `reasons` | The verdict and the reasons for it. |
 
-The service-build workflow's run-acceptance step checks this report against `factory/workflows/schemas/acceptance.schema.json`, which requires `product`, `clients`, the counts, `scenarios`, `accepted`, and `reasons`, and allows the other fields.
+The service-build workflow's run-acceptance step checks this report against `factory/workflows/schemas/acceptance.schema.json`, which requires `product`, `clients`, the counts, `scenarios`, `accepted`, `reasons`, and `trace`, and allows the other fields. The step also compares each `trace` entry with the locked scenario and reports a defect when its source, client release, API version, or expected result differs, or when a scenario passed without a `trace` entry.
 
 The inventory adds a reason for any mount, for a variable that gives a client the container engine or host credentials (such as `DOCKER_HOST`, `CONTAINER_HOST`, `DOCKER_CONFIG`, `AZURE_CONFIG_DIR`, `KUBECONFIG`, or `SSH_AUTH_SOCK`), and for any value that names a `.sock` file.
 

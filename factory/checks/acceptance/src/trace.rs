@@ -49,7 +49,8 @@ pub fn trace(suite: &Suite, pack: &Path) -> Result<(Value, Vec<String>), String>
         traced.insert(
             id.clone(),
             json!({"source": case["source"], "api_version": case["api_version"],
-                "client": client, "level": row["level"]}),
+                "client": client, "level": row["level"],
+                "expected_result": case["expected_result"]}),
         );
     }
     Ok((Value::Object(traced), reasons))

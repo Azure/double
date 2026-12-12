@@ -41,7 +41,7 @@ pub(crate) fn real_acceptance_report_meets_the_step_contract() {
     let tree = Tree::new("real-acceptance");
     let binary = format!("acceptance{}", env::consts::EXE_SUFFIX);
     fs::copy(acceptance_binary(), tree.root.join("bin").join(binary)).unwrap();
-    let suite = write_suite(&tree, "rg-delete");
+    let suite = write_suite(&tree, "rg-delete", |_| {});
     let mut evaluation = fixture("check-and-repair");
     evaluation["package"]["suite"] = json!(suite.to_str().unwrap());
     let evaluation_path = tree.write("evaluation", &evaluation);
@@ -71,6 +71,76 @@ pub(crate) fn real_acceptance_report_meets_the_step_contract() {
         .filter(|line| !line.starts_with("run-acceptance: not-accepted:"))
         .collect();
     assert!(others.is_empty(), "unexpected defects: {others:#?}");
+}
+
+/// Each traced scenario's source, client release, API version, and expected result match the
+/// locked scenario, and every passed scenario is traced.
+pub(crate) fn acceptance_trace_matches_the_locked_scenarios() {
+    let tree = Tree::new("trace-mismatch");
+    let changes = [
+        ("expected_result", json!("Status 200.")),
+        (
+            "source",
+            json!({"location": "https://example.com/other", "version": "1"}),
+        ),
+        (
+            "client",
+            json!({"name": "azure-mgmt-resource", "version": "23.0.0"}),
+        ),
+        ("api_version", json!("2021-04-01")),
+    ];
+    for (field, value) in changes {
+        let mut report = fixture("run-acceptance");
+        report["trace"]["rg-create-or-update"][field] = value;
+        tree.check("run-acceptance", &report).names(&format!(
+            "run-acceptance: trace-mismatch: rg-create-or-update: {field} differs from the locked scenario"
+        ));
+    }
+
+    let mut untraced = fixture("run-acceptance");
+    untraced["trace"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rg-delete");
+    tree.check("run-acceptance", &untraced)
+        .names("run-acceptance: untraced: rg-delete");
+}
+
+/// The real acceptance check traces a pack whose expected result differs from the locked
+/// scenario, and the step names the difference. The pack leaves out rg-delete, so no container
+/// starts.
+pub(crate) fn real_acceptance_trace_matches_the_locked_scenarios() {
+    let tree = Tree::new("real-trace-mismatch");
+    let binary = format!("acceptance{}", env::consts::EXE_SUFFIX);
+    fs::copy(acceptance_binary(), tree.root.join("bin").join(binary)).unwrap();
+    let suite = write_suite(&tree, "rg-delete", |case| {
+        if case["id"] == "rg-create-or-update" {
+            case["expected_result"] = json!("Status 200 with an empty body.");
+        }
+    });
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["package"]["suite"] = json!(suite.to_str().unwrap());
+    let evaluation_path = tree.write("evaluation", &evaluation);
+
+    let ran = run_in_checkout(&tree, &evaluation_path);
+    assert_eq!(ran.code, Some(1), "{}", ran.stderr);
+    let report: Value = serde_json::from_str(&ran.stdout)
+        .unwrap_or_else(|e| panic!("report is not JSON ({e}):\n{}", ran.stdout));
+    let checked = tree.check_with(
+        "run-acceptance",
+        &report,
+        &[("check-and-repair", &evaluation)],
+    );
+    checked.names(
+        "run-acceptance: trace-mismatch: rg-create-or-update: expected_result differs from the \
+         locked scenario",
+    );
+    let mismatches = checked
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("run-acceptance: trace-mismatch:"))
+        .count();
+    assert_eq!(mismatches, 1, "{}", checked.stderr);
 }
 
 /// A runner's unknown outcome, which the acceptance check reports as given and counts as an
@@ -122,9 +192,9 @@ fn acceptance_binary() -> PathBuf {
 }
 
 /// Writes the suite and pack the check-and-repair step prepares: the pack copies each locked
-/// scenario's case unchanged, here less `left_out`, and the suite requires every locked
+/// scenario's case after `edit`, here less `left_out`, and the suite requires every locked
 /// required scenario. Returns the suite's path.
-fn write_suite(tree: &Tree, left_out: &str) -> PathBuf {
+fn write_suite(tree: &Tree, left_out: &str, edit: impl Fn(&mut Value)) -> PathBuf {
     let scenarios = fixture("write-and-validate-scenarios");
     let locked: Vec<&Value> = scenarios["scenarios"]
         .as_array()
@@ -140,7 +210,11 @@ fn write_suite(tree: &Tree, left_out: &str) -> PathBuf {
     let pack: Vec<Value> = locked
         .iter()
         .filter(|entry| entry["case"]["id"] != left_out)
-        .map(|entry| json!({"case": entry["case"]}))
+        .map(|entry| {
+            let mut case = entry["case"].clone();
+            edit(&mut case);
+            json!({ "case": case })
+        })
         .collect();
     let dir = tree.root.join("suite");
     fs::create_dir_all(&dir).unwrap();

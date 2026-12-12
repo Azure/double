@@ -111,7 +111,7 @@ fn digest(image: &str) -> &str {
 }
 
 /// The acceptance report accepted the image the evaluation built, under a suite that requires
-/// every locked required scenario.
+/// every locked required scenario and traces each one to that scenario as locked.
 pub(crate) fn accept(
     report: &Value,
     evaluation: Option<&Value>,
@@ -158,14 +158,43 @@ pub(crate) fn accept(
         .map(|entry| text(entry, "id"))
         .collect();
     for (id, entry) in by_id(scenarios) {
-        if locked(entry) && entry["required"].as_bool() == Some(true) && !required.contains(&id) {
+        if !locked(entry) || entry["required"].as_bool() != Some(true) {
+            continue;
+        }
+        if !required.contains(&id) {
             defects.push(defect(
                 "suite-incomplete",
                 format!("{id}: the acceptance suite doesn't require this locked scenario"),
             ));
         }
+        trace(report, id, &entry["case"], &mut defects);
     }
     defects
+}
+
+/// The report traces `id` to the locked scenario's source, client release, API version, and
+/// expected result. A scenario that passed must be traced.
+fn trace(report: &Value, id: &str, case: &Value, defects: &mut Vec<Defect>) {
+    let Some(traced) = report["trace"].get(id) else {
+        let passed = items(report, "scenarios")
+            .iter()
+            .any(|entry| text(entry, "id") == id && text(entry, "outcome") == "passed");
+        if passed {
+            defects.push(defect(
+                "untraced",
+                format!("{id}: the report passes this scenario but doesn't trace it"),
+            ));
+        }
+        return;
+    };
+    for field in ["source", "client", "api_version", "expected_result"] {
+        if traced[field] != case[field] {
+            defects.push(defect(
+                "trace-mismatch",
+                format!("{id}: {field} differs from the locked scenario"),
+            ));
+        }
+    }
 }
 
 /// The published counts and gap flag agree with the acceptance report.

@@ -182,6 +182,14 @@ const TESTS: &[(&str, fn())] = &[
         contract::real_acceptance_report_meets_the_step_contract,
     ),
     (
+        "acceptance_trace_matches_the_locked_scenarios",
+        contract::acceptance_trace_matches_the_locked_scenarios,
+    ),
+    (
+        "real_acceptance_trace_matches_the_locked_scenarios",
+        contract::real_acceptance_trace_matches_the_locked_scenarios,
+    ),
+    (
         "unknown_runner_outcome_is_a_rejection",
         contract::unknown_runner_outcome_is_a_rejection,
     ),
