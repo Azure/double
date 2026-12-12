@@ -193,7 +193,7 @@ HTTPS origins with the same port share one listener ([CLI guide](../cli.md#share
 
 The configuration offers only `http/1.1` through *application-layer protocol negotiation* (ALPN), because the server speaks only HTTP/1.1. Each accepted connection has 10 seconds to complete its handshake. A handshake that fails or stalls closes only its own connection. After the handshake, the connection is served the same way as a plain HTTP connection.
 
-Each HTTPS listener still binds `127.0.0.1`, and its reported endpoint is its origin with the bound port. The endpoint leaves out port 443, as a URL parser does when it writes a URL back out. A wildcard origin keeps its wildcard in the endpoint, such as `https://*.vault.azure.net/`.
+Each HTTPS listener binds the addresses that the [CLI guide](../cli.md#choose-the-addresses-that-listeners-bind) describes, and its reported endpoint is its origin with the bound port. The endpoint leaves out port 443, as a URL parser does when it writes a URL back out. A wildcard origin keeps its wildcard in the endpoint, such as `https://*.vault.azure.net/`.
 
 ## Tests
 
