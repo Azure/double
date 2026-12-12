@@ -42,6 +42,7 @@ dependencies = [
  "arc-swap",
  "azure-double-ambient",
  "azure-double-directory",
+ "azure-double-entra",
  "azure-double-provider",
  "azure-double-state",
  "azure-double-tls",
@@ -76,6 +77,14 @@ dependencies = [
  "ring",
  "serde_json",
  "shuttle",
+]
+
+[[package]]
+name = "azure-double-entra"
+version = "0.1.0"
+dependencies = [
+ "azure-double-provider",
+ "serde_json",
 ]
 
 [[package]]

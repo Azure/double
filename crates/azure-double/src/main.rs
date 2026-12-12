@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Directory, Management};
+use azure_double_entra::Entra;
 use azure_double_provider::Provider;
 
 mod graph;
@@ -19,6 +20,7 @@ mod graph;
 fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
     vec![
+        Box::new(Entra::new()),
         Box::new(Management::new(Arc::clone(&directory))),
         Box::new(graph::Graph::with_clock(directory, clock.clone())),
     ]
