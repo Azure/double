@@ -213,6 +213,11 @@ fn did(number: usize, changed: Option<&Change>) -> String {
         Some(Change::Budget { from, to }) => {
             format!("Raised the spending authorization from {from} to {to} units")
         }
+        Some(Change::Settled {
+            step,
+            attempt,
+            spent,
+        }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
     }
 }
 

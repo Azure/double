@@ -157,7 +157,7 @@ impl Run {
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
                 }
-                self.interrupted(pending)?;
+                self.interrupted(pending, None)?;
                 continue;
             }
             let id = self.record.current.clone();

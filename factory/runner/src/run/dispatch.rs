@@ -40,8 +40,8 @@ pub(crate) enum Outcome {
 }
 
 /// Runs `run` to completion or a block. Work left pending by a runner process that stopped
-/// first counts as interrupted: its reservation is spent and the step's interruption rule
-/// decides what happens next.
+/// first counts as interrupted: it is charged as `recovered` says, and the step's interruption
+/// rule decides what happens next.
 pub(crate) fn drive(
     run: &mut Run,
     program: &[String],
@@ -51,7 +51,7 @@ pub(crate) fn drive(
         let step = pending.step.clone();
         say(log, &format!("step `{step}` was interrupted"));
     }
-    run.recover()?;
+    run.recover(recovered(run))?;
     loop {
         match run.next()? {
             Stop::Complete => return Ok(Outcome::Complete),
@@ -222,6 +222,19 @@ impl Report {
     fn unstarted(&self) -> bool {
         self.started == Some(false) && self.spent.unwrap_or(0) == 0
     }
+}
+
+/// What the dispatch program of the pending attempt reported before the runner process that
+/// started it stopped, read from the standard output it saved beside the work order: the
+/// spending it reported, or 0 when it said it never started. `None` when it saved no report,
+/// such as when it is still running or was stopped first; the attempt is then charged its whole
+/// reservation.
+pub(crate) fn recovered(run: &Run) -> Option<u64> {
+    let report = reported(&run.pending_dispatch()?.join("stdout.log"));
+    if report.unstarted() {
+        return Some(0);
+    }
+    report.spent
 }
 
 /// The program's report: for each field, the last standard output line that is a JSON object

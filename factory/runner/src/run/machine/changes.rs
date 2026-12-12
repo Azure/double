@@ -1,7 +1,7 @@
 //! Changes made to a run from outside it, between the commands that drive it: a new version of
-//! an input, and more spending authorization. The record keeps each command that made one, with
+//! an input, more spending authorization, and settling work a stopped runner left pending. The record keeps each command that made one, with
 //! what it changed, so a reviewer sees every command that shaped the run.
-use super::Run;
+use super::{Run, evidence::invocation};
 use crate::run::record::{Cause, Change, Status};
 use std::{fs, path::Path};
 
@@ -18,7 +18,8 @@ impl Run {
     ) -> Result<bool, String> {
         if let Some(pending) = &self.record.pending {
             return Err(format!(
-                "step `{}` is awaiting its result; submit it before changing inputs",
+                "step `{}` is awaiting its result; submit it, or end it with `runner settle` if no \
+                 process will, before changing inputs",
                 pending.step
             ));
         }
@@ -33,6 +34,31 @@ impl Run {
         let name = name.to_owned();
         self.invoked(command, Some(Change::Input { name, from, to }))?;
         Ok(changed)
+    }
+
+    /// Ends work a stopped runner process left pending, as `runner run` does when it resumes,
+    /// without dispatching anything. `spent` is what the work's dispatch program reported
+    /// before it stopped; without a report the whole reservation is charged. The record keeps
+    /// `command` with the attempt it ended and the charge. Use it only when no process can still
+    /// submit the work's result.
+    pub(crate) fn settle(
+        &mut self,
+        spent: Option<u64>,
+        command: Vec<String>,
+    ) -> Result<Change, String> {
+        let Some(pending) = self.record.pending.clone() else {
+            return Err("no work is pending, so there is nothing to settle".into());
+        };
+        let change = Change::Settled {
+            step: pending.step.clone(),
+            attempt: pending.attempt,
+            spent: spent.unwrap_or(pending.reserved),
+        };
+        // The interruption saves the record once, with this command in it.
+        let entry = invocation(command, Some(change.clone()));
+        self.record.invocations.push(entry);
+        self.interrupted(pending, spent)?;
+        Ok(change)
     }
 
     /// Retains a new version of an input when its contents differ from the latest version.

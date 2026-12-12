@@ -130,11 +130,23 @@ impl Run {
     }
 
     /// Settles dispatched work left by a runner process that stopped, as after any
-    /// interruption. Use it only when no other process can still submit the work's result.
-    pub(crate) fn recover(&mut self) -> Result<(), String> {
+    /// interruption, charging `spent` when its dispatch program reported it. Use it only when
+    /// no other process can still submit the work's result.
+    pub(crate) fn recover(&mut self, spent: Option<u64>) -> Result<(), String> {
         match self.record.pending.clone() {
-            Some(pending) => self.interrupted(pending),
+            Some(pending) => self.interrupted(pending, spent),
             None => Ok(()),
         }
+    }
+
+    /// Where the pending attempt's dispatch keeps its work order and the dispatch program's
+    /// logs. `None` when nothing is pending or the pending step is a command.
+    pub(crate) fn pending_dispatch(&self) -> Option<PathBuf> {
+        let pending = self.record.pending.as_ref()?;
+        let step = self.step(&pending.step).ok()?;
+        if step.kind == Some(Kind::Command) {
+            return None;
+        }
+        Some(self.store.path(&self.store.cite(&self.dispatch(&step.id))))
     }
 }

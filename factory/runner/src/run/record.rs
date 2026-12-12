@@ -62,6 +62,12 @@ pub(crate) enum Change {
     },
     /// `authorize`: the authorized spending before and after.
     Budget { from: u64, to: u64 },
+    /// `settle`: the attempt a stopped runner left pending, and what it was charged.
+    Settled {
+        step: String,
+        attempt: u32,
+        spent: u64,
+    },
 }
 
 /// Something done after the run ended, such as a recovery or a service-specific addition.

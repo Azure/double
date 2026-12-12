@@ -7,13 +7,19 @@ use crate::{
 };
 
 impl Run {
-    /// Handles a step whose work was pending when the process stopped. The possible charge
-    /// counts as spent. `rerun` starts a new attempt. `verify` exits 0 when the action took
+    /// Handles a step whose work was pending when the process stopped. `spent` is what the
+    /// work's dispatch program reported before it stopped; without a report, the possible
+    /// charge, the whole reservation, counts as spent. `rerun` starts a new attempt. `verify` exits 0 when the action took
     /// effect, 1 when it did not, and anything else leaves the outcome unknown for diagnosis.
     /// An attempt that runs again is recorded as interrupted, so it is numbered and charged
     /// but doesn't use up the step's attempt limit; the budget still bounds the reruns.
-    pub(super) fn interrupted(&mut self, pending: Pending) -> Result<(), String> {
+    pub(super) fn interrupted(
+        &mut self,
+        pending: Pending,
+        spent: Option<u64>,
+    ) -> Result<(), String> {
         let step = self.step(&pending.step)?;
+        let charge = spent.unwrap_or(pending.reserved);
         let verified = match &step.after_interruption {
             Some(Interruption::Verify { command }) => {
                 let argv = self.expand(command, &pending.inputs, None);
@@ -24,12 +30,10 @@ impl Run {
         match verified {
             Some(Some((true, stdout))) => {
                 let output = self.retain_output(&pending, &stdout)?;
-                return self.finish(&pending, Some(output), pending.reserved, None);
+                return self.finish(&pending, Some(output), charge, None);
             }
             Some(None) => {
-                self.record
-                    .budget
-                    .settle(pending.reserved, pending.reserved);
+                self.record.budget.settle(pending.reserved, charge);
                 self.record.pending = None;
                 let when = "diagnosis establishes whether the interrupted action took effect";
                 return self.block(
@@ -41,9 +45,7 @@ impl Run {
             }
             Some(Some((false, _))) | None => {}
         }
-        self.record
-            .budget
-            .settle(pending.reserved, pending.reserved);
+        self.record.budget.settle(pending.reserved, charge);
         self.record.results.push(StepResult {
             step: pending.step.clone(),
             attempt: pending.attempt,
@@ -52,7 +54,7 @@ impl Run {
             validation: Vec::new(),
             passed: false,
             next: pending.step.clone(),
-            spent: pending.reserved,
+            spent: charge,
             prompt: pending.prompt,
             interrupted: true,
         });

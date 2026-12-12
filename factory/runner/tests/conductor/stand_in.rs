@@ -8,7 +8,8 @@
 //!   standard output, as a dispatch program's report.
 //! - `{"hang": true}` creates `<script>.started`, waits for `<script>.release`, then exits 1
 //!   after creating `<script>.done`. It stands for agent work still running when the runner
-//!   process is killed.
+//!   process is killed. With `spent`, it reports that spending after the release, before
+//!   `<script>.done`, as a program that finished reporting after the runner stopped.
 //! - `{"spawn": true}` starts a grandchild that appends to `<script>.heartbeat` about ten
 //!   times a second until its folder is removed, creates `<script>.started`, then waits about
 //!   three minutes and exits 1. It stands for an agent host that starts its own processes and
@@ -45,7 +46,7 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     let answers = script[&step].as_array().unwrap();
     let answer = &answers[earlier.min(answers.len() - 1)];
     if answer["hang"] == true {
-        return hang(script_path(&log));
+        return hang(script_path(&log), answer["spent"].as_u64());
     }
     if answer["spawn"] == true {
         return spawn(script_path(&log));
@@ -67,7 +68,7 @@ fn script_path(log: &str) -> &str {
     log.strip_suffix(".log").unwrap()
 }
 
-fn hang(script: &str) -> ExitCode {
+fn hang(script: &str, spent: Option<u64>) -> ExitCode {
     fs::write(format!("{script}.started"), "").unwrap();
     let release = format!("{script}.release");
     // About sixty seconds of polls, counted rather than read from a clock.
@@ -76,6 +77,9 @@ fn hang(script: &str) -> ExitCode {
             break;
         }
         thread::sleep(Duration::from_millis(50));
+    }
+    if let Some(spent) = spent {
+        println!("{}", serde_json::json!({ "spent": spent }));
     }
     let _ = fs::write(format!("{script}.done"), "");
     ExitCode::FAILURE
@@ -101,7 +105,7 @@ fn spawn(script: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// The grandchild: appends a byte to ile about ten times a second for about three minutes.
+/// The grandchild: appends a byte to `file` about ten times a second for about three minutes.
 /// It stops early once the test removed its folder, so a failing test leaves nothing running.
 pub(crate) fn heartbeat(file: &str) -> ExitCode {
     env::set_current_dir(env::temp_dir()).unwrap();
