@@ -6,6 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 const CASES: [&str; 5] = [
@@ -42,11 +43,16 @@ fn package(example: &str) -> PathBuf {
         .unwrap()
 }
 
+/// Numbers each check run in this process. Tests run on parallel threads with one process ID,
+/// so each run needs its own number to get its own report file.
+static RUNS: AtomicUsize = AtomicUsize::new(0);
+
 /// Runs the check on the tenant-store cases and returns its output and the report it wrote.
 fn check(example: &str) -> (Output, Value) {
     let report = std::env::temp_dir().join(format!(
-        "factory-security-report-{}-{example}.json",
-        std::process::id()
+        "factory-security-report-{}-{}-{example}.json",
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
     ));
     let out = Command::new(env!("CARGO_BIN_EXE_security"))
         .arg("--artifact")
