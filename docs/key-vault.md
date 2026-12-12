@@ -13,6 +13,7 @@ Import a synthetic tenant through [the shared tenant management API](management.
 | `authorityCertificate` | The issuer's public PEM root certificate when its origin uses HTTPS. |
 | `grants` | An object mapping user, service-principal object or direct-member group IDs to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
 | `time` | An optional fixed UTC epoch integer for service time and token validation. Without it, the provider follows the host clock. |
+| `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |
 
 Read the configuration with `azure-double key vault show`. Supply the returned version through `--if-match` when replacing it. Configuration changes affect subsequent requests without creating another directory store. These operations configure the emulator; the vaults unit supplies Azure Resource Manager operations.
 
@@ -32,14 +33,11 @@ For this data-plane unit, local HTTPS clients may use the documented [`verify_ch
 
 ## Not implemented
 
-- The .NET `secret-version-lifecycle-stable` and `soft-delete-lifecycle-stable` expectations need scenario review: the pinned client's [secret collection](https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/CollectionResults/KeyVaultSecretsClientGetSecretsAsyncCollectionResultOfT.cs) and [deleted-secret collection](https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/CollectionResults/KeyVaultSecretsClientGetDeletedSecretsAsyncCollectionResultOfT.cs) ignore `pageSizeHint`, so they do not send the required `maxresults=1`. The tests retain their fixed expectations.
-- `version-one-token-metadata-selection` remains open because its validation record leaves metadata selection undetermined; the separate v1 regression does not resolve that record.
-- `vault-application-id-audience` remains open because application-ID audience acceptance is not tested by the locked v2 case.
-- `unsupported-api-version-error` remains open because the validation record does not establish the service's proprietary error details.
-- `rbac-and-transitive-grant-semantics` remains open because nested groups and RBAC role mapping remain open questions in the scenario.
-- `portal-cli-api-state-agreement` remains open because Azure CLI and portal composition belongs to the Key Vault vaults unit.
-- `proprietary-errors-and-request-identifiers` remains open because the scenario leaves exact proprietary error and request-ID behavior undetermined.
-- Released-client acceptance and reference validation against Azure remain open. No Azure reference run is authorized.
-- Vault management, Azure CLI composition, default vault-host verification, RBAC, nested-group policy evaluation, keys and certificates are outside this data-plane unit.
+- `token-version-and-audience-matrix` remains open because its validation record leaves the complete audience and issuer matrix undetermined. The v1 resource and application-ID audiences required by the operator are covered by the named regression test.
+- `disabled-secret-error-and-reenable` remains open because its validation record does not establish the disabled-secret HTTP error or latest-version selection behavior.
+- `missing-and-unsupported-api-version-errors` remains open because its validation record does not establish the proprietary error responses.
+- `rbac-and-transitive-group-authorization` remains open because its validation record does not establish group evaluation or RBAC role mapping.
+- `backup-portability-and-invalid-backup-errors` remains open because its validation record does not establish backup interoperability or the complete malformed-input contract.
+- `portal-cli-and-sdk-share-secret-state` remains open because its validation record does not establish local portal and CLI controls.
 
 See [the certificate commands](cli.md#manage-the-installation-root) for process-local certificate setup.

@@ -98,7 +98,10 @@ fn validate(
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
     if header["alg"] != "RS256"
         || claims["tid"].as_str()? != configuration["tenant"].as_str()?
-        || claims["aud"] != RESOURCE
+        || !matches!(
+            claims["aud"].as_str(),
+            Some(RESOURCE) | Some("cfa8b339-82a2-471a-a3c9-0fc0be7a4093")
+        )
         || claims["exp"].as_i64()? <= now
         || claims["nbf"].as_i64()? > now
     {

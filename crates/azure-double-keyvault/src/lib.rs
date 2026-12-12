@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use azure_double_ambient::{Clock, SystemClock};
@@ -24,6 +25,7 @@ const DOCUMENT: Field = Field {
     required: true,
     summary: "The local vault's tenant, authority, grants and optional clock override.",
 };
+static REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
 struct SecretVersion {
@@ -93,6 +95,10 @@ impl KeyVault {
     fn response(status: StatusCode, body: &Value) -> Response {
         azure_double_provider::http::Response::builder()
             .status(status)
+            .header(
+                "x-ms-request-id",
+                format!("local-{}", REQUEST_ID.fetch_add(1, Ordering::Relaxed)),
+            )
             .header(CONTENT_TYPE, "application/json")
             .body(Bytes::from(body.to_string()))
             .expect("static response builder is valid")
@@ -190,6 +196,14 @@ impl KeyVault {
 
     fn secret(&self, name: &str) -> Option<Secret> {
         self.secrets.get(name).map(|entry| (*entry.value).clone())
+    }
+
+    fn purge_protected(&self) -> bool {
+        self.configuration
+            .get("vault")
+            .as_ref()
+            .and_then(|entry| entry.value["purgeProtection"].as_bool())
+            .unwrap_or(false)
     }
 
     fn set(&self, call: &Call<'_>, name: &str) -> Response {
@@ -551,7 +565,12 @@ impl Provider for KeyVault {
             let valid = document.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "tenant" | "authority" | "authorityCertificate" | "grants" | "time"
+                    "tenant"
+                        | "authority"
+                        | "authorityCertificate"
+                        | "grants"
+                        | "time"
+                        | "purgeProtection"
                 )
             }) && document
                 .get("tenant")
@@ -589,6 +608,9 @@ impl Provider for KeyVault {
                         })
                     })
                 && document.get("time").is_none_or(Value::is_i64)
+                && document
+                    .get("purgeProtection")
+                    .is_none_or(Value::is_boolean)
                 && document
                     .get("authorityCertificate")
                     .is_none_or(Value::is_string);
@@ -756,6 +778,12 @@ impl Provider for KeyVault {
                 },
             ),
             "purge-secret" => {
+                if self.purge_protected() {
+                    return Self::response(
+                        StatusCode::FORBIDDEN,
+                        &json!({"error":{"code":"Forbidden","message":"Purge protection is enabled."}}),
+                    );
+                }
                 if self.deleted.delete(name, Precondition::None).is_ok() {
                     Self::empty(StatusCode::NO_CONTENT)
                 } else {

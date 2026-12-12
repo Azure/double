@@ -276,7 +276,8 @@ class Cases(unittest.TestCase):
             self.assertEqual(self.client.get_secret(name, secret.properties.version).value, secret.value)
 
     def test_https_challenge_restores_write_content(self):
-        self.client.set_secret("sample-secret", "synthetic-challenge")
+        created = self.client.set_secret("sample-secret", "synthetic-challenge")
+        self.assertTrue(created.get_raw_response().headers.get("x-ms-request-id"))
         writes = [call for call in self.observer.calls if call["method"] == "PUT"]
         self.assertGreaterEqual(len(writes), 2)
         self.assertEqual((writes[0]["authenticated"], writes[0]["content"], writes[0]["status"]),
@@ -301,10 +302,12 @@ class Cases(unittest.TestCase):
 
     def test_version_one_access_token(self):
         self.client.set_secret("sample-secret", "synthetic-v1")
-        response = self.call("GET", "/secrets/sample-secret", token=self.mint(
-            ver="1.0", iss=f"https://sts.windows.net/{TENANT}/", appid=APPLICATION, azp=None))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["value"], "synthetic-v1")
+        for audience in ["https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"]:
+            response = self.call("GET", "/secrets/sample-secret", token=self.mint(
+                ver="1.0", iss=f"https://sts.windows.net/{TENANT}/", appid=APPLICATION,
+                azp=None, aud=audience))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["value"], "synthetic-v1")
 
     def operation_requests(self):
         token = self.mint()
@@ -468,6 +471,19 @@ class Cases(unittest.TestCase):
                 self.assertTrue(done.is_set())
                 self.assertEqual(failure, [])
         self.assertTrue(all("Azure-AsyncOperation" not in call for call in self.observer.calls))
+
+    def test_purge_protection_preserves_deleted_secret(self):
+        self.configure({PRINCIPAL: PERMISSIONS})
+        self.configuration["purgeProtection"] = True
+        self.configure()
+        secret = self.client.set_secret("sample-protected", "synthetic-protected")
+        self.client.begin_delete_secret(secret.name).wait()
+        with self.assertRaises(HttpResponseError):
+            self.client.purge_deleted_secret(secret.name)
+        self.assertEqual(self.client.get_deleted_secret(secret.name).name, secret.name)
+        self.client.begin_recover_deleted_secret(secret.name).wait()
+        self.assertEqual(self.client.get_secret(secret.name, secret.properties.version).value,
+                         "synthetic-protected")
 
 
 if __name__ == "__main__":
