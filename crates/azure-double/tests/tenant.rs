@@ -473,6 +473,59 @@ fn another_origin_cannot_import_a_tenant() {
     assert_eq!(listed.json(), json!([]));
 }
 
+/// The most bytes a management request can send, as docs/providers.md documents.
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
+
+/// `azure-double directory check` gives the same answer as `tenant import` at the management API's
+/// body limit: the import sends `{"document": ...}` as compact JSON, so a document whose request
+/// is one byte over the limit fails both, and one exactly at the limit passes both.
+#[test]
+fn directory_check_and_import_agree_at_the_body_limit() {
+    let text = std::fs::read_to_string(seed()).expect("the seed is readable");
+    let mut document: Value = serde_json::from_str(&text).expect("JSON");
+    document["organization"]["displayName"] = json!("");
+    let unpadded = json!({ "document": document }).to_string().len();
+    let server = Server::start();
+    for (extra, code) in [(1, 1), (0, 0)] {
+        document["organization"]["displayName"] = json!("a".repeat(BODY_LIMIT - unpadded + extra));
+        assert_eq!(
+            json!({ "document": document }).to_string().len(),
+            BODY_LIMIT + extra
+        );
+        let path = std::env::temp_dir().join(format!(
+            "azure-double-body-limit-{}-{extra}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, document.to_string()).expect("the document is written");
+        let file = path.to_str().expect("the path is text");
+
+        let checked = Command::new(BIN)
+            .args(["directory", "check", file])
+            .output()
+            .expect("azure-double runs");
+        let imported = server.run(&["tenant", "import", "--document", file]);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(imported.status.code(), Some(code), "{}", stderr(&imported));
+        assert_eq!(checked.status.code(), Some(code), "{}", stderr(&checked));
+        if code == 1 {
+            assert!(
+                stderr(&imported).starts_with("TooLarge: "),
+                "{}",
+                stderr(&imported)
+            );
+            let report: Value = serde_json::from_slice(&checked.stderr).expect("JSON");
+            assert_eq!(report["errors"][0]["path"], "document", "{report}");
+            assert!(
+                report["errors"][0]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("16 MiB")),
+                "{report}"
+            );
+        }
+    }
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }

@@ -9,6 +9,8 @@ use std::process::ExitCode;
 use azure_double_directory::{Collection, DOCUMENT_REFERENCE, Problem};
 use serde_json::{Map, Value, json};
 
+use crate::server::BODY_LIMIT;
+
 const HELP: &str = "\
 Usage: azure-double directory <command> [arguments]
 
@@ -76,6 +78,9 @@ fn check_file(path: &OsStr) -> io::Result<ExitCode> {
         Ok(document) => document,
         Err(problem) => return report(&problem),
     };
+    if let Some(problem) = too_large(&document) {
+        return report(&problem);
+    }
     match azure_double_directory::check(&document) {
         Ok(tenant) => {
             let mut counts = Map::new();
@@ -137,4 +142,32 @@ fn report(problem: &Problem) -> io::Result<ExitCode> {
     });
     writeln!(io::stderr().lock(), "{report}")?;
     Ok(ExitCode::FAILURE)
+}
+
+/// The problem with a document that `tenant import` can't send: the import sends
+/// `{"document": ...}` as compact JSON, and the management API refuses a request body over
+/// [`BODY_LIMIT`] before it reads the document.
+fn too_large(document: &Map<String, Value>) -> Option<Problem> {
+    /// Counts the bytes written to it.
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut body = Count(0);
+    serde_json::to_writer(&mut body, &json!({ "document": document }))
+        .expect("a JSON value serializes");
+    (body.0 > BODY_LIMIT).then(|| Problem {
+        path: "document".to_owned(),
+        message: format!(
+            "is larger than {} MiB as tenant import sends it, the most a management request can send. Import fewer resources, then add the rest with tenant resource set.",
+            BODY_LIMIT / (1024 * 1024)
+        ),
+        reference: DOCUMENT_REFERENCE,
+    })
 }
