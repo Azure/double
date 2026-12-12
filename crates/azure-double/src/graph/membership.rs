@@ -4,9 +4,7 @@ use azure_double_directory::{Collection, Resource, Tenant};
 use azure_double_provider::{Call, Response};
 use serde_json::{Value, json};
 
-use azure_double_provider::http::StatusCode;
-
-use super::{collection_page, context, error, object, project, query::Query, unsupported};
+use super::{collection_page, context, not_found, object, project, query::Query, unsupported};
 
 pub(super) fn read(
     call: &Call<'_>,
@@ -14,7 +12,7 @@ pub(super) fn read(
     id: &str,
     query: &Query,
 ) -> Result<Value, Response> {
-    let resource = target(call, tenant, id).ok_or_else(|| missing(call, id))?;
+    let resource = target(call, tenant, id).ok_or_else(|| not_found(call, id))?;
     let transitive = call.route.ends_with("-transitive");
     let groups = tenant.transitive_groups(resource.id());
     let values = tenant
@@ -35,8 +33,15 @@ pub(super) fn read(
     collection_page(call, query, values)
 }
 
+/// Answers checkMemberGroups and getMemberGroups. No published contract or recorded result shows
+/// Graph's answer for an object that doesn't exist, so that case is reported as not modeled.
 pub(super) fn action(call: &Call<'_>, tenant: &Tenant, id: &str) -> Result<Value, Response> {
-    let resource = target(call, tenant, id).ok_or_else(|| missing(call, id))?;
+    let resource = target(call, tenant, id).ok_or_else(|| {
+        unsupported(
+            call,
+            "Membership actions on an object that doesn't exist are not modeled.",
+        )
+    })?;
     let body: Value = serde_json::from_slice(call.request.body())
         .map_err(|_error| unsupported(call, "Membership actions require a JSON object."))?;
     let groups = tenant.transitive_groups(resource.id());
@@ -73,20 +78,6 @@ pub(super) fn action(call: &Call<'_>, tenant: &Tenant, id: &str) -> Result<Value
         ));
     }
     Ok(json!({"@odata.context": context(call, "Collection(Edm.String)"), "value": ids}))
-}
-
-/// Graph's answer when the user, group or directory object in the path doesn't exist,
-/// as a real tenant returns it for a missing membership target:
-/// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435>.
-fn missing(call: &Call<'_>, id: &str) -> Response {
-    error(
-        call,
-        StatusCode::NOT_FOUND,
-        "Request_ResourceNotFound",
-        &format!(
-            "Resource '{id}' does not exist or one of its queried reference-property objects are not present."
-        ),
-    )
 }
 
 fn target<'a>(call: &Call<'_>, tenant: &'a Tenant, id: &str) -> Option<&'a Resource> {

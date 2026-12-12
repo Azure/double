@@ -32,66 +32,75 @@ impl Graph {
 
     fn serve(&self, call: &Call<'_>) -> Result<Value, Response> {
         let identity = auth::authenticate(call, &self.directory)?;
-        let tenant = &identity.tenant;
-        let query =
-            query::Query::parse(call.request).map_err(|message| unsupported(call, message))?;
-        let id = query::decode(call.param("id").unwrap_or_default())
-            .map_err(|message| unsupported(call, message))?;
-        match call.route {
-            "users" | "groups" => {
-                let collection = if call.route == "users" {
-                    Collection::Users
-                } else {
-                    Collection::Groups
-                };
-                let values = tenant
-                    .resources(collection)
-                    .filter(|r| query.matches(r.graph()))
-                    .map(|r| project(r, collection, &query))
-                    .collect();
-                collection_page(call, &query, values)
+        answer(call, &identity)
+    }
+}
+
+/// Answers an authenticated call from the caller's tenant.
+fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Response> {
+    let tenant = &identity.tenant;
+    let query = query::Query::parse(call.request).map_err(|message| unsupported(call, message))?;
+    let id = query::decode(call.param("id").unwrap_or_default())
+        .map_err(|message| unsupported(call, message))?;
+    match call.route {
+        "users" | "groups" => {
+            let collection = if call.route == "users" {
+                Collection::Users
+            } else {
+                Collection::Groups
+            };
+            if collection == Collection::Users
+                && query.select.iter().flatten().any(|name| {
+                    SINGLE_USER_ONLY
+                        .iter()
+                        .any(|only| only.eq_ignore_ascii_case(name))
+                })
+            {
+                return Err(unsupported(
+                    call,
+                    "This property can't be returned within a user collection. Get the user by ID to select it.",
+                ));
             }
-            "me" => {
-                if !identity.delegated {
-                    return Err(unsupported(
-                        call,
-                        "Application permissions cannot read /me.",
-                    ));
-                }
-                let user = tenant
-                    .user(&identity.oid)
-                    .ok_or_else(|| auth::unauthorized(call))?;
-                Ok(project(user, Collection::Users, &query))
-            }
-            "user" | "group" | "object" => {
-                let found = match call.route {
-                    "user" => tenant
-                        .user(&id)
-                        .or_else(|| tenant.user_by_principal_name(&id))
-                        .map(|r| (r, Collection::Users)),
-                    "group" => tenant
-                        .resource(Collection::Groups, &id)
-                        .map(|r| (r, Collection::Groups)),
-                    _ => object(tenant, &id),
-                };
-                let (resource, kind) = found.ok_or_else(|| {
-                    error(
-                        call,
-                        StatusCode::NOT_FOUND,
-                        "Request_ResourceNotFound",
-                        "The requested resource was not found.",
-                    )
-                })?;
-                Ok(project(resource, kind, &query))
-            }
-            route if route.ends_with("-member") || route.ends_with("-transitive") => {
-                membership::read(call, tenant, &id, &query)
-            }
-            route if route.ends_with("-check") || route.ends_with("-get") => {
-                membership::action(call, tenant, &id)
-            }
-            _ => Err(unsupported(call, "This Graph operation is not modeled.")),
+            let values = tenant
+                .resources(collection)
+                .filter(|r| query.matches(r.graph()))
+                .map(|r| project(r, collection, &query))
+                .collect();
+            collection_page(call, &query, values)
         }
+        "me" => {
+            if !identity.delegated {
+                return Err(unsupported(
+                    call,
+                    "Application permissions cannot read /me.",
+                ));
+            }
+            let user = tenant
+                .user(&identity.oid)
+                .ok_or_else(|| auth::unauthorized(call))?;
+            Ok(project(user, Collection::Users, &query))
+        }
+        "user" | "group" | "object" => {
+            let found = match call.route {
+                "user" => tenant
+                    .user(&id)
+                    .or_else(|| tenant.user_by_principal_name(&id))
+                    .map(|r| (r, Collection::Users)),
+                "group" => tenant
+                    .resource(Collection::Groups, &id)
+                    .map(|r| (r, Collection::Groups)),
+                _ => object(tenant, &id),
+            };
+            let (resource, kind) = found.ok_or_else(|| not_found(call, &id))?;
+            Ok(project(resource, kind, &query))
+        }
+        route if route.ends_with("-member") || route.ends_with("-transitive") => {
+            membership::read(call, tenant, &id, &query)
+        }
+        route if route.ends_with("-check") || route.ends_with("-get") => {
+            membership::action(call, tenant, &id)
+        }
+        _ => Err(unsupported(call, "This Graph operation is not modeled.")),
     }
 }
 
@@ -103,10 +112,101 @@ fn object<'a>(tenant: &'a Tenant, id: &str) -> Option<(&'a Resource, Collection)
     })
 }
 
+/// The properties that List users, Get user and `/me` return without `$select`:
+/// <https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#optional-query-parameters>.
+const USER_DEFAULTS: [&str; 11] = [
+    "businessPhones",
+    "displayName",
+    "givenName",
+    "id",
+    "jobTitle",
+    "mail",
+    "mobilePhone",
+    "officeLocation",
+    "preferredLanguage",
+    "surname",
+    "userPrincipalName",
+];
+
+/// The group properties marked "Returned by default" on the group resource page:
+/// <https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0#properties>.
+const GROUP_DEFAULTS: [&str; 29] = [
+    "classification",
+    "createdDateTime",
+    "description",
+    "displayName",
+    "expirationDateTime",
+    "groupTypes",
+    "id",
+    "isAssignableToRole",
+    "mail",
+    "mailEnabled",
+    "mailNickname",
+    "membershipRule",
+    "membershipRuleProcessingState",
+    "onPremisesDomainName",
+    "onPremisesLastSyncDateTime",
+    "onPremisesNetBiosName",
+    "onPremisesProvisioningErrors",
+    "onPremisesSamAccountName",
+    "onPremisesSecurityIdentifier",
+    "onPremisesSyncEnabled",
+    "preferredDataLocation",
+    "preferredLanguage",
+    "proxyAddresses",
+    "renewedDateTime",
+    "resourceProvisioningOptions",
+    "securityEnabled",
+    "securityIdentifier",
+    "theme",
+    "visibility",
+];
+
+/// The user properties that List users can't return, which `$select` on `/users` answers with
+/// `501 Not Implemented`
+/// (<https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#response>).
+const SINGLE_USER_ONLY: [&str; 11] = [
+    "aboutMe",
+    "birthday",
+    "hireDate",
+    "interests",
+    "mySite",
+    "pastProjects",
+    "preferredName",
+    "responsibilities",
+    "schools",
+    "skills",
+    "mailboxSettings",
+];
+
+/// Graph's error for a user, group or directory object in the path that doesn't exist. Microsoft
+/// Learn shows this code and message for `GET /v1.0/users/{upn}`
+/// (<https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user>),
+/// and a maintainer reproduced them for a missing user's `memberOf`
+/// (<https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435>), with status 404 in
+/// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290>. Groups and other directory
+/// objects get the same answer by inference.
+fn not_found(call: &Call<'_>, id: &str) -> Response {
+    error(
+        call,
+        StatusCode::NOT_FOUND,
+        "Request_ResourceNotFound",
+        &format!(
+            "Resource '{id}' does not exist or one of its queried reference-property objects are not present."
+        ),
+    )
+}
+
 fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value {
     let mut value = resource.graph().clone();
     if let Some(fields) = &query.select {
         value.retain(|name, _| fields.contains(name) || name == "id");
+    } else {
+        let defaults: &[&str] = match kind {
+            Collection::Users => &USER_DEFAULTS,
+            _ => &GROUP_DEFAULTS,
+        };
+        value.retain(|name, _| defaults.contains(&name.as_str()));
     }
     value.insert(
         "@odata.type".into(),
@@ -278,6 +378,213 @@ impl Provider for Graph {
         match self.serve(call) {
             Ok(value) => response(StatusCode::OK, &value),
             Err(error) => error,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The answers after authentication, read from the offline harness seed.
+
+    use azure_double_directory::Directory;
+    use azure_double_provider::http::{Method, StatusCode};
+    use azure_double_provider::{Call, Host, Origins, Request};
+    use serde_json::{Map, Value};
+
+    use super::{USER_DEFAULTS, answer, auth::Identity};
+
+    const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
+    const ALEX: &str = "4d743db0-1f43-4957-a6f2-97959524a0d9";
+    const ADMINS: &str = "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241";
+    const ABSENT: &str = "0b7d5e4f-3a6e-4c1d-9f2a-6c3b8e1d2f40";
+
+    fn identity() -> Identity {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../azure-double-directory/tests/seed/contoso.json");
+        let text = std::fs::read_to_string(path).expect("the seed is readable");
+        let seed: Map<String, Value> = serde_json::from_str(&text).expect("the seed is JSON");
+        let directory = Directory::new();
+        directory.import(&seed, None).expect("the seed imports");
+        Identity {
+            tenant: directory.tenant(TENANT).expect("the seed's tenant"),
+            oid: ALEX.to_owned(),
+            delegated: true,
+        }
+    }
+
+    /// Answers `method path` for route `route`, with `id` captured from the path.
+    fn call(
+        route: &'static str,
+        method: Method,
+        path: &str,
+        id: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let request: Request = azure_double_provider::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(if route.ends_with("-check") {
+                format!(r#"{{"groupIds":["{ADMINS}"]}}"#).into()
+            } else if route.ends_with("-get") {
+                r#"{"securityEnabledOnly":false}"#.into()
+            } else {
+                Vec::new().into()
+            })
+            .expect("a valid request");
+        let params: Vec<(&'static str, String)> =
+            id.map(|id| vec![("id", id.to_owned())]).unwrap_or_default();
+        let origins = Origins::new(vec![(Host::Graph, "https://graph.microsoft.com/".into())]);
+        let call = Call {
+            route,
+            params: &params,
+            request: &request,
+            origins: &origins,
+        };
+        match answer(&call, &identity()) {
+            Ok(value) => (StatusCode::OK, value),
+            Err(response) => (
+                response.status(),
+                serde_json::from_slice(response.body()).expect("a JSON error body"),
+            ),
+        }
+    }
+
+    fn keys(value: &Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .expect("a JSON object")
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !key.starts_with('@'))
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    fn assert_user_defaults(user: &Value) {
+        for key in keys(user) {
+            assert!(
+                USER_DEFAULTS.contains(&key),
+                "{key} is not a default property: {user}"
+            );
+        }
+        assert_eq!(user["id"].as_str().map(str::len), Some(36), "{user}");
+    }
+
+    /// The not-found error that Microsoft Learn shows for `GET /v1.0/users/{upn}` on a user that
+    /// doesn't exist:
+    /// <https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user>.
+    fn assert_not_found(status: StatusCode, body: &Value, id: &str) {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "Request_ResourceNotFound", "{body}");
+        assert_eq!(
+            body["error"]["message"],
+            format!(
+                "Resource '{id}' does not exist or one of its queried reference-property objects are not present."
+            ),
+            "{body}"
+        );
+        assert!(
+            body["error"]["innerError"]["request-id"].is_string(),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_missing_user_gets_graphs_documented_not_found_error() {
+        let (status, body) = call(
+            "user",
+            Method::GET,
+            &format!("/v1.0/users/{ABSENT}"),
+            Some(ABSENT),
+        );
+        assert_not_found(status, &body, ABSENT);
+        let upn = "nobody@contoso.example";
+        let (status, body) = call(
+            "user",
+            Method::GET,
+            &format!("/v1.0/users/{upn}"),
+            Some(upn),
+        );
+        assert_not_found(status, &body, upn);
+    }
+
+    #[test]
+    fn a_missing_users_memberof_gets_graphs_documented_not_found_error() {
+        let path = format!("/v1.0/users/{ABSENT}/memberOf");
+        let (status, body) = call("user-member", Method::GET, &path, Some(ABSENT));
+        assert_not_found(status, &body, ABSENT);
+    }
+
+    #[test]
+    fn users_without_select_return_only_the_default_properties() {
+        let (status, list) = call("users", Method::GET, "/v1.0/users", None);
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let users = list["value"].as_array().expect("a user collection");
+        assert_ne!(users.len(), 0);
+        users.iter().for_each(assert_user_defaults);
+        let (_, user) = call(
+            "user",
+            Method::GET,
+            &format!("/v1.0/users/{ALEX}"),
+            Some(ALEX),
+        );
+        assert_user_defaults(&user);
+        assert_eq!(user["userPrincipalName"], "alex.admin@contoso.example");
+        let (_, me) = call("me", Method::GET, "/v1.0/me", None);
+        assert_user_defaults(&me);
+    }
+
+    #[test]
+    fn select_still_returns_a_non_default_user_property() {
+        let path = format!("/v1.0/users/{ALEX}?$select=id,accountEnabled,userType");
+        let (status, user) = call("user", Method::GET, &path, Some(ALEX));
+        assert_eq!(status, StatusCode::OK, "{user}");
+        assert_eq!(keys(&user), ["accountEnabled", "id", "userType"]);
+    }
+
+    /// "Attempting to use `$select` on the `/users` collection to retrieve properties that can't
+    /// be returned within a user collection ... returns a `501 Not Implemented` error code."
+    /// (List users, Response.)
+    #[test]
+    fn the_users_list_refuses_single_user_properties_with_501() {
+        for property in [
+            "aboutMe",
+            "birthday",
+            "hireDate",
+            "interests",
+            "mySite",
+            "pastProjects",
+            "preferredName",
+            "responsibilities",
+            "schools",
+            "skills",
+            "mailboxSettings",
+        ] {
+            let path = format!("/v1.0/users?$select=id,{property}");
+            let (status, body) = call("users", Method::GET, &path, None);
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{property}: {body}");
+        }
+        let path = format!("/v1.0/users/{ALEX}?$select=id,aboutMe");
+        let (status, body) = call("user", Method::GET, &path, Some(ALEX));
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// No published contract or recorded result shows what Graph returns for a membership action
+    /// on an object that doesn't exist, so the emulator reports it as not modeled.
+    #[test]
+    fn membership_actions_on_a_missing_object_are_not_modeled() {
+        for (route, path) in [
+            ("user-check", "users/{id}/checkMemberGroups"),
+            ("group-check", "groups/{id}/checkMemberGroups"),
+            ("object-check", "directoryObjects/{id}/checkMemberGroups"),
+            ("user-get", "users/{id}/getMemberGroups"),
+            ("group-get", "groups/{id}/getMemberGroups"),
+            ("object-get", "directoryObjects/{id}/getMemberGroups"),
+        ] {
+            let path = format!("/v1.0/{}", path.replace("{id}", ABSENT));
+            let (status, body) = call(route, Method::POST, &path, Some(ABSENT));
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
+            assert_eq!(body["error"]["code"], "NotImplemented", "{route}: {body}");
         }
     }
 }
