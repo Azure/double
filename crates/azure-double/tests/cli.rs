@@ -51,28 +51,57 @@ fn run_directory_check(file: &DirectoryFile) -> Output {
 fn valid_directory(password: &str) -> serde_json::Value {
     serde_json::json!({
         "tenants": [{
-            "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
-            "domain": "home.test",
-            "displayName": "Home",
+            "organization": {
+                "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
+                "displayName": "Home",
+                "verifiedDomains": [{
+                    "capabilities": "Email, OfficeCommunicationsOnline",
+                    "isDefault": true,
+                    "isInitial": true,
+                    "name": "home.test",
+                    "type": "Managed"
+                }]
+            },
             "users": [{
                 "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
                 "userPrincipalName": "member@home.test",
                 "displayName": "Member",
-                "password": password
+                "accountEnabled": true,
+                "mailNickname": "home-user",
+                "passwordProfile": {
+                    "password": password,
+                    "forceChangePasswordNextSignIn": true
+                }
             }],
             "groups": [{
                 "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
                 "displayName": "Administrators",
                 "mailNickname": "administrators",
+                "mailEnabled": false,
                 "securityEnabled": true,
-                "members": ["e89b2e30-8b27-434e-886e-ab6c6ded30cb"]
+                "members": [{
+                    "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb"
+                }]
             }],
             "applications": [{
+                "id": "d302a4d5-f369-4a90-97d8-43521d09c12e",
                 "appId": "4011f379-f70e-4593-837d-9a40242fb760",
                 "displayName": "Web app",
-                "redirectUris": ["http://localhost:5080/signin-oidc"],
-                "certificates": [],
-                "graphApplicationPermissions": ["User.Read.All"]
+                "web": {
+                    "redirectUris": ["http://localhost:5080/signin-oidc"]
+                },
+                "keyCredentials": [{
+                    "keyId": "c0fd8166-d256-4c8a-9b82-d62dff44d8e5",
+                    "type": "AsymmetricX509Cert",
+                    "usage": "Verify"
+                }],
+                "requiredResourceAccess": [{
+                    "resourceAppId": "00000003-0000-0000-c000-000000000000",
+                    "resourceAccess": [{
+                        "id": "df021288-bdef-4463-88db-98f22de89214",
+                        "type": "Role"
+                    }]
+                }]
             }]
         }]
     })
@@ -227,21 +256,21 @@ fn assert_rejected(case: &str, directory: &serde_json::Value, expected: &[&str])
 /// is allowed because those IDs only need to be unique in their own tenant.
 fn second_tenant(directory: &serde_json::Value, id: &str, domain: &str) -> serde_json::Value {
     let mut tenant = directory["tenants"][0].clone();
-    tenant["id"] = serde_json::json!(id);
-    tenant["domain"] = serde_json::json!(domain);
+    tenant["organization"]["id"] = serde_json::json!(id);
+    tenant["organization"]["verifiedDomains"][0]["name"] = serde_json::json!(domain);
     tenant
 }
 
 #[test]
 fn directory_check_rejects_broken_membership_without_leaking_values() {
     let mut directory = valid_directory("broken-membership-password");
-    directory["tenants"][0]["groups"][0]["members"][0] =
+    directory["tenants"][0]["groups"][0]["members"][0]["id"] =
         serde_json::json!("1357d8f2-ac4a-451d-8017-ea8d6c296fb8");
 
     assert_rejected(
         "member ID that no user or group has",
         &directory,
-        &["tenants[0].groups[0].members[0]: no user or group has this ID"],
+        &["tenants[0].groups[0].members[0].id: no user or group has this ID"],
     );
 }
 
@@ -255,8 +284,8 @@ fn directory_check_accepts_ids_that_differ_only_across_tenants() {
     );
     directory["tenants"].as_array_mut().unwrap().push(tenant);
     directory["tenants"][0]["groups"][0]["members"] = serde_json::json!([
-        "E89B2E30-8B27-434E-886E-AB6C6DED30CB",
-        "3b200c10-c256-4a6e-ab17-77b4b5825602"
+        {"id": "E89B2E30-8B27-434E-886E-AB6C6DED30CB"},
+        {"id": "3b200c10-c256-4a6e-ab17-77b4b5825602"}
     ]);
     let file = DirectoryFile::from_value(&directory);
     let output = run_directory_check(&file);
@@ -290,32 +319,38 @@ fn directory_check_names_every_unknown_field_without_its_value() {
     let mut directory = valid_directory("unknown-fields-password");
     directory["extra"] = serde_json::json!("root-extra-value");
     let tenant = &mut directory["tenants"][0];
-    tenant["tenantType"] = serde_json::json!("tenant-extra-value");
-    tenant["users"][0]["accountEnabled"] = serde_json::json!("user-extra-value");
+    tenant["domain"] = serde_json::json!("tenant-extra-value");
+    tenant["users"][0]["password"] = serde_json::json!("user-extra-value");
     tenant["groups"][0]["visibility"] = serde_json::json!(["group-extra-value"]);
-    tenant["applications"][0]["signInAudience"] =
-        serde_json::json!({ "audience": "application-extra-value" });
+    tenant["applications"][0]["redirectUris"] =
+        serde_json::json!(["application-extra-redirect-uri"]);
+    tenant["applications"][0]["certificates"] =
+        serde_json::json!([{ "value": "application-extra-value" }]);
+    tenant["applications"][0]["graphApplicationPermissions"] =
+        serde_json::json!(["permission-extra-value"]);
 
     assert_rejected(
         "unknown field on every object",
         &directory,
         &[
             "extra: unknown field",
-            "tenants[0].tenantType: unknown field",
-            "tenants[0].users[0].accountEnabled: unknown field",
+            "tenants[0].domain: unknown field",
+            "tenants[0].users[0].password: unknown field",
             "tenants[0].groups[0].visibility: unknown field",
-            "tenants[0].applications[0].signInAudience: unknown field",
+            "tenants[0].applications[0].certificates: unknown field",
+            "tenants[0].applications[0].graphApplicationPermissions: unknown field",
+            "tenants[0].applications[0].redirectUris: unknown field",
         ],
     );
 
-    directory["tenants"][0]["users"][0]["id"] = serde_json::json!("user-id-not-a-guid");
+    directory["tenants"][0]["users"][0]["id"] = serde_json::json!(784);
     assert_rejected(
         "unknown fields before a rule violation",
         &directory,
         &[
             "extra: unknown field",
-            "tenants[0].tenantType: unknown field",
-            "tenants[0].users[0].accountEnabled: unknown field",
+            "tenants[0].domain: unknown field",
+            "tenants[0].users[0].password: unknown field",
             "tenants[0].users[0].id: expected a GUID string",
         ],
     );
@@ -382,91 +417,156 @@ fn directory_check_rejects_each_root_rule_by_field_path() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::semicolon_if_nothing_returned,
+    reason = "Keep the complete per-field rejection matrix explicit in one table."
+)]
 fn directory_check_rejects_each_tenant_rule_by_field_path() {
     assert_each_rejected(&[
         (
             "tenant that is not an object",
-            |d| set(d, "/tenants/0", serde_json::json!("tenant-not-an-object")),
+            |d| set(d, "/tenants/0", serde_json::json!("not-an-object")),
             "tenants[0]: expected an object",
         ),
         (
-            "tenant ID that is not a GUID",
+            "organization that is not an object",
             |d| {
                 set(
                     d,
-                    "/tenants/0/id",
+                    "/tenants/0/organization",
+                    serde_json::json!("not-an-object"),
+                )
+            },
+            "tenants[0].organization: expected an object",
+        ),
+        (
+            "organization ID that is not a string",
+            |d| set(d, "/tenants/0/organization/id", serde_json::json!(784)),
+            "tenants[0].organization.id: expected a GUID string",
+        ),
+        (
+            "organization ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/organization/id",
                     serde_json::json!("tenant-id-not-a-guid"),
-                );
+                )
             },
-            "tenants[0].id: expected a GUID string",
+            "tenants[0].organization.id: expected a GUID string",
         ),
         (
-            "tenant ID with a non-hex digit",
+            "organization ID with a non-hex digit",
             |d| {
                 set(
                     d,
-                    "/tenants/0/id",
+                    "/tenants/0/organization/id",
                     serde_json::json!("784a16c7-f35a-4302-aea4-6f8c3619f42g"),
-                );
+                )
             },
-            "tenants[0].id: expected a GUID string",
+            "tenants[0].organization.id: expected a GUID string",
         ),
         (
-            "tenant ID with a misplaced hyphen",
+            "organization ID with a misplaced hyphen",
             |d| {
                 set(
                     d,
-                    "/tenants/0/id",
+                    "/tenants/0/organization/id",
                     serde_json::json!("784a16c7f-35a-4302-aea4-6f8c3619f42c"),
-                );
+                )
             },
-            "tenants[0].id: expected a GUID string",
+            "tenants[0].organization.id: expected a GUID string",
         ),
         (
-            "tenant ID that is a number",
-            |d| set(d, "/tenants/0/id", serde_json::json!(784)),
-            "tenants[0].id: expected a GUID string",
-        ),
-        (
-            "duplicate tenant ID in another case",
+            "duplicate organization ID in another case",
             |d| {
                 let tenant = second_tenant(d, "784A16C7-F35A-4302-AEA4-6F8C3619F42C", "away.test");
                 push(d, "/tenants", tenant);
             },
-            "tenants[1].id: duplicate tenant ID",
+            "tenants[1].organization.id: duplicate organization ID",
         ),
         (
-            "missing tenant domain",
-            |d| without(d, "/tenants/0", "domain"),
-            "tenants[0].domain: required field is missing",
+            "missing verifiedDomains",
+            |d| without(d, "/tenants/0/organization", "verifiedDomains"),
+            "tenants[0].organization.verifiedDomains: required field is missing",
         ),
         (
-            "blank tenant domain",
-            |d| set(d, "/tenants/0/domain", serde_json::json!(" \t ")),
-            "tenants[0].domain: expected a non-empty string",
+            "verifiedDomains that is not an array",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/organization/verifiedDomains",
+                    serde_json::json!("not-an-array"),
+                );
+            },
+            "tenants[0].organization.verifiedDomains: expected an array",
         ),
         (
-            "duplicate tenant domain in another case",
+            "organization without a verified domain",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/organization/verifiedDomains",
+                    serde_json::json!([]),
+                )
+            },
+            "tenants[0].organization.verifiedDomains: expected at least one domain",
+        ),
+        (
+            "verified domain that is not an object",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/organization/verifiedDomains/0",
+                    serde_json::json!("not-an-object"),
+                );
+            },
+            "tenants[0].organization.verifiedDomains[0]: expected an object",
+        ),
+        (
+            "missing verified domain name",
+            |d| without(d, "/tenants/0/organization/verifiedDomains/0", "name"),
+            "tenants[0].organization.verifiedDomains[0].name: required field is missing",
+        ),
+        (
+            "blank verified domain name",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/organization/verifiedDomains/0/name",
+                    serde_json::json!(" \t "),
+                )
+            },
+            "tenants[0].organization.verifiedDomains[0].name: expected a non-empty string",
+        ),
+        (
+            "duplicate verified domain in another case",
             |d| {
                 let tenant = second_tenant(d, "0b8d2f3e-5a41-4c7e-9d26-1f0a8b7c6e54", "HOME.TEST");
                 push(d, "/tenants", tenant);
             },
-            "tenants[1].domain: duplicate tenant domain",
+            "tenants[1].organization.verifiedDomains[0].name: duplicate verified domain",
         ),
         (
-            "blank tenant display name",
-            |d| set(d, "/tenants/0/displayName", serde_json::json!("")),
-            "tenants[0].displayName: expected a non-empty string",
-        ),
-        (
-            "users that is not an array",
+            "blank organization display name",
             |d| {
                 set(
                     d,
-                    "/tenants/0/users",
-                    serde_json::json!("users-not-an-array"),
-                );
+                    "/tenants/0/organization/displayName",
+                    serde_json::json!(""),
+                )
             },
+            "tenants[0].organization.displayName: expected a non-empty string",
+        ),
+        (
+            "missing organization display name",
+            |d| without(d, "/tenants/0/organization", "displayName"),
+            "tenants[0].organization.displayName: required field is missing",
+        ),
+        (
+            "users that is not an array",
+            |d| set(d, "/tenants/0/users", serde_json::json!("not-an-array")),
             "tenants[0].users: expected an array",
         ),
         (
@@ -483,18 +583,22 @@ fn directory_check_rejects_each_tenant_rule_by_field_path() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::semicolon_if_nothing_returned,
+    reason = "Keep the complete per-field rejection matrix explicit in one table."
+)]
 fn directory_check_rejects_each_user_rule_by_field_path() {
     assert_each_rejected(&[
         (
             "user that is not an object",
-            |d| {
-                set(
-                    d,
-                    "/tenants/0/users/0",
-                    serde_json::json!("user-not-an-object"),
-                );
-            },
+            |d| set(d, "/tenants/0/users/0", serde_json::json!("not-an-object")),
             "tenants[0].users[0]: expected an object",
+        ),
+        (
+            "user ID that is not a string",
+            |d| set(d, "/tenants/0/users/0/id", serde_json::json!(784)),
+            "tenants[0].users[0].id: expected a GUID string",
         ),
         (
             "user ID that is not a GUID",
@@ -503,7 +607,7 @@ fn directory_check_rejects_each_user_rule_by_field_path() {
                     d,
                     "/tenants/0/users/0/id",
                     serde_json::json!("user-id-not-a-guid"),
-                );
+                )
             },
             "tenants[0].users[0].id: expected a GUID string",
         ),
@@ -523,7 +627,7 @@ fn directory_check_rejects_each_user_rule_by_field_path() {
                     d,
                     "/tenants/0/users/0/userPrincipalName",
                     serde_json::json!("   "),
-                );
+                )
             },
             "tenants[0].users[0].userPrincipalName: expected a non-empty string",
         ),
@@ -533,37 +637,95 @@ fn directory_check_rejects_each_user_rule_by_field_path() {
             "tenants[0].users[0].displayName: required field is missing",
         ),
         (
+            "accountEnabled that is not a boolean",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/accountEnabled",
+                    serde_json::json!("true"),
+                )
+            },
+            "tenants[0].users[0].accountEnabled: expected a boolean",
+        ),
+        (
+            "missing accountEnabled",
+            |d| without(d, "/tenants/0/users/0", "accountEnabled"),
+            "tenants[0].users[0].accountEnabled: required field is missing",
+        ),
+        (
+            "missing mailNickname",
+            |d| without(d, "/tenants/0/users/0", "mailNickname"),
+            "tenants[0].users[0].mailNickname: required field is missing",
+        ),
+        (
+            "missing passwordProfile",
+            |d| without(d, "/tenants/0/users/0", "passwordProfile"),
+            "tenants[0].users[0].passwordProfile: required field is missing",
+        ),
+        (
+            "passwordProfile that is not an object",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/passwordProfile",
+                    serde_json::json!("not-an-object"),
+                )
+            },
+            "tenants[0].users[0].passwordProfile: expected an object",
+        ),
+        (
             "password that is not a string",
             |d| {
                 set(
                     d,
-                    "/tenants/0/users/0/password",
+                    "/tenants/0/users/0/passwordProfile/password",
                     serde_json::json!({ "value": "password-in-an-object" }),
-                );
+                )
             },
-            "tenants[0].users[0].password: expected a string",
+            "tenants[0].users[0].passwordProfile.password: expected a string",
         ),
         (
             "blank password",
-            |d| set(d, "/tenants/0/users/0/password", serde_json::json!("\n")),
-            "tenants[0].users[0].password: expected a non-empty string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/passwordProfile/password",
+                    serde_json::json!("\n"),
+                )
+            },
+            "tenants[0].users[0].passwordProfile.password: expected a non-empty string",
+        ),
+        (
+            "password profile flag that is not a boolean",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/users/0/passwordProfile/forceChangePasswordNextSignIn",
+                    serde_json::json!("true"),
+                )
+            },
+            "tenants[0].users[0].passwordProfile.forceChangePasswordNextSignIn: expected a boolean",
         ),
     ]);
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::semicolon_if_nothing_returned,
+    reason = "Keep the complete per-field rejection matrix explicit in one table."
+)]
 fn directory_check_rejects_each_group_rule_by_field_path() {
     assert_each_rejected(&[
         (
             "group that is not an object",
-            |d| {
-                set(
-                    d,
-                    "/tenants/0/groups/0",
-                    serde_json::json!(["group-not-an-object"]),
-                );
-            },
+            |d| set(d, "/tenants/0/groups/0", serde_json::json!("not-an-object")),
             "tenants[0].groups[0]: expected an object",
+        ),
+        (
+            "group ID that is not a string",
+            |d| set(d, "/tenants/0/groups/0/id", serde_json::json!(784)),
+            "tenants[0].groups[0].id: expected a GUID string",
         ),
         (
             "group ID that is not a GUID",
@@ -572,7 +734,7 @@ fn directory_check_rejects_each_group_rule_by_field_path() {
                     d,
                     "/tenants/0/groups/0/id",
                     serde_json::json!("group-id-not-a-guid"),
-                );
+                )
             },
             "tenants[0].groups[0].id: expected a GUID string",
         ),
@@ -583,7 +745,7 @@ fn directory_check_rejects_each_group_rule_by_field_path() {
                     d,
                     "/tenants/0/groups/0/id",
                     serde_json::json!("E89B2E30-8B27-434E-886E-AB6C6DED30CB"),
-                );
+                )
             },
             "tenants[0].groups[0].id: duplicate object ID",
         ),
@@ -598,6 +760,22 @@ fn directory_check_rejects_each_group_rule_by_field_path() {
             "tenants[0].groups[0].mailNickname: required field is missing",
         ),
         (
+            "missing mailEnabled",
+            |d| without(d, "/tenants/0/groups/0", "mailEnabled"),
+            "tenants[0].groups[0].mailEnabled: required field is missing",
+        ),
+        (
+            "mailEnabled that is a string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/mailEnabled",
+                    serde_json::json!("not-a-boolean"),
+                )
+            },
+            "tenants[0].groups[0].mailEnabled: expected a boolean",
+        ),
+        (
             "missing securityEnabled",
             |d| without(d, "/tenants/0/groups/0", "securityEnabled"),
             "tenants[0].groups[0].securityEnabled: required field is missing",
@@ -609,7 +787,7 @@ fn directory_check_rejects_each_group_rule_by_field_path() {
                     d,
                     "/tenants/0/groups/0/securityEnabled",
                     serde_json::json!("true"),
-                );
+                )
             },
             "tenants[0].groups[0].securityEnabled: expected a boolean",
         ),
@@ -619,21 +797,54 @@ fn directory_check_rejects_each_group_rule_by_field_path() {
                 set(
                     d,
                     "/tenants/0/groups/0/members",
-                    serde_json::json!("members-not-an-array"),
-                );
+                    serde_json::json!("not-an-array"),
+                )
             },
             "tenants[0].groups[0].members: expected an array",
         ),
         (
-            "member that is not a GUID",
+            "member that is not an object",
             |d| {
                 set(
                     d,
                     "/tenants/0/groups/0/members/0",
-                    serde_json::json!("member-not-a-guid"),
-                );
+                    serde_json::json!("not-an-object"),
+                )
             },
-            "tenants[0].groups[0].members[0]: expected a GUID string",
+            "tenants[0].groups[0].members[0]: expected an object",
+        ),
+        (
+            "member ID that is not a string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/members/0/id",
+                    serde_json::json!(784),
+                )
+            },
+            "tenants[0].groups[0].members[0].id: expected a GUID string",
+        ),
+        (
+            "member ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/members/0/id",
+                    serde_json::json!("member-not-a-guid"),
+                )
+            },
+            "tenants[0].groups[0].members[0].id: expected a GUID string",
+        ),
+        (
+            "members as bare IDs instead of directory-object references",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/groups/0/members",
+                    serde_json::json!(["e89b2e30-8b27-434e-886e-ab6c6ded30cb"]),
+                )
+            },
+            "tenants[0].groups[0].members[0]: expected an object",
         ),
         (
             "member from another tenant",
@@ -646,16 +857,21 @@ fn directory_check_rejects_each_group_rule_by_field_path() {
                 push(d, "/tenants", tenant);
                 set(
                     d,
-                    "/tenants/0/groups/0/members/0",
+                    "/tenants/0/groups/0/members/0/id",
                     serde_json::json!(away_user),
                 );
             },
-            "tenants[0].groups[0].members[0]: no user or group has this ID",
+            "tenants[0].groups[0].members[0].id: no user or group has this ID",
         ),
     ]);
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::semicolon_if_nothing_returned,
+    reason = "Keep the complete per-field rejection matrix explicit in one table."
+)]
 fn directory_check_rejects_each_application_rule_by_field_path() {
     assert_each_rejected(&[
         (
@@ -664,20 +880,45 @@ fn directory_check_rejects_each_application_rule_by_field_path() {
                 set(
                     d,
                     "/tenants/0/applications/0",
-                    serde_json::json!("app-not-an-object"),
-                );
+                    serde_json::json!("not-an-object"),
+                )
             },
             "tenants[0].applications[0]: expected an object",
         ),
         (
-            "application ID that is not a GUID",
+            "missing application object ID",
+            |d| without(d, "/tenants/0/applications/0", "id"),
+            "tenants[0].applications[0].id: required field is missing",
+        ),
+        (
+            "application object ID that is not a string",
+            |d| set(d, "/tenants/0/applications/0/id", serde_json::json!(784)),
+            "tenants[0].applications[0].id: expected a GUID string",
+        ),
+        (
+            "missing application client ID",
+            |d| without(d, "/tenants/0/applications/0", "appId"),
+            "tenants[0].applications[0].appId: required field is missing",
+        ),
+        (
+            "application ID that is not a string",
+            |d| set(d, "/tenants/0/applications/0/appId", serde_json::json!(784)),
+            "tenants[0].applications[0].appId: expected a GUID string",
+        ),
+        (
+            "application client ID that is not a GUID",
             |d| {
                 set(
                     d,
                     "/tenants/0/applications/0/appId",
                     serde_json::json!("app-id-not-a-guid"),
-                );
+                )
             },
+            "tenants[0].applications[0].appId: expected a GUID string",
+        ),
+        (
+            "blank application client ID",
+            |d| set(d, "/tenants/0/applications/0/appId", serde_json::json!(" ")),
             "tenants[0].applications[0].appId: expected a GUID string",
         ),
         (
@@ -696,7 +937,7 @@ fn directory_check_rejects_each_application_rule_by_field_path() {
                     d,
                     "/tenants/0/applications/0/displayName",
                     serde_json::json!("\t"),
-                );
+                )
             },
             "tenants[0].applications[0].displayName: expected a non-empty string",
         ),
@@ -705,33 +946,129 @@ fn directory_check_rejects_each_application_rule_by_field_path() {
             |d| {
                 set(
                     d,
-                    "/tenants/0/applications/0/redirectUris/0",
+                    "/tenants/0/applications/0/web/redirectUris/0",
                     serde_json::json!(" "),
-                );
+                )
             },
-            "tenants[0].applications[0].redirectUris[0]: expected a non-empty string",
+            "tenants[0].applications[0].web.redirectUris[0]: expected a non-empty string",
         ),
         (
-            "certificate that is not a string",
+            "web that is not an object",
             |d| {
                 set(
                     d,
-                    "/tenants/0/applications/0/certificates",
-                    serde_json::json!([7]),
-                );
+                    "/tenants/0/applications/0/web",
+                    serde_json::json!("not-an-object"),
+                )
             },
-            "tenants[0].applications[0].certificates[0]: expected a string",
+            "tenants[0].applications[0].web: expected an object",
         ),
         (
-            "permissions that is not an array",
+            "redirectUris outside the web object",
+            |d| {
+                d["tenants"][0]["applications"][0]["redirectUris"] =
+                    serde_json::json!(["https://example.test/callback"]);
+            },
+            "tenants[0].applications[0].redirectUris: unknown field",
+        ),
+        (
+            "key credentials that are not an array",
             |d| {
                 set(
                     d,
-                    "/tenants/0/applications/0/graphApplicationPermissions",
+                    "/tenants/0/applications/0/keyCredentials",
+                    serde_json::json!("not-an-array"),
+                )
+            },
+            "tenants[0].applications[0].keyCredentials: expected an array",
+        ),
+        (
+            "key credential that is not an object",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/keyCredentials/0",
+                    serde_json::json!("not-an-object"),
+                )
+            },
+            "tenants[0].applications[0].keyCredentials[0]: expected an object",
+        ),
+        (
+            "key credential ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/keyCredentials/0/keyId",
+                    serde_json::json!("not-a-guid"),
+                )
+            },
+            "tenants[0].applications[0].keyCredentials[0].keyId: expected a GUID string",
+        ),
+        (
+            "key credential type that is not a string",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/keyCredentials/0/type",
+                    serde_json::json!(7),
+                )
+            },
+            "tenants[0].applications[0].keyCredentials[0].type: expected a string",
+        ),
+        (
+            "blank key credential usage",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/keyCredentials/0/usage",
+                    serde_json::json!(" "),
+                )
+            },
+            "tenants[0].applications[0].keyCredentials[0].usage: expected a non-empty string",
+        ),
+        (
+            "required resource access with wrong type",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/requiredResourceAccess",
                     serde_json::json!("User.Read.All"),
-                );
+                )
             },
-            "tenants[0].applications[0].graphApplicationPermissions: expected an array",
+            "tenants[0].applications[0].requiredResourceAccess: expected an array",
+        ),
+        (
+            "resource access list that is not an array",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/requiredResourceAccess/0/resourceAccess",
+                    serde_json::json!("User.Read.All"),
+                )
+            },
+            "tenants[0].applications[0].requiredResourceAccess[0].resourceAccess: expected an array",
+        ),
+        (
+            "resource access ID that is not a GUID",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/requiredResourceAccess/0/resourceAccess/0/id",
+                    serde_json::json!("not-a-guid"),
+                )
+            },
+            "tenants[0].applications[0].requiredResourceAccess[0].resourceAccess[0].id: expected a GUID string",
+        ),
+        (
+            "resource access type outside the Graph values",
+            |d| {
+                set(
+                    d,
+                    "/tenants/0/applications/0/requiredResourceAccess/0/resourceAccess/0/type",
+                    serde_json::json!("Application"),
+                )
+            },
+            "tenants[0].applications[0].requiredResourceAccess[0].resourceAccess[0].type: expected Scope or Role",
         ),
     ]);
 }
