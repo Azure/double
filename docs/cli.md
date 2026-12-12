@@ -199,7 +199,7 @@ The [directory tests](../crates/azure-double/tests/directory.rs) run the check o
 
 ## Start Azure Double
 
-`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener unless HTTPS services [share a port](#share-a-port-among-https-services). A *listener* is one TCP port that accepts connections. Every listener binds only to `127.0.0.1`, the loopback address that only programs on the same machine can reach, except the [managed identity listener](#run-the-managed-identity-listener), which runs only when asked for and binds the address in its origin. By default each one speaks plain HTTP, which needs no certificate; [Serve a listener over HTTPS](#serve-a-listener-over-https) describes how to make a listener speak HTTPS instead. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own listener unless HTTPS services [share a port](#share-a-port-among-https-services). A *listener* is one TCP port that accepts connections. By default, every listener binds `127.0.0.1`, the loopback address that only programs on the same machine can reach, except the [managed identity listener](#run-the-managed-identity-listener), which runs only when asked for and binds the address its origin names. [Choose the addresses that listeners bind](#choose-the-addresses-that-listeners-bind) describes how to bind other addresses. By default each one speaks plain HTTP, which needs no certificate; [Serve a listener over HTTPS](#serve-a-listener-over-https) describes how to make a listener speak HTTPS instead. When every listener accepts connections, the command lists each endpoint and the Azure CLI commands that register those endpoints as a cloud, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 The following table lists the listeners. Each one uses a fixed port by default, so a cloud registered with the Azure CLI keeps working each time Azure Double starts. Set a port to `0` to let the operating system choose a free one.
 
@@ -241,7 +241,7 @@ For scripts, `--output json` writes one JSON object when every listener is ready
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
-{"endpoints":{"authority":"http://127.0.0.1:43229/","graph":"http://127.0.0.1:43167/","keyVault":"http://127.0.0.1:33551/","portal":"http://127.0.0.1:45957/","resourceManager":"http://127.0.0.1:34489/"},"hosts":[{"host":"127.0.0.1","port":45957,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":34489,"scheme":"http","service":"resourceManager"},{"host":"127.0.0.1","port":43229,"scheme":"http","service":"authority"},{"host":"127.0.0.1","port":43167,"scheme":"http","service":"graph"},{"host":"127.0.0.1","port":33551,"scheme":"http","service":"keyVault"}],"ready":true}
+{"endpoints":{"authority":"http://127.0.0.1:43229/","graph":"http://127.0.0.1:43167/","keyVault":"http://127.0.0.1:33551/","portal":"http://127.0.0.1:45957/","resourceManager":"http://127.0.0.1:34489/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":45957,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":34489,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":43229,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":43167,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":33551,"scheme":"http","service":"keyVault"}],"ready":true}
 ```
 
 `endpoints` maps each service to the address that clients use. `hosts` holds one entry for each service, in the order of the listener table, with these fields:
@@ -250,8 +250,9 @@ $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --
 |---|---|
 | `service` | `portal`, `resourceManager`, `authority`, `graph`, `keyVault`, or `managedIdentity` |
 | `scheme` | `http` or `https` |
-| `host` | The host name that clients use. `127.0.0.1` for a plain-HTTP listener. The managed identity listener uses the address in its origin, such as `169.254.169.254`. An HTTPS listener uses its origin's host, which can be a wildcard such as `*.vault.azure.net`. |
-| `port` | The port that the listener accepts connections on |
+| `host` | The host name that clients use. For a plain-HTTP listener, it's the first address that the listener binds, in the form a URL writes it, such as `127.0.0.1`, `[::1]`, or the managed identity listener's `169.254.169.254`; `127.0.0.1` stands for `0.0.0.0`, and `[::1]` for `::`. For an HTTPS listener, it's the origin's host, which can be a wildcard such as `*.vault.azure.net` |
+| `port` | The port that the listener accepts connections on, the same for each of its addresses |
+| `bind` | The addresses that the listener binds, such as `127.0.0.1` and `::1` |
 
 Services that [share a port](#share-a-port-among-https-services) each have their own entry, with the same port. The [managed identity listener](#run-the-managed-identity-listener) adds an entry last, and a `managedIdentity` object, when it runs.
 
@@ -327,7 +328,7 @@ The secret is 32 random hexadecimal digits, new each start, unless `--managed-id
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
-{"endpoints":{"authority":"http://127.0.0.1:37691/","graph":"http://127.0.0.1:40603/","keyVault":"http://127.0.0.1:46585/","managedIdentity":"http://127.0.0.1:36675/","portal":"http://127.0.0.1:38485/","resourceManager":"http://127.0.0.1:41845/"},"hosts":[{"host":"127.0.0.1","port":38485,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":41845,"scheme":"http","service":"resourceManager"},{"host":"127.0.0.1","port":37691,"scheme":"http","service":"authority"},{"host":"127.0.0.1","port":40603,"scheme":"http","service":"graph"},{"host":"127.0.0.1","port":46585,"scheme":"http","service":"keyVault"},{"host":"127.0.0.1","port":36675,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:36675/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true}
+{"endpoints":{"authority":"http://127.0.0.1:37691/","graph":"http://127.0.0.1:40603/","keyVault":"http://127.0.0.1:46585/","managedIdentity":"http://127.0.0.1:36675/","portal":"http://127.0.0.1:38485/","resourceManager":"http://127.0.0.1:41845/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":38485,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":41845,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":37691,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":40603,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":46585,"scheme":"http","service":"keyVault"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":36675,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:36675/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true}
 ```
 
 Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's environment. Leave `IDENTITY_SERVER_THUMBPRINT`, `MSI_ENDPOINT`, `MSI_SECRET`, and `IMDS_ENDPOINT` unset: with them, the clients choose Service Fabric, Cloud Shell, or Azure Arc instead of App Service. For IMDS, leave all of these unset, and `AZURE_POD_IDENTITY_AUTHORITY_HOST` too: with it, the clients send IMDS requests to its address instead of `169.254.169.254`. The banner says the same. The clients read these variables:
@@ -363,7 +364,7 @@ Some released clients refuse plain HTTP. They ask for sign-in metadata, keys, an
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
 
-An origin is `https://<host>` or `https://<host>:<port>`. The host can also be a *wildcard*: `*.` followed by a DNS name, such as `*.vault.azure.net`. A wildcard covers each name exactly one label below that DNS name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). Quote an origin with a wildcard, so that the shell passes the `*` through. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. The listener still binds only to `127.0.0.1`, and Azure Double doesn't resolve the host name, so a client must reach `127.0.0.1` through that name, for example through a hosts file entry or `curl --resolve`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit.
+An origin is `https://<host>` or `https://<host>:<port>`. The host can also be a *wildcard*: `*.` followed by a DNS name, such as `*.vault.azure.net`. A wildcard covers each name exactly one label below that DNS name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). Quote an origin with a wildcard, so that the shell passes the `*` through. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. Azure Double doesn't resolve the host name, so a client must resolve it to an address that the listener binds, such as `127.0.0.1`, for example through a hosts file entry or `curl --resolve`. When the host is `localhost` or a name under it, such as `*.vault.localhost`, the listener binds `::1` as well as `127.0.0.1`, because a client can resolve `localhost` to either address and try `::1` first. On a machine without the IPv6 loopback address, such as a container started with IPv6 turned off, it binds only `127.0.0.1`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit.
 
 In each TLS handshake, the client names the host it wants, through *server name indication* (SNI). Each HTTPS listener presents the certificate for that name:
 
@@ -421,7 +422,7 @@ For scripts, `--output json` reports each HTTPS endpoint by its origin, such as 
 
 These problems are usage errors, which exit with status `2`:
 
-- An origin that isn't `https://` followed by a host and an optional port. The host is a DNS name, a wildcard, or an IPv4 address. An IPv6 address such as `[::1]` is refused, because the listener binds only to `127.0.0.1`.
+- An origin that isn't `https://` followed by a host and an optional port. The host is a DNS name, a wildcard, or an IPv4 address. An IPv6 address such as `[::1]` is refused; use `localhost`, whose listener binds `::1` too.
 - A port option and an origin option for the same listener.
 - An origin whose host is neither `localhost` nor `127.0.0.1` and has no `--host-certificate` whose name is that host or a wildcard that covers it. A wildcard origin needs a `--host-certificate` with the same wildcard.
 - A `--host-certificate` when no listener has an origin.
@@ -503,7 +504,60 @@ how to fix it, please visit the webpage mentioned above.
 With `--output json`, the `hosts` array gives each service on the shared port its own entry:
 
 ```json
-{"endpoints":{"authority":"https://login.microsoftonline.com/","graph":"https://graph.microsoft.com/","keyVault":"https://*.vault.azure.net/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"host":"login.microsoftonline.com","port":443,"scheme":"https","service":"authority"},{"host":"graph.microsoft.com","port":443,"scheme":"https","service":"graph"},{"host":"*.vault.azure.net","port":443,"scheme":"https","service":"keyVault"}],"ready":true}
+{"endpoints":{"authority":"https://login.microsoftonline.com/","graph":"https://graph.microsoft.com/","keyVault":"https://*.vault.azure.net/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"login.microsoftonline.com","port":443,"scheme":"https","service":"authority"},{"bind":["127.0.0.1"],"host":"graph.microsoft.com","port":443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"*.vault.azure.net","port":443,"scheme":"https","service":"keyVault"}],"ready":true}
+```
+
+### Choose the addresses that listeners bind
+
+By default, every listener binds `127.0.0.1`, and an HTTPS listener whose host is `localhost` or a name under it also binds `::1`, so only programs on the same machine can reach Azure Double. A client in another container or on another machine can't. `--bind <address>` makes every listener except the portal's and the managed identity listener bind the IP address it names, in place of `127.0.0.1` and `::1`. Repeat it to bind more than one address. `0.0.0.0` stands for every IPv4 address on the machine, and `::` for every IPv6 address. A listener binds the same port on each address, and its IPv6 sockets accept only IPv6 connections, so `0.0.0.0` and `::` can share a port. To keep loopback as well, name it too, as in `--bind 127.0.0.1 --bind <address>`.
+
+The portal's listener binds `127.0.0.1` whatever `--bind` names, because it serves the [management API](management.md), which has no authentication. Any program that reaches the management API can change the tenant data and the fault rules of the running Azure Double ([CWE-306: Missing Authentication for Critical Functionality](https://cwe.mitre.org/data/definitions/306.html)).
+
+The [managed identity listener](#run-the-managed-identity-listener), when it runs, binds the address its origin names, such as `169.254.169.254` or a loopback address, whatever `--bind` names. Released clients look for the managed identity endpoints only at that address.
+
+The emulated services have no authentication either. A machine that reaches an address that `--bind` names beyond loopback can call them, so the command warns about each such address on standard error. In this run, every service but the portal accepts connections on every IPv4 and IPv6 address of the machine:
+
+```console
+$ ./target/debug/azure-double start --bind 0.0.0.0 --bind :: --output json
+Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
+Warning: --bind :: lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
+{"endpoints":{"authority":"http://127.0.0.1:7402/","graph":"http://127.0.0.1:7403/","keyVault":"http://127.0.0.1:7404/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7402,"scheme":"http","service":"authority"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7403,"scheme":"http","service":"graph"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7404,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+Each plain-HTTP endpoint names an address that clients on the same machine reach, and `bind` lists every address that the listener binds. A client on another machine uses an address of this machine in its place.
+
+In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. Then curl, trusting the installation root in `root.pem` that `azure-double certificate export` wrote, reaches it over IPv6 and over IPv4. This build has no Microsoft Graph provider, so the listener answers `501`:
+
+```console
+$ ./target/debug/azure-double start --graph-origin https://localhost:18443 --output json
+{"endpoints":{"authority":"http://127.0.0.1:7402/","graph":"https://localhost:18443/","keyVault":"http://127.0.0.1:7404/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7402,"scheme":"http","service":"authority"},{"bind":["127.0.0.1","::1"],"host":"localhost","port":18443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7404,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+```console
+$ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -6 https://localhost:18443/v1.0/me
+501
+$ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -4 https://localhost:18443/v1.0/me
+501
+```
+
+These problems are usage errors, which exit with status `2`:
+
+- A `--bind` value that isn't an IPv4 or IPv6 address, such as a host name.
+- An IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`. Give its IPv4 form, `127.0.0.1`, instead.
+- The same address twice, or `0.0.0.0` or `::` together with another address of the same family, which it already covers.
+
+```text
+Invalid bind address "localhost". Run 'azure-double start --help' for usage.
+--bind 0.0.0.0 covers --bind 127.0.0.2, since 0.0.0.0 is every IPv4 address on this machine. Give only one of them. Run 'azure-double start --help' for usage.
+```
+
+An address that this machine doesn't have can't be bound, so the command exits with status `1`:
+
+```console
+$ ./target/debug/azure-double start --bind 192.0.2.1
+The Resource Manager listener can't listen on 192.0.2.1: Cannot assign requested address (os error 99). Choose an address this machine has with --bind.
+$ echo "exit $?"
+exit 1
 ```
 
 ### Register with the Azure CLI
