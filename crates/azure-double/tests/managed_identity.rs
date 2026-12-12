@@ -64,6 +64,7 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
             "scheme": "http",
             "host": "127.0.0.1",
             "port": port,
+            "bind": ["127.0.0.1"],
         }),
         "{ready}"
     );
@@ -105,6 +106,7 @@ fn the_listener_listens_on_the_address_its_origin_names() {
     let ready = server.ready();
     let origin = endpoint(&ready);
     let port = port_of("127.0.0.2", &origin);
+    assert_eq!(host_entry(&ready)["bind"], json!(["127.0.0.2"]), "{ready}");
     assert_eq!(host_entry(&ready)["host"], "127.0.0.2", "{ready}");
 
     let (status, head, _) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
