@@ -19,10 +19,10 @@ ready = 443
 
 [[client]]
 name = "standalone"
-image = "sha256:27a1033459a98d551ae483c62c03c97bc753cdf3875a8ce951a2188bc508b596"
+image = "sha256:9189f352ea55b2452c504e27b7e6ce9d1269979731bd612f72336a54de8a9681"
 args = ["standalone"]
 results = "/results.json"
-env = { EVALUATION_SEED = "d76ab528a5b04d28-standalone", ACCEPTANCE_SCENARIOS = "tenant-discovery-and-signing-keys,guest-resource-tenant-sign-in,public-client-custom-api,authorization-code-binding-and-single-use,app-only-resource-and-assignment-selection,confidential-client-authentication-on-each-grant,documented-certificate-assertion,incorrect-client-secret-error,certificate-credential-rejection,client-credentials-invalid-scope,refresh-and-client-cache,refresh-token-binding,token-validation-rejects-invalid-input,instance-discovery-pinned-port-routing,bounded-authority-faults-and-msal-retries,metadata-transient-retrieval,offline-startup-and-shared-directory-import", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+env = { EVALUATION_SEED = "1348faca13086657-standalone", ACCEPTANCE_SCENARIOS = "offline-startup-and-shared-directory-import,metadata-transient-retrieval,bounded-authority-faults-and-msal-retries,instance-discovery-pinned-port-routing,token-validation-rejects-invalid-input,refresh-token-binding,refresh-and-client-cache,client-credentials-invalid-scope,certificate-credential-rejection,incorrect-client-secret-error,documented-certificate-assertion,confidential-client-authentication-on-each-grant,app-only-resource-and-assignment-selection,authorization-code-binding-and-single-use,public-client-custom-api,guest-resource-tenant-sign-in,tenant-discovery-and-signing-keys", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
 [client.versions]
 "Azure.Identity" = "1.17.2"
 "Microsoft.Identity.Client" = "4.90.0"
@@ -32,10 +32,10 @@ env = { EVALUATION_SEED = "d76ab528a5b04d28-standalone", ACCEPTANCE_SCENARIOS = 
 
 [[client]]
 name = "web"
-image = "sha256:27a1033459a98d551ae483c62c03c97bc753cdf3875a8ce951a2188bc508b596"
+image = "sha256:9189f352ea55b2452c504e27b7e6ce9d1269979731bd612f72336a54de8a9681"
 args = ["web"]
 results = "/results.json"
-env = { EVALUATION_SEED = "d76ab528a5b04d28-web", ACCEPTANCE_SCENARIOS = "web-sign-out-callback,member-web-sign-in", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+env = { EVALUATION_SEED = "1348faca13086657-web", ACCEPTANCE_SCENARIOS = "member-web-sign-in,web-sign-out-callback", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
 [client.versions]
 "Microsoft.AspNetCore.Authentication.OpenIdConnect" = "10.0.0"
 "Microsoft.Identity.Client" = "4.90.1"
