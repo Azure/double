@@ -4,6 +4,7 @@ mod schema {
     pub(crate) mod yaml;
 }
 mod run {
+    pub(crate) mod clock;
     pub(crate) mod dispatch;
     pub(crate) mod machine;
     pub(crate) mod record;
@@ -317,7 +318,7 @@ fn submit(flags: &Flags<'_>) -> Result<String, String> {
 
 fn supply(flags: &Flags<'_>) -> Result<String, String> {
     let (name, file) = pair(flags.one(INPUT))?;
-    let changed = open(flags)?.supply(&name, &file)?;
+    let changed = open(flags)?.supply(&name, &file, flags.line.to_vec())?;
     let effect = if changed { "changed" } else { "is unchanged" };
     Ok(format!("input `{name}` {effect}"))
 }
@@ -325,7 +326,7 @@ fn supply(flags: &Flags<'_>) -> Result<String, String> {
 fn authorize(flags: &Flags<'_>) -> Result<String, String> {
     let amount = units(flags.one(AMOUNT))?;
     let mut run = open(flags)?;
-    run.authorize(amount)?;
+    run.authorize(amount, flags.line.to_vec())?;
     Ok(serde_json::json!({ "budget": run.record.budget }).to_string())
 }
 

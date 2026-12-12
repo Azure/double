@@ -1,5 +1,6 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
+mod changes;
 mod evidence;
 mod process;
 mod repairs;
@@ -7,9 +8,7 @@ mod work;
 
 use process::{limit, outcome};
 
-use super::record::{
-    Block, Cause, Invocation, Pending, Record, Repair, Status, StepResult, Store, Transition,
-};
+use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow},
     yaml,
@@ -98,7 +97,7 @@ impl Run {
                 results: Vec::new(),
                 transitions: Vec::new(),
                 repairs: Vec::new(),
-                invocations: vec![Invocation { command }],
+                invocations: vec![evidence::invocation(command, None)],
                 actions: Vec::new(),
             },
             workflow,
@@ -493,64 +492,6 @@ impl Run {
             prompt: pending.prompt,
         });
         self.record.pending = None;
-        self.save()
-    }
-
-    /// Supplies or changes a workflow input. A change restarts the walk from the start step, so
-    /// results whose inputs still match are reused and only dependent steps run again.
-    pub(crate) fn supply(&mut self, name: &str, file: &Path) -> Result<bool, String> {
-        if let Some(pending) = &self.record.pending {
-            return Err(format!(
-                "step `{}` is awaiting its result; submit it before changing inputs",
-                pending.step
-            ));
-        }
-        if !self.retain_input(name, file)? {
-            return Ok(false);
-        }
-        self.record.current = self.workflow.start.clone();
-        self.record.status = Status::Running;
-        self.record.blocked = None;
-        self.save()?;
-        Ok(true)
-    }
-
-    /// Retains a new version of an input when its contents differ from the latest version.
-    fn retain_input(&mut self, name: &str, file: &Path) -> Result<bool, String> {
-        if !self.workflow.inputs.iter().any(|input| input == name) {
-            return Err(format!(
-                "`{name}` is not an input of workflow `{}`",
-                self.workflow.name
-            ));
-        }
-        let bytes =
-            fs::read(file).map_err(|error| format!("cannot read input `{name}`: {error}"))?;
-        let latest = self.record.inputs.get(name).copied();
-        if let Some(version) = latest {
-            let cited = format!("runs/{}/inputs/{name}/{version}", self.record.run);
-            if fs::read(self.store.path(&cited)).is_ok_and(|retained| retained == bytes) {
-                return Ok(false);
-            }
-        }
-        let version = latest.map_or(1, |version| version + 1);
-        self.store
-            .retain(&format!("inputs/{name}/{version}"), &bytes)?;
-        self.record.inputs.insert(name.to_owned(), version);
-        Ok(true)
-    }
-
-    /// Adds spending authorization and lifts a block that was waiting for it.
-    pub(crate) fn authorize(&mut self, amount: u64) -> Result<(), String> {
-        self.record.budget.authorize(amount)?;
-        if self
-            .record
-            .blocked
-            .as_ref()
-            .is_some_and(|block| block.cause == Cause::Spending)
-        {
-            self.record.blocked = None;
-            self.record.status = Status::Running;
-        }
         self.save()
     }
 }

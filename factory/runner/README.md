@@ -163,26 +163,25 @@ To continue after `run` stops for any reason, run `runner run --state STATE --ru
 
 A pull request for a workflow's result shows how the workflow ran: the exact command, the state the run ended in, and each change made after it ended. The record keeps all three.
 
-- `start` and `run` record their whole command line, every argument as the runner received it, in `invocations`. The first entry started the run and each later one resumed it. Other commands, such as `next`, `supply`, and `authorize`, aren't listed.
+- Every command that starts, resumes, or changes the run is recorded in `invocations`, in the order the runner received it: `start` and `run`, and `supply` and `authorize`, which change the run from outside it. Each entry keeps the whole command line, every argument as the runner received it, and `at`, the time in UTC to the second. The first entry started the run. A `supply` entry also keeps `changed.input`: the input's `name`, its latest version before the command as `from` (absent when it had none), and after it as `to`; `from` equals `to` when the file matched the latest version. An `authorize` entry keeps `changed.budget`, the authorized total before and after. A command the runner rejects isn't recorded. `next`, `submit`, `status`, and `summary` aren't listed, and `act` is recorded in `actions`.
 - The run's terminal state is `completed`; `failed`, when a step's check failed and its transition is `blocked`, or the step used its attempt limit; `stopped over budget`; `blocked`, for any other cause in the table above; or `interrupted`, when the runner stopped before the run completed or was blocked.
 - `act` adds an entry to `actions` for something done after the run ended, such as a recovery or a service-specific addition the workflow didn't anticipate: who did it, what they did, why, and the commit it produced in `--workdir`, which must be a Git repository. The runner keeps the commit's full ID and the state the run was in. Entries are only added, never changed.
 
-`summary` prints the three in Markdown for the pull request description:
+`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, or raised the spending authorization. A record written before the runner kept times shows its commands without one.
 
 ````markdown
 ### Workflow run `RUN`
 
-Started with:
+Commands, in the order they ran:
 
-```text
-runner run --state STATE --run RUN --workflow FILE --budget UNITS --input NAME=FILE -- PROGRAM
-```
-
-Resumed with:
-
-```text
-runner run --state STATE --run RUN -- PROGRAM
-```
+1. Started the run at 2026-01-05T09:00:00Z:
+   `runner run --state STATE --run RUN --workflow FILE --budget UNITS --input NAME=FILE -- PROGRAM`
+2. Raised the spending authorization from 5 to 20 units at 2026-01-05T09:20:00Z:
+   `runner authorize --state STATE --run RUN --amount 15`
+3. Changed input `NAME` from version 1 to version 2 at 2026-01-05T09:25:00Z:
+   `runner supply --state STATE --run RUN --input NAME=FILE`
+4. Resumed the run at 2026-01-05T09:30:00Z:
+   `runner run --state STATE --run RUN -- PROGRAM`
 
 Terminal state: completed.
 

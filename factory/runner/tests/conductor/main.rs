@@ -52,6 +52,10 @@ const TESTS: &[(&str, fn())] = &[
         evidence::action_needs_a_commit_from_the_workdir,
     ),
     (
+        "supply_and_authorize_are_recorded",
+        evidence::supply_and_authorize_are_recorded,
+    ),
+    (
         "retry_prompt_names_earlier_failure",
         repair::retry_prompt_names_earlier_failure,
     ),
