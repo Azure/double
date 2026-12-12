@@ -4,6 +4,8 @@
 //! answer, or the last one. Every dispatch appends its work order to `<script>.log`.
 //! - `{"output": "...", "spent": N}` writes the output and reports N spent.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
+//! - `"say": {...}` in any answer that doesn't hang prints that object as the last line of
+//!   standard output, as a dispatch program's report.
 //! - `{"hang": true}` creates `<script>.started`, waits for `<script>.release`, then exits 1
 //!   after creating `<script>.done`. It stands for agent work still running when the runner
 //!   process is killed.
@@ -53,6 +55,9 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     }
     if let Some(spent) = answer["spent"].as_u64() {
         println!("{}", serde_json::json!({ "spent": spent }));
+    }
+    if let Some(report) = answer.get("say") {
+        println!("{report}");
     }
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
