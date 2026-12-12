@@ -164,8 +164,8 @@ fn call(options: &Options) -> Result<Call, String> {
     let step = field("step")?;
     if let Some(workflow) = order["workflow"].as_str() {
         return Err(format!(
-            "step `{step}` runs workflow `{workflow}`, which the runner starts; it isn't an \
-             agent's work"
+            "step `{step}` runs workflow `{workflow}`; copilot-dispatch runs only agent steps, \
+             so the step needs a dispatch program that runs workflows"
         ));
     }
     let agent = field("agent")?;

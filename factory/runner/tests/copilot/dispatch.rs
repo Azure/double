@@ -163,8 +163,9 @@ pub(crate) fn step_without_a_prompt_is_refused() {
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
 
-/// A child workflow step is the runner's to start, not an agent's, so the dispatch program
-/// refuses it without calling Copilot.
+/// The runner hands a child workflow step to the dispatch program like an agent step. This
+/// program runs only agent steps, so it refuses the step without calling Copilot and says
+/// what the step needs instead.
 pub(crate) fn child_workflow_step_is_refused() {
     let scratch = Scratch::new("child");
     let prompt = scratch.root.join("prompt.md");
@@ -176,6 +177,11 @@ pub(crate) fn child_workflow_step_is_refused() {
     assert_eq!(out.status.code(), Some(2));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("runs workflow `child`"), "{stderr}");
+    assert!(
+        stderr.contains("needs a dispatch program that runs workflows"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("the runner starts"), "{stderr}");
     assert_eq!(text(&out.stdout), "{\"spent\":0}");
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
