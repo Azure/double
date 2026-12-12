@@ -1,0 +1,69 @@
+# Evidence check
+
+`evidence` checks that a pull request description shows how a factory workflow run produced the change. The description includes the output of `runner summary` for the run, as [Show what happened in a pull request](../../runner/README.md#show-what-happened-in-a-pull-request) describes. The check reads the run's record and fails unless the description shows, under the run's heading:
+
+- each runner command the record keeps, in the order it ran, as `runner summary` prints it: `start`, `run`, `supply`, `authorize`, and `settle`, each with what it did, when, and every argument;
+- the state the run ended in;
+- each action taken after the run ended, in the order it was taken, with the commit it produced.
+
+Each action's commit must be one the pull request adds: the head contains it and the base doesn't. A run still marked running hasn't reached a terminal state, so its evidence fails even when the description shows everything else.
+
+## Usage
+
+Run the check from a checkout of the repository that holds the pull request's commits:
+
+```sh
+cargo run --locked -p factory-evidence-check -- --body <file> --state <directory> --run <run-id> --base <revision> --head <revision>
+```
+
+- `--body` is the pull request description, as a Markdown file.
+- `--state` is the runner's state directory, the one the run's commands name with `--state`.
+- `--run` is the run's ID.
+- `--base` and `--head` are the pull request's base and head revisions, such as `origin/main` and `HEAD`.
+
+Each option is given once. A description that shows several runs has a heading for each; run the check once per run.
+
+## Report
+
+The check prints one JSON report on standard output:
+
+```json
+{
+  "run": "queue-messages-1",
+  "version": 10,
+  "state": "completed",
+  "base": "<full commit ID>",
+  "head": "<full commit ID>",
+  "commands": 5,
+  "actions": 2,
+  "problems": []
+}
+```
+
+`version` is the record version the check read, which is the newest. `state` is the run's terminal state as the summary names it, and `interrupted` for a run still marked running. `commands` and `actions` count what the record keeps. Each problem has a `kind`, a `subject`, and a `message` that quotes the lines the description needs:
+
+| Kind | Subject | The description or record |
+|---|---|---|
+| `heading` | `heading` | has no heading that reads ``### Workflow run `<run-id>` `` as a line by itself. The check then looks for the other pieces in the whole description. |
+| `command` | `command <n>` | doesn't show the record's command `<n>`, with what it did and when, as the summary prints it, or shows it only before a command that ran ahead of it. |
+| `command` | `commands` | keeps no runner commands, so it can't show how the run started. |
+| `terminal` | `terminal state` | doesn't show the run's `Terminal state:` line. The message also quotes any other `Terminal state:` line the section shows. |
+| `terminal` | `status` | says the run is still running. |
+| `action` | `action <n>` | doesn't show the record's action `<n>`, with its commit, or shows it only before an action taken ahead of it. |
+| `commit` | `action <n>` | names a commit for action `<n>` that isn't in this repository, that the head doesn't contain, or that the base already contains. |
+
+The check exits 0 when it finds no problems and 1 when it finds any. It also exits 1 with `{"error": "..."}` when it can't check, such as when the record is unreadable or a revision isn't a commit. A missing, repeated, or unknown option is a usage error, with exit status 2.
+
+## How it matches
+
+Each piece matches only as whole lines, byte for byte, after Windows line endings are read as `\n`. Commands match in the order they ran and actions in the order they were taken: each must come after the one ahead of it.
+
+The run's section starts at its heading and ends at the next heading of level 1, 2, or 3. The check finds headings with a CommonMark parser, with GitHub's tables and footnotes turned on. So a heading in a list item or a quote ends the section, and a `#` line in a code block or an HTML block doesn't. A line that would be a `Workflow run` heading of level 1 to 3 also ends the section, even inside a code block, so another run's evidence never counts. GitHub's renderer can read unusual Markdown differently from the parser. The check reads the description's source text, so evidence inside an HTML comment counts even though GitHub doesn't show it. Evidence in a footnote also counts where it's written, though GitHub shows it at the end of the page, or not at all when nothing refers to the footnote. That includes a line straight after a footnote's `[^name]:` line with no blank line between them.
+
+The check renders each piece the way `runner summary` does, from [`src/summary.rs`](src/summary.rs): the program by its name, the home directory as `~`, and an argument with whitespace in quotes. Run the check as the user who printed the summary, so the home directory is the same. A summary edited by hand, such as to remove a path, no longer matches its record.
+
+The record keeps each action's full commit ID. Rebasing or squashing those commits gives them new IDs, so check the branch whose history holds the recorded commits.
+
+## Tests
+
+`cargo test --locked -p factory-evidence-check` runs the check against a Git repository and a state directory it builds for each case. The record and the description in `tests/fixtures` use the runner's format, and the description's summary is the one `runner summary` prints for that record.

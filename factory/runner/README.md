@@ -281,6 +281,6 @@ Actions after the run ended:
    - Commit: FULL-COMMIT-ID
 ````
 
-The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
+The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits. The [evidence check](../checks/evidence/README.md) compares a pull request description with the run's record and the pull request's commits.
 
 Run `cargo test --locked -p factory-runner --test run --test conductor --test copilot` to check the record, the transitions, `run`, `revalidate`, `pin`, the summary, and `copilot-dispatch`. The `conductor` tests use their own binary as a scripted dispatch program and, for `revalidate` and `pin`, as two versions of a check program on `PATH`; the `copilot` tests use theirs in place of Copilot.

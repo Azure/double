@@ -13,6 +13,7 @@
 ## Validation
 
 <!-- Describe the checks performed, including the result of `cargo xtask ci`. -->
+<!-- For a service a factory workflow built, paste the output of `runner summary` for each run, and run the evidence check in factory/checks/evidence for each. -->
 
 ## Checklist
 
