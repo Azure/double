@@ -1,0 +1,206 @@
+{
+  "organization": {
+    "id": "96105bea-7666-4165-8e4e-220407addb9b",
+    "displayName": "Contoso Harness",
+    "verifiedDomains": [
+      { "name": "contoso.example", "isDefault": true, "isInitial": true, "type": "Managed" }
+    ]
+  },
+  "users": [
+    {
+      "id": "4d743db0-1f43-4957-a6f2-97959524a0d9",
+      "accountEnabled": true,
+      "displayName": "Alex Admin",
+      "mailNickname": "alex.admin",
+      "userPrincipalName": "alex.admin@contoso.example",
+      "userType": "Member",
+      "passwordProfile": { "password": "Harness-Pass-1!", "forceChangePasswordNextSignIn": false }
+    },
+    {
+      "id": "d812a5cc-e55c-4c24-8182-de5ed43b6b9b",
+      "accountEnabled": true,
+      "displayName": "Nora Nested",
+      "mailNickname": "nora.nested",
+      "userPrincipalName": "nora.nested@contoso.example",
+      "userType": "Member",
+      "passwordProfile": { "password": "Harness-Pass-1!", "forceChangePasswordNextSignIn": false }
+    },
+    {
+      "id": "ded2defb-c2bf-4711-8e60-3473f73e3b6a",
+      "accountEnabled": true,
+      "displayName": "Riley Reader",
+      "mailNickname": "riley.reader",
+      "userPrincipalName": "riley.reader@contoso.example",
+      "userType": "Member",
+      "passwordProfile": { "password": "Harness-Pass-1!", "forceChangePasswordNextSignIn": false }
+    },
+    {
+      "id": "1998e93e-4baa-4034-8942-e2fa1562aece",
+      "accountEnabled": true,
+      "displayName": "Gina Guest",
+      "mailNickname": "gina.guest_fabrikam.example#EXT#",
+      "userPrincipalName": "gina.guest_fabrikam.example#EXT#@contoso.example",
+      "mail": "gina.guest@fabrikam.example",
+      "userType": "Guest",
+      "creationType": "Invitation",
+      "externalUserState": "Accepted",
+      "passwordProfile": { "password": "Harness-Pass-1!", "forceChangePasswordNextSignIn": false },
+      "@azureDouble.homeTenantId": "4fc8c90c-5fff-4a5f-bb43-44502e5c179a"
+    }
+  ],
+  "groups": [
+    {
+      "id": "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241",
+      "displayName": "Portal Admins",
+      "groupTypes": [],
+      "mailEnabled": true,
+      "mail": "portal-admins@contoso.example",
+      "mailNickname": "portal-admins",
+      "securityEnabled": true,
+      "members@odata.bind": [
+        "https://graph.microsoft.com/v1.0/users/4d743db0-1f43-4957-a6f2-97959524a0d9",
+        "https://graph.microsoft.com/v1.0/groups/9caa7b50-ff88-4143-8b22-fb01d9f08078"
+      ]
+    },
+    {
+      "id": "9caa7b50-ff88-4143-8b22-fb01d9f08078",
+      "displayName": "Portal Operators",
+      "groupTypes": [],
+      "mailEnabled": false,
+      "mail": null,
+      "mailNickname": "portal-operators",
+      "securityEnabled": true,
+      "members@odata.bind": [
+        "https://graph.microsoft.com/v1.0/users/d812a5cc-e55c-4c24-8182-de5ed43b6b9b"
+      ]
+    },
+    {
+      "id": "26fc98ff-0d0a-4f30-9d4a-a3a0644f73d3",
+      "displayName": "Portal Readers",
+      "groupTypes": [],
+      "mailEnabled": false,
+      "mail": null,
+      "mailNickname": "portal-readers",
+      "securityEnabled": true,
+      "members@odata.bind": [
+        "https://graph.microsoft.com/v1.0/users/ded2defb-c2bf-4711-8e60-3473f73e3b6a",
+        "https://graph.microsoft.com/v1.0/users/1998e93e-4baa-4034-8942-e2fa1562aece"
+      ]
+    },
+    {
+      "id": "788c1b58-5d7e-41e2-bfbd-41d6d37d9cd1",
+      "displayName": "Portal Admins",
+      "groupTypes": [],
+      "mailEnabled": true,
+      "mail": "portal-admins-announce@contoso.example",
+      "mailNickname": "portal-admins-announce",
+      "securityEnabled": false,
+      "members@odata.bind": [
+        "https://graph.microsoft.com/v1.0/users/ded2defb-c2bf-4711-8e60-3473f73e3b6a"
+      ]
+    }
+  ],
+  "applications": [
+    {
+      "id": "db8dae13-5d1c-455d-846d-986e2aa0fc81",
+      "appId": "b3c8a1a1-2c5b-48a4-9964-acb43a12405f",
+      "displayName": "Contoso Portal Client",
+      "signInAudience": "AzureADMyOrg",
+      "web": {
+        "redirectUris": [
+          "http://localhost:5381/signin-oidc",
+          "http://localhost:5381/signout-callback-oidc",
+          "http://localhost:5382/signin-oidc",
+          "http://localhost:5382/signout-callback-oidc"
+        ]
+      },
+      "keyCredentials": [
+        {
+          "keyId": "f09c44aa-8f30-4729-b4f2-e3016ecda18f",
+          "type": "AsymmetricX509Cert",
+          "usage": "Verify",
+          "displayName": "CN=contoso-portal-client",
+          "key": "-----BEGIN CERTIFICATE-----\nMIIDADCCAeigAwIBAgIUdZQuys+j+E8daaV7IvyAEQODsiowDQYJKoZIhvcNAQEL\nBQAwIDEeMBwGA1UEAwwVY29udG9zby1wb3J0YWwtY2xpZW50MB4XDTI2MTIxMjAy\nNDIzMFoXDTI3MDExMTAyNDIzMFowIDEeMBwGA1UEAwwVY29udG9zby1wb3J0YWwt\nY2xpZW50MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvuQvGUV4n7bp\nMpZMPrHLrlHadNTElSsALb4nvwSyqp3N/qA+7pZgRpDLwkOjDAKrN0YbM1LY+0hq\nxDun7TnOVF8W3tnNHvkdwH7qghoem/ISC3Lz/4r0bK4uH6mdpvHe4bSiIatJ2kxm\nn1/RPqBaI6EAGog4LVAsPrWeV9euA3CZsZCU/h9ATBs7U6kVLQttBSOPF5sQid04\n06WJJBRUIZM61fzwZC34f+YpmB2hkA8phEdlm5ntstBNa2osCh1EVUlPmq9wZYLB\nADbBCF8r90hcFnmTboBrK0Bgfk7EZEnMHgxCKcxOXb66+w6NAEQGEZ9eFpSGBZhN\n3Pdghfy5NQIDAQABozIwMDAdBgNVHQ4EFgQUENZV4kb070WBz3rrigwBoIMAZYQw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAubIRFX3BXvmuIcZv\n3X158TnoWTWjF4muhskhadxksa4Q/nvGUzuqn7e+lSXZHg2nWUoFr08UaNNZcMBh\nbrn8nR8+vUlXM0dqEkhWO98iGdXivfaeQOgIz9ew1IaPHAyRemsMHWDo1zh2GwPH\nJYFBffzLNUKpPXDErvwjdsFRy08hjRQbNeqfChZ4cRb5flYVEQe8vMe7kTc9IIJg\nRtgZIckCcwGgVPxVS8q+PzbFZ+ljEvP/iZsY6Bqq2Tg+z27S9tLLopS0xb5MdGJk\nxsrQVM9FRVyvNIFoDlHu0nB2tl4MwrTFtJQ3N3cXAUx5HGEwJb+SJtjqX77LEl8t\n4gGIVQ==\n-----END CERTIFICATE-----\n"
+        }
+      ],
+      "requiredResourceAccess": [
+        {
+          "resourceAppId": "00000003-0000-0000-c000-000000000000",
+          "resourceAccess": [
+            { "id": "df021288-bdef-4463-88db-98f22de89214", "type": "Role" },
+            { "id": "98830695-27a2-44f7-8c18-0c3ebc9698f6", "type": "Role" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eb264382-9079-4343-8c0c-daf0b1933470",
+      "appId": "650ef964-8c46-4452-9e25-d56b91f7955d",
+      "displayName": "Azure Monitor",
+      "identifierUris": ["https://monitor.azure.com"]
+    }
+  ],
+  "servicePrincipals": [
+    {
+      "id": "95e7707b-531a-48ac-a141-60a70f92a794",
+      "appId": "b3c8a1a1-2c5b-48a4-9964-acb43a12405f",
+      "displayName": "Contoso Portal Client",
+      "accountEnabled": true,
+      "servicePrincipalNames": ["b3c8a1a1-2c5b-48a4-9964-acb43a12405f"]
+    },
+    {
+      "id": "7d497daa-d4a9-4760-a872-e15d04c01698",
+      "appId": "650ef964-8c46-4452-9e25-d56b91f7955d",
+      "displayName": "Azure Monitor",
+      "accountEnabled": true,
+      "servicePrincipalNames": ["650ef964-8c46-4452-9e25-d56b91f7955d", "https://monitor.azure.com"]
+    },
+    {
+      "id": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab",
+      "appId": "00000003-0000-0000-c000-000000000000",
+      "displayName": "Microsoft Graph",
+      "accountEnabled": true,
+      "servicePrincipalNames": ["00000003-0000-0000-c000-000000000000", "https://graph.microsoft.com"],
+      "appRoles": [
+        {
+          "id": "df021288-bdef-4463-88db-98f22de89214",
+          "allowedMemberTypes": ["Application"],
+          "value": "User.Read.All",
+          "displayName": "Read all users' full profiles",
+          "isEnabled": true
+        },
+        {
+          "id": "98830695-27a2-44f7-8c18-0c3ebc9698f6",
+          "allowedMemberTypes": ["Application"],
+          "value": "GroupMember.Read.All",
+          "displayName": "Read all group memberships",
+          "isEnabled": true
+        }
+      ]
+    }
+  ],
+  "appRoleAssignments": [
+    {
+      "id": "d356dbcd-7f12-468b-9250-7d2d191fd1e7",
+      "principalId": "95e7707b-531a-48ac-a141-60a70f92a794",
+      "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab",
+      "appRoleId": "df021288-bdef-4463-88db-98f22de89214"
+    },
+    {
+      "id": "9072d663-1a62-480c-92c7-a12edf3baba9",
+      "principalId": "95e7707b-531a-48ac-a141-60a70f92a794",
+      "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab",
+      "appRoleId": "98830695-27a2-44f7-8c18-0c3ebc9698f6"
+    }
+  ],
+  "oauth2PermissionGrants": [
+    {
+      "id": "65e694d3-1d54-4ea4-829b-0721298128a3",
+      "clientId": "95e7707b-531a-48ac-a141-60a70f92a794",
+      "consentType": "AllPrincipals",
+      "principalId": null,
+      "resourceId": "2126ea8b-0ada-4b44-ae96-2977bc0cf1ab",
+      "scope": "openid profile offline_access User.Read"
+    }
+  ]
+}
