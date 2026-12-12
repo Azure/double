@@ -45,6 +45,7 @@ These changes are waiting for the next release.
 - `runner revalidate` runs the checks of a run's passed steps again with the check programs found now, without repeating any work. A step whose check now fails goes to repair as if its first check had failed, and later steps that read its output run again. ([#63](https://github.com/Azure/double/pull/63) by [@nihaue](https://github.com/nihaue))
 - `copilot-dispatch` carries out each agent step of `runner run` with one call to the Copilot command-line program, limited to the step's reservation, and reports the AI credits the call used as the step's spending. `--model-for` and `--repair-model` choose a model for each agent and for repairs, a long prompt goes to a file, and a reply that doesn't end in JSON fails the step at once. ([#64](https://github.com/Azure/double/pull/64) by [@nihaue](https://github.com/nihaue))
 - A run checks its steps only with the check program files it pinned at `runner start`. A changed file blocks the run with cause `check-binary-changed` before it judges anything, and `runner pin` accepts the files found now. ([#65](https://github.com/Azure/double/pull/65) by [@nihaue](https://github.com/nihaue))
+- `factory/checks/evidence` fails a service pull request whose description doesn't show its factory run's commands, terminal state, and the actions taken after the run with the commits they produced. ([#72](https://github.com/Azure/double/pull/72) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
