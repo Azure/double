@@ -258,4 +258,15 @@ document:
 
 `azure-double --help` lists every management command, and `azure-double management reference` prints each one with its HTTP request and options. [Manage Azure Double](management.md) describes how to read and change tenants and fault rules from a script.
 
+Every listener records each request it answers. When a client fails against Azure Double, `azure-double request list` shows which of its requests arrived and what answered each one. `--host graph` keeps the requests to the Microsoft Graph listener: the two that curl sent in step 2. No route serves the path `/`, so each reads `unrouted`, with status `501`. Times and durations differ on every run, so `[..]` stands for them here:
+
+```console runnable
+$ azure-double request list --host graph
+TIME                      HOST   METHOD  PATH  QUERY  STATUS  DURATION-MS  ANSWERED-BY
+[..]  graph  GET     /            501     [..]  unrouted
+[..]  graph  GET     /            501     [..]  unrouted
+```
+
+The log never records headers, bodies, or tokens, and it keeps only the `api-version` value of a query. [Request log](management.md#request-log) describes the other filters, how to keep the log in a file, and how to troubleshoot a failing client.
+
 When you're done, press Ctrl+C in the terminal that runs `azure-double start`.
