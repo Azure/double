@@ -96,6 +96,8 @@ The check prints `ok` for each of its 12 checks and exits with status 0. [Develo
 cargo test --locked -p xtask --features engine --test artifact
 ```
 
+After a change to the [getting-started guide](docs/getting-started.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
+
 ## Continuous integration
 
 The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.

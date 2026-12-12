@@ -3,6 +3,7 @@
 mod artifact_check;
 mod ci;
 mod deny;
+mod guide_check;
 mod lint_fixtures;
 mod notices;
 mod package;
@@ -30,6 +31,9 @@ Tasks:
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
+  guide-check    Run each command in docs/getting-started.md, or in the given
+                 guide, on a fresh Azure Linux 4 machine with Podman, and check
+                 its output against the guide
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
@@ -47,6 +51,7 @@ fn main() -> ExitCode {
         Some("artifact-check") => artifact_check::run(args),
         Some("ci") => ci::run(),
         Some("deny") => deny::run(args),
+        Some("guide-check") => guide_check::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
