@@ -91,6 +91,7 @@ Commands:
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
   directory    Check a tenant document.
+  hosts        Point public host names at this machine's listeners in the hosts file.
   management   Print the reference for the management commands and API.
   portal       Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
@@ -109,6 +110,7 @@ Management commands:
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   request list            List the requests the listeners answered, oldest first, with what answered each.
+  host name list          List the host names that clients on this machine resolve to Azure Double's listeners with azure-double hosts apply.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
@@ -271,6 +273,8 @@ When the Resource Manager and sign-in authority origins share port 18443 and ano
 Port 18443 is already in use, so the listener that Resource Manager and sign-in authority share can't start. Stop the program that uses it, or choose another port with --resource-manager-origin and --authority-origin.
 ```
 
+On Linux, when a listener can't listen on a port below 1024 for lack of the permission, the message names the command that gives it, as [Reach Azure Double at public host names](#reach-azure-double-at-public-host-names) describes.
+
 An unknown option, a missing value, an invalid port, two listeners given the same port other than `0` (unless both are HTTPS services that [share the port](#share-a-port-among-https-services)), or an output format other than `json` exits with status `2`, as other [usage errors](#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
 
 ```text
@@ -364,7 +368,7 @@ Some released clients refuse plain HTTP. They ask for sign-in metadata, keys, an
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
 
-An origin is `https://<host>` or `https://<host>:<port>`. The host can also be a *wildcard*: `*.` followed by a DNS name, such as `*.vault.azure.net`. A wildcard covers each name exactly one label below that DNS name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). Quote an origin with a wildcard, so that the shell passes the `*` through. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. Azure Double doesn't resolve the host name, so a client must resolve it to an address that the listener binds, such as `127.0.0.1`, for example through a hosts file entry or `curl --resolve`. When the host is `localhost` or a name under it, such as `*.vault.localhost`, the listener binds `::1` as well as `127.0.0.1`, because a client can resolve `localhost` to either address and try `::1` first. On a machine without the IPv6 loopback address, such as a container started with IPv6 turned off, it binds only `127.0.0.1`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit.
+An origin is `https://<host>` or `https://<host>:<port>`. The host can also be a *wildcard*: `*.` followed by a DNS name, such as `*.vault.azure.net`. A wildcard covers each name exactly one label below that DNS name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). Quote an origin with a wildcard, so that the shell passes the `*` through. Without a port, the listener uses 443, the HTTPS default. A port of `0` lets the operating system choose a free one, and the endpoint that the command reports names the port it chose. Azure Double doesn't resolve the host name, so a client must resolve it to an address that the listener binds, such as `127.0.0.1`, for example through the hosts file entries that `azure-double hosts apply` writes, or `curl --resolve`. When the host is `localhost` or a name under it, such as `*.vault.localhost`, the listener binds `::1` as well as `127.0.0.1`, because a client can resolve `localhost` to either address and try `::1` first. On a machine without the IPv6 loopback address, such as a container started with IPv6 turned off, it binds only `127.0.0.1`. Linux lets only privileged programs listen on a port below 1024, such as 443, unless the system lowers that limit. [Reach Azure Double at public host names](#reach-azure-double-at-public-host-names) describes the one-time setup that does both.
 
 In each TLS handshake, the client names the host it wants, through *server name indication* (SNI). Each HTTPS listener presents the certificate for that name:
 
@@ -560,6 +564,155 @@ $ echo "exit $?"
 exit 1
 ```
 
+### Reach Azure Double at public host names
+
+Released clients have the public host names of Azure built in. The Microsoft Graph SDKs call `https://graph.microsoft.com`, the global service root ([Microsoft Graph national cloud deployments](https://learn.microsoft.com/en-us/graph/deployments)), MSAL signs in at `https://login.microsoftonline.com`, the global Microsoft Entra authority ([Microsoft Entra authentication & national clouds](https://learn.microsoft.com/en-us/entra/identity-platform/authentication-national-cloud)), and a client reaches a vault at the `vaultUri` that Resource Manager reports, such as `https://contoso.vault.azure.net/`, under the vault DNS suffix `.vault.azure.net` ([Azure Key Vault keys, secrets, and certificates overview](https://learn.microsoft.com/en-us/azure/key-vault/general/about-keys-secrets-certificates#dns-suffixes-for-object-identifiers)). For those clients to reach Azure Double without any change, two things must hold on the machine:
+
+- Each name must resolve to the loopback address where its listener listens: `127.0.0.1`, unless [`--bind`](#choose-the-addresses-that-listeners-bind) names another.
+- Azure Double must be able to listen on port 443, where the clients connect. On Linux, only a program with a permission can listen on a port below 1024.
+
+The `azure-double hosts` commands set up both, with the privilege they need, and undo them:
+
+| Command | What it does |
+|---|---|
+| `azure-double hosts show` | Shows the entries that the running Azure Double needs, and how the block in the hosts file would change: `+` before an entry it adds and `-` before one it removes. Changes nothing. |
+| `azure-double hosts apply` | Shows the same change, asks, then makes it. With `--yes`, it makes the change without asking. On Linux, it also gives the program the permission to listen on ports below 1024 when the program file lacks it: before the first start, and while Azure Double runs when a listener for one of its names uses a port that Linux keeps for privileged programs. Needs the root user, or an administrator on Windows. |
+| `azure-double hosts remove` | Takes the block out of the hosts file, and on Linux takes away the permission that `apply` gave. Needs the same privilege as `apply`, and doesn't call Azure Double. |
+
+`show` and `apply` take `--portal <url>` when Azure Double runs at another portal address. Every command takes `--hosts-file <path>` to change another file, and `--output json` to print the change as one JSON object for scripts and agents. A script can't answer the question, so `apply --output json` needs `--yes`.
+
+`apply` asks before it changes anything because it writes the names that the program answering at the portal address lists, and it runs with the privilege that changes the hosts file. On Windows, a program that isn't elevated can listen on the portal's port before Azure Double does. Check that each name it shows is one that you expect Azure Double to serve, then answer `y`. Any other answer leaves the file and the program as they are, and the command exits with status `1`. After it writes, it names `azure-double hosts remove`, which undoes the change.
+
+When the system refuses the file, the command changes nothing in it and says what to do. Without the privilege, it names the command to run with it. With the privilege already, running the same command again would fail the same way, so it names what else can refuse the change: on Linux, the file's immutable attribute, which `chattr -i` clears, or a security module such as SELinux; on Windows, the file's read-only attribute, which `attrib -r` clears, or security software. When the command changed the program's port permission before the file failed, the message says so.
+
+#### How clients find the address
+
+The *hosts file* maps host names to addresses: `/etc/hosts` on Linux, and `C:\Windows\System32\drivers\etc\hosts` on Windows. The system reads it before it asks a DNS server, so an entry there wins for every program that asks the system for an address:
+
+- On Azure Linux 4, the C library's resolver reads the `hosts:` line of `/etc/nsswitch.conf`, which `authselect` writes as `hosts: files myhostname resolve [!UNAVAIL=return] dns`, so `files`, the hosts file, comes first. Without that file, glibc 2.42 uses `files dns` ([`nss_database.c`](https://sourceware.org/git/?p=glibc.git;a=blob;f=nss/nss_database.c;hb=refs/heads/release/2.42/master#l97)). When systemd-resolved answers, it also reads `/etc/hosts` before it asks a DNS server, unless `ReadEtcHosts=no` ([resolved.conf(5)](https://www.freedesktop.org/software/systemd/man/latest/resolved.conf.html#ReadEtcHosts=)).
+- On Windows, the DNS client's resolver cache "includes both entries preloaded from the local Hosts file" and the answers it got from DNS servers ([ipconfig](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ipconfig)). `ipconfig /flushdns` empties the cache, so that Windows forgets addresses it looked up before the change.
+- .NET asks the system: on Linux through `getaddrinfo` ([`pal_networking.c`, v10.0.0](https://github.com/dotnet/runtime/blob/v10.0.0/src/native/libs/System.Native/pal_networking.c#L350-L375)), and on Windows through `GetAddrInfoW` and `GetAddrInfoExW` ([`NameResolutionPal.Windows.cs`, v10.0.0](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.NameResolution/src/System/Net/NameResolutionPal.Windows.cs#L64)). Python's [`socket.getaddrinfo`](https://docs.python.org/3/library/socket.html#socket.getaddrinfo) wraps the system's `getaddrinfo`, and urllib3, the connection library under `requests`, which the Azure CLI and MSAL for Python use, connects through it ([`connection.py`, 2.5.0](https://github.com/urllib3/urllib3/blob/2.5.0/src/urllib3/util/connection.py#L27-L60)).
+
+A client that sends its requests through a proxy, for example because `HTTPS_PROXY` is set, asks the proxy to open the connection, so the proxy resolves the name and the hosts file doesn't apply ([RFC 9110, section 9.3.6](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6)). Add the names to `NO_PROXY` for such a client.
+
+#### What the block holds
+
+The block is a run of lines between `# BEGIN azure-double hosts` and `# END azure-double hosts`. It holds one line for each name that the running Azure Double lists through `azure-double host name list`, the management operation `GET /api/management/host-names`. The list gives each name with its `address`; the `port` of the listener that answers at it; and that listener, `host`. The `address` is the first loopback address that the listener listens on, with `127.0.0.1` for `--bind 0.0.0.0` and `::1` for `--bind ::`. The list holds:
+
+- The host of each listener's origin, unless it's `localhost` or an IP address, which need no entry.
+- Each name a provider lists for its resources, such as one for each vault, because a hosts file can't hold a wildcard such as `*.vault.azure.net`.
+
+The command writes only loopback addresses and DNS host names, and checks that each port is from 1 to 65535, so a program that answers at the portal address can't point a Microsoft name elsewhere. It leaves every line outside the block as it is, and `remove` takes out only the block, so the file is byte for byte as it was before `apply`, apart from changes made to other lines since. When a line outside the block maps one of the names to another address, the command warns on standard error, because a resolver may use that line instead. It refuses a file that is UTF-16 or has a `BEGIN` line without an `END` line, and says what to fix. When `--bind` names only addresses other than loopback ones, such as `--bind 10.0.0.5`, the command refuses too, and asks for a loopback address as well, such as `--bind 127.0.0.1`.
+
+When a vault is created or deleted, run `apply` again so the block follows. Azure Double doesn't change the hosts file itself, because its listeners answer any program on the machine, so it never runs with the privilege that the file needs. The privileged step stays a short command that a person runs and can read first with `show`.
+
+#### Set up on Azure Linux 4
+
+On Linux, `apply` gives the program file the *capability* `cap_net_bind_service`, a single privilege that lets it listen on ports below 1024, with `setcap cap_net_bind_service=ep` ([capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html), [setcap(8)](https://man7.org/linux/man-pages/man8/setcap.8.html)). It gives it to the Azure Double executable alone, rather than lowering the limit for every program and user. The command runs `getcap` and `setcap` from `/usr/sbin`, `/usr/bin`, `/sbin`, or `/bin`, which the `libcap` package installs on Azure Linux. Run it through `sudo` with the executable's full path, because `sudo` may not search `~/.local/bin`, where the installer puts it for an account other than root.
+
+Before the first start, no Azure Double answers to list its names, so `apply` gives only the permission and leaves the hosts file as it is. Without the permission, `start` on port 443 names the command to run. In this run on Azure Linux 4, the account `dev` installed Azure Double with the installer from [Install the CLI](#install-the-cli), and `login.pem`, `graph.pem`, and `vault.pem` are the operator's certificates from [Share a port among HTTPS services](#share-a-port-among-https-services):
+
+```console
+$ azure-double start --authority-origin https://login.microsoftonline.com --graph-origin https://graph.microsoft.com --key-vault-origin 'https://*.vault.azure.net' --host-certificate login.microsoftonline.com=login.pem,login-key.pem --host-certificate graph.microsoft.com=graph.pem,graph-key.pem --host-certificate '*.vault.azure.net=vault.pem,vault-key.pem'
+The listener that sign-in authority, Microsoft Graph, and Key Vault share can't listen on port 443: Permission denied (os error 13). On Linux, a program needs a permission to listen on a port below 1024. Give Azure Double that permission once with: sudo '/home/dev/.local/bin/azure-double' hosts apply Or choose another port with --authority-origin, --graph-origin, and --key-vault-origin.
+$ sudo "$(command -v azure-double)" hosts apply
+Program: /home/dev/.local/bin/azure-double
++ cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
+Gave /home/dev/.local/bin/azure-double the permission to listen on ports below 1024. No Azure Double answered at http://127.0.0.1:7400/, so the command can't list its host names and leaves the hosts file as it is. Start Azure Double, then run 'azure-double hosts apply' to point its host names at it.
+```
+
+The operator's root must be in the system trust store, so that clients accept the operator's certificates. That is the operator's own step, because Azure Double never issues a certificate for a Microsoft name:
+
+```console
+$ sudo cp run-root.pem /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust
+```
+
+Then start Azure Double with the same command, which now listens on port 443. From another shell, `apply` shows the names and asks, then writes them. Running it again changes nothing:
+
+```console
+$ sudo "$(command -v azure-double)" hosts apply
+Hosts file: /etc/hosts
++ 127.0.0.1 login.microsoftonline.com
++ 127.0.0.1 graph.microsoft.com
+Program: /home/dev/.local/bin/azure-double
+  cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
+Make this change? [y/N] y
+Wrote the Azure Double block in /etc/hosts. Restart programs that were already running, because they may keep connections they opened before. To undo it, run 'azure-double hosts remove' with the same privilege.
+$ sudo "$(command -v azure-double)" hosts apply
+Hosts file: /etc/hosts
+  127.0.0.1 login.microsoftonline.com
+  127.0.0.1 graph.microsoft.com
+Program: /home/dev/.local/bin/azure-double
+  cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
+The hosts file has these entries already. Nothing to change.
+$ tail -n 5 /etc/hosts
+# BEGIN azure-double hosts
+# Written by azure-double hosts apply. Run azure-double hosts remove to take it out.
+127.0.0.1 login.microsoftonline.com
+127.0.0.1 graph.microsoft.com
+# END azure-double hosts
+```
+
+curl now reaches each name with no `--resolve` and no `--cacert`. This build has no routes for these services, so each one answers `501`, and `azure-double request list` shows that the requests reached Azure Double:
+
+```console
+$ curl -sS -o /dev/null -w '%{http_code}\n' 'https://login.microsoftonline.com/common/discovery/instance?api-version=1.1'
+501
+$ curl -sS -o /dev/null -w '%{http_code}\n' https://graph.microsoft.com/v1.0/me
+501
+```
+
+To undo the setup, stop Azure Double, then run `remove`. It takes away the permission only when the program holds exactly the capability that `apply` gives, and warns and leaves any other capabilities as they are:
+
+```console
+$ sudo "$(command -v azure-double)" hosts remove
+Hosts file: /etc/hosts
+- 127.0.0.1 login.microsoftonline.com
+- 127.0.0.1 graph.microsoft.com
+Program: /home/dev/.local/bin/azure-double
+- cap_net_bind_service=ep (may listen on ports below 1024, such as 443)
+Took away the permission to listen on ports below 1024 from /home/dev/.local/bin/azure-double. Removed the Azure Double block from /etc/hosts. Restart programs that were already running, because they may keep connections they opened before.
+```
+
+Some things clear or block the permission:
+
+- The capability belongs to the program file. The installer writes a new file and moves it into place, so the new file has no capability. Run `apply` again after an upgrade. It gives the new file the permission even while Azure Double runs, when one of its names is on a port that Linux keeps for privileged programs, so the next start can listen on port 443 again. Linux keeps each port below the number in `/proc/sys/net/ipv4/ip_unprivileged_port_start`, which is 1024 unless the system lowers it, as Docker does in each container it starts ([moby/moby#41030](https://github.com/moby/moby/pull/41030), [ip-sysctl](https://docs.kernel.org/networking/ip-sysctl.html)). Where the number is at or below the port, every program may listen there, and `apply` leaves the program as it is. When `apply` writes the hosts file but can't give the permission, as when it runs without the root user on a hosts file the user owns, it says that the hosts file changed, names the command that gives the permission, and exits with status `1`. The running instance already uses the names; only its next start needs the permission.
+- Linux ignores file capabilities on a file system mounted with `nosuid` ([mount(2)](https://man7.org/linux/man-pages/man2/mount.2.html)) and in a process that may not gain privileges, such as one in a container started with `no-new-privileges` ([`PR_SET_NO_NEW_PRIVS`](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html)). When the program holds the permission and Linux still refuses the port, `start` says so and suggests another file system or another port.
+- A program that runs with a file capability runs in the dynamic linker's *secure-execution mode*, which ignores `LD_LIBRARY_PATH` and `LD_PRELOAD` ([ld.so(8)](https://man7.org/linux/man-pages/man8/ld.so.8.html)).
+
+#### Set up on Windows
+
+Windows lets a program that isn't elevated listen on port 443 of `127.0.0.1`, so `azure-double start` needs no extra rights there, and `hosts` changes only the hosts file. A program that holds port 443 already, such as IIS, keeps Azure Double from listening there. Writing the hosts file needs an administrator. Without one, `apply` shows the change, changes nothing, and names the command to run in PowerShell opened with **Run as administrator**. When the file has the read-only attribute, which refuses a change even from an administrator, the command it names starts with `attrib -r` and the file's path, which clears the attribute. In this run, the example build, whose example provider lists a host name for each item, stands in for a provider with a name for each resource:
+
+```console
+PS> azure-double-example host name list --portal http://127.0.0.1:65353/
+NAME                  ADDRESS    PORT   HOST
+contoso.example.test  127.0.0.1  65357  keyVault
+PS> azure-double-example hosts apply --portal http://127.0.0.1:65353/
+Hosts file: C:\Windows\System32\drivers\etc\hosts
++ 127.0.0.1 contoso.example.test
+Make this change? [y/N] y
+AccessDenied: Azure Double can't write the hosts file C:\Windows\System32\drivers\etc\hosts (Access is denied. (os error 5)), so nothing changed. Changing it needs an administrator. Open PowerShell with Run as administrator and run: & '<worktree>\target\debug\azure-double-example.exe' hosts apply --portal http://127.0.0.1:65353/
+```
+
+After `apply` or `remove`, run `ipconfig /flushdns`, as the command reminds you. Microsoft Defender Antivirus "blocks any attempt to modify the hosts file to insert entries for specific, protected domains", and when it remediates the detection `SettingsModifier:Win32/HostsFileHijack`, it "will reset the hosts file to default, removing any existing entries" ([Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=SettingsModifier:Win32/HostsFileHijack)). Entries for Microsoft names may be among those it blocks. When the file reads back differently right after the write, the command says so and changes nothing more.
+
+#### Output for scripts and agents
+
+With `--output json`, each command prints one JSON object on standard output, and an error as `{"error":{"code":...,"message":...}}` on standard error. The object has these fields:
+
+| Field | Value |
+|---|---|
+| `file` | The hosts file |
+| `answered` | For `show` and `apply`: whether an Azure Double answered at the portal address |
+| `entries` | The entries the block holds after the command, each with `address` and `name` |
+| `added`, `removed` | The entries the command adds and removes |
+| `conflicts` | Lines outside the block that map one of the names to another address, each with `line`, `address`, and `name` |
+| `port_permission` | On Linux, `program` and its file capabilities `before` and `after` the command; otherwise `null` |
+| `written` | Whether the command changed the file or the permission |
+
+Before the first start on Linux, the object has only `file`, `answered`, `portal`, `port_permission`, and `written`. Every command exits with status `0` when it made, or found, the change it shows, `1` when it can't read the names or can't make the change, and `2` for a usage error. On Linux, when no Azure Double answers at the portal address, `show` and `apply` still exit with `0` once they show or give the port permission, because that is the change they can make before the first start. `answered` is then `false` and the hosts file is as it was, so a script that needs the names in place checks `answered`, or runs `apply` after `start`. When `apply` writes the hosts file but can't give the port permission, it prints the object with `written` set to `true` and the permission's `after` equal to its `before`, then the error, and exits with status `1`.
+
 ### Register with the Azure CLI
 
 `az cloud register` records the endpoints of a cloud in the Azure CLI's configuration, and `az cloud set` selects the cloud that later commands use. `az cloud set --name AzureCloud` switches back to public Azure. The command that `azure-double start` prints gives a value only for each endpoint that the Azure CLI uses with a service Azure Double emulates. The following table lists those options and what the Azure CLI uses each one for, as [Azure CLI 2.94.1](https://github.com/Azure/azure-cli/tree/4e50574c20036bc712cf918e63d211c2a35eb32a) defines them in [`cloud/__init__.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/__init__.py#L46-L61) and [`core/cloud.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py).
@@ -586,7 +739,7 @@ exit 1
 The Azure CLI reaches a vault at `https://`, followed by the vault's name and the Key Vault suffix, as its [`_get_base_url_type`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_validators.py#L536-L551) function builds it. In public Azure the suffix is [`.vault.azure.net`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L388), and with the suffix above the vault `contoso` is `https://contoso.vault.localhost:7404`. Every vault shares the Key Vault listener, which tells them apart by the request's `Host` header. Before an `az keyvault` command reaches a vault, two more things must hold:
 
 - The listener must accept HTTPS, which the Azure CLI uses for every vault. Start the Key Vault listener with an HTTPS origin, such as `--key-vault-origin https://localhost:7404`, as [Serve a listener over HTTPS](#serve-a-listener-over-https) describes. Its certificate covers every name one label below `vault.localhost`, such as `contoso.vault.localhost`. To reach each vault at its public host name instead, use `--key-vault-origin 'https://*.vault.azure.net'` with a `--host-certificate` for `*.vault.azure.net`; the printed suffix is then `.vault.azure.net`.
-- The vault's host name must resolve to `127.0.0.1`. [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves every name under `localhost` for the loopback address, but not every resolver applies that. On Windows, the Python that the Azure CLI 2.94.1 installer bundles fails to resolve `contoso.vault.localhost`. On Azure Linux 3, the Azure CLI 2.94.1 package runs the system's Python, which asks only the hosts file and then DNS, as `hosts: files dns` in `/etc/nsswitch.conf` sets, so the name resolves only if the DNS server answers for it. Azure Double doesn't answer name lookups, so where the resolver doesn't resolve a vault's name, an `az keyvault` command fails before it reaches the listener. Azure Double asks for no hosts file entries.
+- The vault's host name must resolve to `127.0.0.1`. [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves every name under `localhost` for the loopback address, but not every resolver applies that. On Windows, the Python that the Azure CLI 2.94.1 installer bundles fails to resolve `contoso.vault.localhost`. On Azure Linux 3, the Azure CLI 2.94.1 package runs the system's Python, which asks only the hosts file and then DNS, as `hosts: files dns` in `/etc/nsswitch.conf` sets, so the name resolves only if the DNS server answers for it. Azure Double doesn't answer name lookups, so where the resolver doesn't resolve a vault's name, an `az keyvault` command fails before it reaches the listener. `azure-double hosts apply` writes an entry for each vault name that the Key Vault provider lists, as [Reach Azure Double at public host names](#reach-azure-double-at-public-host-names) describes.
 
 `az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` reaches the sign-in authority listener only when the listener has an HTTPS origin, such as `--authority-origin https://localhost:7402`. The Azure CLI must also trust the listener's certificate, and `azure-double certificate env` doesn't set the variable that the Azure CLI reads, as the [certificates design](design/certificates.md#certificate-commands) explains.
 
@@ -766,6 +919,7 @@ Commands:
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
   directory    Check a tenant document.
+  hosts        Point public host names at this machine's listeners in the hosts file.
   management   Print the reference for the management commands and API.
   portal       Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
@@ -784,6 +938,7 @@ Management commands:
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   request list            List the requests the listeners answered, oldest first, with what answered each.
+  host name list          List the host names that clients on this machine resolve to Azure Double's listeners with azure-double hosts apply.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
