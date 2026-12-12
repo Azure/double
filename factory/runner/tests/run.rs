@@ -121,6 +121,86 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn assert_usage_error(out: &Output, usage: &str) {
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("usage: {usage}\n")
+    );
+}
+
+#[test]
+fn start_rejects_undefined_options() {
+    let s = Scratch::new("start-option");
+    fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();
+    let out = s.runner(&[
+        "start",
+        "--state",
+        s.state.to_str().unwrap(),
+        "--run",
+        "r",
+        "--workflow",
+        "r.yaml",
+        "--input",
+        "scope=scope.txt",
+        "--workflw",
+        "r.yaml",
+    ]);
+    assert_usage_error(
+        &out,
+        "runner start --state <dir> --run <id> --workflow <file> [--input <name>=<file>]...",
+    );
+    assert!(s.state.read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn supply_rejects_undefined_options() {
+    let s = Scratch::new("supply-option");
+    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    let before = s.status("r");
+    fs::write(s.work.join("changed.txt"), "gadgets\n").unwrap();
+    let out = s.runner(&[
+        "supply",
+        "--state",
+        s.state.to_str().unwrap(),
+        "--run",
+        "r",
+        "--input",
+        "scope=changed.txt",
+        "--workflow",
+        "r.yaml",
+    ]);
+    assert_usage_error(
+        &out,
+        "runner supply --state <dir> --run <id> --input <name>=<file>",
+    );
+    assert_eq!(s.status("r"), before);
+    assert!(!s.state.join("runs/r/inputs/scope/2").exists());
+}
+
+#[test]
+fn status_rejects_undefined_options() {
+    let s = Scratch::new("status-option");
+    s.start("r", SAMPLE, &["scope=scope.txt"]);
+    let out = s.runner(&[
+        "status",
+        "--state",
+        s.state.to_str().unwrap(),
+        "--run",
+        "r",
+        "--input",
+        "scope=scope.txt",
+    ]);
+    assert_usage_error(&out, "runner status --state <dir> --run <id>");
+}
+
 #[test]
 fn record_outside_repository() {
     let s = Scratch::new("outside");
