@@ -17,6 +17,10 @@ them.
 | `azure-double example item set` | `PUT /api/management/example/items/{name}` | yes |
 | `azure-double example item import` | `POST /api/management/example/items` | yes |
 | `azure-double example item delete` | `DELETE /api/management/example/items/{name}` | yes |
+| `azure-double fault list` | `GET /api/management/faults` | no |
+| `azure-double fault show` | `GET /api/management/faults/{name}` | no |
+| `azure-double fault set` | `PUT /api/management/faults/{name}` | yes |
+| `azure-double fault delete` | `DELETE /api/management/faults/{name}` | yes |
 
 ## `azure-double example item list`
 
@@ -98,5 +102,93 @@ Delete an example item at the version you read.
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double fault list`
+
+List the fault rules.
+
+- Request: `GET /api/management/faults`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
+| `host` | string | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
+| `method` | string | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
+| `count` | integer | How many matching requests the rule answers with 429 Too Many Requests. |
+| `remaining` | integer | How many more matching requests the rule answers with 429 Too Many Requests. |
+| `retryAfter` | integer | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+
+## `azure-double fault show`
+
+Show one fault rule and how many more requests it answers.
+
+- Request: `GET /api/management/faults/{name}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
+| `host` | string | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
+| `method` | string | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
+| `count` | integer | How many matching requests the rule answers with 429 Too Many Requests. |
+| `remaining` | integer | How many more matching requests the rule answers with 429 Too Many Requests. |
+| `retryAfter` | integer | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+
+## `azure-double fault set`
+
+Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.
+
+- Request: `PUT /api/management/faults/{name}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
+| `--host <text>` | `host` | body | string | no | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
+| `--method <text>` | `method` | body | string | no | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `--path <text>` | `path` | body | string | yes | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `--principal <text>` | `principal` | body | string | no | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
+| `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers with 429 Too Many Requests. |
+| `--retry-after <integer>` | `retryAfter` | body | integer | yes | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
+| `host` | string | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
+| `method` | string | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
+| `count` | integer | How many matching requests the rule answers with 429 Too Many Requests. |
+| `remaining` | integer | How many more matching requests the rule answers with 429 Too Many Requests. |
+| `retryAfter` | integer | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+
+## `azure-double fault delete`
+
+Delete a fault rule at the version you read.
+
+- Request: `DELETE /api/management/faults/{name}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
 
 Returns nothing (`204 No Content`).

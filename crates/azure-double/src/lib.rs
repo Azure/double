@@ -7,6 +7,7 @@ use azure_double_provider::Provider;
 
 mod banner;
 mod cli;
+mod faults;
 mod management;
 mod server;
 
