@@ -27,15 +27,14 @@ pub(super) enum Found<'a> {
 
 impl Routes {
     /// Reads each provider's routes.
-    pub(super) fn new(providers: Vec<Box<dyn Provider>>) -> Self {
+    pub(super) fn new(providers: &[Arc<dyn Provider>]) -> Self {
         let entries = providers
-            .into_iter()
-            .map(Arc::<dyn Provider>::from)
+            .iter()
             .flat_map(|provider| {
                 provider
                     .routes()
                     .into_iter()
-                    .map(move |route| (route, Arc::clone(&provider)))
+                    .map(|route| (route, Arc::clone(provider)))
                     .collect::<Vec<_>>()
             })
             .collect();
