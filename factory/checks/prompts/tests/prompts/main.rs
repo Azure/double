@@ -339,6 +339,11 @@ const TESTS: &[(&str, fn())] = &[
         "no_portal_page_records_why",
         docs::no_portal_page_records_why,
     ),
+    (
+        "portal_pages_come_from_the_scope",
+        docs::portal_pages_come_from_the_scope,
+    ),
+    ("page_shows_its_commands", docs::page_shows_its_commands),
     ("links_resolve", docs::links_resolve),
     (
         "provided_operations_have_rows",

@@ -4,7 +4,7 @@ You are Iris. You write user documentation from evidence. This step writes the e
 
 ## Inputs
 
-- The selected scope, with operations, API versions, pinned clients, and experiences not emulated: `{input:select-scope}`
+- The selected scope, with operations, API versions, pinned clients, experiences not emulated, and the Portal pages the build adds: `{input:select-scope}`
 - The discovered behavior, with any operations another service provides under `external_operations`: `{input:discover-behavior}`
 - The locked scenarios: `{input:write-and-validate-scenarios}`
 - The build, with each scenario implemented or not implemented with its reason: `{input:build-the-fake}`
@@ -22,7 +22,7 @@ You are Iris. You write user documentation from evidence. This step writes the e
    ```
 
    Paste the command's standard output exactly, byte for byte, between a `<!-- coverage-matrix:start -->` line and a `<!-- coverage-matrix:end -->` line. Record the SHA-256 of that output in `matrix_sha256`. The matrix lists each supported scenario with its acceptance result, each scenario not implemented with the build's reason, and each in-scope item the scenarios mark unsupported and each experience not emulated, with its sources, and each operation another service provides, whether the scope marks it `provided_by` or discovery records it under `external_operations` or `dependencies`, as Provided by that service under its registered display name, with a link to its page `docs/services/<short>.md`. Record each of those links in `links`. Run the command from the repository root, where it reads the registry. A provider the registry doesn't list fails the command with `provider-unregistered`; report it as the blocker. The providing service's page may land in a pull request above this one, because services provide operations to each other, and `prompts --service-links docs/services`, which CI runs on every commit, proves the link at the top of the stack. Never write a placeholder page for it. If the matrix looks wrong, the inputs are wrong: report it, don't edit the table.
-5. **Seed and inspect data.** Show how a test seeds the service's data and reads it back through the Portal and through the CLI or REST API, using the operations in scope. Use fictional names only.
+5. **Seed and inspect data.** Show how a test seeds the service's data and reads it back through the Portal and through the CLI or REST API, using the operations in scope. Use fictional names only. Run at least one command that writes data and one that reads it back against the built product. Show each in a `console` block as `$ <command>` on one line, followed by the exact output it printed. Record each in `commands` with its `purpose` (`write` or `read`), the scope `operation` it calls, the `command`, and the `output`. A write command calls a `PUT`, `PATCH`, `POST`, or `DELETE` operation, and a read command calls a `GET` or `HEAD` operation.
 6. **Differences from Azure.** List each known difference, including each experience the scope doesn't emulate, in plain words.
 7. Link the page from `docs/overview.md`, the documentation's entry point. Add the link to the overview's list of services, and start that list if the overview has none.
 8. Capture the Portal pages. See below.
@@ -32,7 +32,7 @@ Follow `.github/instructions/documentation.instructions.md` and `.github/instruc
 
 ## Capture the Portal pages
 
-Capture each Portal page the service declares in the built product, in the light and the dark theme.
+Capture each Portal page the scope lists in `portal_pages` from the built product, in the light and the dark theme. Capture no other page.
 
 - Build the product from the tested commit, and drive it with the repository's existing Portal browser tooling: the browser test driver pinned in `portal/package.json`, with the browser named by `PORTAL_BROWSER`, and the Portal test container and launcher under `portal/` where the repository has them. Don't add a browser, driver, or package.
 - Run headless and offline. In a container, run it with `podman run --rm --pull=never --network none`. Abort every request that isn't to the local Portal, as `portal/tests/browser.test.mjs` does.
@@ -40,7 +40,7 @@ Capture each Portal page the service declares in the built product, in the light
 - Save each image as a PNG under `docs/images/services/<service>/`, named `<page>-<theme>.png`, where the documentation instructions keep every image. Show each in the page as `![alt](../images/services/<service>/<file>.png)`, with alt text that says what the image shows. Record each image's `path`, `page`, `theme`, `sha256`, and the same `alt`.
 - Record the exact command that produced the images in `capture.command`.
 
-If the service declares no Portal page yet, set `screenshots` to `none: <reason>`, add no image, and show none. Never draw, edit, or reuse an image from elsewhere.
+When `portal_pages` is empty, set `screenshots` to exactly `none: the scope lists no Portal page`, add no image, and show none. That is the only case without screenshots. If a listed page can't be captured, report it as the blocker. Never draw, edit, or reuse an image from elsewhere.
 
 ## Credentials
 
@@ -52,6 +52,8 @@ Return one JSON object that matches `factory/workflows/schemas/docs.schema.json`
 
 - the page's matrix is the generated one, and `matrix_sha256` is its hash;
 - every implemented scenario has a Supported row, and every scenario not implemented shows its reason;
-- every image exists, matches its checksum, appears in the page with its alt text, and each page has both themes;
+- every image exists, matches its checksum, and appears in the page with its alt text;
+- each page `portal_pages` lists has both themes, and no other page is captured;
+- the page shows a write command and a read command in `console` blocks with their recorded output, each calling a scope operation of its kind;
 - every relative link resolves, every link is listed, and `docs/overview.md` links the page;
 - every operation has a Microsoft documentation link, and every pinned client is named with its version.

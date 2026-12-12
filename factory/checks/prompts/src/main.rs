@@ -8,15 +8,15 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 3` to every step except build-the-fake,
-//!   which it checks under contract 4. A validation that passes none is checked under
-//!   contract 1, which holds a step to the base fields and rules and not to the fields and
-//!   rules a later contract adds.
+//!   The service-build workflow passes `--contract 4` to every step. A validation that passes
+//!   none is checked under contract 1, which holds a step to the base fields and rules and not
+//!   to the fields and rules a later contract adds.
 //!
-//!   Under contract 4, build-the-fake returns `base`, the commit its build started from, and
+//!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
 //!   service the scenarios describe, or matches a `--shared` path: a file any service build may
-//!   change. A path is a repository-relative file, or a directory followed by `/**`.
+//!   change. A path is a repository-relative file, or a directory followed by `/**`. Contract 4
+//!   also requires select-scope to list the Portal pages the build adds in `portal_pages`.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON.

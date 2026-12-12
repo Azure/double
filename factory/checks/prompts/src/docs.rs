@@ -1,5 +1,5 @@
 //! Rules for the service documentation step: the page, its generated coverage matrix, its Portal
-//! screenshots, and its links.
+//! screenshots, the commands it shows, and its links.
 //!
 //! The coverage matrix is generated from the step's inputs by [`matrix`], never written by hand.
 //! The page holds that exact text between the [`START`] and [`END`] markers, and the output
@@ -340,6 +340,7 @@ pub(crate) fn check<'v>(
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
             defects.extend(scope_rules(&page, scope));
+            defects.extend(commands(docs, &page, scope));
         }
         _ => {
             for (name, given) in INPUTS.iter().zip(inputs) {
@@ -349,7 +350,7 @@ pub(crate) fn check<'v>(
             }
         }
     }
-    defects.extend(screenshots(docs, root, doc, &page_links));
+    defects.extend(screenshots(docs, root, doc, &page_links, inputs[0]));
     defects.extend(link_rules(docs, root, doc, &page_links, registry));
     let overview = read(root, "docs/overview.md").unwrap_or_default();
     if !links(&overview)
@@ -454,10 +455,26 @@ fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
 }
 
 /// Each listed screenshot is a PNG with its recorded checksum, shown in the page with its alt
-/// text; each Portal page has both themes; and the page shows no image the output doesn't list,
-/// wherever it comes from.
-fn screenshots(docs: &Value, root: &Path, doc: &str, page_links: &[Link]) -> Vec<Defect> {
+/// text; each Portal page the scope lists has both themes, and no other page is captured; and
+/// the page shows no image the output doesn't list, wherever it comes from. A scope from before
+/// contract 4 lists no pages, so only the pages the output records need both themes.
+fn screenshots(
+    docs: &Value,
+    root: &Path,
+    doc: &str,
+    page_links: &[Link],
+    scope: Option<&Value>,
+) -> Vec<Defect> {
     let mut defects = Vec::new();
+    let portal_pages: Option<Vec<&str>> = scope
+        .and_then(|scope| scope.get("portal_pages"))
+        .and_then(Value::as_array)
+        .map(|pages| pages.iter().filter_map(Value::as_str).collect());
+    if !docs["screenshots"].is_array() {
+        for page in portal_pages.iter().flatten() {
+            defects.push(defect("screenshots-missing", *page));
+        }
+    }
     let base = directory(doc);
     let stem = doc
         .rsplit('/')
@@ -482,12 +499,22 @@ fn screenshots(docs: &Value, root: &Path, doc: &str, page_links: &[Link]) -> Vec
         .collect();
     let listed = items(docs, "screenshots");
     let mut themes: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    if docs["screenshots"].is_array() {
+        for page in portal_pages.iter().flatten() {
+            themes.entry(page).or_default();
+        }
+    }
+    let mut unlisted = BTreeSet::new();
     for shot in listed {
         let path = text(shot, "path");
-        themes
-            .entry(text(shot, "page"))
-            .or_default()
-            .insert(text(shot, "theme"));
+        let page = text(shot, "page");
+        if portal_pages
+            .as_ref()
+            .is_some_and(|pages| !pages.contains(&page))
+        {
+            unlisted.insert(page);
+        }
+        themes.entry(page).or_default().insert(text(shot, "theme"));
         if !path.starts_with(&folder) {
             defects.push(defect("image-outside", path));
         }
@@ -511,6 +538,9 @@ fn screenshots(docs: &Value, root: &Path, doc: &str, page_links: &[Link]) -> Vec
             defects.push(defect("image-alt-missing", path));
         }
     }
+    for page in unlisted {
+        defects.push(defect("portal-page-unlisted", page));
+    }
     for (page, seen) in themes {
         for theme in ["light", "dark"] {
             if !seen.contains(theme) {
@@ -522,6 +552,72 @@ fn screenshots(docs: &Value, root: &Path, doc: &str, page_links: &[Link]) -> Vec
     for (target, _) in &shown {
         if !recorded.contains(target.as_str()) {
             defects.push(defect("image-unlisted", target.clone()));
+        }
+    }
+    defects
+}
+
+/// The text of each fenced `console` block in `page`, ending with a newline.
+fn console_blocks(page: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut open: Option<String> = None;
+    for line in page.lines() {
+        match open.as_mut() {
+            None if line.trim_end() == "```console" => open = Some(String::new()),
+            None => {}
+            Some(block) if line.trim_end() == "```" => {
+                blocks.push(std::mem::take(block));
+                open = None;
+            }
+            Some(block) => {
+                block.push_str(line);
+                block.push('\n');
+            }
+        }
+    }
+    blocks
+}
+
+/// The page shows a command that writes data and one that reads it back. Each recorded command
+/// calls a scope operation whose method fits its purpose, and a `console` block shows it after
+/// `$ ` followed by the output it printed.
+fn commands(docs: &Value, page: &str, scope: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let blocks = console_blocks(page);
+    let mut purposes = BTreeSet::new();
+    for entry in items(docs, "commands") {
+        let purpose = text(entry, "purpose");
+        purposes.insert(purpose);
+        let name = text(entry, "operation");
+        match items(scope, "operations")
+            .iter()
+            .find(|operation| text(operation, "name") == name)
+        {
+            None => defects.push(defect("command-operation-unknown", name)),
+            Some(operation) => {
+                let method = text(operation, "method").to_uppercase();
+                let fits = match purpose {
+                    "write" => ["PUT", "PATCH", "POST", "DELETE"].contains(&method.as_str()),
+                    _ => ["GET", "HEAD"].contains(&method.as_str()),
+                };
+                if !method.is_empty() && !fits {
+                    defects.push(defect("command-purpose", name));
+                }
+            }
+        }
+        let command = text(entry, "command");
+        let output = text(entry, "output").replace("\r\n", "\n");
+        let shown = format!("\n$ {command}\n{}\n", output.trim_end_matches('\n'));
+        if !blocks
+            .iter()
+            .any(|block| format!("\n{block}").contains(&shown))
+        {
+            defects.push(defect("command-not-shown", command));
+        }
+    }
+    for purpose in ["write", "read"] {
+        if !purposes.contains(purpose) {
+            defects.push(defect("command-missing", purpose));
         }
     }
     defects

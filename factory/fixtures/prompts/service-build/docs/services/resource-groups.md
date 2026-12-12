@@ -39,7 +39,19 @@ Open the **Resource groups** page in the Portal to see the subscription's groups
 
 ![The Resource groups page in the dark theme, listing two fictional resource groups](../images/services/resource-groups/resource-groups-dark.png)
 
-Send `PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01` to seed a group from a test, and `GET /subscriptions/{subscriptionId}/resourcegroups?api-version=2022-09-01` to list them.
+With the emulator's address in `ENDPOINT`, this command seeds a group:
+
+```console
+$ curl -s -X PUT "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/contoso-test-rg?api-version=2022-09-01" -H "Content-Type: application/json" -d '{"location": "eastus"}'
+{"id":"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg","name":"contoso-test-rg","type":"Microsoft.Resources/resourceGroups","location":"eastus","properties":{"provisioningState":"Succeeded"}}
+```
+
+This command lists the subscription's groups:
+
+```console
+$ curl -s "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01"
+{"value":[{"id":"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg","name":"contoso-test-rg","type":"Microsoft.Resources/resourceGroups","location":"eastus","properties":{"provisioningState":"Succeeded"}}]}
+```
 
 ## Differences from Azure
 

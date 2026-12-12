@@ -185,14 +185,17 @@ impl Tree {
     }
 
     /// Checks `output` as `step`'s output under the current contract, with `inputs` replacing
-    /// the step's fixture inputs, as the production workflow's validation does.
+    /// the step's fixture inputs, as the production workflow's validation does. A build is
+    /// checked under contract 3: from contract 4 its commit is diffed against `base` in a
+    /// repository, and the owned-path tests check that against a real history.
     pub(crate) fn check_with(
         &self,
         step: &str,
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        self.check_under(Some("3"), step, output, inputs)
+        let contract = if step == "build-the-fake" { "3" } else { "4" };
+        self.check_under(Some(contract), step, output, inputs)
     }
 
     /// Checks `output` as a contract 1 run does: without `--contract`.
@@ -205,7 +208,7 @@ impl Tree {
         self.check_under(None, step, output, inputs)
     }
 
-    fn check_under(
+    pub(crate) fn check_under(
         &self,
         contract: Option<&str>,
         step: &str,
