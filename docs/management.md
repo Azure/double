@@ -39,7 +39,7 @@ curl -X PUT http://127.0.0.1:7400/api/management/faults/users \
   -d '{"path":"/v1.0/users","count":4,"retryAfter":1}'
 ```
 
-A path field, such as `name`, goes in the path. Every other field goes in a JSON object in the body. A `DELETE` sends `{}` when it has no body fields.
+A path field, such as `name`, goes in the path. A `GET` sends every other field in the query string, such as `?status=501`, and gets `400 InvalidInput` for a parameter the operation doesn't declare or one it sends twice. Other methods send every other field in a JSON object in the body, and a `DELETE` sends `{}` when it has no body fields.
 
 ### Versions and If-Match
 
@@ -263,3 +263,69 @@ NAME      HOST             PATH                             STATUS  HEADER      
 arm-busy  resourceManager  /subscriptions/*/resourceGroups  503     {"x-ms-ratelimit-remaining-subscription-reads":"0"}  2      2          5            "2"
 users     graph            /v1.0/users                                                                                   4      4          1            "1"
 ```
+
+## Request log
+
+Each listener records every request it answers: the portal and its management API, Resource Manager, the sign-in authority, Microsoft Graph, and Key Vault. When a client fails against Azure Double, the log shows which of its requests arrived, where they went, and what answered them.
+
+```console
+$ azure-double request list
+TIME                      HOST             METHOD  PATH                                QUERY                                            STATUS  DURATION-MS  ANSWERED-BY
+2026-12-12T08:52:42.822Z  resourceManager  GET     /subscriptions/0000/resourceGroups  api-version=2021-04-01                           501     0            unrouted
+2026-12-12T08:52:43.028Z  graph            GET     /v1.0/me                            $select=REDACTED                                 501     0            unrouted
+2026-12-12T08:52:43.200Z  authority        GET     /common/discovery/instance          api-version=1.1&authorization_endpoint=REDACTED  501     0            unrouted
+2026-12-12T08:52:43.364Z  portal           PUT     /api/management/faults/arm-busy                                                      200     0            management
+2026-12-12T08:52:43.533Z  resourceManager  GET     /subscriptions/0000/resourceGroups  api-version=2021-04-01                           503     0            fault:arm-busy
+```
+
+Each entry has these fields:
+
+| Field | What it holds |
+|---|---|
+| `time` | When the request arrived, in UTC to the millisecond, read from the host's clock. |
+| `host` | The listener that answered, named as `azure-double start --output json` names its endpoint: `portal`, `resourceManager`, `authority`, `graph`, or `keyVault`. |
+| `method` and `path` | The request's method and path, without the query string. |
+| `query` | The query string with only the value of `api-version` kept. Every other value reads `REDACTED`, because a query can carry a code, a secret, or a token. A parameter that isn't a plain name, `=`, and a value, such as a bare token, a name with no value, or a percent-encoded name, reads `REDACTED` whole, and so does an `api-version` whose value doesn't look like a version. An empty string when the request had no query. |
+| `status` | The HTTP status code of the answer. |
+| `durationMs` | Whole milliseconds from arrival to answer. |
+| `answeredBy` | `route:<id>` for a provider route, by the route's ID; `fault:<name>` for a [fault rule](#fault-rules), by its name; `interceptor` for another provider interceptor; `management` for the management API; `portal` for the portal's pages and `/api/status`; or `unrouted` when nothing serves the path or the method. |
+
+The log never records headers, bodies, tokens, or credentials.
+
+A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
+
+### Choose the entries
+
+Every option narrows the list, and they combine:
+
+- `--host <listener>` keeps the requests to one listener.
+- `--status <code>` keeps the requests answered with one status, such as `501`.
+- `--since <time>` keeps the requests that arrived at or after a UTC time, such as `2026-01-31T09:30:00Z` or an entry's `time`.
+- `--limit <n>` keeps the newest `n` entries that match.
+
+```console
+$ azure-double request list --status 501 --limit 1 --output json
+[{"answeredBy":"unrouted","durationMs":0,"host":"authority","method":"GET","path":"/common/discovery/instance","query":"api-version=1.1&authorization_endpoint=REDACTED","status":501,"time":"2026-12-12T08:52:43.200Z"}]
+```
+
+The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A listener name that doesn't exist, a status outside 100 to 599, a time that isn't UTC, or a limit below 1 gets `400 InvalidInput`.
+
+### How much it keeps
+
+Azure Double keeps the newest 1,000 entries in memory. When a 1,001st request is answered, the oldest entry goes. Nothing is written to disk unless you ask, and the log empties when Azure Double stops.
+
+To keep every entry, start Azure Double with `--request-log <path>`. It appends each entry to that file as one line of JSON, in the same form and order as the API, and creates the file if it's missing. On Linux and macOS it creates the file readable and writable only by its owner; on Windows the new file takes the permissions of its folder. An existing file keeps its permissions and its earlier lines. If the file can't be opened, `azure-double start` stops before it binds any listener. If a later write fails, Azure Double warns once on standard error, stops writing the file, and keeps the in-memory log.
+
+```shell
+azure-double start --request-log requests.jsonl
+```
+
+### Troubleshoot a failing client
+
+When a client fails against Azure Double, start with the request log:
+
+1. Run `azure-double request list --status 501`. An `unrouted` entry there is a request for a path that Azure Double doesn't serve. Its host, method, and path show whether the client sent it to the wrong listener or used a route that isn't emulated yet. `--status 405` lists the requests whose method the route doesn't accept.
+2. Look for the client's requests at all. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS.
+3. Check `answeredBy` on the errors. A `fault:<name>` entry came from a fault rule that's still set; `azure-double fault list` shows it.
+4. Compare `api-version` with the versions the provider serves, and `time` with the client's own log, to match each failure to its request.
+5. For a long run, or one that ends before you look, start with `--request-log <path>` and read the file afterward.

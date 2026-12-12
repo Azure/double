@@ -24,6 +24,7 @@ use tokio_rustls::rustls::ServerConfig;
 
 mod assets;
 mod manage;
+mod query;
 mod respond;
 mod routes;
 mod stop;
@@ -34,6 +35,7 @@ use routes::Routes;
 use stop::Stop;
 
 use crate::management::Catalog;
+use crate::requests::Requests;
 
 /// Open connections get this long to finish after a stop request. The server then exits anyway,
 /// so it stops promptly even when a browser holds a connection open.
@@ -95,7 +97,7 @@ impl From<io::Error> for Failure {
 /// [`Host::Portal`], on each of `listeners`, all on `127.0.0.1`, until a stop request arrives. Port 0 lets
 /// the operating system pick a free port. Before any provider's route is tried, each provider's
 /// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
-/// answers with `429 Too Many Requests`.
+/// answers with `429 Too Many Requests`. Each answered request is recorded in `requests`.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host, once the stop requests are
@@ -105,13 +107,14 @@ pub(crate) fn run(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
+    requests: Arc<Requests>,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(listeners, providers, catalog, ready))
+        .block_on(serve(listeners, providers, catalog, requests, ready))
 }
 
 /// A bound listener, the host it serves, and its transport.
@@ -125,6 +128,7 @@ async fn serve(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
+    requests: Arc<Requests>,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let mut bound = Vec::with_capacity(listeners.len());
@@ -157,6 +161,7 @@ async fn serve(
         catalog,
         Origins::new(origins),
         providers.to_vec(),
+        requests,
     ));
     ready(served.origins())?;
 

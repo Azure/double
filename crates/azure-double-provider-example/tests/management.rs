@@ -42,8 +42,8 @@ struct Step {
     body: Option<&'static str>,
 }
 
-/// Uses every example management operation at least once, and leaves one item behind.
-const STEPS: [Step; 7] = [
+/// Uses every management operation the plain example binary declares, and leaves one item behind.
+const STEPS: [Step; 8] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -116,6 +116,14 @@ const STEPS: [Step; 7] = [
         args: &["example", "item", "list"],
         method: "GET",
         path: "/api/management/example/items",
+        if_match: None,
+        body: None,
+    },
+    // No request reaches the Graph listener here, so both instances list the same empty log.
+    Step {
+        args: &["request", "list", "--host", "graph"],
+        method: "GET",
+        path: "/api/management/requests?host=graph",
         if_match: None,
         body: None,
     },
@@ -424,6 +432,22 @@ fn actionable_errors() {
         assert!(
             message.is_some_and(|message| message.contains(next_step)),
             "{body}: {}",
+            answer.text()
+        );
+    }
+
+    // A `GET` reads its fields from the query string, so a parameter it doesn't declare is refused.
+    let with_faults = Server::start_with(FAULT_BIN);
+    for (server, path) in [
+        (&server, "/api/management/example/items?colour=red"),
+        (&with_faults, "/api/management/faults?colour=red"),
+    ] {
+        let answer = server.call("GET", path, None, None);
+        assert_eq!(answer.status, 400, "{path}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{path}");
+        assert!(
+            answer.text().contains("colour"),
+            "{path}: {}",
             answer.text()
         );
     }
@@ -916,7 +940,8 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    assert_eq!(operations(&server).len(), 5);
+    // The plain example declares five provider operations and one request-log operation.
+    assert_eq!(operations(&server).len(), 6);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
