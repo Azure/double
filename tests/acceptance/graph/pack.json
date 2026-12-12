@@ -237,15 +237,16 @@
         "kind": "negative",
         "initial_state": "A synthetic tenant exists. The requested synthetic user GUID is absent. Authentication and permissions are otherwise valid.",
         "action": "Call Users[absentId].GetAsync through Microsoft.Graph 5.99.0. Send a synthetic client-request-id and inspect the exception's status, response headers and deserialized error fields.",
-        "expected_result": "The response is 404. The SDK throws a deserialized ODataError carrying ResponseStatusCode 404 and the response headers. The error contains code and message; emitted innerError fields deserialize using request-id, date and client-request-id.",
+        "expected_result": "The response is 404. The SDK throws a deserialized ODataError carrying ResponseStatusCode 404 and the response headers. The error has code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}; innerError deserializes using request-id, date and client-request-id.",
         "source": {
-          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/ODataErrors/InnerError.cs",
-          "license": "MIT",
-          "version": "5.99.0"
+          "location": "https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
+          "retrieved_on": "2026-12-12",
+          "content": "Microsoft Learn shows the response to GET https://graph.microsoft.com/v1.0/users/{upn} for a user that the query can't find: {\"error\": {\"code\": \"Request_ResourceNotFound\", \"message\": \"Resource '<UPN>' does not exist or one of its queried reference-property objects are not present.\", \"innerError\": {\"request-id\": ..., \"date\": ...}}}. https://learn.microsoft.com/en-us/graph/errors defines 404 Not Found as: The requested resource doesn't exist. The released model https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/ODataErrors/InnerError.cs (MIT, 5.99.0) reads request-id, date and client-request-id."
         },
-        "comparison_rules": "Compare status exactly and verify typed exception deserialization. Do not require Request_ResourceNotFound or a particular message. Compare client-request-id with the sent value when returned. Treat generated request-id as opaque; parse date as DateTimeOffset and compare it with the observed request interval. Reject camelCase requestId as a substitute for request-id.",
+        "comparison_rules": "Compare status, code and message exactly, with the absent ID as the path gives it. Compare client-request-id with the sent value when returned. Treat generated request-id as opaque; parse date as DateTimeOffset and compare it with the observed request interval. Reject camelCase requestId as a substitute for request-id.",
         "api_version": "v1.0",
-        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, a definitely absent ID, no retries caused by faults and stable tenant state.",
+        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, a definitely absent ID, no retries caused by faults and stable tenant state. Azure validation stays open: the evidence is a documented example, not a recorded session.",
         "client": {
           "name": "Microsoft.Graph",
           "version": "5.99.0"
@@ -256,9 +257,9 @@
       "case": {
         "id": "read-missing-membership-target",
         "kind": "negative",
-        "initial_state": "A synthetic tenant exists. The requested synthetic user and group GUID is absent. Authentication and permissions are otherwise valid.",
-        "action": "Call Users[absentId].MemberOf, Users[absentId].TransitiveMemberOf, Groups[absentId].MemberOf and Groups[absentId].TransitiveMemberOf GetAsync through Microsoft.Graph 5.99.0 and inspect each deserialized ODataError.",
-        "expected_result": "Each response is 404. The SDK throws ODataError with ResponseStatusCode 404, code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}, and innerError carries request-id.",
+        "initial_state": "A synthetic tenant exists. The requested synthetic user GUID is absent. Authentication and permissions are otherwise valid.",
+        "action": "Call Users[absentId].MemberOf.GetAsync through Microsoft.Graph 5.99.0 and inspect the deserialized ODataError.",
+        "expected_result": "The response is 404. The SDK throws ODataError with ResponseStatusCode 404, code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}, and innerError carries request-id.",
         "source": {
           "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435",
           "license": "GitHub Terms of Service; short quotation for reference",
@@ -276,20 +277,42 @@
     },
     {
       "case": {
-        "id": "check-missing-membership-target",
-        "kind": "negative",
-        "initial_state": "A synthetic tenant exists. The requested synthetic directory-object GUID is absent; the submitted group ID exists. Authentication and permissions are otherwise valid.",
-        "action": "POST checkMemberGroups with a one-ID groupIds body and getMemberGroups with securityEnabledOnly false to DirectoryObjects[absentId], Users[absentId] and Groups[absentId] through Microsoft.Graph 5.99.0 and inspect each deserialized ODataError.",
-        "expected_result": "Each response is 404. The SDK throws ODataError with ResponseStatusCode 404, code Request_ResourceNotFound and message \"Resource '{id}' does not exist or one of its queried reference-property objects are not present.\" with the absent ID in place of {id}, and innerError carries request-id.",
+        "id": "read-default-user-properties",
+        "kind": "positive",
+        "initial_state": "A synthetic tenant exists. Its member user has accountEnabled, userType and mailNickname set in addition to the default properties.",
+        "action": "Call Users.GetAsync, Users[id].GetAsync and Me.GetAsync through Microsoft.Graph 5.99.0 without $select, and inspect the typed User properties.",
+        "expected_result": "Each user carries id, displayName and userPrincipalName from the tenant. accountEnabled, userType and mailNickname, which aren't default properties, are absent, so the typed properties are null.",
         "source": {
-          "location": "https://community.powerplatform.com/forums/thread/details/?threadid=63866d0d-e239-4b05-b968-854add296573",
-          "license": "Microsoft Power Platform Community terms; short quotation for reference",
+          "location": "https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#optional-query-parameters",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
           "retrieved_on": "2026-12-12",
-          "content": "A checkMemberGroups call through the Azure AD connector's CheckMemberGroupsV2 for a target that isn't in the directory failed with: Resource 'testing' does not exist or one of its queried reference-property objects are not present. The thread doesn't show the status or code; they are inferred from the same message on membership reads in https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435 and https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290 (404, Request_ResourceNotFound), and from https://learn.microsoft.com/en-us/graph/errors, which defines 404 Not Found as: The requested resource doesn't exist."
+          "content": "By default, only a limited set of properties are returned (businessPhones, displayName, givenName, id, jobTitle, mail, mobilePhone, officeLocation, preferredLanguage, surname, and userPrincipalName). To return an alternative property set, specify the desired set of user properties using the OData $select query parameter. https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0 documents the same default set for Get user and /me."
         },
-        "comparison_rules": "Compare status, code and message exactly, with the absent ID as the path gives it. Treat request-id as opaque. The status and code for the actions are inferred, not observed.",
+        "comparison_rules": "Compare id, displayName and userPrincipalName exactly with the tenant. Require accountEnabled, userType and mailNickname to be absent.",
         "api_version": "v1.0",
-        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, a definitely absent target, an existing group ID, no injected faults and stable tenant state. Azure validation stays open.",
+        "conditions": "Trusted HTTPS, valid delegated local authentication, sufficient permissions, no injected faults and stable tenant state. Azure validation stays open.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "reject-single-user-properties-on-user-list",
+        "kind": "negative",
+        "initial_state": "A synthetic tenant exists. Authentication and permissions are valid.",
+        "action": "Call Users.GetAsync with $select=aboutMe through Microsoft.Graph 5.99.0, then Users[id].GetAsync with $select=aboutMe.",
+        "expected_result": "The list call answers 501 and the SDK throws ODataError with ResponseStatusCode 501. The single-user call succeeds and returns the user's id.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#response",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
+          "retrieved_on": "2026-12-12",
+          "content": "Certain properties can't be returned within a user collection. The following properties are only supported when retrieving a single user: aboutMe, birthday, hireDate, interests, mySite, pastProjects, preferredName, responsibilities, schools, skills, mailboxSettings. ... Attempting to use $select on the /users collection to retrieve properties that can't be returned within a user collection (for example, the request ../users?$select=aboutMe) returns a 501 Not Implemented error code."
+        },
+        "comparison_rules": "Compare the list status exactly. The documentation gives no code or message, so require only a deserialized ODataError. Compare the single-user id exactly.",
+        "api_version": "v1.0",
+        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, no injected faults and stable tenant state. Azure validation stays open.",
         "client": {
           "name": "Microsoft.Graph",
           "version": "5.99.0"
@@ -515,8 +538,8 @@
       "case": {
         "id": "membership-target-missing-exact-error",
         "kind": "negative",
-        "initial_state": "A synthetic directory-object GUID is absent. The submitted group ID exists and authentication is valid.",
-        "action": "POST a valid one-ID groupIds body to /directoryObjects/absentId/checkMemberGroups and determine its operation-specific error code.",
+        "initial_state": "A synthetic user, group or directory-object GUID is absent. The submitted group ID exists and authentication is valid.",
+        "action": "POST checkMemberGroups or getMemberGroups to /directoryObjects/absentId, /users/absentId or /groups/absentId, or GET transitiveMemberOf for an absent user, or memberOf or transitiveMemberOf for an absent group, and determine the status, code and message.",
         "expected_result": {
           "status": "undetermined",
           "investigation": "missing-membership-target-code"
@@ -526,9 +549,9 @@
           "license": "MIT",
           "version": "5.99.0"
         },
-        "comparison_rules": "Do not lock Request_ResourceNotFound or another operation-specific code from general 404 guidance. No complete exact-wire expectation is available.",
+        "comparison_rules": "Do not lock Request_ResourceNotFound, a status or a message for these routes from general 404 guidance or from the documented users memberOf answer. https://community.powerplatform.com/forums/thread/details/?threadid=63866d0d-e239-4b05-b968-854add296573 shows only the message for a checkMemberGroups target that doesn't exist, without status or code. No complete exact-wire expectation is available; the emulator reports these actions as not modeled with 501 NotImplemented.",
         "api_version": "v1.0",
-        "conditions": "The target alone is absent. Use valid existing group IDs and sufficient generic-route consent. This exact-code case remains not implemented.",
+        "conditions": "The target alone is absent. Use valid existing group IDs and sufficient generic-route consent. This exact-error case remains not implemented.",
         "client": {
           "name": "Microsoft.Graph",
           "version": "5.99.0"

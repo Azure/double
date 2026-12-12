@@ -338,20 +338,25 @@ static class Scenarios
   {
     await f.Read();
     var requestId = Values.Guid("missing-" + Values.Next());
+    var absent = Values.Guid("missing-" + Values.Next());
     try
     {
-      await f.Graph.Users[Values.Guid("missing-" + Values.Next())].GetAsync(c => { f.Auth(c.Headers); c.Headers.Add("client-request-id", requestId); });
+      await f.Graph.Users[absent].GetAsync(c => { f.Auth(c.Headers); c.Headers.Add("client-request-id", requestId); });
       throw new InvalidOperationException("Missing user succeeded");
     }
     catch (ODataError error)
     {
       Check(error.ResponseStatusCode == 404 && error.ResponseHeaders.Count > 0, "Error status or headers missing");
-      Check(error.Error?.Code != null && error.Error.Message != null, "Error fields missing");
+      Check(error.Error?.Code == "Request_ResourceNotFound", $"Missing user answered code {error.Error?.Code}");
+      Check(error.Error!.Message == NotFound(absent), "Missing user message differs: " + error.Error.Message);
       var inner = error.Error!.InnerError!;
       Check(inner.ClientRequestId == requestId && inner.RequestId != null && inner.Date != null, "Inner error fields differ");
       Check(inner.Date == DateTimeOffset.FromUnixTimeSeconds(Now), "Error date differs from the controlled service time");
     }
   }
+
+  static string NotFound(string id) =>
+      $"Resource '{id}' does not exist or one of its queried reference-property objects are not present.";
 
   static async Task MissingTarget(string absent, Func<Task> call)
   {
@@ -360,8 +365,7 @@ static class Scenarios
     {
       Check(error.ResponseStatusCode == 404 && error.Error?.Code == "Request_ResourceNotFound",
           $"Missing target answered {error.ResponseStatusCode} {error.Error?.Code}");
-      Check(error.Error!.Message == $"Resource '{absent}' does not exist or one of its queried reference-property objects are not present.",
-          "Missing target message differs");
+      Check(error.Error!.Message == NotFound(absent), "Missing target message differs: " + error.Error.Message);
       Check(error.Error.InnerError?.RequestId != null, "Missing target inner error differs");
     }
   }
@@ -371,22 +375,38 @@ static class Scenarios
     await f.Read();
     var absent = Values.Guid("missing-target");
     await MissingTarget(absent, () => f.Graph.Users[absent].MemberOf.GetAsync(c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Users[absent].TransitiveMemberOf.GetAsync(c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Groups[absent].MemberOf.GetAsync(c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Groups[absent].TransitiveMemberOf.GetAsync(c => f.Auth(c.Headers)));
   }
 
-  public static async Task test_check_missing_membership_target(Fixture f)
+  public static async Task test_read_default_user_properties(Fixture f)
+  {
+    var source = f.Document["users"]!.AsArray().Single(x => x!["id"]!.ToString() == f.U)!;
+    source["accountEnabled"] = true; source["mailNickname"] = Values.Name("nickname");
+    await f.Import();
+    Check((await f.Graph.Users[f.U].GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "accountEnabled", "userType", "mailNickname"]; }))!
+        .MailNickname == source["mailNickname"]!.ToString(), "Non-default properties are not readable with $select");
+    var listed = (await f.Graph.Users.GetAsync(c => f.Auth(c.Headers)))!.Value!.Single(x => x.Id == f.U);
+    var read = await f.Graph.Users[f.U].GetAsync(c => f.Auth(c.Headers));
+    var me = await f.Graph.Me.GetAsync(c => f.Auth(c.Headers));
+    foreach (var user in new[] { listed, read!, me! })
+    {
+      Check(user.Id == f.U && user.DisplayName == source["displayName"]!.ToString()
+          && user.UserPrincipalName == source["userPrincipalName"]!.ToString(), "Default properties differ");
+      Check(user.AccountEnabled == null && user.UserType == null && user.MailNickname == null,
+          "A non-default property was returned without $select");
+    }
+  }
+
+  public static async Task test_reject_single_user_properties_on_user_list(Fixture f)
   {
     await f.Read();
-    var absent = Values.Guid("missing-target");
-    List<string> ids = [f.Groups[0]];
-    await MissingTarget(absent, () => f.Graph.DirectoryObjects[absent].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new OCheck { GroupIds = ids }, c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Users[absent].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new UCheck { GroupIds = ids }, c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Groups[absent].CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new GCheck { GroupIds = ids }, c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.DirectoryObjects[absent].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new OGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Users[absent].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new UGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)));
-    await MissingTarget(absent, () => f.Graph.Groups[absent].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new GGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)));
+    try
+    {
+      await f.Graph.Users.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["aboutMe"]; });
+      throw new InvalidOperationException("Listing users with aboutMe succeeded");
+    }
+    catch (ODataError error) { Check(error.ResponseStatusCode == 501, $"Listing users with aboutMe answered {error.ResponseStatusCode}"); }
+    var single = await f.Graph.Users[f.U].GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["aboutMe"]; });
+    Check(single!.Id == f.U, "Single-user aboutMe read differs");
   }
 
   public static async Task test_reject_app_only_own_profile(Fixture f)
