@@ -21,6 +21,7 @@ mod support;
 
 use support::{
     HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
+    refuses_https,
 };
 
 const GRAPH: &str = "graph.microsoft.com";
@@ -49,49 +50,77 @@ fn free_ports<const N: usize>() -> [u16; N] {
     listeners.map(|listener| listener.local_addr().expect("an address").port())
 }
 
-fn start_shared(test: &str) -> Shared {
+/// Starts a server with the arguments `args` makes from `N` free ports. Another process can bind
+/// a free port before the server does, such as another test's server or a client, so when the
+/// server reports a port already in use, this starts it again with new ports, up to five starts
+/// in all. Where Azure Double serves no HTTPS, it checks that `start` refuses and returns `None`.
+#[expect(
+    clippy::print_stderr,
+    reason = "a start tried again shows in the test's captured output"
+)]
+fn start_on_free_ports<const N: usize>(
+    state: &Scratch,
+    args: impl Fn([u16; N]) -> Vec<String>,
+) -> Option<(Server, [u16; N])> {
+    for _ in 1..5 {
+        let ports = free_ports();
+        let args = args(ports);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if refuses_https(state, &args) {
+            return None;
+        }
+        match Server::try_start(state, &args) {
+            Ok(server) => return Some((server, ports)),
+            Err(error) if error.contains("is already in use") => {
+                eprintln!("starting again with new ports: {error}");
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+    let ports = free_ports();
+    let args = args(ports);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    Server::start_https(state, &args).map(|server| (server, ports))
+}
+
+fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|&arg| arg.to_owned()).collect()
+}
+
+fn start_shared(test: &str) -> Option<Shared> {
     let state = Scratch::new(test);
     let operator = OperatorAuthority::new();
-    let graph = operator.issue_files(&state, GRAPH);
-    let vaults = operator.issue_files(&state, VAULTS);
-    let login = operator.issue_files(&state, LOGIN);
-    let [port] = free_ports();
-    let authority_origin = format!("https://{LOGIN}:{port}");
-    let graph_origin = format!("https://{GRAPH}:{port}");
-    let vault_origin = format!("https://{VAULTS}:{port}");
-    let server = Server::start(
-        &state,
-        &[
+    let certificates = [GRAPH, VAULTS, LOGIN].map(|name| operator.issue_files(&state, name));
+    let (server, [port]) = start_on_free_ports(&state, |[port]| {
+        let mut args = strings(&[
             "start",
             "--portal-port",
             "0",
             "--resource-manager-origin",
             "https://localhost:0",
-            "--authority-origin",
-            &authority_origin,
-            "--graph-origin",
-            &graph_origin,
-            "--key-vault-origin",
-            &vault_origin,
-            "--host-certificate",
-            &graph,
-            "--host-certificate",
-            &vaults,
-            "--host-certificate",
-            &login,
-            "--output",
-            "json",
-        ],
-    );
+        ]);
+        for (option, host) in [
+            ("--authority-origin", LOGIN),
+            ("--graph-origin", GRAPH),
+            ("--key-vault-origin", VAULTS),
+        ] {
+            args.extend([option.to_owned(), format!("https://{host}:{port}")]);
+        }
+        for file in &certificates {
+            args.extend(strings(&["--host-certificate", file]));
+        }
+        args.extend(strings(&["--output", "json"]));
+        args
+    })?;
     let client = client(&[operator.certificate(), &export_root(&state)]);
     let operator = support::client(&[operator.certificate()]);
-    Shared {
+    Some(Shared {
         server,
         port,
         client,
         operator,
         _state: state,
-    }
+    })
 }
 
 /// The `hosts` entry `start` reports for a service.
@@ -104,12 +133,15 @@ fn host_entry<'a>(ready: &'a Value, service: &str) -> &'a Value {
 
 #[test]
 fn readiness_lists_every_host_on_the_shared_port() {
-    let Shared {
+    let Some(Shared {
         server,
         port,
         _state,
         ..
-    } = start_shared("shared-port-readiness");
+    }) = start_shared("shared-port-readiness")
+    else {
+        return;
+    };
     let ready = &server.ready;
     for (service, host) in [("authority", LOGIN), ("graph", GRAPH), ("keyVault", VAULTS)] {
         assert_eq!(
@@ -132,13 +164,16 @@ fn readiness_lists_every_host_on_the_shared_port() {
 
 #[test]
 fn each_name_on_the_shared_port_reaches_its_own_provider() {
-    let Shared {
+    let Some(Shared {
         server: _server,
         port,
         client,
         _state,
         ..
-    } = start_shared("shared-port-routes");
+    }) = start_shared("shared-port-routes")
+    else {
+        return;
+    };
 
     let host = format!("{LOGIN}:{port}");
     let (status, head, body) =
@@ -188,13 +223,16 @@ fn each_name_on_the_shared_port_reaches_its_own_provider() {
 /// shared listener has to send that request to the authority, not to Graph.
 #[test]
 fn msal_instance_discovery_reaches_the_authority_not_graph() {
-    let Shared {
+    let Some(Shared {
         server: _server,
         port,
         operator,
         _state,
         ..
-    } = start_shared("shared-port-discovery");
+    }) = start_shared("shared-port-discovery")
+    else {
+        return;
+    };
     let path = discovery_path();
 
     // The client trusts only the operator's root, which certifies `login.microsoftonline.com`.
@@ -219,13 +257,16 @@ fn msal_instance_discovery_reaches_the_authority_not_graph() {
 /// and 421 (Misdirected Request) tells the client to retry on a new connection.
 #[test]
 fn the_shared_port_refuses_names_it_doesnt_serve() {
-    let Shared {
+    let Some(Shared {
         server: _server,
         port,
         client,
         _state,
         ..
-    } = start_shared("shared-port-misdirected");
+    }) = start_shared("shared-port-misdirected")
+    else {
+        return;
+    };
 
     // The connection's certificate covers Microsoft Graph, not the vault the request names.
     let vault = "contoso-kv.vault.azure.net";
@@ -253,17 +294,95 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
     }
 }
 
+/// A person who sees a 421 in a client finds it in the request log, with the listener's service
+/// that the handshake named and what answered it.
+#[test]
+fn the_request_log_records_a_misdirected_request() {
+    let Some(Shared {
+        server,
+        port,
+        client,
+        _state,
+        ..
+    }) = start_shared("shared-port-misdirected-log")
+    else {
+        return;
+    };
+
+    let vault = "contoso-kv.vault.azure.net";
+    let (status, head, _) = https_request(&client, port, GRAPH, vault, "/example/v1.0/host")
+        .expect("the listener answers");
+    assert_eq!(status, 421, "{head}");
+
+    let portal = plain_port(&server.ready["endpoints"]["portal"]);
+    let (status, head, body) = http_get(portal, "/api/management/requests?status=421");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    let entries = entries.as_array().expect("an array");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry["host"], "graph", "{entry}");
+    assert_eq!(entry["method"], "GET", "{entry}");
+    assert_eq!(entry["path"], "/example/v1.0/host", "{entry}");
+    assert_eq!(entry["status"], 421, "{entry}");
+    assert_eq!(entry["answeredBy"], "misdirected", "{entry}");
+}
+
+/// The port of an endpoint written `http://127.0.0.1:<port>/`.
+fn plain_port(endpoint: &Value) -> u16 {
+    endpoint
+        .as_str()
+        .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
+        .and_then(|rest| rest.strip_suffix('/'))
+        .and_then(|port| port.parse().ok())
+        .unwrap_or_else(|| panic!("{endpoint} is http://127.0.0.1:<port>/"))
+}
+
+/// Sends one plain-HTTP GET to the listener on `port` and returns the status code, the lowercase
+/// header block, and the body.
+fn http_get(port: u16, path: &str) -> (u16, String, Vec<u8>) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let head = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    );
+    stream
+        .write_all(head.as_bytes())
+        .expect("the request is sent");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .expect("the listener answers");
+    let end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("the response has a header block");
+    let head = String::from_utf8_lossy(&response[..end]).to_lowercase();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("the response has a status code");
+    (status, head, response[end + 4..].to_vec())
+}
+
 /// A client that waits for `100 Continue` before it sends a body gets the 421 instead, so it never
 /// sends a body that no service reads.
 #[test]
 fn a_misdirected_request_gets_421_before_its_body_is_sent() {
-    let Shared {
+    let Some(Shared {
         server: _server,
         port,
         client,
         _state,
         ..
-    } = start_shared("shared-port-misdirected-continue");
+    }) = start_shared("shared-port-misdirected-continue")
+    else {
+        return;
+    };
 
     let name = ServerName::try_from(GRAPH).expect("a server name");
     let connection = ClientConnection::new(client, name).expect("a client connection");
@@ -292,29 +411,35 @@ fn discovery_path() -> String {
     format!("/common/discovery/instance?{DISCOVERY_QUERY}")
 }
 
-/// Starts a server with `args` after `start`, certificates from an operator's root for the sign-in
-/// authority, Microsoft Graph, and every vault, and the other listeners on ports the operating
-/// system picks. Returns it with a client that trusts the operator's root and the installation
-/// root.
-fn start_with(test: &str, args: &[&str]) -> (Server, Arc<ClientConfig>, Scratch) {
+/// Starts a server with the arguments `args` makes from `N` free ports after `start`, certificates
+/// from an operator's root for the sign-in authority, Microsoft Graph, and every vault, and the
+/// other listeners on ports the operating system picks. Returns it with the ports and a client
+/// that trusts the operator's root and the installation root, or `None` where Azure Double serves
+/// no HTTPS and `start` refused, as [`start_on_free_ports`] checks.
+fn start_with<const N: usize>(
+    test: &str,
+    args: impl Fn([u16; N]) -> Vec<String>,
+) -> Option<(Server, [u16; N], Arc<ClientConfig>, Scratch)> {
     let state = Scratch::new(test);
     let operator = OperatorAuthority::new();
     let files = [GRAPH, VAULTS, LOGIN].map(|name| operator.issue_files(&state, name));
-    let mut all = vec![
-        "start",
-        "--portal-port",
-        "0",
-        "--resource-manager-port",
-        "0",
-    ];
-    all.extend_from_slice(args);
-    for file in &files {
-        all.extend(["--host-certificate", file.as_str()]);
-    }
-    all.extend(["--output", "json"]);
-    let server = Server::start(&state, &all);
+    let (server, ports) = start_on_free_ports(&state, |ports| {
+        let mut all = strings(&[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+        ]);
+        all.extend(args(ports));
+        for file in &files {
+            all.extend(strings(&["--host-certificate", file]));
+        }
+        all.extend(strings(&["--output", "json"]));
+        all
+    })?;
     let client = client(&[operator.certificate(), &export_root(&state)]);
-    (server, client, state)
+    Some((server, ports, client, state))
 }
 
 /// Checks that the client refused the handshake because the certificate the listener presented
@@ -337,20 +462,20 @@ fn assert_wrong_name(result: io::Result<(u16, String, Vec<u8>)>, case: &str) {
 /// the handshake with Graph's certificate, and Key Vault would answer its request.
 #[test]
 fn a_listener_presents_no_certificate_for_another_listeners_host() {
-    let [vaults, graph] = free_ports();
-    let graph_origin = format!("https://{GRAPH}:{graph}");
-    let vault_origin = format!("https://{VAULTS}:{vaults}");
-    let (_server, client, _state) = start_with(
-        "foreign-name",
-        &[
-            "--authority-port",
-            "0",
-            "--graph-origin",
-            &graph_origin,
-            "--key-vault-origin",
-            &vault_origin,
-        ],
-    );
+    let Some((_server, [vaults, graph], client, _state)) =
+        start_with("foreign-name", |[vaults, graph]| {
+            strings(&[
+                "--authority-port",
+                "0",
+                "--graph-origin",
+                &format!("https://{GRAPH}:{graph}"),
+                "--key-vault-origin",
+                &format!("https://{VAULTS}:{vaults}"),
+            ])
+        })
+    else {
+        return;
+    };
 
     let refused = https_request(&client, vaults, GRAPH, GRAPH, "/v1.0/me");
     assert_wrong_name(refused, "graph.microsoft.com on the Key Vault port");
@@ -383,22 +508,25 @@ fn a_listener_presents_no_certificate_for_another_listeners_host() {
 #[test]
 fn discovery_for_a_localhost_authority_reaches_only_the_authority() {
     for (case, shared) in [("graph-alone", false), ("graph-and-vaults", true)] {
-        let [port] = free_ports();
-        let graph_origin = format!("https://{GRAPH}:{port}");
-        let vault_origin = format!("https://{VAULTS}:{port}");
-        let key_vault = if shared {
-            ["--key-vault-origin", vault_origin.as_str()]
-        } else {
-            ["--key-vault-port", "0"]
+        let Some((server, [port], client, _state)) = start_with(case, |[port]| {
+            let mut args = strings(&[
+                "--authority-origin",
+                "https://localhost:0",
+                "--graph-origin",
+                &format!("https://{GRAPH}:{port}"),
+            ]);
+            if shared {
+                args.extend(strings(&[
+                    "--key-vault-origin",
+                    &format!("https://{VAULTS}:{port}"),
+                ]));
+            } else {
+                args.extend(strings(&["--key-vault-port", "0"]));
+            }
+            args
+        }) else {
+            continue;
         };
-        let mut args = vec![
-            "--authority-origin",
-            "https://localhost:0",
-            "--graph-origin",
-        ];
-        args.push(&graph_origin);
-        args.extend(key_vault);
-        let (server, client, _state) = start_with(case, &args);
 
         let refused = https_request(&client, port, LOGIN, LOGIN, &discovery_path());
         assert_wrong_name(refused, case);
@@ -414,24 +542,120 @@ fn discovery_for_a_localhost_authority_reaches_only_the_authority() {
     }
 }
 
+/// The sign-in authority has `login.microsoftonline.com` whatever its origin, because MSAL.NET
+/// sends instance discovery for an authority whose host isn't a Microsoft cloud's to that host
+/// (`NetworkMetadataProvider.ComputeHttpEndpoint`). Microsoft Graph at that host on the
+/// authority's port would print an origin whose requests reach the authority, so `start` refuses
+/// it and names both options.
+#[test]
+fn graph_at_the_authoritys_discovery_host_on_its_port_is_refused() {
+    let state = Scratch::new("discovery-host-taken");
+    let operator = OperatorAuthority::new();
+    let login = operator.issue_files(&state, LOGIN);
+    let [port] = free_ports();
+    let authority = format!("https://localhost:{port}");
+    let graph = format!("https://{LOGIN}:{port}");
+    let args = [
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--authority-origin",
+        &authority,
+        "--graph-origin",
+        &graph,
+        "--host-certificate",
+        &login,
+        "--output",
+        "json",
+    ];
+    match Server::try_start(&state, &args) {
+        Ok(server) => {
+            let graph = https_port(&server.ready["endpoints"]["graph"], LOGIN);
+            let client = client(&[operator.certificate()]);
+            let host = format!("{LOGIN}:{graph}");
+            let answer = https_request(&client, graph, LOGIN, &host, "/example/v1.0/graph/host");
+            panic!(
+                "start served Microsoft Graph at {}, and its graph route answered {answer:?}",
+                server.ready["endpoints"]["graph"]
+            );
+        }
+        Err(error) => {
+            assert!(
+                error.contains(&format!(
+                    "--authority-origin and --graph-origin both serve {LOGIN} on port \"{port}\""
+                )),
+                "{error}"
+            );
+        }
+    }
+}
+
+/// When another program has a shared port, the message names every option that chose it, since
+/// none of the services on that port can start.
+#[test]
+fn a_shared_port_in_use_names_every_service_on_it() {
+    let state = Scratch::new("shared-port-in-use");
+    let operator = OperatorAuthority::new();
+    let files = [GRAPH, VAULTS].map(|name| operator.issue_files(&state, name));
+    let taken = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+    let port = taken.local_addr().expect("an address").port();
+    let graph = format!("https://{GRAPH}:{port}");
+    let vaults = format!("https://{VAULTS}:{port}");
+    let args = [
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-origin",
+        &graph,
+        "--key-vault-origin",
+        &vaults,
+        "--host-certificate",
+        &files[0],
+        "--host-certificate",
+        &files[1],
+        "--output",
+        "json",
+    ];
+    if refuses_https(&state, &args) {
+        return;
+    }
+    let error = match Server::try_start(&state, &args) {
+        Ok(server) => panic!("start bound a port in use: {}", server.ready),
+        Err(error) => error,
+    };
+    assert!(
+        error.contains(&format!("Port {port} is already in use")),
+        "{error}"
+    );
+    assert!(error.contains("--graph-origin"), "{error}");
+    assert!(error.contains("--key-vault-origin"), "{error}");
+    drop(taken);
+}
+
 /// The sign-in authority has `login.microsoftonline.com` whatever its origin, so on a port that it
 /// shares with Microsoft Graph it answers that name even at `https://localhost`.
 #[test]
 fn the_authority_has_login_microsoftonline_com_on_a_shared_port() {
-    let [port] = free_ports();
-    let authority_origin = format!("https://localhost:{port}");
-    let graph_origin = format!("https://{GRAPH}:{port}");
-    let (_server, client, _state) = start_with(
-        "login-alias",
-        &[
+    let Some((_server, [port], client, _state)) = start_with("login-alias", |[port]| {
+        strings(&[
             "--authority-origin",
-            &authority_origin,
+            &format!("https://localhost:{port}"),
             "--graph-origin",
-            &graph_origin,
+            &format!("https://{GRAPH}:{port}"),
             "--key-vault-port",
             "0",
-        ],
-    );
+        ])
+    }) else {
+        return;
+    };
     for (name, service) in [
         (LOGIN, "authority"),
         ("localhost", "authority"),

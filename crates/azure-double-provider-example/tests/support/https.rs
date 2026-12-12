@@ -47,6 +47,12 @@ impl Server {
     }
 
     pub fn start(state: &Scratch, args: &[&str]) -> Self {
+        Self::try_start(state, args).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Starts a server, or returns what it wrote to standard error when it stopped before it
+    /// printed its first line.
+    pub fn try_start(state: &Scratch, args: &[&str]) -> Result<Self, String> {
         let mut child = Command::new(BIN)
             .args(args)
             .env("XDG_STATE_HOME", state.path())
@@ -71,11 +77,13 @@ impl Server {
                 if let Some(mut pipe) = child.stderr.take() {
                     let _ = pipe.read_to_string(&mut stderr);
                 }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
+                return Err(format!(
+                    "the server printed no first line ({other:?}); standard error: {stderr}"
+                ));
             }
         };
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { child, ready }
+        Ok(Self { child, ready })
     }
 }
 
