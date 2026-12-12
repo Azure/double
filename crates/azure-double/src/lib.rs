@@ -9,7 +9,9 @@ mod banner;
 mod cli;
 mod faults;
 mod management;
+mod requests;
 mod server;
+mod utc;
 
 /// Runs the `azure-double` command line with the arguments of this process and returns its exit
 /// status.
