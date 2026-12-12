@@ -66,7 +66,7 @@ impl Drop for Scratch {
 
 impl Scratch {
     pub(crate) fn new(test: &str) -> Self {
-        let root = env::temp_dir().join(format!("factory-conductor-{test}-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("factory-dispatch-{test}-{}", std::process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }

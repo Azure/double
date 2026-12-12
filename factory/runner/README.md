@@ -162,4 +162,4 @@ To continue after `run` stops for any reason, run `runner run --state STATE --ru
 
 `settle` ends that interrupted work the same way, without dispatching anything, so you can `supply` a changed input before you resume. It prints `{"settled":{"step":"STEP","attempt":N,"spent":UNITS}}` with the charge, and fails when nothing is pending. Like `run`, it treats the pending work as abandoned, so use it only when no process can still submit the work's result.
 
-Run `cargo test --locked -p factory-runner --test run --test conductor` to check the record, the transitions, and `run`. The `conductor` tests use their own binary as a scripted dispatch program.
+Run `cargo test --locked -p factory-runner --test run --test dispatch` to check the record, the transitions, and `run`. The `dispatch` tests use their own binary as a scripted dispatch program.
