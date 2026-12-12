@@ -5,6 +5,8 @@
 //! work's result to the order's `output` file, may print `{"spent": N}` as its last line of
 //! standard output, and exits with status 0 when the work finished. The runner then checks the
 //! output itself; the program's own report of success changes nothing.
+mod tree;
+
 use super::{
     machine::{Run, Stop},
     record::Block,
@@ -105,19 +107,22 @@ fn dispatch(
         .map(|minutes| Duration::from_secs(minutes * 60));
     let status = wait(&mut child, limit).map_err(|error| error.to_string())?;
     let failure = match status {
-        None => Some(format!(
-            "`{shown}` ran past the step's {} minute limit and was stopped",
-            order["minutes"]
+        Ended::Stopped(tree) => Some(format!(
+            "`{shown}` ran past the step's {} minute limit and was stopped{}",
+            order["minutes"],
+            tree.err().map_or_else(String::new, |reason| format!(
+                ", but the processes it started may still run: {reason}"
+            ))
         )),
-        Some(status) if !status.success() => Some(format!(
+        Ended::Exited(status) if !status.success() => Some(format!(
             "`{shown}` exited with {status}{}",
             tail(&files.stderr)
         )),
-        Some(_) if !output.is_file() => Some(format!(
+        Ended::Exited(_) if !output.is_file() => Some(format!(
             "`{shown}` exited with status 0 but wrote no output to `{}`",
             output.display()
         )),
-        Some(_) => None,
+        Ended::Exited(_) => None,
     };
     let bytes = fs::read(&output).ok();
     let spent = reported(&files.stdout);
@@ -139,7 +144,8 @@ struct Files {
 }
 
 /// Starts the program with the order file as its last argument. Its output streams go to
-/// files, so a talkative program can't block on a full pipe.
+/// files, so a talkative program can't block on a full pipe. The program and the processes it
+/// starts can be stopped together.
 fn start(
     program: &[String],
     files: &Files,
@@ -148,31 +154,36 @@ fn start(
     let (name, args) = program
         .split_first()
         .ok_or_else(|| std::io::Error::other("no dispatch program"))?;
-    Command::new(name)
+    let mut command = Command::new(name);
+    command
         .args(args)
         .arg(&files.order)
         .current_dir(workdir)
         .stdin(Stdio::null())
         .stdout(File::create(&files.stdout)?)
-        .stderr(File::create(&files.stderr)?)
-        .spawn()
+        .stderr(File::create(&files.stderr)?);
+    tree::contain(&mut command);
+    command.spawn()
 }
 
-/// Waits for the child to exit. Past `limit`, stops it and returns `None`. The wait is
-/// counted in polls, which keeps the clock out of the runner and makes the limit a lower bound.
-fn wait(
-    child: &mut std::process::Child,
-    limit: Option<Duration>,
-) -> std::io::Result<Option<ExitStatus>> {
+/// How a dispatch program ended.
+enum Ended {
+    Exited(ExitStatus),
+    /// Stopped at the time limit. `Err` says why the processes it started may still run.
+    Stopped(Result<(), String>),
+}
+
+/// Waits for the child to exit. Past `limit`, stops it with the processes it started. The
+/// wait is counted in polls, which keeps the clock out of the runner and makes the limit a
+/// lower bound.
+fn wait(child: &mut std::process::Child, limit: Option<Duration>) -> std::io::Result<Ended> {
     let mut waited = Duration::ZERO;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(Ended::Exited(status));
         }
         if limit.is_some_and(|limit| waited >= limit) {
-            child.kill()?;
-            child.wait()?;
-            return Ok(None);
+            return Ok(Ended::Stopped(tree::stop(child)?));
         }
         thread::sleep(POLL);
         waited += POLL;

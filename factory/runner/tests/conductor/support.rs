@@ -1,9 +1,10 @@
 //! A private run directory and helpers that drive `runner` as a separate process.
 use serde_json::Value;
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
     path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     thread,
     time::Duration,
 };
@@ -159,6 +160,19 @@ impl Scratch {
         self.launch(run, &start_args(budget))
     }
 
+    /// Starts `run` like `start`, with the runner's output streams in files, and waits only for
+    /// the runner to exit. `output()` would also wait for every process that inherited the
+    /// runner's pipes. Returns the exit status and the error output.
+    pub(crate) fn start_to_files(&self, run: &str, budget: &str) -> (ExitStatus, String) {
+        let stderr = self.root.join(format!("{run}.stderr"));
+        let status = self
+            .run_command(run, &start_args(budget))
+            .stdout(File::create(self.root.join(format!("{run}.stdout"))).unwrap())
+            .stderr(File::create(&stderr).unwrap())
+            .status()
+            .unwrap();
+        (status, fs::read_to_string(stderr).unwrap())
+    }
     /// Resumes `run` and waits for it to finish.
     pub(crate) fn resume(&self, run: &str) -> Output {
         self.run_command(run, &[]).output().unwrap()

@@ -2,6 +2,7 @@
 //!
 //! This test binary is also the stand-in dispatch program. The runner starts it as
 //! `<this binary> stand-in <script> <order>`, and it answers from the script instead of an agent.
+//! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -15,6 +16,7 @@ mod repair;
 mod run;
 mod stand_in;
 mod support;
+mod timeout;
 
 use std::{env, panic, process::ExitCode};
 
@@ -61,6 +63,10 @@ const TESTS: &[(&str, fn())] = &[
         "start_accepts_a_prepared_run_folder",
         folder::start_accepts_a_prepared_run_folder,
     ),
+    (
+        "time_limit_stops_the_whole_process_tree",
+        timeout::time_limit_stops_the_whole_process_tree,
+    ),
 ];
 
 fn main() -> ExitCode {
@@ -69,6 +75,11 @@ fn main() -> ExitCode {
         && mode == "stand-in"
     {
         return stand_in::dispatch(script, order);
+    }
+    if let [mode, file] = args.as_slice()
+        && mode == "heartbeat"
+    {
+        return stand_in::heartbeat(file);
     }
     if args.iter().any(|arg| arg == "--list") {
         for (name, _) in TESTS {
