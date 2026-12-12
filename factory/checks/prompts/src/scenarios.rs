@@ -50,7 +50,8 @@ fn expected<'r>(id: &str, references: Option<&'r Value>) -> Expected<'r> {
     }
 }
 
-/// The scenarios follow the references input, and every case cites a location discovery read.
+/// The scenarios follow the references input, every case cites a location discovery read, and
+/// every locked or required case names the client release acceptance runs it with.
 pub(crate) fn check(
     scenarios: &Value,
     references: Option<&Value>,
@@ -97,6 +98,14 @@ pub(crate) fn check(
             ));
         }
         let expectation = &case["expected_result"];
+        let runs =
+            entry["locked"].as_bool() == Some(true) || entry["required"].as_bool() == Some(true);
+        if runs && !case["client"].is_object() {
+            defects.push(defect(
+                "client-missing",
+                format!("{id}: a locked or required case names the client release acceptance runs it with"),
+            ));
+        }
         if expectation.is_object() && entry["locked"].as_bool() == Some(true) {
             defects.push(defect(
                 "question-locked",
