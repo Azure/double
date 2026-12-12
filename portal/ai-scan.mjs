@@ -54,12 +54,15 @@ async function scanTheme(origin, routes, switches, output, log) {
   return { pages: pages.sort((a, b) => a.path.localeCompare(b.path)), errors, axe };
 }
 
-/** Scans every built page in each theme, writes summary.json to the report directory, and returns it. */
-export async function scan(report) {
+/**
+ * Scans every built page in each theme, writes summary.json to the report directory, and returns it.
+ * With `origin`, scans the portal already serving there; otherwise starts one and stops it after.
+ */
+export async function scan(report, origin) {
   const browser = process.env.PORTAL_BROWSER;
   if (!browser) throw new Error("set PORTAL_BROWSER to the path of a Chromium-based browser");
   const routes = (await readdir(dist)).filter((file) => file.endsWith(".html")).sort();
-  const portal = await startPortal();
+  const portal = origin ? { url: origin, stop: async () => {} } : await startPortal();
   try {
     const summary = {
       aiScan: (await readJson(new URL("../package.json", pathToFileURL(cli)))).version,
