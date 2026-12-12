@@ -30,7 +30,7 @@ impl Run {
             "workflow": step.workflow,
             "attempt": pending.attempt,
             "inputs": inputs,
-            "repairs": self.repair_orders(&step.id),
+            "repairs": self.repair_orders(&step.id, &pending.inputs),
             "prompt": pending.prompt.as_ref().map(|cited| self.store.path(cited)),
             "output": self.store.path(&output),
             "minutes": step.limits.minutes,
@@ -73,7 +73,7 @@ impl Run {
             let file = self.store.path(cited).display().to_string();
             text.replace(&format!("{{input:{name}}}"), &file)
         });
-        expanded.push_str(&self.repair_section(id));
+        expanded.push_str(&self.repair_section(id, inputs));
         let relative = format!("{}/prompt.md", self.dispatch(id));
         self.store.retain(&relative, expanded.as_bytes()).map(Some)
     }
