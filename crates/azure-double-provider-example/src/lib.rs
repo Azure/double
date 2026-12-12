@@ -6,7 +6,9 @@
 //! with the origin of every running host, keyed by its name, so a test can see that a route
 //! reaches only its own host and that a provider learns where every host is. There too it serves
 //! `/example/v1.0/fetch?url=<url>`, which answers with what `Origins::fetch` returns for `url`,
-//! so a test can see a provider call another host with no setting of its own. Its
+//! so a test can see a provider call another host with no setting of its own, and
+//! `/example/v1.0/own-client?url=<url>`, which reads `url` with the provider's own client built
+//! on `Origins::tls_client_config`, so a test can see whom that client trusts. Its
 //! `/example/v1.0/stored/{name}` routes there create and read items in the store its management
 //! operations keep, so a test can change and read its data with calls that run at the same time,
 //! and its `/example/v1.0/stored/{name}/wait` route holds a call until the item exists, so a test
@@ -47,6 +49,7 @@ use serde_json::{Map, Value, json};
 
 mod items;
 mod manage;
+mod own_client;
 mod stored;
 
 const ECHO_WORD: &str = "echo-word";
@@ -183,6 +186,7 @@ impl Provider for Example {
         ]
         .into_iter()
         .chain(stored::routes())
+        .chain([own_client::route()])
         .collect()
     }
 
@@ -213,6 +217,7 @@ impl Provider for Example {
             AUTHORITY_DISCOVERY => return discovery("authority", call),
             GRAPH_DISCOVERY => return discovery("graph", call),
             FETCH => return fetch(call),
+            own_client::READ => return own_client::read(call),
             stored::CREATE => return stored::create(&self.items, call),
             stored::READ => return stored::read(&self.items, call),
             stored::WAIT => return stored::wait(&self.items, call),

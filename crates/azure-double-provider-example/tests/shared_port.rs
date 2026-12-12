@@ -24,6 +24,11 @@ use support::{
     manage, refuses_https,
 };
 
+#[path = "support/ports.rs"]
+mod ports;
+
+use ports::{free_ports, start_on_free_ports, strings};
+
 const GRAPH: &str = "graph.microsoft.com";
 const VAULTS: &str = "*.vault.azure.net";
 const LOGIN: &str = "login.microsoftonline.com";
@@ -41,50 +46,6 @@ struct Shared {
     client: Arc<ClientConfig>,
     operator: Arc<ClientConfig>,
     _state: Scratch,
-}
-
-/// Ports no listener uses right now, each a different one. Port 0 can't be shared, since the
-/// operating system picks a different port for each listener given it.
-fn free_ports<const N: usize>() -> [u16; N] {
-    let listeners = [(); N].map(|()| TcpListener::bind(("127.0.0.1", 0)).expect("a free port"));
-    listeners.map(|listener| listener.local_addr().expect("an address").port())
-}
-
-/// Starts a server with the arguments `args` makes from `N` free ports. Another process can bind
-/// a free port before the server does, such as another test's server or a client, so when the
-/// server reports a port already in use, this starts it again with new ports, up to five starts
-/// in all. Where Azure Double serves no HTTPS, it checks that `start` refuses and returns `None`.
-#[expect(
-    clippy::print_stderr,
-    reason = "a start tried again shows in the test's captured output"
-)]
-fn start_on_free_ports<const N: usize>(
-    state: &Scratch,
-    args: impl Fn([u16; N]) -> Vec<String>,
-) -> Option<(Server, [u16; N])> {
-    for _ in 1..5 {
-        let ports = free_ports();
-        let args = args(ports);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        if refuses_https(state, &args) {
-            return None;
-        }
-        match Server::try_start(state, &args) {
-            Ok(server) => return Some((server, ports)),
-            Err(error) if error.contains("is already in use") => {
-                eprintln!("starting again with new ports: {error}");
-            }
-            Err(error) => panic!("{error}"),
-        }
-    }
-    let ports = free_ports();
-    let args = args(ports);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    Server::start_https(state, &args).map(|server| (server, ports))
-}
-
-fn strings(args: &[&str]) -> Vec<String> {
-    args.iter().map(|&arg| arg.to_owned()).collect()
 }
 
 fn start_shared(test: &str) -> Option<Shared> {
