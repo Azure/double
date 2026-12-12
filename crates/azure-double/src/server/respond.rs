@@ -11,7 +11,15 @@ use super::assets;
 use super::routes::{Found, Routes};
 
 /// The largest request body a provider receives. A larger body gets 413.
-const BODY_LIMIT: usize = 1024 * 1024;
+///
+/// The limit only bounds the memory a request can take. It is above the request sizes that
+/// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
+/// so a provider receives those requests and answers an oversized one with its service's own
+/// error. Azure Resource Manager accepts a template and a parameter file of up to 4 MB each, which
+/// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
+/// to 4 MB. A route whose service accepts a larger body, such as a Microsoft Graph file upload of
+/// up to 250 MB, gets this 413 above 16 MiB.
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the

@@ -14,8 +14,9 @@ use serde_json::Value;
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
+const MIB: usize = 1024 * 1024;
 /// The largest request body the server reads, in bytes.
-const BODY_LIMIT: usize = 1024 * 1024;
+const BODY_LIMIT: usize = 16 * MIB;
 
 fn run(args: &[&str]) -> Output {
     Command::new(BIN)
@@ -99,6 +100,21 @@ fn provider_routes_answer_over_http() {
 
     let (status, head, _) = request(port, "GET", "/", b"");
     assert_eq!(status, 200, "the portal still serves its pages: {head}");
+}
+
+/// Azure Resource Manager documents a limit of 4 MB for a template and another 4 MB for its
+/// parameter file (<https://learn.microsoft.com/azure/azure-resource-manager/templates/best-practices#template-limits>),
+/// and the Azure CLI sends both in the body of one deployment request. A body that size reaches
+/// the provider, so the provider, not the server, decides how its service answers it.
+#[test]
+fn a_body_of_a_documented_azure_size_reaches_the_provider() {
+    let server = Server::start();
+    let port = server.port();
+
+    let body = vec![b'x'; 8 * MIB + 64 * 1024];
+    let (status, head, echoed) = request(port, "POST", "/example/v1.0/echo", &body);
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(echoed.len(), body.len());
 }
 
 /// A provider whose service sends its API version as a query parameter reads it from the request
@@ -209,11 +225,12 @@ fn unreadable_body_gets_400() {
     assert_eq!(body, b"The request body could not be read.\n");
 }
 
-/// A body many times the limit is read to its end before the 413, so a client that sends the
+/// A body far over the limit is read to its end before the 413, so a client that sends the
 /// whole body before reading the answer gets the 413 instead of a reset connection.
 #[test]
 fn a_body_far_over_the_limit_gets_413_after_it_is_sent() {
-    const CHUNKS: usize = 48;
+    /// The body's size in MiB: 47 MiB over the limit, within the 64 MiB the server discards.
+    const CHUNKS: usize = BODY_LIMIT / MIB + 47;
     let server = Server::start();
     let port = server.port();
 
@@ -226,10 +243,10 @@ fn a_body_far_over_the_limit_gets_413_after_it_is_sent() {
         let head = format!(
             "POST /example/v1.0/echo HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n",
-            CHUNKS * BODY_LIMIT
+            CHUNKS * MIB
         );
         writer.write_all(head.as_bytes())?;
-        let chunk = vec![b'x'; BODY_LIMIT];
+        let chunk = vec![b'x'; MIB];
         for _ in 0..CHUNKS {
             writer.write_all(&chunk)?;
         }

@@ -47,7 +47,7 @@ A path template is a list of segments separated by `/`. A segment written `{name
 
 When a service puts its API version in the path, the version is a literal segment of the template, such as `v1.0` in `/v1.0/groups`. A request for a version that the provider doesn't declare matches no route and gets `404`.
 
-When a service sends its API version as a query parameter, such as the `api-version` parameter of Azure Resource Manager, the template doesn't contain the version. The provider reads the parameter from `call.request.uri().query()` and answers a missing or unsupported version itself, with the status and error body that its service returns. For example, the example provider answers `GET /example/items/{name}` without `api-version=2026-01-01` with `400` and a JSON error whose `code` is `MissingApiVersion` or `UnsupportedApiVersion`.
+When a service sends its API version as a query parameter, such as the `api-version` parameter of Azure Resource Manager, the template doesn't contain the version. The provider reads the parameter from `call.request.uri().query()` and answers a missing or unsupported version itself, with the status and error body that its service returns. For example, the example provider, which emulates no Azure service, answers `GET /example/items/{name}` without `api-version=2026-01-01` with `400` and a JSON error whose `code` is its own `MissingApiVersion` or `UnsupportedApiVersion`. A provider for an Azure service returns the status, error code, and message that the service's published contract and recorded responses show.
 
 ### Matching order
 
@@ -57,15 +57,20 @@ For each request, the server tries the routes of the request's listener in the o
 |---|---|
 | A path and method that match a route | The provider's response from `handle` |
 | A path that matches one or more routes, with a method that none of them answers | `405` with the plain-text body `Method not allowed.` and an `Allow` header that lists the methods of those routes in declaration order, such as `GET, PUT` |
-| A body larger than 1 MiB (1,048,576 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle`. The server reads and discards up to 64 MiB more of the body first, so a client that sends its whole body before it reads the answer gets the `413`. A client that sends `Expect: 100-continue` with a larger `Content-Length` gets the `413` before it sends the body. |
+| A body larger than 16 MiB (16,777,216 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle`. The server reads and discards up to 64 MiB more of the body first, so a client that sends its whole body before it reads the answer gets the `413`. A client that sends `Expect: 100-continue` with a larger `Content-Length` gets the `413` before it sends the body. |
 | A body that the server can't read on a matched route | `400` with the plain-text body `The request body could not be read.` |
 | A path that matches no route, on the portal listener | The portal's own pages and `/api/status`, as the [CLI guide](cli.md#start-the-portal) describes |
+| A path that matches no route, on any other listener | `404` with the plain-text body `Not found.` |
 
 A route answers only its own method. A `GET` route doesn't answer `HEAD`. If a provider needs `HEAD`, it declares a second route.
 
 ## Handle a call
 
-The server calls `handle` with a `Call` for each request that matches one of the provider's routes, and sends the `Response` it returns without changing it. The provider sets the status, the headers, including `Content-Type`, and the body. For example, a provider can answer a long-running request with `202`, the `Location` to poll, and a `Retry-After` delay, or answer an error with its service's own error body. On a path that matches a route, the server itself writes only the plain-text `405`, `413`, and `400` responses in the [matching order](#matching-order) table. The following table lists what a `Call` holds.
+The server calls `handle` with a `Call` for each request that matches one of the provider's routes, and sends the `Response` it returns without changing it. The provider sets the status, the headers, including `Content-Type`, and the body. For example, a provider can answer a long-running request with `202`, the `Location` to poll, and a `Retry-After` delay, or answer an error with its service's own error body. On a path that matches a route, the server itself writes only the plain-text `405`, `413`, and `400` responses in the [matching order](#matching-order) table. These responses, and the plain-text `404` for a path that matches no route, are Azure Double's own, not those of any Azure service. A provider that emulates how its service answers another method declares a route for that method and answers it in `handle`.
+
+The 16 MiB body limit only bounds the memory that one request can take. Microsoft documents request bodies of up to 4 MB for an Azure Resource Manager [template and another 4 MB for its parameter file](https://learn.microsoft.com/azure/azure-resource-manager/templates/best-practices#template-limits), which the Azure CLI sends together in one deployment request. Microsoft also documents up to 4 MB for a Microsoft Graph [profile photo](https://learn.microsoft.com/graph/api/profilephoto-update). Because the limit is above these sizes, a provider receives these requests and answers an oversized one with its service's own error. Some services accept larger bodies, such as a Microsoft Graph [file upload](https://learn.microsoft.com/graph/api/driveitem-put-content) of up to 250 MB in one request. A route like that gets the server's `413` above 16 MiB, so the server doesn't serve it as the service does.
+
+The following table lists what a `Call` holds.
 
 | Member | Holds |
 |---|---|
