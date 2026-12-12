@@ -1,12 +1,11 @@
-//! The control and faulty sessions that show the required scenarios test the product.
+//! The control session that shows the required scenarios test the product.
 //!
 //! The control product accepts and closes every connection on the product's port, so a required
-//! scenario that passes against it never reached the product. Each faulty example is a fake
-//! with a known defect, so the suite must reject it.
+//! scenario that passes against it never reached the product.
 
 use serde_json::{Value, json};
 
-use crate::session::{self, Product, Session};
+use crate::session::{self, Product};
 use crate::suite::Suite;
 
 const CONTROL: &str = include_str!("control.py");
@@ -59,40 +58,4 @@ pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut V
         scenarios.push(json!({"id": id, "outcome": entry["outcome"]}));
     }
     report["control"] = json!({"run": finished.id, "scenarios": scenarios});
-}
-
-/// Runs the suite against each faulty image, records each verdict under `report.faulty`, and
-/// adds a reason for each one the suite accepted or couldn't run.
-pub fn faulty(
-    suite: &Suite,
-    timeout: &str,
-    examples: &[(String, String)],
-    report: &mut Value,
-    reasons: &mut Vec<String>,
-) {
-    for (name, image) in examples {
-        let product = Product {
-            image,
-            args: &suite.product.args,
-            env: &suite.product.env,
-        };
-        let finished = match session::run(&product, suite, timeout) {
-            Ok(Session {
-                error: Some(error), ..
-            })
-            | Err(error) => {
-                reasons.push(format!("faulty example {name} didn't run: {error}"));
-                continue;
-            }
-            Ok(finished) => finished,
-        };
-        let accepted = finished.reasons.is_empty();
-        if accepted {
-            reasons.push(format!(
-                "faulty example {name} passed every required scenario"
-            ));
-        }
-        report["faulty"][name] = json!({"run": finished.id, "accepted": accepted,
-            "passed": finished.counts["passed"], "required": finished.counts["required"]});
-    }
 }

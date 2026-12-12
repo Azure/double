@@ -1,0 +1,299 @@
+//! `prompts` checks each service-build step's returned evidence, runs acceptance on the
+//! evaluated package, and checks that a pull request draft carries its run's summary.
+//!
+//! This test binary also plays the programs around `prompts`. Copied onto `PATH` as
+//! `acceptance`, it answers the acceptance check from a script beside the suite instead of
+//! running containers; started as `<this binary> dispatch <script> <order>`, it is the runner's
+//! dispatch program and answers each agent step from a script. A plain test harness lets one
+//! binary play every part.
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
+              tests and stand-in fail by panicking, as libtest tests do."
+)]
+mod adapter;
+mod contract;
+mod coverage;
+mod docs;
+mod early;
+mod external;
+mod late;
+mod proof;
+mod providers;
+mod stand_in;
+mod support;
+mod usecase;
+mod walk;
+
+use std::{env, panic, process::ExitCode};
+
+/// Each test, by name.
+const TESTS: &[(&str, fn())] = &[
+    (
+        "every_step_fixture_passes",
+        early::every_step_fixture_passes,
+    ),
+    ("usage_errors_exit_2", early::usage_errors_exit_2),
+    (
+        "official_runtime_routes_to_integration",
+        early::official_runtime_routes_to_integration,
+    ),
+    (
+        "missing_ambient_condition_is_named",
+        early::missing_ambient_condition_is_named,
+    ),
+    (
+        "ambient_conditions_come_from_the_design",
+        early::ambient_conditions_come_from_the_design,
+    ),
+    (
+        "unsourced_ambient_condition_fails",
+        early::unsourced_ambient_condition_fails,
+    ),
+    (
+        "chosen_experience_must_be_discovered",
+        early::chosen_experience_must_be_discovered,
+    ),
+    (
+        "scenario_source_traces_to_discovery",
+        early::scenario_source_traces_to_discovery,
+    ),
+    (
+        "locked_scenario_names_its_client",
+        early::locked_scenario_names_its_client,
+    ),
+    (
+        "no_reference_authorization_never_holds",
+        early::no_reference_authorization_never_holds,
+    ),
+    (
+        "unrun_authorization_holds_instead_of_locking",
+        early::unrun_authorization_holds_instead_of_locking,
+    ),
+    (
+        "build_never_changes_an_expectation",
+        late::build_never_changes_an_expectation,
+    ),
+    (
+        "unimplemented_scenario_needs_a_reason",
+        late::unimplemented_scenario_needs_a_reason,
+    ),
+    (
+        "implemented_scenarios_cite_their_own_tests",
+        late::implemented_scenarios_cite_their_own_tests,
+    ),
+    (
+        "evaluation_lists_no_faulty_examples",
+        late::evaluation_lists_no_faulty_examples,
+    ),
+    (
+        "failed_scenario_fails_the_evaluation",
+        late::failed_scenario_fails_the_evaluation,
+    ),
+    (
+        "open_scenario_result_is_not_a_failure",
+        late::open_scenario_result_is_not_a_failure,
+    ),
+    (
+        "generated_value_in_scenarios_fails",
+        late::generated_value_in_scenarios_fails,
+    ),
+    (
+        "acceptance_accepts_the_evaluated_image",
+        late::acceptance_accepts_the_evaluated_image,
+    ),
+    (
+        "published_azure_validation_is_earned",
+        late::published_azure_validation_is_earned,
+    ),
+    (
+        "published_counts_match_acceptance",
+        late::published_counts_match_acceptance,
+    ),
+    (
+        "acceptance_runs_on_the_evaluated_package",
+        adapter::acceptance_runs_on_the_evaluated_package,
+    ),
+    (
+        "rejected_acceptance_keeps_its_exit_status",
+        adapter::rejected_acceptance_keeps_its_exit_status,
+    ),
+    (
+        "acceptance_covers_every_locked_scenario",
+        contract::acceptance_covers_every_locked_scenario,
+    ),
+    (
+        "real_acceptance_report_meets_the_step_contract",
+        contract::real_acceptance_report_meets_the_step_contract,
+    ),
+    (
+        "unknown_runner_outcome_is_a_rejection",
+        contract::unknown_runner_outcome_is_a_rejection,
+    ),
+    (
+        "operations_join_on_method_and_path",
+        coverage::operations_join_on_method_and_path,
+    ),
+    (
+        "route_in_the_name_joins_a_pinned_scope",
+        coverage::route_in_the_name_joins_a_pinned_scope,
+    ),
+    (
+        "composed_client_source_traces",
+        coverage::composed_client_source_traces,
+    ),
+    (
+        "encoded_recording_name_traces",
+        coverage::encoded_recording_name_traces,
+    ),
+    (
+        "every_scope_item_has_a_scenario",
+        coverage::every_scope_item_has_a_scenario,
+    ),
+    (
+        "pinned_runs_keep_their_contract",
+        coverage::pinned_runs_keep_their_contract,
+    ),
+    (
+        "scope_accounts_for_the_use_case",
+        usecase::scope_accounts_for_the_use_case,
+    ),
+    (
+        "scenarios_cover_every_use_case_item",
+        usecase::scenarios_cover_every_use_case_item,
+    ),
+    (
+        "other_service_operation_is_recorded_as_provided",
+        external::other_service_operation_is_recorded_as_provided,
+    ),
+    (
+        "other_service_operation_needs_no_scenario",
+        external::other_service_operation_needs_no_scenario,
+    ),
+    (
+        "own_request_to_another_service_is_a_dependency",
+        providers::own_request_to_another_service_is_a_dependency,
+    ),
+    (
+        "dependency_is_left_to_its_provider",
+        providers::dependency_is_left_to_its_provider,
+    ),
+    (
+        "provider_must_be_registered",
+        providers::provider_must_be_registered,
+    ),
+    (
+        "implemented_claim_names_its_test",
+        proof::implemented_claim_names_its_test,
+    ),
+    (
+        "implemented_claim_needs_its_tests_run",
+        proof::implemented_claim_needs_its_tests_run,
+    ),
+    (
+        "pinned_runs_prove_implemented_claims",
+        proof::pinned_runs_prove_implemented_claims,
+    ),
+    (
+        "acceptance_reports_no_faulty_results",
+        proof::acceptance_reports_no_faulty_results,
+    ),
+    (
+        "adapter_runs_the_product_and_the_control",
+        proof::adapter_runs_the_product_and_the_control,
+    ),
+    (
+        "coverage_matrix_is_generated",
+        docs::coverage_matrix_is_generated,
+    ),
+    (
+        "matrix_covers_every_scenario",
+        docs::matrix_covers_every_scenario,
+    ),
+    (
+        "screenshots_match_their_record",
+        docs::screenshots_match_their_record,
+    ),
+    (
+        "no_portal_page_records_why",
+        docs::no_portal_page_records_why,
+    ),
+    ("links_resolve", docs::links_resolve),
+    (
+        "provided_operations_have_rows",
+        docs::provided_operations_have_rows,
+    ),
+    (
+        "provided_rows_use_the_registry",
+        docs::provided_rows_use_the_registry,
+    ),
+    ("service_links_resolve", docs::service_links_resolve),
+    ("page_covers_scope", docs::page_covers_scope),
+    (
+        "coverage_matrix_needs_its_inputs",
+        docs::coverage_matrix_needs_its_inputs,
+    ),
+    (
+        "production_run_completes_without_a_reference",
+        walk::production_run_completes_without_a_reference,
+    ),
+    (
+        "unrun_authorization_holds_the_production_run",
+        walk::unrun_authorization_holds_the_production_run,
+    ),
+    (
+        "pull_request_carries_the_run_summary",
+        walk::pull_request_carries_the_run_summary,
+    ),
+    (
+        "in_flight_run_takes_newer_files_but_keeps_its_contract",
+        walk::in_flight_run_takes_newer_files_but_keeps_its_contract,
+    ),
+    (
+        "finished_run_gets_its_docs_from_its_record",
+        walk::finished_run_gets_its_docs_from_its_record,
+    ),
+];
+
+fn main() -> ExitCode {
+    if stand_in::started_as_acceptance() {
+        return stand_in::acceptance();
+    }
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let [mode, script, order] = args.as_slice()
+        && mode == "dispatch"
+    {
+        return stand_in::dispatch(script, order);
+    }
+    if args.iter().any(|arg| arg == "--list") {
+        for (name, _) in TESTS {
+            println!("{name}: test");
+        }
+        return ExitCode::SUCCESS;
+    }
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
+    let selected: Vec<_> = TESTS
+        .iter()
+        .filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())))
+        .collect();
+    println!("running {} tests", selected.len());
+    let mut failed = Vec::new();
+    for (name, test) in &selected {
+        let outcome = panic::catch_unwind(test);
+        println!(
+            "test {name} ... {}",
+            if outcome.is_ok() { "ok" } else { "FAILED" }
+        );
+        if outcome.is_err() {
+            failed.push(*name);
+        }
+    }
+    let passed = selected.len() - failed.len();
+    println!("test result: {passed} passed; {} failed", failed.len());
+    if failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

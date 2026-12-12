@@ -1,0 +1,27 @@
+# The services Azure Double emulates, one entry each. A service's page is
+# docs/services/<short>.md. Wherever a step output names another service, as in `provided_by`,
+# it uses the service's `short`. A check accepts `short`, `name`, or an alias, trimmed and
+# compared without regard to case, and nothing else: a name that isn't listed here is
+# unregistered. `aliases` lists, explicitly, other names that step outputs already use for the
+# service. `source` is Microsoft's public page for the service.
+services:
+  - short: entra
+    name: Microsoft Entra ID
+    source: https://learn.microsoft.com/en-us/entra/fundamentals/what-is-entra
+    aliases: [Microsoft Entra ID authority emulator]
+  - short: graph
+    name: Microsoft Graph
+    source: https://learn.microsoft.com/en-us/graph/overview
+    aliases: [Microsoft Graph emulator]
+  - short: arm
+    name: Azure Resource Manager
+    source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview
+    aliases: []
+  - short: key-vault
+    name: Azure Key Vault
+    source: https://learn.microsoft.com/en-us/azure/key-vault/general/overview
+    aliases: [Azure Key Vault emulator]
+  - short: managed-identity
+    name: Managed identities for Azure resources
+    source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview
+    aliases: []

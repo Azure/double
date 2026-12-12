@@ -1,0 +1,210 @@
+//! Rules for the scope and discovery outputs that compare them with each other and the design.
+use crate::{Defect, defect, external, registry::Registry};
+use serde_json::Value;
+
+/// The array at `key`, or nothing.
+pub(crate) fn items<'v>(value: &'v Value, key: &str) -> &'v [Value] {
+    value[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The text at `key`, or an empty string.
+pub(crate) fn text<'v>(value: &'v Value, key: &str) -> &'v str {
+    value[key].as_str().unwrap_or_default()
+}
+
+/// Choices that need the service's own behavior discovered before scenarios are written.
+pub(crate) const DISCOVERED: [&str; 3] = ["emulate", "local-runtime", "review-surface"];
+
+/// HTTP methods an operation can send.
+const METHODS: [&str; 6] = ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"];
+
+/// A request path reduced to what the join compares: lower case, without the scheme, host,
+/// query, or a trailing slash, and with every `{parameter}` written `{}`.
+fn route(path: &str) -> String {
+    let path = path.trim();
+    let path = match path.find("://") {
+        Some(at) => {
+            let rest = &path[at + 3..];
+            rest.find('/').map_or("/", |slash| &rest[slash..])
+        }
+        None => path,
+    };
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let mut reduced = String::new();
+    let mut inside = false;
+    for c in path.to_lowercase().chars() {
+        match c {
+            '{' => {
+                inside = true;
+                reduced.push_str("{}");
+            }
+            '}' => inside = false,
+            _ if !inside => reduced.push(c),
+            _ => {}
+        }
+    }
+    let trimmed = reduced.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// The method and route an operation names: its own `method` and `path`, or, for a scope
+/// written before operations had them, the first method word in its name and the path after it.
+fn request(operation: &Value) -> Option<(String, String)> {
+    let method = text(operation, "method");
+    let path = text(operation, "path");
+    if !method.is_empty() && !path.is_empty() {
+        return Some((method.to_uppercase(), route(path)));
+    }
+    let name = text(operation, "name");
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let at = words
+        .iter()
+        .position(|word| METHODS.contains(&word.trim_end_matches(':')))?;
+    let path = words[at + 1..]
+        .iter()
+        .find(|word| word.starts_with('/') || word.contains("://"))?;
+    let path = path.split([';', ',']).next().unwrap_or_default();
+    Some((words[at].trim_end_matches(':').to_owned(), route(path)))
+}
+
+/// The entry in `found` that a scope operation names: one whose `key` field equals the
+/// operation's name, or that sends the same method to the same route.
+pub(crate) fn matching<'v>(operation: &Value, found: &'v [Value], key: &str) -> Option<&'v Value> {
+    let name = text(operation, "name");
+    let wanted = request(operation);
+    found.iter().find(|entry| {
+        text(entry, key) == name
+            || wanted.as_ref().is_some_and(|(method, path)| {
+                text(entry, "method").eq_ignore_ascii_case(method)
+                    && route(text(entry, "path")) == *path
+            })
+    })
+}
+
+/// The scope's official route agrees with the experiences it records, and each operation another
+/// service provides names a registered service.
+pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
+    let official = scope["official_implementation"].as_bool().unwrap_or(false);
+    let chosen: Vec<&str> = items(scope, "experiences")
+        .iter()
+        .filter(|entry| text(entry, "choice") == "official")
+        .map(|entry| text(entry, "experience"))
+        .collect();
+    let mut defects = Vec::new();
+    if !official {
+        defects.extend(chosen.iter().map(|experience| {
+            defect(
+                "official-unrouted",
+                format!(
+                    "`{experience}` is served by an official emulator or local runtime, so \
+                     official_implementation must be true"
+                ),
+            )
+        }));
+    } else if chosen.is_empty() {
+        defects.push(defect(
+            "official-unrecorded",
+            "official_implementation is true but no experience records the choice `official`",
+        ));
+    }
+    for operation in items(scope, "operations") {
+        let provider = text(operation, "provided_by").trim();
+        if !provider.is_empty() {
+            defects.extend(external::unregistered(
+                text(operation, "name"),
+                provider,
+                registry,
+            ));
+        }
+    }
+    defects
+}
+
+/// Whether `source` names a location someone can open: a URL or a repository path.
+fn located(source: &Value) -> bool {
+    source
+        .as_str()
+        .is_some_and(|source| source.contains("https://") || source.contains('/'))
+}
+
+/// The discovery covers the scope and every ambient condition the design lists.
+pub(crate) fn discover(
+    discovery: &Value,
+    scope: Option<&Value>,
+    conditions: &[String],
+    registry: &Registry,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for anchor in conditions {
+        let condition = &discovery["ambient"][anchor.as_str()];
+        if condition.is_null() {
+            defects.push(defect(
+                "ambient-missing",
+                format!(
+                    "{anchor}: record its effect, or \"no effect found\" with the sources searched"
+                ),
+            ));
+        } else if !items(condition, "sources").iter().any(located) {
+            defects.push(defect(
+                "ambient-unsourced",
+                format!("{anchor}: no source names a URL or path"),
+            ));
+        }
+    }
+    defects.extend(external::check(discovery, registry));
+    let Some(scope) = scope else {
+        return defects;
+    };
+    let analyzed: Vec<&Value> = items(discovery, "clients")
+        .iter()
+        .map(|client| &client["client"])
+        .collect();
+    for client in items(scope, "clients") {
+        let same = |seen: &&Value| {
+            text(seen, "package") == text(client, "package")
+                && text(seen, "version") == text(client, "version")
+        };
+        if !analyzed.iter().any(same) {
+            defects.push(defect(
+                "client-unanalyzed",
+                format!("{} {}", text(client, "package"), text(client, "version")),
+            ));
+        }
+    }
+    let operations = items(&discovery["contract"], "operations");
+    for operation in items(scope, "operations") {
+        let name = text(operation, "name");
+        let provider = text(operation, "provided_by").trim();
+        if external::found(operation, discovery) {
+            continue;
+        }
+        if !provider.is_empty() {
+            defects.push(defect(
+                "operation-undiscovered",
+                format!(
+                    "{name}: provided by {provider}; record it under external_operations when a \
+                     released client sends it, or under dependencies when this service does"
+                ),
+            ));
+        } else if matching(operation, operations, "operation_id").is_none() {
+            defects.push(defect("operation-undiscovered", name));
+        }
+    }
+    for experience in items(scope, "experiences") {
+        if !DISCOVERED.contains(&text(experience, "choice")) {
+            continue;
+        }
+        let wanted = text(experience, "experience");
+        let found = items(discovery, "experiences").iter().any(|entry| {
+            text(entry, "experience") == wanted && !items(entry, "findings").is_empty()
+        });
+        if !found {
+            defects.push(defect("experience-undiscovered", wanted));
+        }
+    }
+    defects
+}

@@ -8,6 +8,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 - The locked scenarios and their validation: `{input:write-and-validate-scenarios}`
 - The independent evaluation, with the tested commit: `{input:check-and-repair}`
 - The acceptance report from the offline run: `{input:run-acceptance}`
+- The service's documentation page and Portal screenshots: `{input:write-service-docs}`
 - The branch the change builds on: `{input:target-base}`
 
 ## What to do
@@ -23,6 +24,7 @@ You are Sage. This step records the build's checked results for the caller. It r
    - What the change establishes and what it doesn't: the evidence level of the scenarios, the Azure validation that remains open, and the gaps.
    - The exact verification commands with their results, including the acceptance counts from `{input:run-acceptance}`.
    - The base it builds on, `{input:target-base}`.
+   - The service's documentation page and its Portal screenshots from `{input:write-service-docs}`, which the change includes. Link the page by its repository path.
 
    Don't add a `## Workflow run` section. When the run ends, the operator appends the runner's summary there: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
 

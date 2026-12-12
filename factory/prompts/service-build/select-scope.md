@@ -12,11 +12,12 @@ Read all three files before you start.
 
 ## What to do
 
-1. Name each operation the use case calls. For each one, record its name, its HTTP `method` and request `path` as the published contract writes them (for example `PUT` and `/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}`), its plane (`control` for Azure Resource Manager, `data` for a service endpoint, or `identity` for Microsoft Entra ID sign-in and tokens), and the exact API version the pinned clients send. Use the published `operationId` as the name when one exists. The method and path are how later steps match the operation to discovery, so record them even when the protocol publishes no operation ID, as the OAuth 2.0 and OpenID Connect endpoints don't. Cite the published REST specification or protocol document that defines it, with its commit or version, or the retrieval date for unversioned documentation. When a released client calls the operation on another service, such as the token endpoint or OpenID configuration on Microsoft Entra ID, or cloud metadata on Azure Resource Manager, and the use case records that service as providing it, set `provided_by` to that service. That service's run owns the operation's scenarios and implementation.
+1. Name each operation the use case calls. For each one, record its name, its HTTP `method` and request `path` as the published contract writes them (for example `PUT` and `/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}`), its plane (`control` for Azure Resource Manager, `data` for a service endpoint, or `identity` for Microsoft Entra ID sign-in and tokens), and the exact API version the pinned clients send. Use the published `operationId` as the name when one exists. The method and path are how later steps match the operation to discovery, so record them even when the protocol publishes no operation ID, as the OAuth 2.0 and OpenID Connect endpoints don't. Cite the published REST specification or protocol document that defines it, with its commit or version, or the retrieval date for unversioned documentation. When a released client calls the operation on another service, such as the token endpoint or OpenID configuration on Microsoft Entra ID or cloud metadata on Azure Resource Manager, or this service itself sends the request to another service, such as fetching the authority's signing keys to validate a token, and the use case records that service as providing it, set `provided_by` to that service's `short` name in `docs/services/services.yaml`, such as `entra` or `arm`. A name the registry doesn't list fails the step. That service's run owns the operation's scenarios and implementation.
 2. Pin every client to one released version, such as `12.19.0`. Never write a range, a wildcard, or a moving tag such as `latest`. When `{input:versions}` names a range, resolve it to the release the use case runs and say so in `gaps`.
 3. Search for a Microsoft emulator or local runtime for this service, such as a published container image, a local development server, or an SDK-supplied test server. List every place you searched in `official_search`, even when you found nothing. Set `official_implementation` to `true` only when Microsoft publishes and supports one that covers the selected operations, and record its name, version, and source in `official`.
 4. List every experience a user will want to test against this service, and choose how far the double goes for each one. Record each in `experiences`, as described in [Choose what to emulate](#choose-what-to-emulate).
-5. List anything you couldn't settle in `gaps`: an operation whose API version is unknown, a client that isn't released yet, or a use case that needs the requester's choice.
+5. Account for every item the use case puts in scope, as described in [Account for the use case](#account-for-the-use-case).
+6. List anything you couldn't settle in `gaps`: an operation whose API version is unknown, a client that isn't released yet, or a use case that needs the requester's choice.
 
 ## Choose what to emulate
 
@@ -52,6 +53,21 @@ This example shows the reasoning. It doesn't belong in any other service's outpu
 
 When Microsoft already ships an emulator or local runtime for the service being built, such as [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) for Azure Storage or [Azure Functions Core Tools](https://learn.microsoft.com/azure/azure-functions/functions-run-local) for Azure Functions, the experiences it serves are `official`, `official_implementation` is `true`, and the build routes to official integration instead of building a double. An App Service application that also uses Storage runs against Azurite as it is; that dependency isn't part of the App Service build.
 
+## Account for the use case
+
+Every paragraph, list item, table row, and code block of `{input:use-case}` either puts something in scope or doesn't. Account for each one, so the scenarios step can't drop an item or narrow it without saying so. A table's header row only names its columns, so it isn't an item.
+
+- **A requirement** is a block that puts something in scope. Record it in `requirements` with:
+  - `id`: a short lower-case name, such as `metadata-fields`, that scenarios list in `covers`.
+  - `quote`: the whole block, copied as written. Don't shorten it, reword it, or join two blocks into one requirement. You may write its line breaks as spaces and drop a list item's marker.
+  - `names`: every field, header, operation, parameter, client, or behavior the block names that a scenario must assert, written as the block writes it. For "reads `name`, `resourceManager`, and the `suffixes` (including `keyVaultDns`)", that is `name`, `resourceManager`, `suffixes`, and `keyVaultDns`. A name a scenario can't assert still belongs here; the scenarios step lists it as unsupported, with the source that shows why.
+  - `context`: each code span the block names only to say where something is, such as a source file or a function, and not as something to assert.
+
+  Every code span in the quote is in `names` or `context`, and every entry in both is in the quote.
+- **A set-aside entry** is a block that puts nothing in scope, such as a description of the use case or a list of references to read. Record it in `set_aside` with its `quote` and the `reason`. To set aside every block under a heading, record the `heading` as the use case writes it, with the `reason`, instead.
+
+When you can't tell whether a block puts something in scope, make it a requirement and record the question in `gaps`. The check compares every block with your quotes and headings, and fails a block that neither accounts for.
+
 ## Evidence rules
 
 - Cite public sources only: Microsoft Learn, the `Azure/azure-rest-api-specs` repository, Microsoft Graph metadata, released SDK repositories, and package registries.
@@ -63,4 +79,4 @@ You have no real credentials and must not obtain or use any. Don't sign in to Az
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.
+Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `requirements`, `set_aside`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.

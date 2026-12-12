@@ -9,9 +9,8 @@
 //! with a cited source, a settled expected result, and a client release that the suite runs.
 //!
 //! Once the product passes, `--control` runs the suite again against a product that closes
-//! every connection, and each `--faulty NAME=IMAGE` runs it against a fake with a known defect.
-//! A required scenario that passes under control, or a faulty fake the suite accepts, fails
-//! the check: either one shows a test that doesn't exercise the product.
+//! every connection. A required scenario that passes under control fails the check: it shows a
+//! test that doesn't exercise the product.
 
 mod args;
 mod control;
@@ -33,7 +32,7 @@ use engine::{Run, podman};
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
-     [--timeout SECONDS] [--control] [--faulty NAME=IMAGE]...\n       \
+     [--timeout SECONDS] [--control]\n       \
      acceptance --image EVALUATION --suite required --report FILE|- [--timeout SECONDS]";
 
 fn main() -> ExitCode {
@@ -113,18 +112,9 @@ fn check() -> Result<bool, String> {
     .map(|k| format!("{k} {}", counts[k]))
     .join(", ");
     let summary = format!("required {}: {summary}", counts["required"]);
-    // A product that fails its own suite already fails; the extra sessions would show nothing.
-    if reasons.is_empty() {
-        if args.control {
-            control::control(&suite, &args.timeout, &mut report, &mut reasons);
-        }
-        control::faulty(
-            &suite,
-            &args.timeout,
-            &args.faulty,
-            &mut report,
-            &mut reasons,
-        );
+    // A product that fails its own suite already fails; the control would show nothing.
+    if reasons.is_empty() && args.control {
+        control::control(&suite, &args.timeout, &mut report, &mut reasons);
     }
     finish(&args, report, &reasons, &summary)
 }

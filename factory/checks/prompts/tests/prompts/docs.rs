@@ -1,0 +1,528 @@
+//! The service's documentation and Portal screenshots: what the docs step must show.
+use crate::support::{Checked, Tree, WORKFLOW, checked, fixture, repo};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    process::{Command, Stdio},
+};
+
+const STEP: &str = "write-service-docs";
+const DOC: &str = "docs/services/resource-groups.md";
+const LIGHT: &str = "docs/services/images/resource-groups/resource-groups-light.png";
+
+/// The docs fixture with its screenshot list replaced by `none: <reason>`.
+fn without_screenshots() -> Value {
+    let mut docs = fixture(STEP);
+    docs["screenshots"] = json!("none: The Portal has no resource groups page yet.");
+    docs.as_object_mut().unwrap().remove("capture");
+    docs
+}
+
+/// The coverage matrix `prompts --coverage-matrix` prints from the fixture inputs, with each of
+/// `replaced` in place of its fixture.
+fn generated(tree: &Tree, replaced: &[(&str, &Value)]) -> (Option<i32>, String) {
+    let result = matrix_run(tree, replaced);
+    (result.code, result.stdout)
+}
+
+/// The full result of `prompts --coverage-matrix` from the fixture inputs, with each of
+/// `replaced` in place of its fixture.
+fn matrix_run(tree: &Tree, replaced: &[(&str, &Value)]) -> Checked {
+    let mut args = vec!["--coverage-matrix".to_owned()];
+    for name in [
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "run-acceptance",
+    ] {
+        let value = replaced
+            .iter()
+            .find(|(given, _)| *given == name)
+            .map_or_else(|| fixture(name), |(_, value)| (*value).clone());
+        let path = tree.write(&format!("matrix-{name}"), &value);
+        args.extend(["--input".to_owned(), name.to_owned()]);
+        args.push(path.display().to_string());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_prompts"))
+        .args(&args)
+        .current_dir(tree.work())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    checked(&out)
+}
+
+/// The matrix in the fixture page is the one the command generates from the step's inputs, and
+/// the output records its hash.
+pub(crate) fn coverage_matrix_is_generated() {
+    let tree = Tree::new("docs-generated");
+    let (code, matrix) = generated(&tree, &[]);
+    assert_eq!(code, Some(0), "{matrix}");
+    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    assert!(page.contains(&matrix), "the fixture page holds:\n{page}");
+    for line in [
+        "| `rg-delete` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |",
+        "| `rg-created-vs-existing` | Not implemented | Open in the locked scenarios",
+        "| Unsupported | The use case deletes an empty group",
+    ] {
+        assert!(matrix.contains(line), "`{line}` isn't in:\n{matrix}");
+    }
+
+    let mut hashed = fixture(STEP);
+    hashed["matrix_sha256"] = json!("1".repeat(64));
+    tree.check(STEP, &hashed)
+        .names("write-service-docs: matrix-hash: ");
+
+    // A rebuilt fake that no longer implements rg-delete makes the page's matrix stale.
+    let mut build = fixture("build-the-fake");
+    for entry in build["scenarios"].as_array_mut().unwrap() {
+        if entry["id"] == "rg-delete" {
+            entry["status"] = json!("not-implemented");
+            entry["tests"] = json!([]);
+            entry["reason"] = json!("Held for scenario review: the poller's terminal state.");
+        }
+    }
+    let checked = tree.check_with(STEP, &fixture(STEP), &[("build-the-fake", &build)]);
+    checked.names("write-service-docs: matrix-stale: ");
+    checked.names("write-service-docs: matrix-missing-reason: rg-delete");
+
+    // An in-scope item the scenarios mark unsupported gets an Unsupported row with its sources.
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["unsupported"] = json!([{
+        "item": "ResourceGroups_List",
+        "reason": "No use case lists groups in this build.",
+        "sources": ["https://learn.microsoft.com/rest/api/resources/resource-groups/list"]
+    }]);
+    let (code, matrix) = generated(&tree, &[("write-and-validate-scenarios", &scenarios)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    let row = "| ResourceGroups_List | Unsupported | No use case lists groups in this build. Sources: https://learn.microsoft.com/rest/api/resources/resource-groups/list |";
+    assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
+    tree.check_with(
+        STEP,
+        &fixture(STEP),
+        &[("write-and-validate-scenarios", &scenarios)],
+    )
+    .names("write-service-docs: matrix-missing-unsupported: ResourceGroups_List");
+}
+
+/// Each operation another service provides has one Provided by row, from the scope's
+/// `provided_by` or discovery's `external_operations`.
+pub(crate) fn provided_operations_have_rows() {
+    let tree = Tree::new("docs-provided-rows");
+    // An operation another service provides gets a Provided by row, not an uncovered one.
+    let mut scope = fixture("select-scope");
+    scope["operations"][2]["provided_by"] = json!("Microsoft Entra ID");
+    let (code, matrix) = generated(&tree, &[("select-scope", &scope)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    let row = "| `ResourceGroups_List` | Provided by [Microsoft Entra ID](entra.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |";
+    assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
+    tree.check_with(STEP, &fixture(STEP), &[("select-scope", &scope)])
+        .names("write-service-docs: matrix-missing-provided: ResourceGroups_List");
+
+    // So does one that only discovery records as another service's, and every operation
+    // discovery records under external_operations, in scope or not.
+    let mut discovery = fixture("discover-behavior");
+    discovery["external_operations"] = json!([
+        {
+            "name": "ResourceGroups_List",
+            "method": "GET",
+            "path": "/subscriptions/{subscriptionId}/resourcegroups",
+            "provided_by": "Azure Resource Manager",
+            "sources": [],
+        },
+        {
+            "name": "Token",
+            "method": "POST",
+            "path": "/{tenant}/oauth2/v2.0/token",
+            "provided_by": "Microsoft Entra ID",
+            "sources": [],
+        },
+    ]);
+    let (code, matrix) = generated(&tree, &[("discover-behavior", &discovery)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    for row in [
+        "| `ResourceGroups_List` | Provided by [Azure Resource Manager](arm.md) |",
+        "| `Token` | Provided by [Microsoft Entra ID](entra.md) |",
+    ] {
+        assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
+    }
+    assert_eq!(
+        matrix.matches("`ResourceGroups_List`").count(),
+        1,
+        "{matrix}"
+    );
+    let checked = tree.check_with(STEP, &fixture(STEP), &[("discover-behavior", &discovery)]);
+    checked.names("write-service-docs: matrix-missing-provided: ResourceGroups_List");
+    checked.names("write-service-docs: matrix-missing-provided: Token");
+
+    // A request the fake itself makes to another service, which discovery records under
+    // dependencies, gets the same row.
+    let mut dependent = fixture("discover-behavior");
+    dependent["dependencies"] = json!([{
+        "name": "Keys",
+        "method": "GET",
+        "path": "/{tenant}/discovery/v2.0/keys",
+        "provided_by": "entra",
+        "purpose": "Validates the bearer token's signature.",
+        "sources": [],
+    }]);
+    let (code, matrix) = generated(&tree, &[("discover-behavior", &dependent)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    let row = "| `Keys` | Provided by [Microsoft Entra ID](entra.md) |";
+    assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
+    tree.check_with(STEP, &fixture(STEP), &[("discover-behavior", &dependent)])
+        .names("write-service-docs: matrix-missing-provided: Keys");
+
+    // A scope written before operations had a method and path names them in the operation's
+    // name. Its operation and the discovery entry it joins to share one row.
+    let mut scope = fixture("select-scope");
+    let operation = scope["operations"][2].as_object_mut().unwrap();
+    operation.remove("method");
+    operation.remove("path");
+    operation.insert(
+        "name".to_owned(),
+        json!("List groups GET /subscriptions/{subscriptionId}/resourcegroups"),
+    );
+    let (code, matrix) = generated(
+        &tree,
+        &[("select-scope", &scope), ("discover-behavior", &discovery)],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    assert_eq!(
+        matrix
+            .matches("Provided by [Azure Resource Manager]")
+            .count(),
+        1,
+        "{matrix}"
+    );
+}
+
+/// The page with the coverage matrix generated from `scope`, and the docs output that records
+/// it and `links`.
+fn page_with(tree: &Tree, scope: &Value, links: &[&str]) -> Value {
+    let (code, matrix) = generated(tree, &[("select-scope", scope)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let start = page.find("<!-- coverage-matrix:start -->\n").unwrap() + 31;
+    let end = page.find("<!-- coverage-matrix:end -->").unwrap();
+    let page = format!("{}{matrix}{}", &page[..start], &page[end..]);
+    fs::write(tree.work().join(DOC), page).unwrap();
+    let mut docs = fixture(STEP);
+    docs["matrix_sha256"] = json!(format!("{:x}", Sha256::digest(matrix.as_bytes())));
+    for target in links {
+        docs["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "target": target, "kind": "relative" }));
+    }
+    docs
+}
+
+/// A provider resolves through `docs/services/services.yaml` by its short name, display name, or
+/// a listed alias. Its row shows the display name and links `<short>.md`, which needn't exist
+/// yet: the stack-top link check proves it. An unregistered provider fails.
+pub(crate) fn provided_rows_use_the_registry() {
+    let tree = Tree::new("docs-provided");
+    let mut scope = fixture("select-scope");
+    scope["operations"][2]["provided_by"] = json!(" microsoft graph EMULATOR ");
+    let (code, matrix) = generated(&tree, &[("select-scope", &scope)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    let row = "| `ResourceGroups_List` | Provided by [Microsoft Graph](graph.md) | Microsoft Graph serves this operation; this service's build doesn't implement it. |";
+    assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
+    assert!(!tree.work().join("docs/services/graph.md").exists());
+    let docs = page_with(&tree, &scope, &["graph.md"]);
+    let passed = tree.check_with(STEP, &docs, &[("select-scope", &scope)]);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+
+    scope["operations"][2]["provided_by"] = json!("arm");
+    let (code, matrix) = generated(&tree, &[("select-scope", &scope)]);
+    assert_eq!(code, Some(0), "{matrix}");
+    assert!(
+        matrix.contains("| `ResourceGroups_List` | Provided by [Azure Resource Manager](arm.md) |"),
+        "{matrix}"
+    );
+
+    // A name the registry doesn't list fails, in the matrix and in the check.
+    scope["operations"][2]["provided_by"] = json!("Contoso Directory");
+    let unregistered = matrix_run(&tree, &[("select-scope", &scope)]);
+    unregistered
+        .names("write-service-docs: provider-unregistered: ResourceGroups_List: Contoso Directory");
+    tree.check_with(STEP, &fixture(STEP), &[("select-scope", &scope)])
+        .names("write-service-docs: provider-unregistered: ResourceGroups_List: Contoso Directory");
+
+    // Only a registered service's page is left to the stack-top check; another missing page
+    // beside this one is still broken.
+    let docs = page_with(&tree, &fixture("select-scope"), &[]);
+    let mut page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    page.push_str("\nSee [the old page](resource-group.md).\n");
+    fs::write(tree.work().join(DOC), page).unwrap();
+    let mut docs = docs;
+    docs["links"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "target": "resource-group.md", "kind": "relative" }));
+    tree.check(STEP, &docs)
+        .names("write-service-docs: link-broken: resource-group.md");
+}
+
+/// `prompts --service-links DIR` fails on any link in a service page whose target is missing,
+/// on a page the registry doesn't name, and on a name the registry gives two services. The
+/// repository's own service pages pass, so the top of a published stack proves every Provided
+/// by link.
+pub(crate) fn service_links_resolve() {
+    let tree = Tree::new("docs-service-links");
+    let dir = tree.root.join("files").join("services");
+    fs::create_dir_all(dir.join("images")).unwrap();
+    fs::write(
+        dir.join("services.yaml"),
+        "services:\n  - short: entra\n    name: Microsoft Entra ID\n    source: https://learn.microsoft.com/en-us/entra/fundamentals/what-is-entra\n    aliases: []\n  - short: graph\n    name: Microsoft Graph\n    source: https://learn.microsoft.com/en-us/graph/overview\n    aliases: [Microsoft Graph emulator]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("images").join("sign-in.png"), b"png").unwrap();
+    fs::write(
+        dir.join("entra.md"),
+        "# Microsoft Entra ID\n\n![Sign-in](images/sign-in.png) [Graph](graph.md#users) [Learn](https://learn.microsoft.com/) [Top](#top)\n",
+    )
+    .unwrap();
+    let dir_arg = dir.display().to_string();
+    let broken = tree.prompts(&["--service-links", &dir_arg]);
+    broken.names("service-links: link-broken: entra.md: graph.md#users");
+    assert_eq!(broken.stderr.lines().count(), 1, "{}", broken.stderr);
+
+    fs::write(
+        dir.join("graph.md"),
+        "# Microsoft Graph\n\n[Entra](entra.md)\n",
+    )
+    .unwrap();
+    let passed = tree.prompts(&["--service-links", &dir_arg]);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+
+    fs::write(dir.join("contoso.md"), "# Contoso\n").unwrap();
+    tree.prompts(&["--service-links", &dir_arg])
+        .names("service-links: page-unregistered: contoso.md");
+    fs::remove_file(dir.join("contoso.md")).unwrap();
+
+    let registry = fs::read_to_string(dir.join("services.yaml")).unwrap();
+    fs::write(
+        dir.join("services.yaml"),
+        registry.replace(
+            "aliases: [Microsoft Graph emulator]",
+            "aliases: [microsoft entra id]",
+        ),
+    )
+    .unwrap();
+    tree.prompts(&["--service-links", &dir_arg])
+        .names("service-links: registry-duplicate: microsoft entra id");
+
+    // Two entries with one short name would share one page.
+    fs::write(
+        dir.join("services.yaml"),
+        format!("{registry}  - short: graph\n    name: Graph Two\n    aliases: []\n"),
+    )
+    .unwrap();
+    tree.prompts(&["--service-links", &dir_arg])
+        .names("service-links: registry-duplicate: graph");
+
+    let repository = repo().join("docs").join("services").display().to_string();
+    let repository = tree.prompts(&["--service-links", &repository]);
+    assert_eq!(
+        repository.code,
+        Some(0),
+        "{}{}",
+        repository.stdout,
+        repository.stderr
+    );
+}
+/// Every implemented scenario has a Supported row, and every unimplemented one shows the
+/// build's reason.
+pub(crate) fn matrix_covers_every_scenario() {
+    let tree = Tree::new("docs-rows");
+    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let row = page
+        .lines()
+        .find(|line| line.starts_with("| `rg-delete` |"))
+        .unwrap()
+        .to_owned();
+    tree.edit(DOC, &format!("{row}\n"), "");
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: matrix-missing-scenario: rg-delete");
+
+    let tree = Tree::new("docs-reason");
+    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let row = page
+        .lines()
+        .find(|line| line.starts_with("| `rg-created-vs-existing` |"))
+        .unwrap()
+        .to_owned();
+    tree.edit(
+        DOC,
+        &row,
+        "| `rg-created-vs-existing` | Not implemented | Later. |",
+    );
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: matrix-missing-reason: rg-created-vs-existing");
+}
+
+/// Each listed screenshot is a PNG on disk with the recorded checksum, shown in the page with its
+/// alt text, and each page has both themes.
+pub(crate) fn screenshots_match_their_record() {
+    let tree = Tree::new("docs-images");
+    fs::remove_file(tree.work().join(LIGHT)).unwrap();
+    tree.check(STEP, &fixture(STEP))
+        .names(&format!("write-service-docs: image-missing: {LIGHT}"));
+
+    let tree = Tree::new("docs-checksum");
+    let mut bytes = fs::read(tree.work().join(LIGHT)).unwrap();
+    bytes.push(0);
+    fs::write(tree.work().join(LIGHT), bytes).unwrap();
+    tree.check(STEP, &fixture(STEP))
+        .names(&format!("write-service-docs: image-checksum: {LIGHT}"));
+
+    let tree = Tree::new("docs-alt");
+    tree.edit(
+        DOC,
+        "![The Resource groups page in the light theme, listing two fictional resource groups]",
+        "![]",
+    );
+    tree.check(STEP, &fixture(STEP))
+        .names(&format!("write-service-docs: image-alt-missing: {LIGHT}"));
+
+    let tree = Tree::new("docs-theme");
+    let mut light_only = fixture(STEP);
+    light_only["screenshots"][1]["theme"] = json!("light");
+    tree.check(STEP, &light_only)
+        .names("write-service-docs: theme-missing: Resource groups: dark");
+
+    // An image from outside the service's folder or from another host is unlisted too.
+    let elsewhere = Tree::new("docs-elsewhere");
+    elsewhere.edit(
+        DOC,
+        "## Differences from Azure",
+        "![Reused](../overview.md)\n\n![Remote](https://example.com/page.png)\n\n## Differences from Azure",
+    );
+    let mut docs = fixture(STEP);
+    for target in ["../overview.md", "https://example.com/page.png"] {
+        let kind = if target.contains("://") {
+            "external"
+        } else {
+            "relative"
+        };
+        docs["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "target": target, "kind": kind }));
+    }
+    let checked = elsewhere.check(STEP, &docs);
+    checked.names("write-service-docs: image-unlisted: docs/overview.md");
+    checked.names("write-service-docs: image-unlisted: https://example.com/page.png");
+
+    let mut unrecorded = fixture(STEP);
+    unrecorded.as_object_mut().unwrap().remove("capture");
+    tree.check(STEP, &unrecorded)
+        .names("write-service-docs: evidence-missing: ");
+}
+
+/// A service with no Portal page records why, invents no image, and shows none.
+pub(crate) fn no_portal_page_records_why() {
+    let tree = Tree::new("docs-none");
+    let mut page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    page = page
+        .lines()
+        .filter(|line| !line.starts_with("![") && !line.starts_with("Open the **Resource groups**"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(tree.work().join(DOC), page).unwrap();
+    let mut docs = without_screenshots();
+    docs["links"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|link| !link["target"].as_str().unwrap().starts_with("images/"));
+    tree.check(STEP, &docs).passes(STEP);
+
+    let mut unexplained = docs.clone();
+    unexplained["screenshots"] = json!("none:");
+    tree.check(STEP, &unexplained)
+        .names("write-service-docs: schema-invalid: /screenshots");
+
+    let shown = Tree::new("docs-none-shown");
+    shown
+        .check(STEP, &without_screenshots())
+        .names(&format!("write-service-docs: image-unlisted: {LIGHT}"));
+}
+
+/// Every relative link resolves inside the repository, every link is recorded as checked, and
+/// the overview links the page.
+pub(crate) fn links_resolve() {
+    let tree = Tree::new("docs-links");
+    tree.edit(
+        DOC,
+        "The [overview](../overview.md)",
+        "The [overview](../overview.md) and [the portal](../portal.md#pages)",
+    );
+    let mut docs = fixture(STEP);
+    docs["links"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "target": "../portal.md#pages", "kind": "relative" }));
+    tree.check(STEP, &docs)
+        .names("write-service-docs: link-broken: ../portal.md#pages");
+
+    let tree = Tree::new("docs-unchecked");
+    let mut docs = fixture(STEP);
+    docs["links"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|link| link["target"] != "../overview.md");
+    tree.check(STEP, &docs)
+        .names("write-service-docs: link-unchecked: ../overview.md");
+
+    let tree = Tree::new("docs-overview");
+    tree.edit(
+        "docs/overview.md",
+        "- [Resource groups](services/resource-groups.md)\n",
+        "",
+    );
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: overview-unlinked: docs/services/resource-groups.md");
+}
+
+/// The page links Microsoft's documentation for each operation in scope and names each pinned
+/// client.
+pub(crate) fn page_covers_scope() {
+    let tree = Tree::new("docs-scope");
+    tree.edit(
+        DOC,
+        "| ResourceGroups_List | [Resource Groups - List](https://learn.microsoft.com/rest/api/resources/resource-groups/list) |\n",
+        "",
+    );
+    let mut docs = fixture(STEP);
+    docs["links"].as_array_mut().unwrap().retain(|link| {
+        link["target"] != "https://learn.microsoft.com/rest/api/resources/resource-groups/list"
+    });
+    tree.check(STEP, &docs)
+        .names("write-service-docs: operation-undocumented: ResourceGroups_List");
+
+    let mut scope = fixture("select-scope");
+    scope["clients"][0]["package"] = json!("azure-mgmt-resource-groups");
+    Tree::new("docs-client")
+        .check_with(STEP, &fixture(STEP), &[("select-scope", &scope)])
+        .names("write-service-docs: client-undocumented: azure-mgmt-resource-groups");
+}
+
+/// The matrix command needs every input it reads.
+pub(crate) fn coverage_matrix_needs_its_inputs() {
+    let tree = Tree::new("docs-usage");
+    let scope = tree.write("scope", &fixture("select-scope"));
+    let out = tree.prompts(&[
+        "--coverage-matrix",
+        "--input",
+        "select-scope",
+        scope.to_str().unwrap(),
+    ]);
+    assert_eq!(out.code, Some(2), "{}", out.stderr);
+    assert!(out.stderr.contains("discover-behavior"), "{}", out.stderr);
+    let mixed = tree.prompts(&["--coverage-matrix", "--workflow", WORKFLOW]);
+    assert_eq!(mixed.code, Some(2), "{}", mixed.stderr);
+}
