@@ -40,6 +40,10 @@ const TESTS: &[(&str, fn())] = &[
         run::failed_dispatch_keeps_runner_record,
     ),
     (
+        "stop_before_pauses_without_dispatching_the_step",
+        run::stop_before_pauses_without_dispatching_the_step,
+    ),
+    (
         "summary_lists_commands_state_and_actions",
         evidence::summary_lists_commands_state_and_actions,
     ),

@@ -59,6 +59,10 @@ const WORKDIR: FlagSpec = FlagSpec {
     arity: Arity::Optional,
     ..FlagSpec::required("--workdir", "<dir>")
 };
+const STOP_BEFORE: FlagSpec = FlagSpec {
+    arity: Arity::Optional,
+    ..FlagSpec::required("--stop-before", "<step>")
+};
 const STEP: FlagSpec = FlagSpec::required("--step", "<step>");
 const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
 const BUDGET: FlagSpec = FlagSpec::required("--budget", "<units>");
@@ -99,12 +103,12 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "run",
-        options: &[STATE, RUN, WORKFLOW, BUDGET, WORKDIR, INPUTS],
+        options: &[STATE, RUN, WORKFLOW, BUDGET, WORKDIR, INPUTS, STOP_BEFORE],
         execute: Execute::Dispatch(drive),
     },
     Command {
         name: "run",
-        options: &[STATE, RUN],
+        options: &[STATE, RUN, STOP_BEFORE],
         execute: Execute::Dispatch(drive),
     },
     Command {
@@ -180,6 +184,9 @@ impl fmt::Display for Command {
 /// `runner run`'s exit status when the run stops at a block.
 const BLOCKED: u8 = 3;
 
+/// `runner run`'s exit status when it stops before the step `--stop-before` names.
+const PAUSED: u8 = 4;
+
 fn main() -> ExitCode {
     let line: Vec<String> = env::args().collect();
     let mut args = line.get(1..).unwrap_or_default().to_vec();
@@ -237,8 +244,9 @@ fn validate_workflow(flags: &Flags<'_>) -> Result<String, String> {
 }
 
 /// Starts or resumes a run and dispatches its work to `program` until it completes or is
-/// blocked. Progress goes to standard error; the final line and status say where it stopped.
-/// The record keeps the whole command line as the command that started or resumed the run.
+/// blocked, or until the step `--stop-before` names would begin a new attempt. Progress goes to
+/// standard error; the final line and status say where it stopped. The record keeps the whole
+/// command line as the command that started or resumed the run.
 fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> {
     let id = flags.one(RUN);
     let started = flags.optional(WORKFLOW).is_some();
@@ -247,6 +255,9 @@ fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> 
     } else {
         Run::open(Path::new(flags.one(STATE)), id)?
     };
+    if let Some(step) = flags.optional(STOP_BEFORE) {
+        run.stop_before(step)?;
+    }
     if !started {
         run.resumed(flags.line.to_vec())?;
     }
@@ -256,6 +267,10 @@ fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> 
             Outcome::Blocked(block) => {
                 let line = serde_json::json!({ "blocked": block }).to_string();
                 (line, BLOCKED)
+            }
+            Outcome::Paused(step) => {
+                let line = serde_json::json!({ "stopped": { "before": step } }).to_string();
+                (line, PAUSED)
             }
         },
     )
@@ -300,6 +315,7 @@ fn next(flags: &Flags<'_>) -> Result<String, String> {
         Stop::Dispatch(order) => order.to_string(),
         Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
         Stop::Complete => format!("run `{id}` is complete"),
+        Stop::Paused(step) => serde_json::json!({ "stopped": { "before": step } }).to_string(),
     })
 }
 
