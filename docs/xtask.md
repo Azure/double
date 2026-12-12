@@ -20,6 +20,8 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  notices        Write THIRD-PARTY-NOTICES.txt from the dependency graph.
+                 --check fails when the committed file is stale
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
 $ echo "exit $?"
@@ -32,7 +34,7 @@ This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-When every step passes, the last line is `all 7 steps passed` and the task exits with status 0. This run is shortened after the first step:
+When every step passes, the last line is `all 8 steps passed` and the task exits with status 0. This run is shortened after the first step:
 
 ```console
 $ cargo xtask ci
@@ -47,7 +49,12 @@ ok fmt
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-all 7 steps passed
+==> notices: cargo xtask notices --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask notices --check`
+THIRD-PARTY-NOTICES.txt is current: 54 Rust crates listed.
+ok notices
+all 8 steps passed
 $ echo "exit $?"
 exit 0
 ```
@@ -75,7 +82,12 @@ FAILED fmt: exit status: 1
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-1 of 7 steps failed: fmt
+==> notices: cargo xtask notices --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask notices --check`
+THIRD-PARTY-NOTICES.txt is current: 54 Rust crates listed.
+ok notices
+1 of 8 steps failed: fmt
 $ echo "exit $?"
 exit 1
 ```
@@ -131,6 +143,16 @@ To add a lint to the policy:
 3. Name the lint on an `// expect-lint:` line in the new file.
 4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0. If you delete the `// expect-lint:` line, the task marks the file `FAILED` and exits with status 1, as in the run above.
 
+## cargo xtask notices
+
+This task writes [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt) from the dependency graph, so the file lists the license and notice texts of every Rust crate a release ships. Run it after any change to `Cargo.lock`, and commit the result. With `--check`, the task changes nothing and fails when the committed file differs from what it would write, naming each crate entry that was added, removed, or changed. `cargo xtask ci` runs the check. The [dependency policy](dependency-policy.md#release-notices) says which crates the file lists and what to do when a crate ships no license text. Add `--manifest-path <path to Cargo.toml>` to write or check the notices of another workspace.
+
+```console
+$ cargo xtask notices
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask notices`
+Wrote THIRD-PARTY-NOTICES.txt: 54 Rust crates listed.
+```
 ## cargo xtask portal-assets
 
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. When the build fails, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
