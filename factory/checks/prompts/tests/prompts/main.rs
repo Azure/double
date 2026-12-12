@@ -74,6 +74,10 @@ const TESTS: &[(&str, fn())] = &[
         late::build_never_changes_an_expectation,
     ),
     (
+        "unimplemented_scenario_needs_a_reason",
+        late::unimplemented_scenario_needs_a_reason,
+    ),
+    (
         "evaluation_refuses_an_unlisted_field",
         late::evaluation_refuses_an_unlisted_field,
     ),

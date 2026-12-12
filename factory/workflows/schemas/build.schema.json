@@ -32,8 +32,14 @@
           "id": { "$ref": "common.schema.json#/$defs/id" },
           "expected_result": { "description": "The locked expected result, copied unchanged." },
           "status": { "enum": ["implemented", "not-implemented"] },
-          "tests": { "$ref": "common.schema.json#/$defs/texts" }
-        }
+          "tests": { "$ref": "common.schema.json#/$defs/texts" },
+          "reason": {
+            "description": "Why the scenario isn't implemented, with the source that shows it: the open validation, the missing reference run, or the contract or client source.",
+            "$ref": "common.schema.json#/$defs/text"
+          }
+        },
+        "if": { "properties": { "status": { "const": "not-implemented" } } },
+        "then": { "required": ["reason"] }
       }
     },
     "tests": { "$ref": "common.schema.json#/$defs/cited" },

@@ -17,6 +17,30 @@ pub(crate) fn build_never_changes_an_expectation() {
         .names("build-the-fake: locked-not-implemented: rg-delete");
 }
 
+/// A scenario the build leaves `not-implemented` says why, with the source that shows it. The
+/// open case is listed so the coverage matrix can report it, and its reason is what it reports.
+pub(crate) fn unimplemented_scenario_needs_a_reason() {
+    let tree = Tree::new("reason");
+    let mut explained = fixture("build-the-fake");
+    scenario(&mut explained, "rg-created-vs-existing")["reason"] = json!(
+        "Open in the locked scenarios: resources.json at 2e5d83c, L569-L623, describes 200 \
+         and 201 identically, and no recording shows which one Azure returns."
+    );
+    tree.check("build-the-fake", &explained)
+        .passes("build-the-fake");
+
+    let mut unexplained = explained.clone();
+    let entry = scenario(&mut unexplained, "rg-created-vs-existing");
+    entry.as_object_mut().unwrap().remove("reason");
+    tree.check("build-the-fake", &unexplained)
+        .names("build-the-fake: reason-missing: rg-created-vs-existing");
+
+    let mut blank = explained;
+    scenario(&mut blank, "rg-created-vs-existing")["reason"] = json!(" ");
+    tree.check("build-the-fake", &blank)
+        .names("build-the-fake: reason-missing: rg-created-vs-existing");
+}
+
 /// The evaluation holds only the fields its schema defines; an evaluation with another field is
 /// refused, and the refusal names the field.
 pub(crate) fn evaluation_refuses_an_unlisted_field() {
