@@ -269,6 +269,23 @@
     {
       "pointer": "/subscriptions",
       "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "tags": { "cost center": 42 } }
+      ],
+      "path": "subscriptions[0].tags.cost center",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].tags.cost center is 42. A tag's value is text."
+    },
+    {
+      "pointer": "/subscriptions",
+      "value": [
+        { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "subscriptionPolicies": { "spending limit": "Off" } }
+      ],
+      "path": "subscriptions[0].subscriptionPolicies.spending limit",
+      "doc": "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+      "starts": "subscriptions[0].subscriptionPolicies.spending limit isn't a subscription policy."
+    },    {
+      "pointer": "/subscriptions",
+      "value": [
         { "subscriptionId": "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905", "location": "eastus" }
       ],
       "path": "subscriptions[0]",
