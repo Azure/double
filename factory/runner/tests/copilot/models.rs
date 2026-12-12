@@ -1,6 +1,9 @@
 //! Each agent can call Copilot with its own model, so a workflow can put implementers on a
 //! cheaper model and keep check, repair, and review agents on a stronger one.
-use crate::support::{PLAN, Scratch, options, text};
+use crate::{
+    dispatch::refusal,
+    support::{PLAN, Scratch, options, text},
+};
 use serde_json::json;
 use std::fs;
 
@@ -65,12 +68,13 @@ pub(crate) fn malformed_model_for_is_refused() {
         let mut options = options();
         options.extend(["--model-for", value].map(str::to_owned));
         let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
-        assert_eq!(out.status.code(), Some(2), "{value}");
         let stderr = text(&out.stderr);
         assert!(
             stderr.contains("--model-for needs <agent>=<model>"),
             "{stderr}"
         );
+        let reason = refusal(&out);
+        assert!(reason.contains("--model-for needs"), "{value}: {reason}");
     }
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }

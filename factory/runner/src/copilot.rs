@@ -3,7 +3,10 @@
 //! `runner run` starts this program with a work order as its last argument. The program gives
 //! the order's prompt to the plugin agent the step names, limits the call to the step's
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
-//! output file, and reports the AI credits the call used as the step's spending. Every option
+//! output file, keeps the whole reply in `reply.md` beside the order, and reports the AI credits
+//! the call used as the step's spending, which is all it writes to standard output. An order it
+//! refuses before Copilot starts reports `{"started": false, "reason": ...}` instead, so the
+//! runner counts no attempt. Every option
 //! it doesn't know goes to Copilot unchanged. `--model-for <agent>=<model>` gives one agent its
 //! own model in place of any `--model` among those arguments, and `--repair-model <model>`
 //! does the same for every repair attempt: an order that repeats its step or carries repair
@@ -61,6 +64,8 @@ struct Options {
 struct Call {
     args: Vec<OsString>,
     usage: PathBuf,
+    /// Where the agent's whole reply is kept.
+    reply: PathBuf,
     /// Where the agent's result goes.
     output: PathBuf,
     /// The step's spending reservation, in the runner's units.
@@ -89,9 +94,13 @@ fn main() -> ExitCode {
         Err(error) => return refuse(&format!("cannot start `{}`: {error}", options.copilot)),
     };
     let reply = String::from_utf8_lossy(&called.stdout);
-    let mut stdout = io::stdout().lock();
-    let _ = stdout.write_all(reply.as_bytes());
-    drop(stdout);
+    // Standard output carries only the report the runner trusts, so the reply goes to a file.
+    if let Err(error) = fs::write(&call.reply, reply.as_bytes()) {
+        warn(&format!(
+            "cannot keep the agent's reply in `{}`: {error}",
+            call.reply.display()
+        ));
+    }
     let failure = if called.status.success() {
         keep(&reply, &call.output).err()
     } else {
@@ -105,7 +114,7 @@ fn main() -> ExitCode {
         ));
         call.reserved
     });
-    report(spent, &reply);
+    report(&json!({ "spent": spent }));
     if let Some(failure) = failure {
         warn(&failure);
         return ExitCode::FAILURE;
@@ -259,6 +268,7 @@ fn call(options: &Options) -> Result<Call, String> {
     Ok(Call {
         args,
         usage,
+        reply: dir.join("reply.md"),
         output,
         reserved,
     })
@@ -317,24 +327,18 @@ fn spent(usage: &Path, per_unit: u64) -> Option<u64> {
     Some(nano.div_ceil(NANO.checked_mul(per_unit)?))
 }
 
-/// Reports spending on a line of its own, after the agent's reply. The runner reads the last
-/// line that reports spending, so this line is always last, and a line in the reply that looks
-/// like a report doesn't count.
-fn report(spent: u64, reply: &str) {
-    let start = if reply.is_empty() || reply.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
+/// Writes the report the runner reads, as the only line on standard output.
+fn report(report: &Value) {
     let mut stdout = io::stdout().lock();
-    let _ = writeln!(stdout, "{start}{}", json!({ "spent": spent }));
+    let _ = writeln!(stdout, "{report}");
     let _ = stdout.flush();
 }
 
-/// Refuses the work order without spending anything.
+/// Refuses the work order before Copilot starts. The report says the work never started, and
+/// why, so the runner releases the reservation and counts no attempt.
 fn refuse(error: &str) -> ExitCode {
     warn(error);
-    report(0, "");
+    report(&json!({ "started": false, "reason": error }));
     ExitCode::from(REFUSED)
 }
 
