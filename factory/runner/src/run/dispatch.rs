@@ -11,7 +11,7 @@
 mod tree;
 
 use super::{
-    machine::{Run, Stop},
+    machine::{Recovered, Run, Stop},
     record::Block,
 };
 use serde_json::Value;
@@ -226,16 +226,18 @@ impl Report {
 }
 
 /// What the dispatch program of the pending attempt reported before the runner process that
-/// started it stopped, read from the standard output it saved beside the work order: the
-/// spending it reported, or 0 when it said it never started. `None` when it saved no report,
-/// such as when it is still running or was stopped first; the attempt is then charged its whole
-/// reservation.
-pub(crate) fn recovered(run: &Run) -> Option<u64> {
-    let report = reported(&run.pending_dispatch()?.join("stdout.log"));
+/// started it stopped, read from the standard output it saved beside the work order. With no
+/// saved report, such as when it is still running or was stopped first, the attempt is charged
+/// its whole reservation.
+pub(crate) fn recovered(run: &Run) -> Recovered {
+    let Some(folder) = run.pending_dispatch() else {
+        return Recovered::Unknown;
+    };
+    let report = reported(&folder.join("stdout.log"));
     if report.unstarted() {
-        return Some(0);
+        return Recovered::Unstarted;
     }
-    report.spent
+    report.spent.map_or(Recovered::Unknown, Recovered::Spent)
 }
 
 /// The program's report: for each field, the last standard output line that is a JSON object

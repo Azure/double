@@ -4,8 +4,8 @@
 //! answer, or the last one. Every dispatch appends its work order to `<script>.log`.
 //! - `{"output": "...", "spent": N}` writes the output and reports N spent.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
-//! - `"say": {...}` in any answer that doesn't hang prints that object as the last line of
-//!   standard output, as a dispatch program's report.
+//! - `"say": {...}` in any answer prints that object as the last line of standard output, as a
+//!   dispatch program's report; a hanging answer prints it after the release.
 //! - `{"hang": true}` creates `<script>.started`, waits for `<script>.release`, then exits 1
 //!   after creating `<script>.done`. It stands for agent work still running when the runner
 //!   process is killed. With `spent`, it reports that spending after the release, before
@@ -46,7 +46,11 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     let answers = script[&step].as_array().unwrap();
     let answer = &answers[earlier.min(answers.len() - 1)];
     if answer["hang"] == true {
-        return hang(script_path(&log), answer["spent"].as_u64());
+        return hang(
+            script_path(&log),
+            answer["spent"].as_u64(),
+            answer.get("say"),
+        );
     }
     if answer["spawn"] == true {
         return spawn(script_path(&log));
@@ -68,7 +72,7 @@ fn script_path(log: &str) -> &str {
     log.strip_suffix(".log").unwrap()
 }
 
-fn hang(script: &str, spent: Option<u64>) -> ExitCode {
+fn hang(script: &str, spent: Option<u64>, say: Option<&Value>) -> ExitCode {
     fs::write(format!("{script}.started"), "").unwrap();
     let release = format!("{script}.release");
     // About sixty seconds of polls, counted rather than read from a clock.
@@ -80,6 +84,9 @@ fn hang(script: &str, spent: Option<u64>) -> ExitCode {
     }
     if let Some(spent) = spent {
         println!("{}", serde_json::json!({ "spent": spent }));
+    }
+    if let Some(report) = say {
+        println!("{report}");
     }
     let _ = fs::write(format!("{script}.done"), "");
     ExitCode::FAILURE
