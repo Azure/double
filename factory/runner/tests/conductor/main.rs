@@ -10,6 +10,7 @@
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+mod interruption;
 mod run;
 mod stand_in;
 mod support;
@@ -43,6 +44,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "time_limit_stops_the_whole_process_tree",
         timeout::time_limit_stops_the_whole_process_tree,
+    ),
+    (
+        "unstarted_work_uses_no_attempt",
+        interruption::unstarted_work_uses_no_attempt,
     ),
 ];
 
