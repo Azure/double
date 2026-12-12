@@ -496,7 +496,8 @@ fn a_graph_429_without_a_body_is_the_documented_throttling_error() {
 /// An error body for the tests' rules to answer with. Azure Resource Manager's resource provider
 /// contract requires an error's `code` and `message` under `error`
 /// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content>),
-/// but Microsoft publishes no `503` body for it, so the code and message are the test's own.
+/// but Azure Double knows no `503` body that Microsoft documents for it, so the code and message
+/// are the test's own.
 const ARM_UNAVAILABLE: &str =
     r#"{"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}"#;
 
