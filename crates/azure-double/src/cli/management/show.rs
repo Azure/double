@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use azure_double_provider::{Field, Operation, Output};
+use azure_double_provider::{Field, Kind, Operation, Output};
 use serde_json::{Map, Value, json};
 
 use super::client::{Answer, Failure, Portal};
@@ -103,7 +103,7 @@ fn error(code: &str, message: &str, json: bool) -> io::Result<ExitCode> {
 }
 
 /// One line for each of an item's fields, in the order the operation declares them, and then its
-/// `etag`.
+/// `etag`. Then each JSON document field, under its name, as indented JSON.
 fn item_text(fields: &[Field], item: &Map<String, Value>) -> Vec<u8> {
     let rows: Vec<(&str, String)> = columns(fields)
         .filter_map(|name| Some((name, cell(item.get(name)?))))
@@ -118,11 +118,24 @@ fn item_text(fields: &[Field], item: &Map<String, Value>) -> Vec<u8> {
         text.push_str(format!("{name:<width$}  {value}").trim_end());
         text.push('\n');
     }
+    for field in fields.iter().filter(|field| is_document(field)) {
+        let Some(value) = item.get(field.name) else {
+            continue;
+        };
+        text.push('\n');
+        text.push_str(field.name);
+        text.push_str(":\n");
+        for line in format!("{value:#}").lines() {
+            text.push_str("  ");
+            text.push_str(&printable(line));
+            text.push('\n');
+        }
+    }
     text.into_bytes()
 }
 
-/// A table with a column for each of the operation's declared fields and the `etag`, and a row for
-/// each item.
+/// A table with a column for each of the operation's declared fields, except JSON documents, and
+/// the `etag`, and a row for each item.
 fn list_text(fields: &[Field], items: &[Value]) -> Vec<u8> {
     if items.is_empty() {
         return b"No results.\n".to_vec();
@@ -165,12 +178,19 @@ fn list_text(fields: &[Field], items: &[Value]) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// The names of the fields to print: the declared fields, then `etag`.
+/// The names of the fields to print on one line each: the declared fields, except JSON documents,
+/// then `etag`.
 fn columns(fields: &[Field]) -> impl Iterator<Item = &str> {
     fields
         .iter()
+        .filter(|field| !is_document(field))
         .map(|field| field.name)
         .chain(std::iter::once("etag"))
+}
+
+/// Whether a field holds a JSON document, which prints as indented JSON instead of on one line.
+fn is_document(field: &Field) -> bool {
+    matches!(field.kind, Kind::Document)
 }
 
 /// A column heading: the field's name in capitals, with a hyphen between words, such as
@@ -253,6 +273,37 @@ mod tests {
             "NAME   DISPLAY-NAME  ETAG\nalpha                \"1\"\nb      Bee\n"
         );
         assert_eq!(list_text(&FIELDS, &[]), b"No results.\n");
+    }
+
+    const WITH_DOCUMENT: [Field; 2] = [
+        FIELDS[0],
+        Field {
+            name: "resource",
+            kind: Kind::Document,
+            required: true,
+            summary: "The resource.",
+        },
+    ];
+
+    #[test]
+    fn documents_print_as_indented_json_after_the_other_fields() {
+        let item = json!({
+            "resource": { "a": 1, "b": "x\u{1b}y\u{7f}" },
+            "etag": "\"2\"",
+            "name": "alpha",
+        });
+        let text = item_text(&WITH_DOCUMENT, item.as_object().expect("an object"));
+        assert_eq!(
+            String::from_utf8(text).expect("UTF-8"),
+            "name  alpha\netag  \"2\"\n\nresource:\n  {\n    \"a\": 1,\n    \"b\": \"x\\u001by\\u{7f}\"\n  }\n"
+        );
+    }
+
+    #[test]
+    fn tables_leave_documents_out() {
+        let items = [json!({ "name": "alpha", "resource": { "a": 1 }, "etag": "\"1\"" })];
+        let text = String::from_utf8(list_text(&WITH_DOCUMENT, &items)).expect("UTF-8");
+        assert_eq!(text, "NAME   ETAG\nalpha  \"1\"\n");
     }
 
     #[test]
