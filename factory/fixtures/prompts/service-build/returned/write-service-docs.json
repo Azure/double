@@ -3,14 +3,14 @@
   "matrix_sha256": "444242f1afa4aa3a54761c98a8945eb6874a59573930b7bf291e8f55c5ddc742",
   "screenshots": [
     {
-      "path": "docs/services/images/resource-groups/resource-groups-light.png",
+      "path": "docs/images/services/resource-groups/resource-groups-light.png",
       "page": "Resource groups",
       "theme": "light",
       "sha256": "73e6605313cb6c45507c1180fbc70d20d2f555470925f6c4091d059878ba4795",
       "alt": "The Resource groups page in the light theme, listing two fictional resource groups"
     },
     {
-      "path": "docs/services/images/resource-groups/resource-groups-dark.png",
+      "path": "docs/images/services/resource-groups/resource-groups-dark.png",
       "page": "Resource groups",
       "theme": "dark",
       "sha256": "d343558c6531dbe4a13b09ca8a7ec7661b20b64e6b95e4f1270bfc9e707d9e0e",
@@ -18,7 +18,7 @@
     }
   ],
   "capture": {
-    "command": "podman run --rm --pull=never --network none --user dev --volume ./docs/services/images/resource-groups:/home/dev/portal/captures portal-check:3f1c9a7 npm run capture -- --page resource-groups --theme light --theme dark --out captures",
+    "command": "podman run --rm --pull=never --network none --user dev --volume ./docs/images/services/resource-groups:/home/dev/portal/captures portal-check:3f1c9a7 npm run capture -- --page resource-groups --theme light --theme dark --out captures",
     "scenario": "Two fictional resource groups, contoso-test-rg and fabrikam-test-rg, in eastus in subscription 00000000-0000-0000-0000-000000000000, created through the emulator's API before the capture."
   },
   "links": [
@@ -28,7 +28,7 @@
     { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/check-existence", "kind": "external" },
     { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/list", "kind": "external" },
     { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/delete", "kind": "external" },
-    { "target": "images/resource-groups/resource-groups-light.png", "kind": "relative" },
-    { "target": "images/resource-groups/resource-groups-dark.png", "kind": "relative" }
+    { "target": "../images/services/resource-groups/resource-groups-light.png", "kind": "relative" },
+    { "target": "../images/services/resource-groups/resource-groups-dark.png", "kind": "relative" }
   ]
 }

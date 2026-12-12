@@ -464,7 +464,7 @@ fn screenshots(docs: &Value, root: &Path, doc: &str, page_links: &[Link]) -> Vec
         .next()
         .unwrap_or_default()
         .trim_end_matches(".md");
-    let folder = format!("docs/services/images/{stem}/");
+    let folder = format!("docs/images/services/{stem}/");
     let shown: Vec<(String, &str)> = page_links
         .iter()
         .filter(|link| link.image)

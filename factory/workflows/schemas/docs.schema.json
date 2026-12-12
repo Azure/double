@@ -26,9 +26,9 @@
             "required": ["path", "page", "theme", "sha256", "alt"],
             "properties": {
               "path": {
-                "description": "The PNG image, relative to the repository root, under `docs/services/images/<service>/`.",
+                "description": "The PNG image, relative to the repository root, under `docs/images/services/<service>/`.",
                 "type": "string",
-                "pattern": "^docs/services/images/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.png$"
+                "pattern": "^docs/images/services/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.png$"
               },
               "page": { "$ref": "common.schema.json#/$defs/text" },
               "theme": { "enum": ["light", "dark"] },
