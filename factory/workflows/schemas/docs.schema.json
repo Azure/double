@@ -77,7 +77,7 @@
             "$ref": "common.schema.json#/$defs/text"
           },
           "command": {
-            "description": "The command as the page shows it after `$ `, on one line.",
+            "description": "The command as the page shows it after `$ `, on one line. It names the operation's HTTP method as a word of its own and sends a request path that the operation's path template in the scope matches.",
             "type": "string",
             "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
           },

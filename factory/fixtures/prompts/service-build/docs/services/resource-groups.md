@@ -49,7 +49,7 @@ $ curl -s -X PUT "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/r
 This command lists the subscription's groups:
 
 ```console
-$ curl -s "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01"
+$ curl -s -X GET "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01"
 {"value":[{"id":"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg","name":"contoso-test-rg","type":"Microsoft.Resources/resourceGroups","location":"eastus","properties":{"provisioningState":"Succeeded"}}]}
 ```
 

@@ -589,7 +589,8 @@ pub(crate) fn portal_pages_come_from_the_scope() {
 }
 
 /// The page shows a command that writes data and one that reads it back, each calling a scope
-/// operation of that kind, in a `console` block followed by the output it printed.
+/// operation of that kind with its method and a path its template matches, in a `console` block
+/// followed by the output it printed.
 pub(crate) fn page_shows_its_commands() {
     let tree = Tree::new("docs-commands");
     let mut reads_only = fixture(STEP);
@@ -614,7 +615,7 @@ pub(crate) fn page_shows_its_commands() {
     let mut retyped = fixture(STEP);
     retyped["commands"][1]["output"] = json!("{\"value\":[]}");
     tree.check(STEP, &retyped)
-        .names("write-service-docs: command-not-shown: curl -s \"$ENDPOINT");
+        .names("write-service-docs: command-not-shown: curl -s -X GET");
 
     // So does a command shown outside a `console` block.
     let unfenced = Tree::new("docs-commands-unfenced");
@@ -626,6 +627,45 @@ pub(crate) fn page_shows_its_commands() {
     unfenced
         .check(STEP, &fixture(STEP))
         .names("write-service-docs: command-not-shown: curl -s -X PUT");
+
+    // Each command names its operation's method and a path its operation's template matches.
+    let rewritten = |name: &str, index: usize, from: &str, to: &str| {
+        let tree = Tree::new(name);
+        let mut docs = fixture(STEP);
+        let command = docs["commands"][index]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let changed = command.replacen(from, to, 1);
+        tree.edit(DOC, &format!("$ {command}\n"), &format!("$ {changed}\n"));
+        docs["commands"][index]["command"] = json!(changed);
+        tree.check(STEP, &docs)
+    };
+    rewritten("docs-command-method", 0, "-X PUT", "-X POST")
+        .names("write-service-docs: command-method-missing: ResourceGroups_CreateOrUpdate");
+    rewritten("docs-command-default", 1, "-X GET ", "")
+        .names("write-service-docs: command-method-missing: ResourceGroups_List");
+    rewritten(
+        "docs-command-path",
+        0,
+        "/contoso-test-rg?",
+        "/contoso-test-rg/tags?",
+    )
+    .names("write-service-docs: command-path-mismatch: ResourceGroups_CreateOrUpdate");
+    rewritten(
+        "docs-command-list-path",
+        1,
+        "/resourcegroups?",
+        "/resourcegroups/contoso-test-rg?",
+    )
+    .names("write-service-docs: command-path-mismatch: ResourceGroups_List");
+    rewritten(
+        "docs-command-cli",
+        1,
+        "curl -s -X GET \"$ENDPOINT",
+        "az rest --method get --url \"$ENDPOINT",
+    )
+    .passes(STEP);
 }
 
 /// Every relative link resolves inside the repository, every link is recorded as checked, and

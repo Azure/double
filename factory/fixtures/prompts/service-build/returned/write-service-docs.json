@@ -23,7 +23,7 @@
   },
   "commands": [
     {"purpose":"write","operation":"ResourceGroups_CreateOrUpdate","command":"curl -s -X PUT \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/contoso-test-rg?api-version=2022-09-01\" -H \"Content-Type: application/json\" -d '{\"location\": \"eastus\"}'","output":"{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}"},
-    {"purpose":"read","operation":"ResourceGroups_List","command":"curl -s \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01\"","output":"{\"value\":[{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}]}"}
+    {"purpose":"read","operation":"ResourceGroups_List","command":"curl -s -X GET \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01\"","output":"{\"value\":[{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}]}"}
   ],
   "links": [
     { "target": "https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python", "kind": "external" },

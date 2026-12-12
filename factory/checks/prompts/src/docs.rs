@@ -745,8 +745,54 @@ fn console_blocks(page: &str) -> Vec<String> {
     blocks
 }
 
+/// The words of a command, without the quotes around each.
+fn words(command: &str) -> impl Iterator<Item = &str> {
+    command
+        .split_whitespace()
+        .map(|word| word.trim_matches(['"', '\''].as_slice()))
+}
+
+/// Whether `command` names `method` as a word of its own, such as `-X PUT` or `--method get`.
+fn names_method(command: &str, method: &str) -> bool {
+    words(command).any(|word| {
+        word.eq_ignore_ascii_case(method)
+            || word
+                .strip_prefix("-X")
+                .is_some_and(|rest| rest.eq_ignore_ascii_case(method))
+    })
+}
+
+/// The request path a command word holds: what follows a leading `$VARIABLE`, `${VARIABLE}`, or
+/// `scheme://host`, up to the query or fragment.
+fn request_path(word: &str) -> Option<&str> {
+    let rest = if let Some(variable) = word.strip_prefix('$') {
+        &variable[variable.find('/')?..]
+    } else if let Some((_, after)) = word.split_once("://") {
+        &after[after.find('/')?..]
+    } else {
+        word.strip_prefix('/').map(|_| word)?
+    };
+    rest.split(['?', '#']).next()
+}
+
+/// Whether `path` matches the operation's path `template`, segment by segment: a `{name}`
+/// segment matches any non-empty segment, and other segments compare without regard to case.
+fn matches_template(path: &str, template: &str) -> bool {
+    let path: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    let template: Vec<&str> = template.trim_end_matches('/').split('/').collect();
+    path.len() == template.len()
+        && path.iter().zip(&template).all(|(given, expected)| {
+            if expected.starts_with('{') && expected.ends_with('}') {
+                !given.is_empty()
+            } else {
+                given.eq_ignore_ascii_case(expected)
+            }
+        })
+}
+
 /// The page shows a command that writes data and one that reads it back. Each recorded command
-/// calls a scope operation whose method fits its purpose, and a `console` block shows it after
+/// calls a scope operation whose method fits its purpose, names that method, and sends a request
+/// path that the operation's path template matches. A `console` block shows the command after
 /// `$ ` followed by the output it printed.
 fn commands(docs: &Value, page: &str, scope: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
@@ -756,6 +802,7 @@ fn commands(docs: &Value, page: &str, scope: &Value) -> Vec<Defect> {
         let purpose = text(entry, "purpose");
         purposes.insert(purpose);
         let name = text(entry, "operation");
+        let command = text(entry, "command");
         match items(scope, "operations")
             .iter()
             .find(|operation| text(operation, "name") == name)
@@ -767,12 +814,20 @@ fn commands(docs: &Value, page: &str, scope: &Value) -> Vec<Defect> {
                     "write" => ["PUT", "PATCH", "POST", "DELETE"].contains(&method.as_str()),
                     _ => ["GET", "HEAD"].contains(&method.as_str()),
                 };
+                let template = text(operation, "path");
                 if !method.is_empty() && !fits {
                     defects.push(defect("command-purpose", name));
+                } else if !method.is_empty() && !names_method(command, &method) {
+                    defects.push(defect("command-method-missing", name));
+                } else if !template.is_empty()
+                    && !words(command)
+                        .filter_map(request_path)
+                        .any(|path| matches_template(path, template))
+                {
+                    defects.push(defect("command-path-mismatch", name));
                 }
             }
         }
-        let command = text(entry, "command");
         let output = text(entry, "output").replace("\r\n", "\n");
         let shown = format!("\n$ {command}\n{}\n", output.trim_end_matches('\n'));
         if !blocks
