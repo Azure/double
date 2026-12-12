@@ -191,7 +191,7 @@ Each HTTPS listener still binds `127.0.0.1`, and its reported endpoint is its or
 
 [`tests/published_certificate_openssl.rs`](../../crates/azure-double-tls/tests/published_certificate_openssl.rs) checks that the published file's name equals `openssl x509 -subject_hash`, and that `openssl verify -CApath` finds the root in the published directory and accepts the authority leaf. It builds only with the `engine` feature.
 
-[`tests/shared_port.rs`](../../crates/azure-double-provider-example/tests/shared_port.rs) in the example provider runs `azure-double start` with the sign-in authority, Microsoft Graph, and a wildcard Key Vault origin on one port. Through real handshakes, it checks that each name reaches its own provider, that the readiness `hosts` array lists each one, and that the listener refuses every other name with `421` or a certificate the client rejects.
+[`tests/shared_port.rs`](../../crates/azure-double-provider-example/tests/shared_port.rs) in the example provider runs `azure-double start` with the sign-in authority, Microsoft Graph, and a wildcard Key Vault origin on one port. Through real handshakes, it checks that each name reaches its own provider, that the readiness `hosts` array lists each one, and that the listener refuses every other name with `421` or a certificate the client rejects. It also sends MSAL.NET's instance discovery request for `login.microsoftonline.com`, through a client that trusts only the operator's root, and checks that the authority receives it, not Microsoft Graph, which serves the same path.
 
 The [CLI guide](../cli.md#test-the-cli) describes the tests of the certificate commands, including the container-only trust-store tests.
 

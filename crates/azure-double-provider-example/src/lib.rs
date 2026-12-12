@@ -12,8 +12,11 @@
 //! Vault listener it serves `/example/v1.0/host`, on the sign-in authority listener
 //! `/example/v1.0/authority/host`, and on the Microsoft Graph listener `/example/v1.0/graph/host`.
 //! Each answers with the request's `Host` header, so a test can see that a provider receives the
-//! host name a client used. It also adds the `example` command group, and five management
-//! operations that list, show, set, import, and delete items in its own store.
+//! host name a client used. The sign-in authority and Microsoft Graph listeners both serve
+//! `/{tenant}/discovery/instance`, the path of MSAL's instance discovery request, and each answers
+//! with its own service's name, so a test can see which of the two receives the request. It also
+//! adds the `example` command group, and five management operations that list, show, set, import,
+//! and delete items in its own store.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -44,6 +47,9 @@ const IMDS_TOKEN: &str = "imds-token";
 const HOST_NAME: &str = "host-name";
 const AUTHORITY_HOST_NAME: &str = "authority-host-name";
 const GRAPH_HOST_NAME: &str = "graph-host-name";
+const AUTHORITY_DISCOVERY: &str = "authority-discovery";
+const GRAPH_DISCOVERY: &str = "graph-discovery";
+const DISCOVERY: &str = "/{tenant}/discovery/instance";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -123,6 +129,18 @@ impl Provider for Example {
                 method: Method::GET,
                 path: "/example/v1.0/graph/host",
             },
+            Route {
+                id: AUTHORITY_DISCOVERY,
+                host: Host::Authority,
+                method: Method::GET,
+                path: DISCOVERY,
+            },
+            Route {
+                id: GRAPH_DISCOVERY,
+                host: Host::Graph,
+                method: Method::GET,
+                path: DISCOVERY,
+            },
         ]
     }
 
@@ -148,6 +166,8 @@ impl Provider for Example {
                 .get(HOST)
                 .map(|host| Bytes::copy_from_slice(host.as_bytes()))
                 .unwrap_or_default(),
+            AUTHORITY_DISCOVERY => return discovery("authority", call),
+            GRAPH_DISCOVERY => return discovery("graph", call),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
@@ -187,6 +207,25 @@ fn origins(call: &Call<'_>) -> Response {
             "authority": origins.get(Host::Authority),
             "graph": origins.get(Host::Graph),
             "keyVault": origins.get(Host::KeyVault),
+        }),
+    )
+}
+
+/// Answers an instance discovery request with the name of the service that received it, and the
+/// host, tenant, and query string it received.
+fn discovery(service: &str, call: &Call<'_>) -> Response {
+    let host = call
+        .request
+        .headers()
+        .get(HOST)
+        .and_then(|host| host.to_str().ok());
+    items::json_response(
+        StatusCode::OK,
+        &json!({
+            "service": service,
+            "host": host,
+            "tenant": call.param("tenant"),
+            "query": call.request.uri().query(),
         }),
     )
 }
