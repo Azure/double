@@ -15,6 +15,7 @@ mod folder;
 mod interruption;
 mod older_records;
 mod pinned;
+mod repair;
 mod run;
 mod stand_in;
 mod support;
@@ -152,6 +153,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "overlapping_starts_claim_the_run_once",
         folder::overlapping_starts_claim_the_run_once,
+    ),
+    (
+        "retry_prompt_names_earlier_failure",
+        repair::retry_prompt_names_earlier_failure,
+    ),
+    (
+        "failure_transition_redispatches_with_repair_task",
+        repair::failure_transition_redispatches_with_repair_task,
     ),
 ];
 

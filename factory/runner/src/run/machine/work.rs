@@ -30,6 +30,7 @@ impl Run {
             "workflow": step.workflow,
             "attempt": pending.attempt,
             "inputs": inputs,
+            "repairs": self.repair_orders(&step.id),
             "prompt": pending.prompt.as_ref().map(|cited| self.store.path(cited)),
             "output": self.store.path(&output),
             "minutes": step.limits.minutes,
@@ -45,8 +46,9 @@ impl Run {
     }
 
     /// Expands the step's prompt template, `factory/prompts/<workflow>/<step>.md` under the
-    /// working directory, by replacing each `{input:NAME}` with the input's retained file, and
-    /// retains the result. A step without a template is dispatched without a prompt.
+    /// working directory, by replacing each `{input:NAME}` with the input's retained file,
+    /// adds the step's repair tasks, and retains the result. A step without a template is
+    /// dispatched without a prompt; its work order still lists the repair tasks.
     pub(super) fn prompt(
         &self,
         id: &str,
@@ -67,10 +69,11 @@ impl Run {
                 return Err(format!("cannot read the prompt `{template}`: {error}"));
             }
         };
-        let expanded = inputs.iter().fold(text, |text, (name, cited)| {
+        let mut expanded = inputs.iter().fold(text, |text, (name, cited)| {
             let file = self.store.path(cited).display().to_string();
             text.replace(&format!("{{input:{name}}}"), &file)
         });
+        expanded.push_str(&self.repair_section(id));
         let relative = format!("{}/prompt.md", self.dispatch(id));
         self.store.retain(&relative, expanded.as_bytes()).map(Some)
     }

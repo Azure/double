@@ -99,7 +99,7 @@ runner summary --state STATE --run RUN
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
 - A `command` step runs its program, and its standard output becomes the step's output.
-- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, output file, time limit in minutes, and reserved spending. Running `next` again before the result arrives prints the same order and reserves nothing more.
+- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, repair tasks, output file, time limit in minutes, and reserved spending. Running `next` again before the result arrives prints the same order and reserves nothing more.
 - A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
 - A complete run prints ``run `RUN` is complete``.
 
@@ -107,7 +107,9 @@ runner summary --state STATE --run RUN
 
 A step's `minutes` limit bounds each program the runner starts for the step: its command and its validation command. A program runs until it exits and its standard output closes, so a background process that keeps that output open is part of it. The runner stops a program that is still running at the limit, and the step takes its `failure` transition. On Unix each program starts in its own process group, and stopping it stops every process in the group.
 
-A failed check adds a repair task with the attempt's inputs, the expected result, the validator's actual exit status and output or the time limit it ran past, the retained output, and the responsible role. The role is the agent of the step that the failure transition leads to, otherwise the failing step's agent, otherwise Noor for diagnosis. To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
+A failed check adds a repair task with the attempt's inputs, the expected result, the validator's actual exit status and output or the time limit it ran past, the retained output, and the responsible role. The role is the agent of the step that the failure transition leads to, otherwise the failing step's agent, otherwise Noor for diagnosis.
+
+A step's repair tasks are those from its own failed attempts and those from each step whose `failure` transition leads to it. Its work order lists them in `repairs`, with each task's step, attempt, expected and actual results, artifact paths, and role, so a retried agent learns why the last attempt failed. A step that another step's failure leads to runs again to act on the repair task, even when its inputs are unchanged; it doesn't reuse the output the failing check rejected. To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
 
 ```yaml
   - id: triage
@@ -142,7 +144,7 @@ The record lives at `STATE/runs/RUN/`. The folder may exist before the run start
 
 `next` prints the work order for the agent host, which applies the time limit to agent work.
 
-An agent step's prompt comes from `DIR/factory/prompts/WORKFLOW/STEP.md` when that file exists. The runner replaces each `{input:NAME}` in it with the path of the step's retained input `NAME`, keeps the result at `runs/RUN/dispatch/STEP/N/prompt.md`, and puts that path in the work order's `prompt`. The step's result cites the same file, so the record shows exactly what the agent was asked. Without a template, `prompt` is `null`.
+An agent step's prompt comes from `DIR/factory/prompts/WORKFLOW/STEP.md` when that file exists. The runner replaces each `{input:NAME}` in it with the path of the step's retained input `NAME`, keeps the result at `runs/RUN/dispatch/STEP/N/prompt.md`, and puts that path in the work order's `prompt`. When the step has repair tasks, the prompt ends with a section that gives each task's step, attempt, expected result, artifacts, and actual result. The step's result cites the same file, so the record shows exactly what the agent was asked. Without a template, `prompt` is `null`.
 
 ### Run to completion
 
