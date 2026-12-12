@@ -182,6 +182,26 @@ fn start_rejects_invalid_arguments_with_its_help() {
             &["start", "--key-vault-port", "vault"],
             "Invalid port \"vault\"",
         ),
+        (
+            &[
+                "start",
+                "--authority-origin",
+                "https://localhost:18443",
+                "--graph-origin",
+                "https://LocalHost:18443",
+            ],
+            "--authority-origin and --graph-origin both serve localhost on port \"18443\"",
+        ),
+        (
+            &[
+                "start",
+                "--authority-origin",
+                "https://localhost:18443",
+                "--graph-port",
+                "18443",
+            ],
+            "--authority-origin and --graph-port both choose port \"18443\"",
+        ),
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");

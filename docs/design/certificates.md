@@ -144,7 +144,7 @@ Some applications call a Microsoft host name, such as `graph.microsoft.com`, bec
 
 | Check | Error |
 |---|---|
-| The name is a DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NotADnsName` |
+| The name is a DNS name, or `*.` followed by a DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NotADnsName` |
 | The root's constraints don't cover the name. Only the installation root certifies those names, and today it issues only the authority leaf. | `LocalName` |
 | The certificate file can be read and holds valid PEM. | `Unreadable` |
 | The certificate file holds at least one certificate. | `NoCertificate` |
@@ -153,9 +153,9 @@ Some applications call a Microsoft host name, such as `graph.microsoft.com`, bec
 | The key is an RSA, ECDSA, or Ed25519 key that rustls supports. | `UnsupportedKey` |
 | The first certificate parses. | `InvalidCertificate` |
 | The key belongs to the first certificate. | `KeyMismatch` |
-| The certificate's subject alternative names cover the name. | `NameNotCovered` |
+| The certificate's subject alternative names cover the name. A wildcard name needs a certificate that lists the same wildcard. | `NameNotCovered` |
 
-Names are compared in lowercase, without a trailing dot. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
+Names are compared in lowercase, without a trailing dot. A wildcard name such as `*.vault.azure.net` covers each name exactly one label below the rest of the name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). `host_matches` applies that rule everywhere a name meets a wildcard: in the resolver, in the checks that `azure-double start` runs on its origins, and in the listener that chooses a service by name. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
 
 ## Certificate selection
 
@@ -165,10 +165,13 @@ Names are compared in lowercase, without a trailing dot. The certificate file ca
 flowchart TD
     A["Client hello"] --> B{"Does the SNI equal a host certificate's name, ignoring case?"}
     B -->|"Yes"| C["That host's certificate"]
-    B -->|"No, or no SNI"| D["Authority leaf"]
+    B -->|"No"| E{"Does a wildcard host certificate's name cover the SNI?"}
+    E -->|"Yes"| F["That wildcard host's certificate"]
+    E -->|"No"| D["Authority leaf"]
+    A -->|"No SNI"| D
 ```
 
-A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf. The client then rejects it, because the leaf doesn't certify that name.
+An exact name therefore wins over a wildcard that also covers it. A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf. The client then rejects it, because the leaf doesn't certify that name.
 
 `server_config` builds the rustls server configuration around the resolver. It uses the ring cryptography provider, the TLS 1.2 and 1.3 protocol versions that rustls enables by default, and no client certificates. The caller sets the ALPN protocols.
 
@@ -182,17 +185,21 @@ rustls's default provider is [aws-lc-rs](https://github.com/aws/aws-lc-rs). It a
 
 ## HTTPS listeners
 
-`azure-double start` serves HTTPS on each listener that the operator gives an `https://` origin ([CLI guide](../cli.md#serve-a-listener-over-https)). Every other listener serves plain HTTP. Only when at least one listener has an origin does the command load or create the root. It then issues one authority leaf, loads each `--host-certificate`, and builds one resolver and one server configuration, which every HTTPS listener shares. Every HTTPS listener therefore presents every host certificate, and a listener serves its own service's routes whatever name the client sent.
+`azure-double start` serves HTTPS on each listener that the operator gives an `https://` origin ([CLI guide](../cli.md#serve-a-listener-over-https)). Every other listener serves plain HTTP. Only when at least one listener has an origin does the command load or create the root. It then issues one authority leaf, loads each `--host-certificate`, and builds one resolver and one server configuration, which every HTTPS listener shares. Every HTTPS listener therefore presents every host certificate.
+
+HTTPS origins with the same port share one listener ([CLI guide](../cli.md#share-a-port-among-https-services)). A listener with one service serves that service's routes, whatever name the client sent. A listener with several services chooses one for each request by the name that the request targets: the authority of an absolute-form request target, or else the `Host` header ([RFC 9112, section 3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2)). An exact name wins over a wildcard. The listener answers `421 Misdirected Request` ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)) when no service has that name, or when the name differs from the handshake's SNI. The second rule matters because the resolver chose the certificate for the SNI, which might not certify the name in the request. A connection without SNI may target only an IP address, because only a client that connects to an IP address omits SNI ([RFC 6066, section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3)).
 
 The configuration offers only `http/1.1` through *application-layer protocol negotiation* (ALPN), because the server speaks only HTTP/1.1. Each accepted connection has 10 seconds to complete its handshake. A handshake that fails or stalls closes only its own connection. After the handshake, the connection is served the same way as a plain HTTP connection.
 
-Each HTTPS listener still binds `127.0.0.1`, and its reported endpoint is its origin with the bound port. The endpoint leaves out port 443, as a URL parser does when it writes a URL back out.
+Each HTTPS listener still binds `127.0.0.1`, and its reported endpoint is its origin with the bound port. The endpoint leaves out port 443, as a URL parser does when it writes a URL back out. A wildcard origin keeps its wildcard in the endpoint, such as `https://*.vault.azure.net/`.
 
 ## Tests
 
-`cargo test --workspace --locked` runs the crate's unit tests, [`tests/root_storage.rs`](../../crates/azure-double-tls/tests/root_storage.rs), and [`tests/published_certificate.rs`](../../crates/azure-double-tls/tests/published_certificate.rs). They control the clock and every file they read ([Tests control every input](principles.md#p7-tests-control-every-input)). They cover root uniqueness, the key identifier, the authority leaf's names, every host-certificate check, the selection rules in real handshakes, storage and its file format, directory permissions, malformed and mismatched root files, root files whose certificate isn't the installation root, and a creator that loses the race to link the file. They also cover each storage check: state and certificate directories that other users can change or that are symbolic links, and root files that other users can read, that are symbolic links, named pipes, or directories, or that are too large. They check `load`, `replace`, and publishing, including that publishing writes no key and removes a replaced root's certificate. No test checks the directory flush, because a test can't observe it without a crash, and no test runs as a second user, so the owner check is covered by a unit test of the rule alone.
+`cargo test --workspace --locked` runs the crate's unit tests, [`tests/root_storage.rs`](../../crates/azure-double-tls/tests/root_storage.rs), and [`tests/published_certificate.rs`](../../crates/azure-double-tls/tests/published_certificate.rs). They control the clock and every file they read ([Tests control every input](principles.md#p7-tests-control-every-input)). They cover root uniqueness, the key identifier, the authority leaf's names, every host-certificate check including wildcard names, the selection rules in real handshakes, the one-label wildcard rule, an exact name over a wildcard, storage and its file format, directory permissions, malformed and mismatched root files, root files whose certificate isn't the installation root, and a creator that loses the race to link the file. They also cover each storage check: state and certificate directories that other users can change or that are symbolic links, and root files that other users can read, that are symbolic links, named pipes, or directories, or that are too large. They check `load`, `replace`, and publishing, including that publishing writes no key and removes a replaced root's certificate. No test checks the directory flush, because a test can't observe it without a crash, and no test runs as a second user, so the owner check is covered by a unit test of the rule alone.
 
 [`tests/published_certificate_openssl.rs`](../../crates/azure-double-tls/tests/published_certificate_openssl.rs) checks that the published file's name equals `openssl x509 -subject_hash`, and that `openssl verify -CApath` finds the root in the published directory and accepts the authority leaf. It builds only with the `engine` feature.
+
+[`tests/shared_port.rs`](../../crates/azure-double-provider-example/tests/shared_port.rs) in the example provider runs `azure-double start` with the sign-in authority, Microsoft Graph, and a wildcard Key Vault origin on one port. Through real handshakes, it checks that each name reaches its own provider, that the readiness `hosts` array lists each one, and that the listener refuses every other name with `421` or a certificate the client rejects.
 
 The [CLI guide](../cli.md#test-the-cli) describes the tests of the certificate commands, including the container-only trust-store tests.
 

@@ -263,6 +263,14 @@ pub(super) async fn discard(mut body: Incoming) {
     }
 }
 
+/// Answers a request for a name the connection can't serve with 421 (Misdirected Request), which
+/// tells the client to retry on a new connection (RFC 9110, sections 7.4 and 15.5.20).
+pub(super) async fn misdirected(request: Request<Incoming>) -> Response<Full<Bytes>> {
+    // Reading the body keeps the connection open for the client's next request.
+    discard(request.into_body()).await;
+    text(StatusCode::MISDIRECTED_REQUEST, "Misdirected request.\n")
+}
+
 fn too_large() -> Response<Full<Bytes>> {
     text(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.\n")
 }
