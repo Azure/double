@@ -64,18 +64,13 @@ fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> 
                 .collect();
             collection_page(call, &query, values)
         }
-        "me" => {
-            if !identity.delegated {
-                return Err(unsupported(
-                    call,
-                    "Application permissions cannot read /me.",
-                ));
-            }
-            let user = tenant
-                .user(&identity.oid)
-                .ok_or_else(|| auth::unauthorized(call))?;
-            Ok(project(user, Collection::Users, &query))
-        }
+        "me" => Ok(project(
+            signed_in(call, identity)?,
+            Collection::Users,
+            &query,
+        )),
+        "me-member" => membership::read(call, tenant, signed_in(call, identity)?.id(), &query),
+        "me-check" | "me-get" => membership::action(call, tenant, signed_in(call, identity)?.id()),
         "user" | "group" | "object" => {
             let found = match call.route {
                 "user" => tenant
@@ -100,6 +95,21 @@ fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> 
     }
 }
 
+/// The signed-in user of a `/me` request. Learn's `/me` forms take delegated
+/// permissions only, so an app-only token is refused, and a delegated token
+/// whose `oid` isn't a tenant user is unauthorized.
+fn signed_in<'a>(call: &Call<'_>, identity: &'a auth::Identity) -> Result<&'a Resource, Failure> {
+    if !identity.delegated {
+        return Err(unsupported(
+            call,
+            "Application permissions cannot read /me.",
+        ));
+    }
+    identity
+        .tenant
+        .user(&identity.oid)
+        .ok_or_else(|| auth::unauthorized(call))
+}
 fn object<'a>(tenant: &'a Tenant, id: &str) -> Option<(&'a Resource, Collection)> {
     tenant.user(id).map(|r| (r, Collection::Users)).or_else(|| {
         tenant
@@ -339,6 +349,9 @@ impl Provider for Graph {
             ("group", Method::GET, "/v1.0/groups/{id}"),
             ("object", Method::GET, "/v1.0/directoryObjects/{id}"),
             ("me", Method::GET, "/v1.0/me"),
+            ("me-member", Method::GET, "/v1.0/me/memberOf"),
+            ("me-check", Method::POST, "/v1.0/me/checkMemberGroups"),
+            ("me-get", Method::POST, "/v1.0/me/getMemberGroups"),
             ("user-member", Method::GET, "/v1.0/users/{id}/memberOf"),
             (
                 "user-transitive",
@@ -427,8 +440,20 @@ mod tests {
         }
     }
 
-    /// Answers `method path` for route `route`, with `id` captured from the path.
+    /// Answers `method path` for route `route`, with `id` captured from the path, for Alex's
+    /// delegated token.
     fn call(
+        route: &'static str,
+        method: Method,
+        path: &str,
+        id: Option<&str>,
+    ) -> (StatusCode, Value) {
+        call_as(&identity(), route, method, path, id)
+    }
+
+    /// Answers `method path` for route `route` as `identity`.
+    fn call_as(
+        identity: &Identity,
         route: &'static str,
         method: Method,
         path: &str,
@@ -454,7 +479,7 @@ mod tests {
             request: &request,
             origins: &origins,
         };
-        match answer(&call, &identity()) {
+        match answer(&call, identity) {
             Ok(value) => (StatusCode::OK, value),
             Err(failure) => {
                 let response = failure.render(SystemTime::UNIX_EPOCH);
@@ -603,6 +628,83 @@ mod tests {
             let (status, body) = call(route, Method::POST, &path, Some(ABSENT));
             assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
             assert_eq!(body["error"]["code"], "NotImplemented", "{route}: {body}");
+        }
+    }
+
+    /// The `/me` forms of the membership operations Learn documents for the signed-in user:
+    /// `GET /me/memberOf` (user-list-memberof), `POST /me/checkMemberGroups`
+    /// (directoryobject-checkmembergroups) and `POST /me/getMemberGroups`
+    /// (directoryobject-getmembergroups). Each answers exactly as the `/users/{id}` form does for
+    /// the user the delegated token's `oid` names.
+    const ME_FORMS: [(&str, &str, &str); 3] = [
+        ("me-member", "user-member", "memberOf"),
+        ("me-check", "user-check", "checkMemberGroups"),
+        ("me-get", "user-get", "getMemberGroups"),
+    ];
+
+    fn method_of(route: &str) -> Method {
+        if route.ends_with("-member") {
+            Method::GET
+        } else {
+            Method::POST
+        }
+    }
+
+    #[test]
+    fn me_membership_forms_are_routed() {
+        use azure_double_provider::Provider;
+        let graph = super::Graph::with_clock(
+            std::sync::Arc::new(Directory::new()),
+            azure_double_ambient::ServiceClock::new(),
+        );
+        let routes = graph.routes();
+        for (me, _, suffix) in ME_FORMS {
+            let path = format!("/v1.0/me/{suffix}");
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| r.id == me && r.method == method_of(me) && r.path == path),
+                "{me}: {path} is not routed"
+            );
+        }
+    }
+
+    #[test]
+    fn me_membership_forms_answer_for_the_signed_in_user() {
+        for (me, user, suffix) in ME_FORMS {
+            let (status, mine) = call(me, method_of(me), &format!("/v1.0/me/{suffix}"), None);
+            assert_eq!(status, StatusCode::OK, "{me}: {mine}");
+            let path = format!("/v1.0/users/{ALEX}/{suffix}");
+            let (_, theirs) = call(user, method_of(user), &path, Some(ALEX));
+            assert_eq!(mine, theirs, "{me}");
+        }
+        let (_, groups) = call("me-get", Method::POST, "/v1.0/me/getMemberGroups", None);
+        assert!(
+            groups["value"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == ADMINS)),
+            "{groups}"
+        );
+    }
+
+    /// Learn: "Calling the `/me` endpoint requires a signed-in user and therefore a delegated
+    /// permission. Application permissions aren't supported when using the `/me` endpoint." An
+    /// app-only token gets the same refusal as `GET /me`.
+    #[test]
+    fn me_membership_forms_refuse_application_tokens() {
+        let mut app = identity();
+        app.delegated = false;
+        let (me_status, me_body) = call_as(&app, "me", Method::GET, "/v1.0/me", None);
+        assert_ne!(me_status, StatusCode::OK, "{me_body}");
+        for (route, _, suffix) in ME_FORMS {
+            let path = format!("/v1.0/me/{suffix}");
+            let (status, body) = call_as(&app, route, method_of(route), &path, None);
+            assert_eq!(status, me_status, "{route}: {body}");
+            assert_eq!(body["error"]["code"], me_body["error"]["code"], "{route}");
+            assert_eq!(
+                body["error"]["message"], me_body["error"]["message"],
+                "{route}"
+            );
         }
     }
 

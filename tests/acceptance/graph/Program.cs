@@ -12,6 +12,8 @@ using OCheck = Microsoft.Graph.DirectoryObjects.Item.CheckMemberGroups.CheckMemb
 using UGet = Microsoft.Graph.Users.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
 using GGet = Microsoft.Graph.Groups.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
 using OGet = Microsoft.Graph.DirectoryObjects.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
+using MCheck = Microsoft.Graph.Me.CheckMemberGroups.CheckMemberGroupsPostRequestBody;
+using MGet = Microsoft.Graph.Me.GetMemberGroups.GetMemberGroupsPostRequestBody;
 using static Fixture;
 
 if (args.Length == 2 && args[0] == "--certificates")
@@ -206,6 +208,34 @@ static class Scenarios
     var group = await f.Graph.Groups[f.Groups[0]].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new GGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers));
     SetEqual(group!.Value!, f.Groups[1]);
     Check(group.AdditionalData.ContainsKey("@odata.context"), "Missing group action context");
+  }
+
+  public static async Task test_read_own_group_memberships(Fixture f)
+  {
+    await Chain(f);
+    foreach (var (oid, expected, direct) in new[] { (f.U, f.Groups[..2], f.Groups[..1]), (f.Guest, Array.Empty<string>(), Array.Empty<string>()) })
+    {
+      f.Bearer = f.Token(oid: oid);
+      var get = await f.Graph.Me.GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new MGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers));
+      var check = await f.Graph.Me.CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new MCheck { GroupIds = [.. f.Groups[..3]] }, c => f.Auth(c.Headers));
+      var memberOf = await f.Graph.Me.MemberOf.GetAsync(c => f.Auth(c.Headers));
+      SetEqual(get!.Value!, expected); SetEqual(check!.Value!, expected);
+      SetEqual(memberOf!.Value!.Select(x => x.Id), direct);
+      Check(get.AdditionalData.ContainsKey("@odata.context") && check.AdditionalData.ContainsKey("@odata.context"), "Missing /me action context");
+    }
+    f.Bearer = f.Token(appOnly: true);
+    int? profile = null;
+    try { await f.Graph.Me.GetAsync(c => f.Auth(c.Headers)); }
+    catch (ApiException error) { profile = error.ResponseStatusCode; }
+    Check(profile >= 400, "App-only /me was not rejected");
+    foreach (var call in new Func<Task>[] {
+        () => f.Graph.Me.GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new MGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers)),
+        () => f.Graph.Me.CheckMemberGroups.PostAsCheckMemberGroupsPostResponseAsync(new MCheck { GroupIds = [f.Groups[0]] }, c => f.Auth(c.Headers)),
+        () => f.Graph.Me.MemberOf.GetAsync(c => f.Auth(c.Headers)) })
+    {
+      try { await call(); throw new InvalidOperationException("App-only /me membership succeeded"); }
+      catch (ApiException error) { Check(error.ResponseStatusCode == profile, "App-only /me membership refusal differs from /me"); }
+    }
   }
 
   public static async Task test_follow_collection_continuations(Fixture f)

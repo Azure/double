@@ -170,6 +170,28 @@
     },
     {
       "case": {
+        "id": "read-own-group-memberships",
+        "kind": "positive",
+        "initial_state": "U belongs to security group A. A belongs to security group B. Group C has no members. A guest user G belongs to no group. All resource IDs are synthetic GUIDs. Delegated tokens for U and for G, and an application-only token, are valid and locally generated.",
+        "action": "With a delegated token for U and then one for G: POST {\"securityEnabledOnly\":false} to /me/getMemberGroups, POST {\"groupIds\":[A,B,C]} to /me/checkMemberGroups and GET /me/memberOf. Then send the same three requests with the application-only token.",
+        "expected_result": "For U, getMemberGroups and checkMemberGroups return A and B, and memberOf returns A. For G, each returns an empty collection. Each application-only request is rejected and returns no result.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0#http-request",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
+          "retrieved_on": "2026-12-12",
+          "content": "Group memberships for the signed-in user or other users. POST /me/getMemberGroups POST /users/{id | userPrincipalName}/getMemberGroups. Calling the /me endpoint requires a signed-in user and therefore a delegated permission. Application permissions aren't supported when using the /me endpoint. https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0 document POST /me/checkMemberGroups and GET /me/memberOf the same way."
+        },
+        "comparison_rules": "Compare returned GUID sets exactly and ignore ordering. Check the metadata context on the action results. For the application-only requests, require the same non-success status as GET /me with that token. Learn's permission tables say only that application permissions are not supported, so the exact status, code and message are not locked.",
+        "api_version": "v1.0",
+        "conditions": "The /me forms resolve the signed-in user from the delegated token's oid, as documented for /me/getMemberGroups and /me/checkMemberGroups in https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 and for /me/memberOf in https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0. Use stable tenant state, trusted HTTPS and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "follow-collection-continuations",
         "kind": "state-transition",
         "initial_state": "The tenant contains 5 users and 5 groups. User U belongs to all 5 groups. Group A belongs to 3 other groups. Data remains unchanged throughout pagination.",

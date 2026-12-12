@@ -83,7 +83,7 @@ pub(super) fn action(call: &Call<'_>, tenant: &Tenant, id: &str) -> Result<Value
 }
 
 fn target<'a>(call: &Call<'_>, tenant: &'a Tenant, id: &str) -> Option<&'a Resource> {
-    if call.route.starts_with("user-") {
+    if call.route.starts_with("user-") || call.route.starts_with("me-") {
         tenant.user(id)
     } else if call.route.starts_with("group-") {
         tenant.resource(Collection::Groups, id)

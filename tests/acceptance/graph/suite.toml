@@ -13,6 +13,7 @@ required = [
     "check-transitive-group-subset",
     "check-no-matching-memberships",
     "get-transitive-group-ids",
+    "read-own-group-memberships",
     "follow-collection-continuations",
     "read-own-profile-over-trusted-https",
     "reject-invalid-authentication",

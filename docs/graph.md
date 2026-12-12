@@ -13,6 +13,7 @@ The request and response contracts come from [Microsoft Learn](https://learn.mic
 | `GET /v1.0/groups/{id}` | A group |
 | `GET /v1.0/directoryObjects/{id}` | A user or group with its concrete `@odata.type` |
 | `GET /v1.0/me` | The delegated token's user |
+| `GET /v1.0/me/memberOf`, `POST /v1.0/me/checkMemberGroups`, `POST /v1.0/me/getMemberGroups` | The same memberships and actions for the delegated token's user; [getMemberGroups](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0#http-request), [checkMemberGroups](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0#http-request) and [memberOf](https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0#http-request) document these forms |
 | `GET /v1.0/users/{id}/memberOf`, `GET /v1.0/groups/{id}/memberOf` | Direct group memberships |
 | `GET /v1.0/users/{id}/transitiveMemberOf`, `GET /v1.0/groups/{id}/transitiveMemberOf` | Direct and nested group memberships |
 | `POST /v1.0/{users,groups,directoryObjects}/{id}/checkMemberGroups` | The requested IDs that match transitive memberships |
@@ -32,7 +33,7 @@ A user, group or directory object that doesn't exist, read directly or through `
 
 The resource server fetches `/{tenant}/.well-known/openid-configuration` for v1.0 tokens or `/{tenant}/v2.0/.well-known/openid-configuration` for v2.0 tokens from the authority origin, then fetches the document's `jwks_uri`, over HTTPS or plain HTTP as the authority origin's scheme says. The advertised key URL must use the configured authority's scheme and authority. Connections use IPv4 loopback and the configured port, while HTTP and TLS retain the configured hostname. No DNS lookup or redirect can send an authority request to another machine.
 
-These token rules are **emulator-only**. Do not use them as production guidance for validating Microsoft's proprietary Graph tokens. Graph verifies RS256 with `ring` against the fetched RSA key, the discovery issuer, audience, `nbf` and `exp`. A v1.0 token uses the v1 issuer and may use either Graph resource URI audience spelling; a v2.0 token uses the v2 issuer. The accepted audiences are `https://graph.microsoft.com`, `https://graph.microsoft.com/` and `00000003-0000-0000-c000-000000000000`. The `tid` must identify a loaded tenant. A delegated token has a nonempty `scp`; its `oid` must resolve to a user in that tenant. An application token has nonempty `roles` and cannot read `/me`. Missing or invalid authentication returns 401 without a user representation.
+These token rules are **emulator-only**. Do not use them as production guidance for validating Microsoft's proprietary Graph tokens. Graph verifies RS256 with `ring` against the fetched RSA key, the discovery issuer, audience, `nbf` and `exp`. A v1.0 token uses the v1 issuer and may use either Graph resource URI audience spelling; a v2.0 token uses the v2 issuer. The accepted audiences are `https://graph.microsoft.com`, `https://graph.microsoft.com/` and `00000003-0000-0000-c000-000000000000`. The `tid` must identify a loaded tenant. A delegated token has a nonempty `scp`; its `oid` must resolve to a user in that tenant. An application token has nonempty `roles` and cannot read `/me` or its membership forms; each gets the same refusal as `GET /me`. Missing or invalid authentication returns 401 without a user representation.
 
 The selected scenarios provide sufficient consent explicitly. Route-specific permission enforcement and conditional-access challenge selection are not modeled. No token-signature, issuer, audience, lifetime or HTTPS certificate check is disabled.
 
@@ -60,6 +61,7 @@ The tests also check the authority request paths, continuation origins, action m
 | Transitive subset, including 20 candidates | `test_check_transitive_group_subset` |
 | No matching membership | `test_check_no_matching_memberships` |
 | All groups and security-only user groups | `test_get_transitive_group_ids` |
+| The signed-in user's `/me` memberships for a member and a non-member, and their application-only refusal | `test_read_own_group_memberships` |
 | User, group and membership continuation | `test_follow_collection_continuations` |
 | Delegated profile over HTTPS with both audiences and discovery/key fetches | `test_read_own_profile_over_trusted_https` |
 | v1.0 delegated profile with all 3 audiences, with and without `appid` | `test_v1_delegated_profile` |
