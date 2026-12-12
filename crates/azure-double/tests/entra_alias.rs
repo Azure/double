@@ -134,6 +134,37 @@ fn consumers_signs_nobody_in() {
 }
 
 #[test]
+fn the_alias_token_endpoint_asks_a_client_without_a_credential_for_one() {
+    let server = Server::start();
+    let signed_in = server.sign_in("organizations", CLIENT, &[]);
+    assert_eq!(signed_in.status, 302, "{}", signed_in.body);
+    let code = parameter(signed_in.header("location").expect("callback"), "code");
+    let redeemed = server.redeem("organizations", &code, &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let refresh = redeemed.json()["refresh_token"]
+        .as_str()
+        .expect("refresh token")
+        .to_owned();
+    let refused = send(
+        &server.authority,
+        "POST",
+        "/organizations/oauth2/v2.0/token",
+        &form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", CLIENT),
+            ("refresh_token", &refresh),
+        ]),
+        &[],
+    );
+    assert_eq!(refused.status, 401, "{}", refused.body);
+    let body = refused.json();
+    assert_eq!(body["error"], "invalid_client");
+    // The error code reference's AADSTS7000218.
+    assert_eq!(body["error_codes"], json!([7_000_218]));
+    no_tokens(&body);
+}
+
+#[test]
 fn an_alias_session_signs_in_again_without_a_form_until_sign_out_at_the_alias() {
     let server = Server::start();
     let first = server.sign_in("organizations", CLIENT, &[]);

@@ -1,37 +1,81 @@
 //! Registered certificate proof of possession for the PS256 and RS256 assertions clients send.
 
 use super::{
-    Call, HashMap, Host, SigningKey, TenantRead, URL_SAFE_NO_PAD, Value, digest, timestamp, value,
+    Call, HashMap, Host, Response, SigningKey, TenantRead, URL_SAFE_NO_PAD, Value, digest,
+    respond::{coded_error, error},
+    timestamp, value,
 };
 use base64::Engine as _;
 use ring::signature;
+
+/// The error code reference's description of AADSTS7000218.
+const NO_CREDENTIAL: &str =
+    "The request body must contain the following parameter: 'client_assertion' or 'client_secret'.";
+
+/// How a token request's client authentication ends.
+pub(super) enum Authentication {
+    /// The client proved a registered credential, or is a public client that needs none.
+    Authenticated,
+    /// A registered confidential client presented no credential.
+    Missing,
+    /// The client isn't registered, or its credential didn't verify.
+    Refused,
+}
+
+impl Authentication {
+    /// The response refusing the request, or `None` when the client authenticated.
+    pub(super) fn refusal(&self, now: u64) -> Option<Response> {
+        match self {
+            Self::Authenticated => None,
+            Self::Missing => Some(coded_error(
+                "invalid_client",
+                NO_CREDENTIAL,
+                &[7_000_218],
+                now,
+            )),
+            Self::Refused => Some(error(
+                "invalid_client",
+                "The client credential is invalid.",
+                now,
+            )),
+        }
+    }
+}
 
 pub(super) fn authenticate(
     tenant: &impl TenantRead,
     fields: &HashMap<String, String>,
     call: &Call<'_>,
     now: u64,
-) -> Result<bool, String> {
+) -> Result<Authentication, String> {
     let client = value(fields, "client_id");
     let Some(app) = tenant.application_by_app_id(client) else {
-        return Ok(false);
+        return Ok(Authentication::Refused);
     };
-    if fields.contains_key("client_assertion") {
-        return Ok(verify(tenant, fields, call, now));
-    }
-    if fields.contains_key("client_secret") {
-        return Ok(tenant.verify_client_secret(
+    let verified = if fields.contains_key("client_assertion") {
+        verify(tenant, fields, call, now)
+    } else if fields.contains_key("client_secret") {
+        tenant.verify_client_secret(
             client,
             value(fields, "client_secret"),
             Some(&timestamp(now)?),
-        ));
-    }
-    Ok(app
-        .graph()
-        .get("publicClient")
-        .is_some_and(Value::is_object)
-        && app.graph().get("web").is_none()
-        && value(fields, "grant_type") != "client_credentials")
+        )
+    } else {
+        let public = app
+            .graph()
+            .get("publicClient")
+            .is_some_and(Value::is_object)
+            && app.graph().get("web").is_none();
+        if !public {
+            return Ok(Authentication::Missing);
+        }
+        value(fields, "grant_type") != "client_credentials"
+    };
+    Ok(if verified {
+        Authentication::Authenticated
+    } else {
+        Authentication::Refused
+    })
 }
 
 fn verify(

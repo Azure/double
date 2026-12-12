@@ -149,12 +149,10 @@ impl<D: DirectoryRead> Entra<D> {
         {
             return Ok(single_tenant(client, now));
         }
-        if !assertions::authenticate(&*registering, &fields, call, now)? {
-            return Ok(error(
-                "invalid_client",
-                "The client credential is invalid.",
-                now,
-            ));
+        if let Some(refused) =
+            assertions::authenticate(&*registering, &fields, call, now)?.refusal(now)
+        {
+            return Ok(refused);
         }
         if let Some(refused) = claims_refused(&fields, now) {
             return Ok(refused);
