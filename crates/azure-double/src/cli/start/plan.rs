@@ -5,11 +5,11 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use azure_double_provider::usage_error;
+use azure_double_provider::{Host, usage_error};
 use azure_double_tls::host_matches;
 
 use super::origin::{HostCertificateFiles, HttpsOrigin};
-use super::{Arguments, HELP_COMMAND, SERVICES, usage_problem};
+use super::{AUTHORITY_DISCOVERY_HOST, Arguments, HELP_COMMAND, SERVICES, usage_problem};
 
 /// One listener `start` runs.
 pub(super) struct ListenerPlan {
@@ -101,19 +101,18 @@ pub(super) fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         };
         let others = &listeners[at].services;
         let problem = match origin {
-            Some(origin) if origins[others[0]].is_some() => others
-                .iter()
-                .find(|&&other| {
-                    origins[other]
-                        .as_ref()
-                        .is_some_and(|other| other.host == origin.host)
-                })
-                .map(|&other| {
-                    format!(
-                        "{} and {} both serve {} on port",
-                        chosen_by[other], chosen_by[index], origin.host
-                    )
-                }),
+            Some(origin) if origins[others[0]].is_some() => others.iter().find_map(|&other| {
+                let theirs = origins[other].as_ref().map(|theirs| names(other, theirs))?;
+                names(index, origin)
+                    .into_iter()
+                    .find(|name| theirs.contains(name))
+                    .map(|name| {
+                        format!(
+                            "{} and {} both serve {name} on port",
+                            chosen_by[other], chosen_by[index]
+                        )
+                    })
+            }),
             _ => Some(format!(
                 "{} and {} both choose port",
                 chosen_by[others[0]], chosen_by[index]
@@ -135,6 +134,16 @@ pub(super) fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         json,
         request_log,
     })
+}
+
+/// The host names the service at `index` in [`SERVICES`] has on its listener with `origin`: the
+/// origin's host and, for the sign-in authority, [`AUTHORITY_DISCOVERY_HOST`].
+fn names(index: usize, origin: &HttpsOrigin) -> Vec<&str> {
+    let mut names = vec![origin.host.as_str()];
+    if SERVICES[index].host == Host::Authority && origin.host != AUTHORITY_DISCOVERY_HOST {
+        names.push(AUTHORITY_DISCOVERY_HOST);
+    }
+    names
 }
 
 /// Whether Azure Double has a certificate for an origin's host. The installation root's leaf

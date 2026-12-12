@@ -159,11 +159,13 @@ Names are compared in lowercase, without a trailing dot. A wildcard name such as
 
 ## Certificate selection
 
-`HostResolver` selects the certificate for each TLS handshake from the server name indication (SNI) that the client sends. Two host certificates with the same name return the `Duplicate` error. The following diagram shows the selection.
+`HostResolver` selects the certificate for each TLS handshake from the server name indication (SNI) that the client sends. Two host certificates with the same name return the `Duplicate` error. A resolver serves a set of names, each an exact name or a wildcard: `HostResolver::new` serves every host certificate's name, and `HostResolver::for_names` returns a resolver with the same certificates that serves only the names it's given. The following diagram shows the selection.
 
 ```mermaid
 flowchart TD
-    A["Client hello"] --> B{"Does the SNI equal a host certificate's name, ignoring case?"}
+    A["Client hello"] --> S{"Does the resolver serve the SNI?"}
+    S -->|"Yes"| B{"Does the SNI equal a host certificate's name, ignoring case?"}
+    S -->|"No"| D
     B -->|"Yes"| C["That host's certificate"]
     B -->|"No"| E{"Does a wildcard host certificate's name cover the SNI?"}
     E -->|"Yes"| F["That wildcard host's certificate"]
@@ -171,15 +173,15 @@ flowchart TD
     A -->|"No SNI"| D
 ```
 
-An exact name therefore wins over a wildcard that also covers it. A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf. The client then rejects it, because the leaf doesn't certify that name.
+An exact name therefore wins over a wildcard that also covers it. A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf, even when a host certificate covers that name but the resolver doesn't serve it. The client then rejects it, because the leaf doesn't certify that name.
 
 `server_config` builds the rustls server configuration around the resolver. It uses the ring cryptography provider, the TLS 1.2 and 1.3 protocol versions that rustls enables by default, and no client certificates. The caller sets the ALPN protocols.
 
 ## HTTPS listeners
 
-`azure-double start` serves HTTPS on each listener that the operator gives an `https://` origin ([CLI guide](../cli.md#serve-a-listener-over-https)). Every other listener serves plain HTTP. Only when at least one listener has an origin does the command load or create the root. It then issues one authority leaf, loads each `--host-certificate`, and builds one resolver and one server configuration, which every HTTPS listener shares. Every HTTPS listener therefore presents every host certificate.
+`azure-double start` serves HTTPS on each listener that the operator gives an `https://` origin ([CLI guide](../cli.md#serve-a-listener-over-https)). Every other listener serves plain HTTP. Only when at least one listener has an origin does the command load or create the root. It then issues one authority leaf, loads each `--host-certificate`, and builds one resolver from them. Each HTTPS listener gets its own server configuration around `for_names` with the hosts of its own services, so it presents a host certificate only for those hosts, never for another listener's. The sign-in authority's hosts also include `login.microsoftonline.com`, where MSAL.NET sends instance discovery ([CLI guide](../cli.md#share-a-port-among-https-services)).
 
-HTTPS origins with the same port share one listener ([CLI guide](../cli.md#share-a-port-among-https-services)). A listener with one service serves that service's routes, whatever name the client sent. A listener with several services chooses one for each request by the name that the request targets: the authority of an absolute-form request target, or else the `Host` header ([RFC 9112, section 3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2)). An exact name wins over a wildcard. The listener answers `421 Misdirected Request` ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)) when no service has that name, or when the name differs from the handshake's SNI. The second rule matters because the resolver chose the certificate for the SNI, which might not certify the name in the request. A connection without SNI may target only an IP address, because only a client that connects to an IP address omits SNI ([RFC 6066, section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3)).
+HTTPS origins with the same port share one listener ([CLI guide](../cli.md#share-a-port-among-https-services)). A listener whose hosts all belong to one service serves that service's routes, whatever name the client sent. A client that checks names reaches it only through that service's hosts or a name that the authority leaf certifies. A listener with several services chooses one for each request by the name that the request targets: the authority of an absolute-form request target, or else the `Host` header ([RFC 9112, section 3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2)). An exact name wins over a wildcard. The listener answers `421 Misdirected Request` ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)) when no service has that name, or when the name differs from the handshake's SNI. The second rule matters because the resolver chose the certificate for the SNI, which might not certify the name in the request. A connection without SNI may target only an IP address, because only a client that connects to an IP address omits SNI ([RFC 6066, section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3)).
 
 The configuration offers only `http/1.1` through *application-layer protocol negotiation* (ALPN), because the server speaks only HTTP/1.1. Each accepted connection has 10 seconds to complete its handshake. A handshake that fails or stalls closes only its own connection. After the handshake, the connection is served the same way as a plain HTTP connection.
 
@@ -191,7 +193,7 @@ Each HTTPS listener still binds `127.0.0.1`, and its reported endpoint is its or
 
 [`tests/published_certificate_openssl.rs`](../../crates/azure-double-tls/tests/published_certificate_openssl.rs) checks that the published file's name equals `openssl x509 -subject_hash`, and that `openssl verify -CApath` finds the root in the published directory and accepts the authority leaf. It builds only with the `engine` feature.
 
-[`tests/shared_port.rs`](../../crates/azure-double-provider-example/tests/shared_port.rs) in the example provider runs `azure-double start` with the sign-in authority, Microsoft Graph, and a wildcard Key Vault origin on one port. Through real handshakes, it checks that each name reaches its own provider, that the readiness `hosts` array lists each one, and that the listener refuses every other name with `421` or a certificate the client rejects. It also sends MSAL.NET's instance discovery request for `login.microsoftonline.com`, through a client that trusts only the operator's root, and checks that the authority receives it, not Microsoft Graph, which serves the same path.
+[`tests/shared_port.rs`](../../crates/azure-double-provider-example/tests/shared_port.rs) in the example provider runs `azure-double start` with the sign-in authority, Microsoft Graph, and a wildcard Key Vault origin on one port. Through real handshakes, it checks that each name reaches its own provider, that the readiness `hosts` array lists each one, and that the listener refuses every other name with `421` or a certificate the client rejects. It also sends MSAL.NET's instance discovery request for `login.microsoftonline.com`, through a client that trusts only the operator's root, and checks that the authority receives it, not Microsoft Graph, which serves the same path. With the authority at `localhost` on the shared port, the request reaches the authority through `login.microsoftonline.com` too. With the authority on another port, the handshake for `login.microsoftonline.com` on port 443 fails, whether Microsoft Graph has that port alone or shares it with Key Vault. A Microsoft Graph client that reaches the port of Key Vault alone also fails the handshake, instead of reaching Key Vault.
 
 The [CLI guide](../cli.md#test-the-cli) describes the tests of the certificate commands, including the container-only trust-store tests.
 
