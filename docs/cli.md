@@ -40,9 +40,10 @@ Commands:
   Run 'azure-double start --help' for its options.
 
 Command groups:
-  directory   Check a tenant document.
-  management  Print the reference for the management commands and API.
-  portal      Run the Azure Double portal on this machine.
+  certificate  Manage the installation root for HTTPS certificates.
+  directory    Check a tenant document.
+  management   Print the reference for the management commands and API.
+  portal       Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Management commands:
@@ -281,6 +282,89 @@ exit 1
 
 The management commands, such as `azure-double tenant import` and `azure-double fault set`, read or change the data of a running Azure Double through its management API. Each one sends one HTTP request to the portal listener, at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address, and prints the answer as text, or as the API's JSON with `--output json`. The portal sends the same requests. `azure-double management reference` prints every management command with its request and options. [Manage Azure Double](management.md) describes how to use them and how a provider declares them.
 
+## Manage the installation root
+
+A client that requires HTTPS accepts a server's certificate only when a certificate authority that the client trusts issued it. Azure Double creates a certificate authority for each installation, the *installation root*, to issue HTTPS server certificates. The root can issue them only for `localhost`, the `127.0.0.0/8` addresses, and `::1`: its name constraints make a client reject a certificate from the root for any other name. The `azure-double certificate` commands create the root, print it, and add it to or remove it from the system *trust store*, the set of certificate authorities that the programs on a machine trust. The [certificates design](design/certificates.md) explains how the root is stored and what it doesn't protect against.
+
+| Command | What it does | Changes a trust store |
+|---|---|---|
+| `env` | Prints shell settings that make programs started from that shell trust the root | No |
+| `export` | Prints the root certificate in PEM form, the text form that starts with `-----BEGIN CERTIFICATE-----` | No |
+| `trust` | Adds the root to the system trust store | Yes |
+| `untrust` | Removes every Azure Double root from the system trust store | Yes |
+| `rotate` | Replaces the root with a new one, and trusts the new root in place of the old one | Yes |
+
+The first command that needs the root creates it in the state directory: `$XDG_STATE_HOME/azure-double` when `XDG_STATE_HOME` is an absolute path, and `$HOME/.local/state/azure-double` otherwise, as the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/) says to ignore a relative `XDG_STATE_HOME`. The directory has mode `0700` and its files have mode `0600`, so only the user who created the root can read its key or its certificate. When neither variable is an absolute path, the command says so on standard error and exits with status `1`. Azure Double keeps a root only on Unix systems, where it can check that no other user can read or change it. On other systems, each command that needs the root explains this and exits with status `1`.
+
+### Trust the root in one shell
+
+`env` changes no trust store. Use it when only some programs, such as a test run, should trust the root. It prints `export` lines for two variables: `SSL_CERT_DIR`, a list of certificate directories that OpenSSL, curl, and .NET on Linux read, and `NODE_EXTRA_CA_CERTS`, a file of extra certificates that Node.js trusts. In this run, `HOME` is `/home/dev`:
+
+```console
+$ ./target/debug/azure-double certificate env
+export SSL_CERT_DIR='/home/dev/.local/state/azure-double/certificates'
+export NODE_EXTRA_CA_CERTS='/home/dev/.local/state/azure-double/installation-root-certificate.pem'
+$ echo "exit $?"
+exit 0
+```
+
+To apply the settings to the current shell, run `eval "$(./target/debug/azure-double certificate env)"`. Programs that the shell starts afterward trust the root, and the settings end with the shell. When `SSL_CERT_DIR` already names directories, the printed line keeps them after the Azure Double directory:
+
+```console
+$ SSL_CERT_DIR=/etc/ssl/certs ./target/debug/azure-double certificate env
+export SSL_CERT_DIR='/home/dev/.local/state/azure-double/certificates:/etc/ssl/certs'
+export NODE_EXTRA_CA_CERTS='/home/dev/.local/state/azure-double/installation-root-certificate.pem'
+```
+
+Node.js reads only one `NODE_EXTRA_CA_CERTS` file. When the variable already names another file, `env` prints no line for it, and says on standard error that Node.js programs trust the root only if that file also holds the root certificate.
+
+`export` prints the root certificate for a program that takes a certificate file, such as `curl --cacert`:
+
+```console
+$ ./target/debug/azure-double certificate export > azure-double-root.pem
+$ echo "exit $?"
+exit 0
+$ openssl x509 -in azure-double-root.pem -noout -subject
+subject=O=Azure Double, CN=Azure Double Local Root D731635B
+```
+
+### Trust the root on the system
+
+`trust`, `untrust`, and `rotate` change the trust store of a Linux system: the directories and bundle files that Debian's `update-ca-certificates` or the `update-ca-trust` of Fedora and Azure Linux maintain. On a Linux system with neither tool, they name the tools they support and exit with status `1`. They run only as the root user. `trust` and `rotate` refuse to run through `sudo`, because `sudo` can change `HOME` and so trust a different installation root from the one the user's programs use. Use them where the root user runs Azure Double, as in a container. On other systems, they say that they change a trust store only on Linux, suggest `env`, and exit with status `1`.
+
+Before it changes anything, each command prints three lines: `Change` says what it changes, `Affects` says which programs notice, and `Undo` gives the command that reverses it. In these runs, the commands run as root, whose `HOME` is `/root`, in an Azure Linux container:
+
+```console
+# azure-double certificate trust
+Change: Add the installation root 27:53:AD:97:30:81:43:40:AF:CB:9C:62:3C:4E:88:D1:8F:5C:7D:EC:9C:1E:7C:86:AA:1C:D5:14:B7:F3:6B:7B to the trust store of this container as /etc/pki/ca-trust/source/anchors/azure-double-root-2753ad9730814340afcb9c623c4e88d18f5c7dec9c1e7c86aa1cd514b7f36b7b.crt, then rebuild the system certificate bundle with /usr/bin/update-ca-trust extract.
+Affects: Programs in this container that use the system trust store accept the certificates the installation root issues for localhost, 127.0.0.0/8, and ::1.
+Undo: azure-double certificate untrust
+Trusted the installation root 27:53:AD:97:30:81:43:40:AF:CB:9C:62:3C:4E:88:D1:8F:5C:7D:EC:9C:1E:7C:86:AA:1C:D5:14:B7:F3:6B:7B.
+# echo "exit $?"
+exit 0
+# azure-double certificate trust
+Nothing changed: the system trust store already holds the installation root 27:53:AD:97:30:81:43:40:AF:CB:9C:62:3C:4E:88:D1:8F:5C:7D:EC:9C:1E:7C:86:AA:1C:D5:14:B7:F3:6B:7B.
+```
+
+`rotate` deletes the old root's key, so it can't be undone. A program that kept a copy of the old root certificate, such as a file that `export` wrote, keeps trusting the old root until that copy is removed. `env` settings name the same paths after a rotation, so they pick up the new root.
+
+```console
+# azure-double certificate rotate
+Change: Replace the installation root 27:53:AD:97:30:81:43:40:AF:CB:9C:62:3C:4E:88:D1:8F:5C:7D:EC:9C:1E:7C:86:AA:1C:D5:14:B7:F3:6B:7B in /root/.local/state/azure-double with a new one and delete the old key, remove /etc/pki/ca-trust/source/anchors/azure-double-root-2753ad9730814340afcb9c623c4e88d18f5c7dec9c1e7c86aa1cd514b7f36b7b.crt from the trust store, add the new root to the trust store of this container as /etc/pki/ca-trust/source/anchors/azure-double-root-<fingerprint>.crt, then rebuild the system certificate bundle with /usr/bin/update-ca-trust extract.
+Affects: Programs in this container that use the system trust store accept certificates from the new root only.
+Undo: none, because the old root's key is deleted. To stop trusting the new root, run azure-double certificate untrust
+Rotated the installation root. The system trust store holds only the new root, BC:C8:FF:E9:E6:30:C0:26:F9:39:E9:E6:D2:DE:ED:88:39:BA:EB:A3:F1:CE:20:34:7E:42:84:18:09:5A:49:A8.
+# azure-double certificate untrust
+Change: Remove /etc/pki/ca-trust/source/anchors/azure-double-root-bcc8ffe9e630c026f939e9e6d2deed8839baeba3f1ce20347e428418095a49a8.crt from the trust store of this container, then rebuild the system certificate bundle with /usr/bin/update-ca-trust extract.
+Affects: Programs in this container that use the system trust store stop accepting the certificates that installation root issues.
+Undo: azure-double certificate trust
+Removed 1 Azure Double installation root from the system trust store.
+# azure-double certificate untrust
+Nothing changed: the system trust store holds no Azure Double installation root.
+```
+
+`untrust` doesn't read the state directory, so it also removes a root that another user or an earlier installation added. A command that finds nothing to change says so and exits with status `0`. A command that can't finish its change, for example because the rebuild command fails, names the problem on standard error and exits with status `1`. Before a command changes the trust store, it writes `.azure-double-refresh-pending` in the directory of added certificates, and it removes that file only once the rebuild command succeeds. While the file is there, `trust` and `untrust` run the rebuild even when the certificates are already as they ask, so running the failed command again finishes its change instead of reporting that nothing changed.
+
 ## Banner
 When standard error is an interactive terminal, `azure-double` and `azure-double --help` write a small banner to standard error before the help. The banner shows the Azure Double mark, a blue cube tilted on its corner with a half-filled white circle, beside the name and a one-line description. It takes eight lines of art followed by one blank line before the help. The art is 16 columns wide, and the widest line, the one with the description, is 59 columns. The banner is written in one piece and never waits for input. Other invocations, including `--version` and usage errors, never show it, and standard output never contains the banner, color, or escape sequences.
 
@@ -327,9 +411,10 @@ Commands:
   Run 'azure-double start --help' for its options.
 
 Command groups:
-  directory   Check a tenant document.
-  management  Print the reference for the management commands and API.
-  portal      Run the Azure Double portal on this machine.
+  certificate  Manage the installation root for HTTPS certificates.
+  directory    Check a tenant document.
+  management   Print the reference for the management commands and API.
+  portal       Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Management commands:
@@ -415,6 +500,7 @@ flowchart TD
     first -- "--version" --> extra
     first -- "start" --> startcmd["Start command<br/>see Start Azure Double"]
     first -- "directory" --> dircmd["Directory command<br/>see Check a tenant document"]
+    first -- "certificate" --> certcmd["Certificate command<br/>see Manage the installation root"]
     first -- "a management command" --> mgmtcmd["Management command<br/>see Manage a running Azure Double"]
     first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
     extra -- "yes" --> usage
@@ -425,8 +511,8 @@ flowchart TD
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output, `directory check` found the tenant document valid, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
-| `1` | `directory check` found the file unreadable or the tenant document invalid, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
+| `0` | Help or version was written to standard output, `directory check` found the tenant document valid, a `certificate` command finished or found nothing to change, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
+| `1` | `directory check` found the file unreadable or the tenant document invalid, a `certificate` command couldn't use the state directory or change the trust store, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
@@ -439,7 +525,7 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli

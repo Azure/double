@@ -50,6 +50,28 @@ cargo test --locked -p azure-double-tls --features engine --test name_constraint
 
 With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certificates design](docs/design/certificates.md#tests) explains what the tests check.
 
+The tests in the following table check the [certificate commands](docs/cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. A test fails, rather than being skipped, when a program it needs is missing.
+
+| Test target | Feature | Needs | What it shows |
+|---|---|---|---|
+| [`certificate_env_curl`](crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
+| [`certificate_env_dotnet`](crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
+| [`trust_store`](crates/azure-double/tests/trust_store.rs) | `trust-store` | A Debian, Ubuntu, Fedora, or Azure Linux container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
+
+Run the first two from the repository root:
+
+```shell
+cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet
+```
+
+The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time:
+
+```shell
+cargo test --locked -p azure-double --features trust-store --test trust_store -- --test-threads=1
+```
+
+Each target reports how many tests passed: 2 for `certificate_env_curl`, 1 for `certificate_env_dotnet`, and 4 for `trust_store`.
+
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
 
 The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
