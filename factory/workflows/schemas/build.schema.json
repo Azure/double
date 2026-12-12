@@ -43,6 +43,10 @@
           "sources": {
             "description": "The locations that show the reason. At least one is a location the discover-behavior step read.",
             "$ref": "common.schema.json#/$defs/cited"
+          },
+          "validator": {
+            "description": "For a scenario that issues or accepts a token, the library its tests use to validate the token's signature against the keys at the fake's jwks_uri. It names one released version, and the discover-behavior step records it among the clients.",
+            "$ref": "common.schema.json#/$defs/client"
           }
         },
         "if": { "properties": { "status": { "const": "not-implemented" } } },

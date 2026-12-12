@@ -26,8 +26,53 @@ pub(crate) fn implemented_claim_with_no_tests_is_unproven() {
     scenario(&mut build, "rg-delete")["tests"] = json!([]);
     tree.check("build-the-fake", &build)
         .names("build-the-fake: untested: rg-delete");
-    tree.check_with("run-acceptance", &fixture("run-acceptance"), &[("build-the-fake", &build)])
-        .names("run-acceptance: implemented-untested: rg-delete");
+    tree.check_with(
+        "run-acceptance",
+        &fixture("run-acceptance"),
+        &[("build-the-fake", &build)],
+    )
+    .names("run-acceptance: implemented-untested: rg-delete");
+}
+
+/// A scenario that issues or accepts a token names the library that validates the token's
+/// signature, pinned to one released version that discovery recorded, like any released client.
+pub(crate) fn token_validator_is_a_pinned_client() {
+    let tree = Tree::new("validator");
+    let validator = json!({
+        "language": "C#",
+        "package": "Microsoft.IdentityModel.JsonWebTokens",
+        "version": "8.25.0"
+    });
+    let mut discovery = fixture("discover-behavior");
+    let mut recorded = discovery["clients"][0].clone();
+    recorded["client"] = validator.clone();
+    recorded["repository"] = json!(
+        "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet"
+    );
+    discovery["clients"].as_array_mut().unwrap().push(recorded);
+
+    let mut build = fixture("build-the-fake");
+    scenario(&mut build, "rg-delete")["validator"] = validator;
+    tree.check_with(
+        "build-the-fake",
+        &build,
+        &[("discover-behavior", &discovery)],
+    )
+    .passes("build-the-fake");
+
+    tree.check("build-the-fake", &build).names(
+        "build-the-fake: validator-unpinned: rg-delete: C# Microsoft.IdentityModel.JsonWebTokens \
+         8.25.0",
+    );
+
+    let mut ranged = build;
+    scenario(&mut ranged, "rg-delete")["validator"]["version"] = json!("8.*");
+    tree.check_with(
+        "build-the-fake",
+        &ranged,
+        &[("discover-behavior", &discovery)],
+    )
+    .names("build-the-fake: schema-invalid: ");
 }
 
 /// The entry for `id` in a report's list of scenario results.

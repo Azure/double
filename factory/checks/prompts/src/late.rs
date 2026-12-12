@@ -31,6 +31,7 @@ fn named_test(test: &str) -> bool {
 /// The build implements every locked scenario as written and nothing that isn't locked, and
 /// every implemented scenario names its own tests under every contract. Under the current
 /// contract, every scenario left unimplemented also says why and cites a location discovery read.
+/// A scenario that names a token alidator names a client discovery recorded.
 pub(crate) fn build(
     build: &Value,
     scenarios: Option<&Value>,
@@ -46,6 +47,12 @@ pub(crate) fn build(
     let reviewed =
         |id: &str| review && items(&build["review"], "scenarios").iter().any(|r| r == id);
     let read = discovery.filter(|_| current).map(sources::read);
+    let clients: Vec<&Value> = discovery
+        .map(|discovery| items(discovery, "clients"))
+        .unwrap_or_default()
+        .iter()
+        .map(|client| &client["client"])
+        .collect();
     let mut seen = BTreeSet::new();
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
@@ -74,6 +81,18 @@ pub(crate) fn build(
             defects.push(defect(
                 "untraced-source",
                 format!("{id}: none of its sources is a location discovery read"),
+            ));
+        }
+        let validator = &entry["validator"];
+        if validator.is_object() && !clients.contains(&validator) {
+            defects.push(defect(
+                "validator-unpinned",
+                format!(
+                    "{id}: {} {} {}",
+                    text(validator, "language"),
+                    text(validator, "package"),
+                    text(validator, "version")
+                ),
             ));
         }
         if implemented {

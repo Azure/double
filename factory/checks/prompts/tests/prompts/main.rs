@@ -236,6 +236,10 @@ const TESTS: &[(&str, fn())] = &[
         proof::implemented_claim_with_no_tests_is_unproven,
     ),
     (
+        "token_validator_is_a_pinned_client",
+        proof::token_validator_is_a_pinned_client,
+    ),
+    (
         "implemented_claim_needs_its_tests_run",
         proof::implemented_claim_needs_its_tests_run,
     ),
