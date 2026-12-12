@@ -12,11 +12,13 @@ use serde_json::{Value, json};
 #[path = "support/https.rs"]
 #[expect(
     dead_code,
-    reason = "these tests need the server and the installation root, not an operator's root"
+    reason = "these tests need the server, its roots, and an operator's certificate, not management"
 )]
 mod support;
 
-use support::{HANG_LIMIT, Scratch, Server, client, export_root, https_port, https_request};
+use support::{
+    HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
+};
 
 /// The example provider's route that fetches the URL in its `url` query parameter.
 fn fetch_path(url: &str) -> String {
@@ -92,6 +94,66 @@ fn a_provider_fetches_json_over_https_from_a_listener_the_installation_root_sign
     assert_eq!(status, 200, "{head}\n{body}");
     let origins: Value = serde_json::from_str(&body).expect("the origins are JSON");
     assert_eq!(&origins, endpoints);
+}
+
+/// Over HTTPS, a provider fetches from a listener that serves an operator's certificate, given
+/// with `--host-certificate`, for the name in its origin. The provider trusts the certificate the
+/// operator gave for that name, as it trusts the installation root, with no setting of its own.
+#[test]
+fn a_provider_fetches_over_https_from_a_name_with_an_operators_certificate() {
+    const GRAPH: &str = "graph.microsoft.com";
+    let state = Scratch::new("fetch-operator");
+    let operator = OperatorAuthority::new();
+    let graph_files = operator.issue_files(&state, GRAPH);
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-port",
+            "0",
+            "--graph-origin",
+            "https://graph.microsoft.com:0",
+            "--key-vault-port",
+            "0",
+            "--host-certificate",
+            &graph_files,
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let endpoints = &server.ready["endpoints"];
+    let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
+    let graph = https_port(&endpoints["graph"], GRAPH);
+    let trusts_root = client(&[&export_root(&state)]);
+
+    let url = format!("https://{GRAPH}:{graph}/contoso/discovery/instance");
+    let host = format!("localhost:{resource_manager}");
+    let (status, head, body) = https_request(
+        &trusts_root,
+        resource_manager,
+        "localhost",
+        &host,
+        &fetch_path(&url),
+    )
+    .expect("the Resource Manager listener answers over TLS");
+    let body = String::from_utf8(body).expect("a text body");
+    assert_eq!(status, 200, "{head}\n{body}");
+    let document: Value = serde_json::from_str(&body).expect("the document is JSON");
+    assert_eq!(
+        document,
+        json!({
+            "service": "graph",
+            "host": format!("{GRAPH}:{graph}"),
+            "tenant": "contoso",
+            "query": null,
+        })
+    );
 }
 
 /// Over plain HTTP, a provider fetches the sign-in authority's instance discovery document the
