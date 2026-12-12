@@ -565,12 +565,7 @@ impl Provider for KeyVault {
             let valid = document.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "tenant"
-                        | "authority"
-                        | "authorityCertificate"
-                        | "grants"
-                        | "time"
-                        | "purgeProtection"
+                    "tenant" | "authority" | "grants" | "time" | "purgeProtection"
                 )
             }) && document
                 .get("tenant")
@@ -610,10 +605,7 @@ impl Provider for KeyVault {
                 && document.get("time").is_none_or(Value::is_i64)
                 && document
                     .get("purgeProtection")
-                    .is_none_or(Value::is_boolean)
-                && document
-                    .get("authorityCertificate")
-                    .is_none_or(Value::is_string);
+                    .is_none_or(Value::is_boolean);
             if !valid {
                 return Err(ManagementError::invalid_input(
                     "The vault configuration is invalid. Supply an imported tenant, a loopback authority origin and operation grants.",

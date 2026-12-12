@@ -22,7 +22,7 @@ pub(crate) fn local_uri(url: &str) -> Option<Uri> {
     Some(uri)
 }
 
-pub(crate) fn fetch(url: &str, certificate: Option<&str>) -> Result<Value, String> {
+pub(crate) fn fetch(url: &str) -> Result<Value, String> {
     let uri = local_uri(url).ok_or("Authority metadata must use a loopback origin.")?;
     let host = uri.host().ok_or("Missing authority host.")?;
     let port = uri
@@ -47,8 +47,9 @@ pub(crate) fn fetch(url: &str, certificate: Option<&str>) -> Result<Value, Strin
         .map_err(|error| error.to_string())?;
     if uri.scheme_str() == Some("https") {
         let mut roots = RootCertStore::empty();
-        let pem = certificate.ok_or("Configure the test authority's root certificate.")?;
-        for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+        let certificate =
+            std::env::var("AZURE_DOUBLE_AUTHORITY_ROOT").map_err(|error| error.to_string())?;
+        for certificate in CertificateDer::pem_slice_iter(certificate.as_bytes()) {
             roots
                 .add(certificate.map_err(|error| error.to_string())?)
                 .map_err(|error| error.to_string())?;

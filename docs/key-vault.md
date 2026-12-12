@@ -34,13 +34,9 @@ For this data-plane unit, local HTTPS clients may use the documented [`verify_ch
 
 ## Not implemented
 
-- `dotnet-secret-lifecycle-current` and `dotnet-secret-lifecycle-seven-five` await review of their page-size requirement. The pinned client's [collection result](https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/CollectionResults/KeyVaultSecretsClientGetSecretsAsyncCollectionResultOfT.cs) accepts `pageSizeHint` but builds requests with `_maxresults`, which [SecretClient](https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/SecretClient.cs) sets to `default`. A hint of 1 does not request `maxresults=1`.
-- `python-secret-lifecycle-current` and `python-secret-lifecycle-seven-four` await review of `results_per_page=1`. Both pinned releases consume `max_page_size`, not `results_per_page`: see the [4.12.0 client source](https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_client.py) and [4.7.0 client source](https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_client.py). A result from `max_page_size` does not establish the locked action.
-- `token-version-and-audience-matrix` remains open because its validation record leaves the complete audience and issuer matrix undetermined. The v1 resource and application-ID audiences required by the operator are covered by the named regression test.
-- `disabled-secret-error-and-reenable` remains open because its validation record does not establish the disabled-secret HTTP error or latest-version selection behavior.
-- `missing-and-unsupported-api-version-errors` remains open because its validation record does not establish the proprietary error responses.
-- `rbac-and-transitive-group-authorization` remains open because its validation record does not establish group evaluation or RBAC role mapping.
-- `backup-portability-and-invalid-backup-errors` remains open because its validation record does not establish backup interoperability or the complete malformed-input contract.
-- `portal-cli-and-sdk-share-secret-state` remains open because its validation record does not establish local portal and CLI controls.
+- Advanced group, overage, RBAC inheritance and cross-tenant authorization remain open because the locked investigation does not establish their contract.
+- Missing and unsupported API-version error details remain open because the locked investigation does not establish their status, code or message.
+- Key selection for the GUID audience alias remains open because the locked investigation does not establish the required discovery path.
+- Shared CLI and portal secret-state controls remain open because the locked investigation does not specify those product surfaces.
 
 See [the certificate commands](cli.md#manage-the-installation-root) for process-local certificate setup.

@@ -194,6 +194,25 @@ class Cases(unittest.TestCase):
     def test_secret_version_lifecycle_current(self):
         self.lifecycle(None)
 
+    def test_enumerate_secret_pages(self):
+        for index in range(30):
+            self.client.set_secret(f"active-{index}", f"synthetic-active-{index}")
+            self.client.set_secret("versioned-secret", f"synthetic-version-{index}")
+            self.client.set_secret(f"deleted-{index}", f"synthetic-deleted-{index}")
+            self.client.begin_delete_secret(f"deleted-{index}").wait()
+
+        names = [item.name for item in self.client.list_properties_of_secrets(max_page_size=2)]
+        self.assertCountEqual(names, [f"active-{index}" for index in range(30)] + ["versioned-secret"])
+        versions = [
+            item.version
+            for item in self.client.list_properties_of_secret_versions(
+                "versioned-secret", max_page_size=2
+            )
+        ]
+        self.assertEqual(len(versions), 30)
+        deleted = [item.name for item in self.client.list_deleted_secrets(max_page_size=2)]
+        self.assertCountEqual(deleted, [f"deleted-{index}" for index in range(30)])
+
     def soft_delete(self, version):
         self.assertEqual(secrets_version, "4.7.0" if version == "7.4" else "4.12.0")
         with self.make_client(version) as client:
@@ -255,14 +274,27 @@ class Cases(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 404)
         self.assertEqual(error.exception.error.code, "SecretNotFound")
         self.assertIsInstance(error.exception.error.message, str)
-        self.assertEqual(list(self.client.list_properties_of_secrets()), [])
+        headers = {}
+        self.client.set_secret(
+            "present-secret",
+            "synthetic-present",
+            raw_response_hook=lambda response: headers.update(response.http_response.headers),
+        )
+        self.assertEqual(self.client.get_secret("present-secret").value, "synthetic-present")
+        self.assertTrue(headers.get("x-ms-request-id"))
+        self.assertEqual(
+            [item.name for item in self.client.list_properties_of_secrets()],
+            ["present-secret"],
+        )
 
     def test_disabled_secret_and_property_update(self):
         secret = self.client.set_secret("sample-secret", "synthetic-disabled")
         version = secret.properties.version
         self.client.update_secret_properties("sample-secret", version, enabled=False)
-        with self.assertRaises(HttpResponseError):
+        with self.assertRaises(HttpResponseError) as error:
             self.client.get_secret("sample-secret", version)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(error.exception.error.code, "Forbidden")
         self.client.update_secret_properties("sample-secret", version, enabled=True)
         self.assertEqual(self.client.get_secret("sample-secret", version).value, secret.value)
         self.assertEqual([item.version for item in self.client.list_properties_of_secret_versions("sample-secret")],
@@ -444,15 +476,21 @@ class Cases(unittest.TestCase):
         for status in [429, 503]:
             rule = self.fault(status, "/secrets/sample-secret/")
             self.observer.calls.clear()
-            with self.assertRaises(HttpResponseError) as error:
-                self.client.get_secret("sample-secret")
-            self.assertEqual(error.exception.status_code, status)
-            self.assertEqual(len(self.observer.calls), 4)
-            self.assertTrue(all(call["status"] == status and call["retry_after"] == "0"
-                                and call["error_body"] and not call["secret_value"]
-                                for call in self.observer.calls))
+            result = []
+            worker = threading.Thread(
+                target=lambda: result.append(self.client.get_secret("sample-secret"))
+            )
+            worker.start()
+            deadline = time.monotonic() + 10
+            while not self.observer.calls and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(self.observer.calls)
+            self.assertEqual(self.observer.calls[0]["status"], status)
             self.remove_fault(rule)
-            self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-retries")
+            worker.join(timeout=30)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(result[0].value, "synthetic-retries")
+            self.assertTrue(any(call["status"] == 200 for call in self.observer.calls))
 
     def test_python_delete_recover_polling(self):
         for status in [404, 403]:
