@@ -38,6 +38,7 @@ These changes are waiting for the next release.
 - `azure-double fault set` makes Microsoft Graph answer the next requests on a path with `429 Too Many Requests`, the `Retry-After` you choose, and Microsoft Graph's throttling error, for every caller or for one. ([#70](https://github.com/Azure/double/pull/70) by [@nihaue](https://github.com/nihaue))
 - `azure-double certificate` prints settings that trust the installation root in one shell, exports it as PEM, and adds it to, removes it from, or replaces it in the Linux system trust store, saying what each change affects and how to undo it. ([#71](https://github.com/Azure/double/pull/71) by [@nihaue](https://github.com/nihaue))
 - `azure-double start` serves HTTPS on each listener given an `https://` origin, with a certificate from the installation root for local names and the operator's certificate, chosen by server name, for any other host. HTTP stays the default. ([#51](https://github.com/Azure/double/pull/51) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask package` builds the Linux release of `azure-double`: an installer that one `sh` command runs with no network, compiler, or `tar`, a `tar.gz` archive, and `SHA256SUMS`. `cargo xtask artifact-check` installs the release in a clean Azure Linux 4 container with Podman and checks the CLI and every listener of `azure-double start`. ([#50](https://github.com/Azure/double/pull/50) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
