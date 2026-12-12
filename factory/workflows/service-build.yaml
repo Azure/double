@@ -94,8 +94,8 @@ steps:
     after_interruption: { mode: rerun }
 
   # 6. Run acceptance offline with unchanged released clients on the image and suite the
-  # evaluation recorded. The suite must require every locked required scenario. Any failure
-  # returns to step 5.
+  # evaluation recorded. The suite must require every locked required scenario, and the report's
+  # trace must match each locked case. Any failure returns to step 5.
   - id: run-acceptance
     kind: command
     command: [prompts, --run-acceptance, --evaluation, "{input:check-and-repair}"]
