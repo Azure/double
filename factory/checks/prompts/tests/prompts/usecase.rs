@@ -163,6 +163,35 @@ fn open_sign_in(scenarios: &Value, id: &str, action: &str) -> Value {
     entry
 }
 
+/// The Resource Manager specification the excerpt's scenarios cite.
+const SPEC: &str = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json";
+
+/// A required scenario that lists resource groups with `$top`, which the specification defines
+/// for `ResourceGroups_List` and the released client sends when the caller sets `top`.
+fn list_top(scenarios: &Value) -> Value {
+    let operations = "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py";
+    let mut top = like_list(
+        scenarios,
+        "rg-list-top",
+        "list(top=1).by_page() sends GET /subscriptions/{subscriptionId}/resourcegroups?$top=1&api-version=2022-09-01, and the test reads the first page.",
+        json!("Status 200, and the first page's value holds at most one resource group."),
+    );
+    top["covers"] = json!(["ResourceGroups_List", "rg-operations"]);
+    top["case"]["initial_state"] =
+        json!("The subscription holds two of the test's resource groups.");
+    top["case"]["source"]["location"] = json!(format!("{SPEC}#L846-L853"));
+    top["case"]["source"]["version"] = json!("2e5d83cb6120f521e833f7dfc56f6397592581dd");
+    top["case"]["comparison_rules"] = json!(
+        "Compare the number of resource groups on the first page. nextLink and later pages aren't compared, because the specification doesn't say whether the service pages a result it limits."
+    );
+    top["validation"]["basis"] = json!([
+        format!("{SPEC}#L846-L853"),
+        format!("{operations}#L2467-L2468"),
+        format!("{operations}#L11064-L11065")
+    ]);
+    top
+}
+
 /// The scenarios step's output must cover every requirement the scope quotes from the use case,
 /// by a required scenario whose action or expected result mentions each field or behavior the
 /// requirement names, or by an `unsupported` entry with a source. This is the case where a
@@ -239,22 +268,18 @@ pub(crate) fn scenarios_cover_every_use_case_item() {
     ];
     let mut ids = added[2].clone();
     ids["covers"] = json!(["request-ids", "correlation-echo"]);
+    let top = list_top(&complete);
     let list = complete["scenarios"].as_array_mut().unwrap();
-    list.extend([added[0].clone(), added[1].clone(), ids]);
-    let read = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
-    complete["unsupported"] = json!([
-        {
-            "item": "unsupported-api-version",
-            "reason": "The specification read publishes no body for an unsupported api-version.",
-            "sources": [read]
-        },
-        {
-            "item": "rg-operations",
-            "names": ["$top"],
-            "reason": "The use case's application never sets top, so no released-client call sends it.",
-            "sources": [read]
-        }
-    ]);
+    list.extend([added[0].clone(), added[1].clone(), ids, top]);
+    complete["unsupported"] = json!([{
+        "item": "unsupported-api-version",
+        "reason": "The specification defines api-version as a required string with no error of its own, and ResourceGroups_List answers every error with the generic CloudError, so it publishes no body for an unsupported api-version.",
+        "sources": [
+            format!("{SPEC}#L3334-L3340"),
+            format!("{SPEC}#L2123-L2131"),
+            format!("{SPEC}#L868-L873")
+        ]
+    }]);
     check(&complete).passes("write-and-validate-scenarios");
 
     let mut ignored = complete.clone();
