@@ -440,14 +440,40 @@ fn refused_request(
         || !matches!(value(query, "response_mode"), "" | "query" | "form_post")
         || value(query, "code_challenge_method") != "S256"
         || value(query, "code_challenge").is_empty()
-        || !value(query, "claims").is_empty())
+        || unsupported_claims(value(query, "claims")))
     .then(|| {
         error(
             "unsupported_operation",
-            "Use the code flow with S256 and query or form_post. The claims parameter is unsupported.",
+            "Use the code flow with S256 and query or form_post. The claims parameter may only declare client capabilities.",
             now,
         )
     })
+}
+
+/// Whether a `claims` parameter asks for something the authority doesn't evaluate.
+///
+/// The claims challenge guide says a client declares its capabilities as
+/// `{"access_token":{"xms_cc":{"values":[...]}}}` on authorize and token requests, and MSAL sends
+/// exactly that object when an application sets client capabilities. The authority accepts that
+/// declaration. A claims challenge, such as `acrs`, joins the same object, and is unsupported.
+fn unsupported_claims(claims: &str) -> bool {
+    if claims.is_empty() {
+        return false;
+    }
+    let request = serde_json::from_str::<Value>(claims).unwrap_or_default();
+    !sole(&request, "access_token")
+        .and_then(|token| sole(token, "xms_cc"))
+        .and_then(|capabilities| sole(capabilities, "values"))
+        .and_then(Value::as_array)
+        .is_some_and(|values| values.iter().all(Value::is_string))
+}
+
+/// The value of `key` when it is an object's only member.
+fn sole<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value
+        .as_object()
+        .filter(|object| object.len() == 1)?
+        .get(key)
 }
 
 fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> Option<String> {

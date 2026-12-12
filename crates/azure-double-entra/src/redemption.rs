@@ -14,16 +14,16 @@ use super::{
     requests_client_info,
     respond::{error, json_response, opaque},
     scopes::{consented, delegated},
-    tenancy, text, value, versions,
+    tenancy, text, unsupported_claims, value, versions,
 };
 
-/// The refusal of a request that carries the `claims` parameter, which the authority doesn't
-/// evaluate.
+/// The refusal of a request whose `claims` parameter asks for more than client capabilities,
+/// which the authority doesn't evaluate.
 pub(super) fn claims_refused(fields: &HashMap<String, String>, now: u64) -> Option<Response> {
-    (!value(fields, "claims").is_empty()).then(|| {
+    unsupported_claims(value(fields, "claims")).then(|| {
         error(
             "unsupported_operation",
-            "The claims parameter is unsupported.",
+            "The claims parameter may only declare client capabilities.",
             now,
         )
     })

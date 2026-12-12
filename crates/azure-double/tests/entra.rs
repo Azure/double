@@ -580,6 +580,88 @@ fn client_credentials_follow_the_resource_token_version() {
     assert_eq!(current.get("appid"), None);
 }
 
+/// The claims challenge guide says clients declare client capabilities in the `claims` parameter
+/// of authorize and token requests, and that a claims challenge such as `acrs` joins that same
+/// object. Azure.Identity declares `CP1` whenever a caller enables continuous access evaluation.
+#[test]
+fn client_capability_declarations_are_accepted_and_claims_challenges_refused() {
+    let server = Server::start();
+    let declared = r#"{"access_token":{"xms_cc":{"values":["CP1"]}}}"#;
+    let challenged =
+        r#"{"access_token":{"xms_cc":{"values":["cp1"]},"acrs":{"essential":true,"value":"c25"}}}"#;
+    let application = |claims: &str| {
+        server.token(
+            TENANT,
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &server.secret),
+                ("scope", "api://synthetic/.default"),
+                ("claims", claims),
+            ],
+        )
+    };
+    let issued = application(declared);
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    let claims = server.signed(
+        issued.json()["access_token"].as_str().expect("access"),
+        &server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration")),
+    );
+    assert_eq!(claims["tid"], TENANT);
+    assert_eq!(claims["azp"], CLIENT);
+    let refused = application(challenged);
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.json()["error"], "unsupported_operation");
+    no_tokens(&refused.json());
+
+    let signed_in = |claims: &str| {
+        let path = format!(
+            "{}&{}",
+            Server::authorize(TENANT, &format!("openid {SCOPE}"), CALLBACK),
+            form(&[("claims", claims)])
+        );
+        let page = send(&server.authority, "GET", &path, "", &[]);
+        if page.status != 200 {
+            return page;
+        }
+        let body = form(&[
+            ("username", &format!("member@{TENANT}.example")),
+            ("password", &server.password),
+        ]);
+        send(&server.authority, "POST", &path, &body, &[])
+    };
+    let callback = signed_in(declared);
+    assert_eq!(callback.status, 302, "{}", callback.body);
+    let code = parameter(callback.header("location").expect("callback"), "code");
+    let redeemed = server.token(
+        TENANT,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", CLIENT),
+            ("client_secret", &server.secret),
+            ("redirect_uri", CALLBACK),
+            ("code", &code),
+            ("code_verifier", VERIFIER),
+            ("claims", declared),
+        ],
+    );
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    server.verify(
+        redeemed.json()["id_token"].as_str().expect("identity"),
+        TENANT,
+        CLIENT,
+        Some("request-specific-nonce"),
+    );
+    let challenged_sign_in = signed_in(challenged);
+    assert_eq!(
+        challenged_sign_in.status, 400,
+        "{}",
+        challenged_sign_in.body
+    );
+    assert_eq!(challenged_sign_in.header("location"), None);
+    assert_eq!(challenged_sign_in.json()["error"], "unsupported_operation");
+}
+
 #[test]
 fn delegated_version_one_access_tokens_keep_a_version_two_identity_token() {
     let server = Server::start();
