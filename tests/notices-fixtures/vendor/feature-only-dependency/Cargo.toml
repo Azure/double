@@ -1,0 +1,8 @@
+[package]
+name = "feature-only-dependency"
+version = "0.1.0"
+description = "A crate only a feature that tests turn on uses"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/feature-only-dependency"
+publish = false
