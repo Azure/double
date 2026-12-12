@@ -56,6 +56,7 @@ These changes are waiting for the next release.
 - `runner act` records an action taken after a run ended: who took it, what they did, why, and the commit it produced. `runner summary` prints a run's commands, its terminal state, and those actions in Markdown for a pull request description. The run record keeps every command that starts, resumes, or changes the run, with its time in UTC and what it changed. ([#95](https://github.com/Azure/double/pull/95) by [@nihaue](https://github.com/nihaue))
 - `runner start` and `runner run` can start a run in a folder that already exists, such as one with an operator's notes or prepared inputs, and keep what is there. They refuse a folder that holds the runner's own `steps`, `inputs`, or `dispatch` but no record. ([#96](https://github.com/Azure/double/pull/96) by [@nihaue](https://github.com/nihaue))
 - An agent step's work order lists its repair tasks, and its prompt ends with what each failed check expected, what happened instead, and the files it rejected, so a retried agent learns what to fix. ([#97](https://github.com/Azure/double/pull/97) by [@nihaue](https://github.com/nihaue))
+- `runner revalidate` runs the checks of a run's passed steps again with the check programs found now, without repeating any work. A step whose check now fails goes to repair as if its first check had failed, and later steps that read its output run again. ([#63](https://github.com/Azure/double/pull/63) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
