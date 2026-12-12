@@ -15,6 +15,7 @@ them.
 | `azure-double example item list` | `GET /api/management/example/items` | no |
 | `azure-double example item show` | `GET /api/management/example/items/{name}` | no |
 | `azure-double example item set` | `PUT /api/management/example/items/{name}` | yes |
+| `azure-double example item import` | `POST /api/management/example/items` | yes |
 | `azure-double example item delete` | `DELETE /api/management/example/items/{name}` | yes |
 
 ## `azure-double example item list`
@@ -63,6 +64,24 @@ Create an example item, or change one at the version you read.
 | `--value <text>` | `value` | body | string | yes | The item's value. |
 
 Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The item's name: 1 to 63 letters, digits, and hyphens. |
+| `value` | string | The item's value. |
+
+## `azure-double example item import`
+
+Create several example items at once from a JSON file.
+
+- Request: `POST /api/management/example/items`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--items <file>` | `items` | body | object | yes | The items to create, as a JSON object that maps each name to its value, such as {"alpha": "blue"}. |
+
+Returns a JSON array of objects with these fields, each with its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |

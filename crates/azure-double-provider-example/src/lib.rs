@@ -7,7 +7,7 @@
 //! host and that a provider learns where every host is. On the Key Vault listener it serves
 //! `/example/v1.0/host`, which answers with the request's `Host` header, so a test can see that a
 //! provider receives the host name a client used. It also adds the `example` command group, and
-//! four management operations that list, show, set, and delete items in its own store.
+//! five management operations that list, show, set, import, and delete items in its own store.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
