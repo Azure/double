@@ -17,6 +17,7 @@ mod alias;
 mod application;
 mod assertions;
 mod directory;
+mod guests;
 pub mod issuance;
 mod metadata;
 mod protocol;
@@ -195,14 +196,14 @@ impl<D: DirectoryRead> Entra<D> {
                 Ok(fields) => fields,
                 Err(refused) => return Ok(refused),
             };
-            let Some(user) = authenticate(tenant, &fields) else {
-                return Ok(error(
-                    "access_denied",
-                    "The member account or password is invalid.",
-                    now,
-                ));
+            let signed_in = match authenticate(tenant, &fields) {
+                Some(user) => Ok((user.clone(), (user, tenant_id.to_owned()))),
+                None => guests::sign_in(&*self.directory, tenant, call, &fields, client, now),
             };
-            (user.clone(), (user, tenant_id.to_owned()))
+            match signed_in {
+                Ok(signed_in) => signed_in,
+                Err(refused) => return Ok(refused),
+            }
         } else if let Some(session) = self.session(call, tenant_id, now) {
             (session.user.clone(), session.account.clone())
         } else {

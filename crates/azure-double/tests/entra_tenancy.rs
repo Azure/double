@@ -12,8 +12,8 @@ mod tenancy;
 use authority::{CertificateKey, form, no_tokens, parameter, send};
 use serde_json::json;
 use tenancy::{
-    CALLBACK, CLIENT, HOME, HOME_CLIENT_SP, MEMBER, REGISTRATION, SINGLE, Server, account, posted,
-    session,
+    CALLBACK, CLIENT, GUEST, GUEST_ACCOUNT, GUEST_HOME, GUEST_NAME, HOME, HOME_CLIENT_SP, MEMBER,
+    MEMBER_NAME, REGISTRATION, SINGLE, Server, account, posted, session,
 };
 #[test]
 fn a_consenting_tenant_issues_app_only_tokens_to_a_multitenant_client_registered_elsewhere() {
@@ -146,4 +146,55 @@ fn form_post_carries_client_info_beside_the_code() {
     assert_eq!(account(&json!(info)), json!({"uid":MEMBER,"utid":HOME}));
     let redeemed = server.redeem(HOME, &code, &[]);
     assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+}
+
+#[test]
+fn a_guest_signs_in_at_the_inviting_tenant_with_its_home_account() {
+    let server = Server::start();
+    let home = json!({"uid":GUEST_ACCOUNT,"utid":GUEST_HOME});
+    let callback = server.sign_in_by_name(HOME, &[("client_info", "1")], GUEST_NAME);
+    assert_eq!(callback.status, 302, "{}", callback.body);
+    let location = callback.header("location").expect("callback");
+    assert!(location.starts_with(CALLBACK), "{location}");
+    assert_eq!(account(&json!(parameter(location, "client_info"))), home);
+
+    let redeemed = server.redeem(HOME, &parameter(location, "code"), &[("client_info", "1")]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let body = redeemed.json();
+    assert_eq!(account(&body["client_info"]), home);
+    let identity = server.claims(HOME, &body["id_token"]);
+    assert_eq!(identity["iss"], format!("{}{HOME}/v2.0", server.authority));
+    assert_eq!(identity["tid"], HOME);
+    assert_eq!(identity["oid"], GUEST);
+    assert_eq!(
+        identity["idp"],
+        format!("{}{GUEST_HOME}/v2.0", server.authority)
+    );
+    let access = server.claims(HOME, &body["access_token"]);
+    assert_eq!(access["tid"], HOME);
+    assert_eq!(access["oid"], GUEST);
+    assert_eq!(access["scp"], "read");
+}
+
+#[test]
+fn a_guest_is_refused_without_its_home_password_or_where_it_is_not_a_guest() {
+    let server = Server::start();
+    // The home tenant checks the password; the guest object has none of its own.
+    let wrong = server.sign_in_as(HOME, CLIENT, &[], GUEST_NAME, "synthetic-wrong-password");
+    assert_eq!(wrong.status, 400, "{}", wrong.body);
+    assert_eq!(wrong.header("location"), None);
+    let body = wrong.json();
+    assert_ne!(body["error_codes"], json!([50020]), "{}", wrong.body);
+    no_tokens(&body);
+
+    // A home account is unauthorized where the tenant holds no guest object for it, or holds one
+    // naming another home tenant.
+    for (tenant, username) in [(REGISTRATION, GUEST_NAME), (GUEST_HOME, MEMBER_NAME)] {
+        let refused = server.sign_in_by_name(tenant, &[], username);
+        assert_eq!(refused.status, 400, "{}", refused.body);
+        assert_eq!(refused.header("location"), None);
+        let body = refused.json();
+        assert_eq!(body["error_codes"], json!([50020]), "{}", refused.body);
+        no_tokens(&body);
+    }
 }

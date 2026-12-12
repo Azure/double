@@ -1,8 +1,10 @@
-//! The two-tenant seed and client the multitenant authority tests share.
+//! The three-tenant seed and client the multitenant authority tests share.
 //!
 //! The Microsoft identity platform's multitenant guide says the application object and its
 //! credentials stay in the tenant that registered it, and that consent in another tenant creates a
-//! service principal there, which holds that tenant's consent and app role assignments.
+//! service principal there, which holds that tenant's consent and app role assignments. Microsoft
+//! Entra External ID's user properties page says a guest authenticates with its home organization,
+//! so the guest object in the inviting tenant holds no credential.
 
 use std::ops::Deref;
 
@@ -29,12 +31,21 @@ pub const HOME_CLIENT_SP: &str = "77777777-7777-4777-8777-777777777777";
 pub const MEMBER: &str = "44444444-4444-4444-8444-444444444444";
 /// The member's sign-in name, in the users' tenant's verified domain.
 pub const MEMBER_NAME: &str = "member@contoso.example";
+/// A guest's home tenant, which holds the guest's own account and its password.
+pub const GUEST_HOME: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+/// The guest's account in its home tenant.
+pub const GUEST_ACCOUNT: &str = "45454545-4545-4545-8545-454545454545";
+/// The guest's sign-in name, in its home tenant's verified domain.
+pub const GUEST_NAME: &str = "guest@fabrikam.example";
+/// The guest object the users' tenant holds for that account, with no credential of its own.
+pub const GUEST: &str = "46464646-4646-4646-8646-464646464646";
 const RESOURCE: &str = "55555555-5555-4555-8555-555555555555";
 const ROLE: &str = "56565656-5656-4656-8656-565656565656";
 pub const CALLBACK: &str = "http://127.0.0.1:5381/callback?application=test";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
-/// A running host with the registering tenant and the users' tenant imported.
+/// A running host with the registering tenant, the guest's home tenant and the users' tenant
+/// imported.
 pub struct Server {
     host: Host,
     /// The key of the certificate both applications register.
@@ -57,8 +68,35 @@ impl Server {
             password: random(),
         };
         server.import(&server.registration());
+        server.import(&server.guest_home());
         server.import(&server.home());
         server
+    }
+
+    /// The guest's home tenant: the guest's account with its password, the multitenant client's
+    /// consent, and a guest object for the users' tenant's member whose annotation names a third
+    /// tenant rather than the member's home.
+    fn guest_home(&self) -> Value {
+        json!({
+            "organization":{"id":GUEST_HOME,
+                "verifiedDomains":[{"name":"fabrikam.example","isDefault":true}]},
+            "users":[
+                {"id":GUEST_ACCOUNT,"accountEnabled":true,"userType":"Member",
+                    "displayName":"Synthetic Guest","userPrincipalName":GUEST_NAME,
+                    "passwordProfile":{"password":self.password}},
+                {"id":"48484848-4848-4848-8848-484848484848","accountEnabled":true,
+                    "userType":"Guest","displayName":"Synthetic Member",
+                    "userPrincipalName":"member_contoso.example#EXT#@fabrikam.example",
+                    "mail":MEMBER_NAME,"@azureDouble.homeTenantId":REGISTRATION}],
+            "servicePrincipals":[
+                {"id":"79797979-7979-4979-8979-797979797979","appId":CLIENT},
+                {"id":"59595959-5959-4959-8959-595959595959","appId":RESOURCE,
+                    "servicePrincipalNames":["api://synthetic"]}],
+            "oauth2PermissionGrants":[{"id":"guest-home-consent",
+                "clientId":"79797979-7979-4979-8979-797979797979",
+                "resourceId":"59595959-5959-4959-8959-595959595959",
+                "consentType":"AllPrincipals","scope":"read"}]
+        })
     }
 
     /// The registering tenant: both application objects, with their certificate and redirect URI.
@@ -84,14 +122,20 @@ impl Server {
         })
     }
 
-    /// The users' tenant: a member, both clients' service principals with no application object,
-    /// and the resource's app role, assignments and delegated consent.
+    /// The users' tenant: a member, a guest whose credential lives in its home tenant, both
+    /// clients' service principals with no application object, and the resource's app role,
+    /// assignments and delegated consent.
     fn home(&self) -> Value {
         json!({
             "organization":{"id":HOME,"verifiedDomains":[{"name":"contoso.example","isDefault":true}]},
-            "users":[{"id":MEMBER,"accountEnabled":true,"userType":"Member",
-                "displayName":"Synthetic Member","userPrincipalName":MEMBER_NAME,
-                "passwordProfile":{"password":self.password}}],
+            "users":[
+                {"id":MEMBER,"accountEnabled":true,"userType":"Member",
+                    "displayName":"Synthetic Member","userPrincipalName":MEMBER_NAME,
+                    "passwordProfile":{"password":self.password}},
+                {"id":GUEST,"accountEnabled":true,"userType":"Guest",
+                    "displayName":"Synthetic Guest",
+                    "userPrincipalName":"guest_fabrikam.example#EXT#@contoso.example",
+                    "mail":GUEST_NAME,"@azureDouble.homeTenantId":GUEST_HOME}],
             "servicePrincipals":[
                 {"id":HOME_CLIENT_SP,"appId":CLIENT},
                 {"id":"78787878-7878-4878-8878-787878787878","appId":SINGLE},
@@ -192,6 +236,11 @@ impl Server {
     /// Signs the member in at `tenant` and returns the callback response.
     pub fn sign_in(&self, tenant: &str, client: &str, extra: &[(&str, &str)]) -> Answer {
         self.sign_in_as(tenant, client, extra, MEMBER_NAME, &self.password)
+    }
+
+    /// Signs `username` in to the multitenant client at `tenant` with the seed's password.
+    pub fn sign_in_by_name(&self, tenant: &str, extra: &[(&str, &str)], username: &str) -> Answer {
+        self.sign_in_as(tenant, CLIENT, extra, username, &self.password)
     }
 
     /// Opens the sign-in page at `tenant` and posts `username` and `password` to it.
