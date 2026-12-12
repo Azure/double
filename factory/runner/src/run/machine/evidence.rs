@@ -13,13 +13,15 @@ use std::{
 };
 
 /// `command` as the record keeps it, with the time the runner received it.
-pub(super) fn invocation(command: Vec<String>, changed: Option<Change>) -> Invocation {
-    let at = Some(clock::now());
-    Invocation {
+pub(super) fn invocation(
+    command: Vec<String>,
+    changed: Option<Change>,
+) -> Result<Invocation, String> {
+    Ok(Invocation {
         command,
-        at,
+        at: Some(clock::now()?),
         changed,
-    }
+    })
 }
 
 impl Run {
@@ -34,7 +36,7 @@ impl Run {
         command: Vec<String>,
         changed: Option<Change>,
     ) -> Result<(), String> {
-        self.record.invocations.push(invocation(command, changed));
+        self.record.invocations.push(invocation(command, changed)?);
         self.save()
     }
 
@@ -70,7 +72,7 @@ impl Run {
         let changed = Change::Acted { action: number };
         self.record
             .invocations
-            .push(invocation(command, Some(changed)));
+            .push(invocation(command, Some(changed))?);
         self.save()?;
         Ok(action)
     }

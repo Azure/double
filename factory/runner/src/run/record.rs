@@ -39,8 +39,8 @@ pub(crate) struct Record {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Invocation {
     pub(crate) command: Vec<String>,
-    /// When the runner received the command, in RFC 3339 UTC form. Absent in records written
-    /// before the runner kept the time.
+    /// When the runner received the command, in RFC 3339 UTC form to the second. Absent in
+    /// records written before the runner kept the time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) at: Option<String>,
     /// What a command other than `start` or `run` changed in the run.

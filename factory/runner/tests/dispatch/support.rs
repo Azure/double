@@ -1,6 +1,7 @@
 //! A private run directory and helpers that drive `runner` as a separate process.
 use serde_json::Value;
 use std::{
+    cell::Cell,
     env,
     fs::{self, File},
     path::{Path, PathBuf},
@@ -46,6 +47,9 @@ steps:
     after_interruption: { mode: rerun }
 "#;
 
+/// The environment variable that sets the time the runner records.
+pub(crate) const CLOCK: &str = "FACTORY_RUNNER_CLOCK";
+
 /// The outputs that pass each agent step's check.
 pub(crate) const PLAN: &str = "{\"plan\": 1}\n";
 pub(crate) const BUILD: &str = "{\"build\": 1}\n";
@@ -56,6 +60,8 @@ pub(crate) struct Scratch {
     pub(crate) state: PathBuf,
     pub(crate) work: PathBuf,
     script: PathBuf,
+    /// The time the next commands record, or `None` for the host's time.
+    clock: Cell<Option<&'static str>>,
 }
 
 impl Drop for Scratch {
@@ -84,7 +90,13 @@ impl Scratch {
             state,
             work,
             script,
+            clock: Cell::new(None),
         }
+    }
+
+    /// Makes the commands that follow record `at` as their time, through `FACTORY_RUNNER_CLOCK`.
+    pub(crate) fn clock(&self, at: &'static str) {
+        self.clock.set(Some(at));
     }
 
     /// Sets the stand-in dispatch program's answers for each step.
@@ -100,7 +112,7 @@ impl Scratch {
     }
 
     /// `runner` with the scratch root as its home directory, so what it shows from the home
-    /// directory doesn't depend on who runs the tests.
+    /// directory doesn't depend on who runs the tests, and with the clock `clock` set.
     fn runner(&self) -> Command {
         let mut runner = Command::new(env!("CARGO_BIN_EXE_runner"));
         runner
@@ -108,6 +120,10 @@ impl Scratch {
             .env("USERPROFILE", &self.root)
             .current_dir(&self.work)
             .stdin(Stdio::null());
+        match self.clock.get() {
+            Some(at) => runner.env(CLOCK, at),
+            None => runner.env_remove(CLOCK),
+        };
         runner
     }
 

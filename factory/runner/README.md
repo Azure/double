@@ -172,31 +172,35 @@ A pull request for a workflow's result shows how the workflow ran: the exact com
 - The run's terminal state is `completed`; `failed`, when a step's check failed and its transition is `blocked`, or the step used its attempt limit; `stopped over budget`; `blocked`, for any other cause in the table above; or `interrupted`, when the runner stopped before the run completed or was blocked.
 - `act` adds an entry to `actions` for something done after the run ended, such as a recovery or a service-specific addition the workflow didn't anticipate: who did it, what they did, why, and the commit it produced in `--workdir`, which must be a Git repository. The runner keeps the commit's full ID and the state the run was in. Entries are only added, never changed.
 
-`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled or submitted an attempt, or recorded an action. A record written before the runner kept times shows its commands without one.
+`summary` prints the three in Markdown for the pull request description. Each command is labeled with what it did: started or resumed the run, supplied or changed an input, raised the spending authorization, settled or submitted an attempt, or recorded an action. Here is the summary of a one-step run that stopped on its budget, got a larger authorization and a changed input, completed, and then got a commit that the workflow didn't make. `host.ps1` is its dispatch program:
 
 ````markdown
-### Workflow run `RUN`
+### Workflow run `notes-1`
 
 Commands, in the order they ran:
 
 1. Started the run at 2026-01-05T09:00:00Z:
-   `runner run --state STATE --run RUN --workflow FILE --budget UNITS --input NAME=FILE -- PROGRAM`
+   `runner run --state ~/state --run notes-1 --workflow notes.yaml --budget 5 --input scope=scope.txt -- pwsh -NoProfile -File ~/host.ps1`
 2. Raised the spending authorization from 5 to 20 units at 2026-01-05T09:20:00Z:
-   `runner authorize --state STATE --run RUN --amount 15`
-3. Changed input `NAME` from version 1 to version 2 at 2026-01-05T09:25:00Z:
-   `runner supply --state STATE --run RUN --input NAME=FILE`
+   `runner authorize --state ~/state --run notes-1 --amount 15`
+3. Changed input `scope` from version 1 to version 2 at 2026-01-05T09:25:00Z:
+   `runner supply --state ~/state --run notes-1 --input scope=scope.txt`
 4. Resumed the run at 2026-01-05T09:30:00Z:
-   `runner run --state STATE --run RUN -- PROGRAM`
+   `runner run --state ~/state --run notes-1 -- pwsh -NoProfile -File ~/host.ps1`
+5. Recorded action 1 at 2026-01-05T10:00:00Z:
+   `runner act --state ~/state --run notes-1 --by Operator --action "Described the notes in the README" --reason "The workflow has no step for the README" --commit HEAD`
 
 Terminal state: completed.
 
 Actions after the run ended:
 
-1. WHO, after the run failed:
-   - Action: WHAT
-   - Why: WHY
-   - Commit: FULL-COMMIT-ID
+1. Operator, after the run completed:
+   - Action: Described the notes in the README
+   - Why: The workflow has no step for the README
+   - Commit: 9cf57bf8f8f59eafc2ea0e9fad8d8e51f39a08c5
 ````
+
+Each time is the host's clock in UTC. When `FACTORY_RUNNER_CLOCK` holds a time in the same form, such as `2026-01-05T09:00:00Z`, the runner records that time instead, so a test or a sample like this one gets the times it chose. The runner refuses any other value and records nothing for the command. A record written by a runner that kept no times still loads, and the summary lists those commands without one.
 
 The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
 

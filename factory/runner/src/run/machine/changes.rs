@@ -63,7 +63,7 @@ impl Run {
             spent: recovered.charge(pending.reserved),
         };
         // The interruption saves the record once, with this command in it.
-        let entry = invocation(command, Some(change.clone()));
+        let entry = invocation(command, Some(change.clone()))?;
         self.record.invocations.push(entry);
         self.interrupted(pending, recovered)?;
         Ok(change)

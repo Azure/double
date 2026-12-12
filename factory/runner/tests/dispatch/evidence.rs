@@ -2,21 +2,32 @@
 //! the state it ended in, and each action taken after it ended, with the commit that action
 //! produced.
 use crate::run::kill_during_build;
-use crate::support::{BUILD, PLAN, Scratch, commit_all, start_args, text};
+use crate::support::{BUILD, CLOCK, PLAN, Scratch, commit_all, start_args, text};
 use serde_json::{Value, json};
-use std::{env, fs, path::MAIN_SEPARATOR, time::UNIX_EPOCH};
+use std::{env, fs, path::MAIN_SEPARATOR};
+
+/// The times the tests give the runner's clock, one for each recorded command.
+const TIMES: [&str; 7] = [
+    "2026-01-05T09:00:00Z",
+    "2026-01-05T09:20:00Z",
+    "2026-01-05T09:25:00Z",
+    "2026-01-05T09:30:00Z",
+    "2026-01-05T10:00:00Z",
+    "2026-01-05T10:05:00Z",
+    "2026-01-05T10:10:00Z",
+];
 
 /// A run that fails, gets a recovery commit, and then completes keeps the exact command that
 /// started it, the one that changed its input, and the one that resumed it, and each action
 /// after it ended in order, tied to a full commit ID. The summary shows all three.
 pub(crate) fn summary_lists_commands_state_and_actions() {
     let scratch = Scratch::new("evidence");
-    let before = file_clock(&scratch);
     scratch.answers(&json!({
         "plan": [{ "exit": 1 }, { "exit": 1 }, { "output": PLAN, "spent": 2 }],
         "build": [{ "output": BUILD, "spent": 4 }],
     }));
     commit_all(&scratch.work, "Add the flow");
+    scratch.clock(TIMES[0]);
     let out = scratch.start("evidence", "20");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let summary = scratch.ok("evidence", "summary", &[]);
@@ -31,8 +42,11 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
         ("--reason", "The plan step used all its attempts"),
         ("--commit", "HEAD"),
     ];
+    scratch.clock(TIMES[1]);
     scratch.ok("evidence", "act", &flags(&recovery));
+    scratch.clock(TIMES[2]);
     scratch.ok("evidence", "supply", &["--input", "scope=scope.txt"]);
+    scratch.clock(TIMES[3]);
     let out = scratch.resume("evidence");
     assert!(out.status.success(), "{}", text(&out.stderr));
 
@@ -44,6 +58,7 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
         ("--reason", "The workflow has no step for regional rules"),
         ("--commit", &noted[..12]),
     ];
+    scratch.clock(TIMES[4]);
     scratch.ok("evidence", "act", &flags(&addition));
 
     let started = scratch.run_line("evidence", &start_args("20"));
@@ -52,7 +67,7 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
     let resumed = scratch.run_line("evidence", &[]);
     let noting = scratch.line("evidence", "act", &flags(&addition));
     let status = scratch.status("evidence");
-    let at = stamps(&status, before, file_clock(&scratch));
+    let at = TIMES;
     assert_eq!(
         status["invocations"],
         json!([
@@ -95,7 +110,7 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
 /// The summary `summary_lists_commands_state_and_actions` expects, with each command's time from
 /// `at` and the two actions' commits. It shows the runner by name and the scratch root, the
 /// runner's home directory there, as `~`. The record keeps the exact command lines.
-fn evidence_summary(at: &[String], narrowed: &str, noted: &str) -> String {
+fn evidence_summary(at: &[&str], narrowed: &str, noted: &str) -> String {
     let (sep, stand_in) = (MAIN_SEPARATOR, env::current_exe().unwrap());
     let dispatch = format!("-- {} stand-in ~{sep}script.json", stand_in.display());
     let started = format!(
@@ -219,37 +234,43 @@ pub(crate) fn action_needs_a_commit_from_the_workdir() {
 /// listed.
 pub(crate) fn supply_and_authorize_are_recorded() {
     let scratch = Scratch::new("inputs");
-    let before = file_clock(&scratch);
     scratch.answers(&json!({
         "plan": [{ "output": PLAN, "spent": 2 }, { "output": PLAN, "spent": 2 }],
         "build": [{ "output": BUILD, "spent": 4 }],
     }));
     let opened = ["--workflow", "flow.yaml", "--budget", "5"];
+    scratch.clock(TIMES[0]);
     let out = scratch.launch("inputs", &opened);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let first = ["--input", "scope=scope.txt"];
+    scratch.clock(TIMES[1]);
     assert_eq!(
         scratch.ok("inputs", "supply", &first),
         "input `scope` changed\n"
     );
+    scratch.clock(TIMES[2]);
     let out = scratch.resume("inputs");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    scratch.clock(TIMES[3]);
     scratch.ok("inputs", "authorize", &["--amount", "15"]);
     fs::write(scratch.work.join("scope2.txt"), "gadgets\n").unwrap();
     let second = ["--input", "scope=scope2.txt"];
+    scratch.clock(TIMES[4]);
     assert_eq!(
         scratch.ok("inputs", "supply", &second),
         "input `scope` changed\n"
     );
+    scratch.clock(TIMES[5]);
     let same = scratch.ok("inputs", "supply", &second);
     assert_eq!(same, "input `scope` is unchanged\n");
     let out = scratch.invoke("inputs", "supply", &["--input", "nope=scope2.txt"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    scratch.clock(TIMES[6]);
     let out = scratch.resume("inputs");
     assert!(out.status.success(), "{}", text(&out.stderr));
 
     let status = scratch.status("inputs");
-    let at = stamps(&status, before, file_clock(&scratch));
+    let at = TIMES;
     let input = |from: Option<u32>, to: u32| {
         let mut change = json!({ "name": "scope", "to": to });
         if let Some(from) = from {
@@ -324,12 +345,14 @@ Actions after the run ended: none.
 /// and `act` with the number of the action it added. The summary lists each one.
 pub(crate) fn next_submit_and_act_are_recorded() {
     let scratch = Scratch::new("manual");
-    let before = file_clock(&scratch);
     commit_all(&scratch.work, "Add the flow");
+    scratch.clock(TIMES[0]);
     scratch.ok("manual", "start", &start_args("20"));
     let next = scratch.line("manual", "next", &[]);
     let mut submitted = Vec::new();
-    for (step, output, spent) in [("plan", PLAN, "2"), ("build", BUILD, "4")] {
+    let steps = [("plan", PLAN, "2"), ("build", BUILD, "4")];
+    for (index, (step, output, spent)) in steps.into_iter().enumerate() {
+        scratch.clock(TIMES[1 + 2 * index]);
         let order: Value = serde_json::from_str(&scratch.ok("manual", "next", &[])).unwrap();
         assert_eq!(order["step"], step, "{order}");
         let file = scratch.root.join(format!("{step}-output.json"));
@@ -342,10 +365,12 @@ pub(crate) fn next_submit_and_act_are_recorded() {
             "--spent",
             spent,
         ];
+        scratch.clock(TIMES[2 + 2 * index]);
         let verdict = scratch.ok("manual", "submit", &rest);
         assert_eq!(verdict, format!("step `{step}` passed its check\n"));
         submitted.push(scratch.line("manual", "submit", &rest));
     }
+    scratch.clock(TIMES[5]);
     let done = scratch.ok("manual", "next", &[]);
     assert_eq!(done, "run `manual` is complete\n");
     let action = [
@@ -354,10 +379,11 @@ pub(crate) fn next_submit_and_act_are_recorded() {
         ("--reason", "The flow has no step for notes"),
         ("--commit", "HEAD"),
     ];
+    scratch.clock(TIMES[6]);
     scratch.ok("manual", "act", &flags(&action));
 
     let status = scratch.status("manual");
-    let at = stamps(&status, before, file_clock(&scratch));
+    let at = TIMES;
     let submit = |step: &str, spent: u64| json!({ "submitted": { "step": step, "attempt": 1, "spent": spent } });
     assert_eq!(
         status["invocations"],
@@ -387,57 +413,29 @@ pub(crate) fn next_submit_and_act_are_recorded() {
     }
 }
 
-/// Each invocation's time, checked: an RFC 3339 UTC time to the second, in order, and between
-/// `before` and `after`, which the test reads from the file system rather than a clock.
-fn stamps(status: &Value, before: u64, after: u64) -> Vec<String> {
-    let invocations = &status["invocations"];
-    let stamps: Vec<String> = invocations
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|invocation| match invocation["at"].as_str() {
-            Some(at) => at.to_owned(),
-            None => panic!("an invocation has no time: {invocations:#}"),
-        })
-        .collect();
-    let seconds: Vec<u64> = stamps.iter().map(|stamp| seconds(stamp)).collect();
-    assert!(seconds.is_sorted(), "{stamps:?}");
-    assert!(
-        seconds.iter().all(|&at| before <= at && at <= after + 1),
-        "{stamps:?} isn't between {before} and {after}"
-    );
-    stamps
-}
-
-/// The seconds since the Unix epoch for a time such as `2026-12-12T05:00:01Z`, by Howard
-/// Hinnant's `days_from_civil`.
-fn seconds(stamp: &str) -> u64 {
-    let shape = stamp.len() == 20
-        && stamp.char_indices().all(|(at, c)| match at {
-            4 | 7 => c == '-',
-            10 => c == 'T',
-            13 | 16 => c == ':',
-            19 => c == 'Z',
-            _ => c.is_ascii_digit(),
-        });
-    assert!(shape, "`{stamp}` isn't an RFC 3339 UTC time to the second");
-    let part = |from: usize, to: usize| stamp[from..to].parse::<u64>().unwrap();
-    let (month, day) = (part(5, 7), part(8, 10));
-    let year = part(0, 4) - u64::from(month <= 2);
-    let (era, of_era) = (year / 400, year % 400);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
-    days * 86_400 + part(11, 13) * 3_600 + part(14, 16) * 60 + part(17, 19)
-}
-
-/// The file system's time now, in whole seconds since the Unix epoch. Each reading creates a new
-/// file, because rewriting an empty file need not change its modification time.
-fn file_clock(scratch: &Scratch) -> u64 {
-    let mark = (0..1_000)
-        .map(|reading| scratch.root.join(format!("clock-{reading}")))
-        .find(|mark| !mark.exists())
-        .expect("a test reads the file system's time fewer than 1000 times");
-    fs::write(&mark, "reading").unwrap();
-    let modified = fs::metadata(&mark).unwrap().modified().unwrap();
-    modified.duration_since(UNIX_EPOCH).unwrap().as_secs()
+/// The runner records the time `FACTORY_RUNNER_CLOCK` gives. A value that isn't a UTC time to
+/// the second, in the form the record keeps, is refused before the run exists, so the run ID
+/// stays free for a corrected command.
+pub(crate) fn malformed_clock_is_refused() {
+    let scratch = Scratch::new("clock");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    for wrong in [
+        "2026-01-05 09:00:00",
+        "2026-02-30T00:00:00Z",
+        "2026-01-05T09:00:00+01:00",
+    ] {
+        scratch.clock(wrong);
+        let out = scratch.start("clocked", "20");
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(CLOCK) && stderr.contains(wrong), "{stderr}");
+    }
+    scratch.clock(TIMES[0]);
+    let out = scratch.start("clocked", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("clocked");
+    assert_eq!(status["invocations"][0]["at"], TIMES[0], "{status:#}");
 }

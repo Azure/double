@@ -153,7 +153,7 @@ impl Run {
                 results: Vec::new(),
                 transitions: Vec::new(),
                 repairs: Vec::new(),
-                invocations: vec![evidence::invocation(command.to_vec(), None)],
+                invocations: vec![evidence::invocation(command.to_vec(), None)?],
                 actions: Vec::new(),
             },
             workflow,

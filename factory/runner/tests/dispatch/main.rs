@@ -12,6 +12,7 @@
 )]
 mod evidence;
 mod interruption;
+mod older_records;
 mod pinned;
 mod run;
 mod stand_in;
@@ -94,6 +95,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "next_submit_and_act_are_recorded",
         evidence::next_submit_and_act_are_recorded,
+    ),
+    (
+        "malformed_clock_is_refused",
+        evidence::malformed_clock_is_refused,
+    ),
+    (
+        "commands_recorded_without_a_time_still_read",
+        older_records::commands_recorded_without_a_time_still_read,
     ),
 ];
 
