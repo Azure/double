@@ -41,7 +41,6 @@ The [access-token claims reference](https://learn.microsoft.com/en-us/entra/iden
 | Setting | Meaning |
 | --- | --- |
 | `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override; otherwise Graph uses the runtime's authority listener origin |
-| `AZURE_DOUBLE_GRAPH_TIME` | Optional Unix seconds that stop Graph's clock at that instant; otherwise Graph follows the host clock |
 
 Use the [HTTPS listener options](cli.md) to supply a certificate for `graph.microsoft.com`. Graph reads an HTTPS authority's discovery document and signing keys with the same trust as every provider, described in [What Azure Double trusts](cli.md#what-azure-double-trusts), and needs no root setting of its own. Keep client certificate validation enabled and configure trust only for the test process or its container.
 
@@ -49,7 +48,7 @@ Use the [HTTPS listener options](cli.md) to supply a certificate for `graph.micr
 
 The named tests in [Program.cs](../tests/acceptance/graph/Program.cs) send requests through the pinned released SDK to the built executable. The fixture generates a test-only RSA issuer and certificates, serves discovery and JWKS over HTTPS, imports its own tenant, and removes its state afterward. It keeps the SDK's default Graph endpoint and uses the .NET connection callback to route that name to the local listener. Certificate name, chain and validity checks remain enabled, with the test root as the only trusted root. The tests pass the `GraphServiceClient` an `HttpClient` whose only middleware is Kiota's `RetryHandler` with a one-second delay, in place of the SDK's default handlers, and an anonymous authentication provider; each request carries a token from the test issuer. Sign-in through MSAL or Azure Identity is not covered.
 
-The tests also check the authority request paths, continuation origins, action metadata, error timestamps and the SDK's minimum retry delay. Graph error dates follow the controlled service clock; injected throttling dates follow the host fault rule's clock.
+The tests also check the authority request paths, continuation origins, action metadata, error timestamps and the SDK's minimum retry delay. Graph checks token lifetimes and dates its errors with the instance's [service time](management.md#service-time), the clock the fault rules also use. The fixture stops that clock at a fixed instant before it signs tokens, with the same requests as `azure-double time stop` and `time set`.
 
 | Scenario | Test |
 | --- | --- |

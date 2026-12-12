@@ -1,7 +1,9 @@
 //! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
+use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Collection, Directory, Resource, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::{Call, Host, Provider, Response, Route};
@@ -15,29 +17,23 @@ mod query;
 
 pub struct Graph {
     directory: Arc<Directory>,
+    clock: ServiceClock,
 }
 
 impl Graph {
-    pub fn new(directory: Arc<Directory>) -> Result<Self, String> {
-        if let Ok(value) = std::env::var("AZURE_DOUBLE_GRAPH_TIME") {
-            let seconds = value.parse::<u64>().map_err(|error| {
-                format!("Invalid AZURE_DOUBLE_GRAPH_TIME: {error}. Set it to Unix seconds.")
-            })?;
-            if seconds > 253_402_300_799 {
-                return Err("AZURE_DOUBLE_GRAPH_TIME exceeds year 9999. Set it to Unix seconds before that year.".into());
-            }
-        }
-        Ok(Self { directory })
+    /// Serves the directory on the instance's service clock, which checks token lifetimes and
+    /// dates error bodies.
+    pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
+        Self { directory, clock }
     }
 
-    fn serve(&self, call: &Call<'_>) -> Result<Value, Response> {
-        let identity = auth::authenticate(call, &self.directory)?;
+    fn serve(&self, call: &Call<'_>) -> Result<Value, Failure> {
+        let identity = auth::authenticate(call, &self.directory, &self.clock)?;
         answer(call, &identity)
     }
 }
-
 /// Answers an authenticated call from the caller's tenant.
-fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Response> {
+fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> {
     let tenant = &identity.tenant;
     let query = query::Query::parse(call.request).map_err(|message| unsupported(call, message))?;
     let id = query::decode(call.param("id").unwrap_or_default())
@@ -186,7 +182,7 @@ const SINGLE_USER_ONLY: [&str; 11] = [
 /// (<https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435>), with status 404 in
 /// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290>. Groups and other directory
 /// objects get the same answer by inference.
-fn not_found(call: &Call<'_>, id: &str) -> Response {
+fn not_found(call: &Call<'_>, id: &str) -> Failure {
     error(
         call,
         StatusCode::NOT_FOUND,
@@ -232,7 +228,7 @@ fn collection_page(
     call: &Call<'_>,
     query: &query::Query,
     values: Vec<Value>,
-) -> Result<Value, Response> {
+) -> Result<Value, Failure> {
     let count = values.len();
     let start = query.offset;
     let top = query.top.unwrap_or(100);
@@ -283,36 +279,54 @@ fn response(status: StatusCode, body: &Value) -> Response {
         .expect("static response headers are valid")
 }
 
-fn error(call: &Call<'_>, status: StatusCode, code: &str, message: &str) -> Response {
-    let client = call
-        .request
-        .headers()
-        .get("client-request-id")
-        .and_then(|v| v.to_str().ok());
-    let mut bytes = [0_u8; 16];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
-        .expect("OS randomness supplies request identifiers");
-    let mut id = String::new();
-    for byte in bytes {
-        use std::fmt::Write;
-        write!(id, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    let date = time::OffsetDateTime::from(auth::instant())
-        .format(&time::format_description::well_known::Rfc3339)
-        .expect("UTC time is representable");
-    let mut result = response(
-        status,
-        &json!({"error":{"code":code,"message":message,
-        "innerError":{"request-id":id,"date":date,"client-request-id":client}}}),
-    );
-    result.headers_mut().insert(
-        "request-id",
-        id.parse().expect("hex request ID is a valid header"),
-    );
-    result
+/// A Graph error answer, dated with the service time when it is sent.
+pub(super) struct Failure {
+    status: StatusCode,
+    code: String,
+    message: String,
+    client: Option<String>,
 }
 
-fn unsupported(call: &Call<'_>, message: &str) -> Response {
+impl Failure {
+    fn render(&self, now: SystemTime) -> Response {
+        let mut bytes = [0_u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+            .expect("OS randomness supplies request identifiers");
+        let mut id = String::new();
+        for byte in bytes {
+            use std::fmt::Write;
+            write!(id, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        let date = time::OffsetDateTime::from(now)
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("UTC time is representable");
+        let mut result = response(
+            self.status,
+            &json!({"error":{"code":self.code,"message":self.message,
+            "innerError":{"request-id":id,"date":date,"client-request-id":self.client}}}),
+        );
+        result.headers_mut().insert(
+            "request-id",
+            id.parse().expect("hex request ID is a valid header"),
+        );
+        result
+    }
+}
+
+fn error(call: &Call<'_>, status: StatusCode, code: &str, message: &str) -> Failure {
+    Failure {
+        status,
+        code: code.to_owned(),
+        message: message.to_owned(),
+        client: call
+            .request
+            .headers()
+            .get("client-request-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned),
+    }
+}
+fn unsupported(call: &Call<'_>, message: &str) -> Failure {
     error(call, StatusCode::NOT_IMPLEMENTED, "NotImplemented", message)
 }
 
@@ -377,7 +391,7 @@ impl Provider for Graph {
     fn handle(&self, call: &Call<'_>) -> Response {
         match self.serve(call) {
             Ok(value) => response(StatusCode::OK, &value),
-            Err(error) => error,
+            Err(failure) => failure.render(self.clock.now()),
         }
     }
 }
@@ -390,6 +404,7 @@ mod tests {
     use azure_double_provider::http::{Method, StatusCode};
     use azure_double_provider::{Call, Host, Origins, Request};
     use serde_json::{Map, Value};
+    use std::time::SystemTime;
 
     use super::{USER_DEFAULTS, answer, auth::Identity};
 
@@ -441,10 +456,13 @@ mod tests {
         };
         match answer(&call, &identity()) {
             Ok(value) => (StatusCode::OK, value),
-            Err(response) => (
-                response.status(),
-                serde_json::from_slice(response.body()).expect("a JSON error body"),
-            ),
+            Err(failure) => {
+                let response = failure.render(SystemTime::UNIX_EPOCH);
+                (
+                    response.status(),
+                    serde_json::from_slice(response.body()).expect("a JSON error body"),
+                )
+            }
         }
     }
 
@@ -586,5 +604,37 @@ mod tests {
             assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
             assert_eq!(body["error"]["code"], "NotImplemented", "{route}: {body}");
         }
+    }
+
+    /// Graph dates its error bodies with the instance's service clock, the same clock that checks
+    /// token lifetimes, so `azure-double time set` moves both.
+    #[test]
+    fn errors_carry_the_service_time() {
+        use azure_double_ambient::ServiceClock;
+        use azure_double_provider::Provider;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let clock = ServiceClock::new();
+        clock.stop(None).expect("a fresh clock");
+        clock
+            .set(SystemTime::UNIX_EPOCH + Duration::from_hours(500_000), None)
+            .expect("a fresh clock");
+        let graph = super::Graph::with_clock(Arc::new(Directory::new()), clock);
+        let request: Request = azure_double_provider::http::Request::builder()
+            .uri("/v1.0/me")
+            .body(Vec::new().into())
+            .expect("a valid request");
+        let origins = Origins::new(vec![(Host::Graph, "https://graph.microsoft.com/".into())]);
+        let call = Call {
+            route: "me",
+            params: &[],
+            request: &request,
+            origins: &origins,
+        };
+        let response = graph.handle(&call);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body: Value = serde_json::from_slice(response.body()).expect("a JSON error body");
+        assert_eq!(body["error"]["innerError"]["date"], "2027-01-15T08:00:00Z");
     }
 }

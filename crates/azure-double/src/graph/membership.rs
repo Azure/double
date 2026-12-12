@@ -1,17 +1,19 @@
 //! Direct and transitive memberships from the shared tenant snapshot.
 
 use azure_double_directory::{Collection, Resource, Tenant};
-use azure_double_provider::{Call, Response};
+use azure_double_provider::Call;
 use serde_json::{Value, json};
 
-use super::{collection_page, context, not_found, object, project, query::Query, unsupported};
+use super::{
+    Failure, collection_page, context, not_found, object, project, query::Query, unsupported,
+};
 
 pub(super) fn read(
     call: &Call<'_>,
     tenant: &Tenant,
     id: &str,
     query: &Query,
-) -> Result<Value, Response> {
+) -> Result<Value, Failure> {
     let resource = target(call, tenant, id).ok_or_else(|| not_found(call, id))?;
     let transitive = call.route.ends_with("-transitive");
     let groups = tenant.transitive_groups(resource.id());
@@ -35,7 +37,7 @@ pub(super) fn read(
 
 /// Answers checkMemberGroups and getMemberGroups. No published contract or recorded result shows
 /// Graph's answer for an object that doesn't exist, so that case is reported as not modeled.
-pub(super) fn action(call: &Call<'_>, tenant: &Tenant, id: &str) -> Result<Value, Response> {
+pub(super) fn action(call: &Call<'_>, tenant: &Tenant, id: &str) -> Result<Value, Failure> {
     let resource = target(call, tenant, id).ok_or_else(|| {
         unsupported(
             call,
@@ -95,7 +97,7 @@ fn check(
     tenant: &Tenant,
     body: &Value,
     groups: &std::collections::BTreeSet<&str>,
-) -> Result<Vec<String>, Response> {
+) -> Result<Vec<String>, Failure> {
     let candidates = body
         .get("groupIds")
         .and_then(Value::as_array)

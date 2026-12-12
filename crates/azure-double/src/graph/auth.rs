@@ -5,9 +5,9 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use azure_double_ambient::{Clock, SystemClock};
+use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Directory, Tenant};
-use azure_double_provider::{Call, Host, Origins, Response, http};
+use azure_double_provider::{Call, Host, Origins, http};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
@@ -20,11 +20,15 @@ pub(super) struct Identity {
     pub delegated: bool,
 }
 
-pub(super) fn authenticate(call: &Call<'_>, directory: &Directory) -> Result<Identity, Response> {
-    validate(call, directory).ok_or_else(|| unauthorized(call))
+pub(super) fn authenticate(
+    call: &Call<'_>,
+    directory: &Directory,
+    clock: &ServiceClock,
+) -> Result<Identity, super::Failure> {
+    validate(call, directory, clock).ok_or_else(|| unauthorized(call))
 }
 
-fn validate(call: &Call<'_>, directory: &Directory) -> Option<Identity> {
+fn validate(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Option<Identity> {
     let authorization = call
         .request
         .headers()
@@ -101,7 +105,8 @@ fn validate(call: &Call<'_>, directory: &Directory) -> Option<Identity> {
     {
         return None;
     }
-    let now = instant()
+    let now = clock
+        .now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()?
         .as_secs();
@@ -138,20 +143,7 @@ fn authority_json(origins: &Origins, url: &str) -> Option<Value> {
     }
 }
 
-pub(super) fn instant() -> SystemTime {
-    let host = SystemClock::new().now();
-    let mut clock = Clock::default();
-    if let Ok(value) = std::env::var("AZURE_DOUBLE_GRAPH_TIME") {
-        let seconds = value
-            .parse::<u64>()
-            .expect("Graph validates its clock configuration at startup");
-        clock.set(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds), host);
-        clock.stop(host);
-    }
-    clock.read(host).instant
-}
-
-pub(super) fn unauthorized(call: &Call<'_>) -> Response {
+pub(super) fn unauthorized(call: &Call<'_>) -> super::Failure {
     super::error(
         call,
         http::StatusCode::UNAUTHORIZED,

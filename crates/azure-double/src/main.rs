@@ -1,6 +1,5 @@
 //! The `azure-double` command-line entry point.
 
-use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -17,21 +16,16 @@ mod graph;
 /// sign-in authority, gets a clone of the same `directory`, so they all see one tenant store.
 /// A provider that issues or checks anything with a lifetime takes a clone of `clock`, the
 /// instance's one service clock, such as `Box::new(Issuer::with_clock(clock.clone()))`.
-fn providers(_clock: &ServiceClock) -> Result<Vec<Box<dyn Provider>>, String> {
+fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    Ok(vec![
+    vec![
         Box::new(Management::new(Arc::clone(&directory))),
-        Box::new(graph::Graph::new(Arc::clone(&directory))?),
-    ])
+        Box::new(graph::Graph::with_clock(directory, clock.clone())),
+    ]
 }
 
 fn main() -> ExitCode {
     let clock = ServiceClock::new();
-    match providers(&clock) {
-        Ok(providers) => azure_double::run(clock, providers),
-        Err(message) => {
-            let _ = writeln!(io::stderr(), "{message}");
-            ExitCode::FAILURE
-        }
-    }
+    let providers = providers(&clock);
+    azure_double::run(clock, providers)
 }

@@ -171,7 +171,6 @@ sealed class Fixture : IAsyncDisposable
             "--host-certificate", $"graph.microsoft.com={Path.Combine(temporary, "leaf.pem")},{Path.Combine(temporary, "key.pem")}",
             "--output", "json" }) info.ArgumentList.Add(argument);
       info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
-      info.Environment["AZURE_DOUBLE_GRAPH_TIME"] = Now.ToString();
       info.Environment["XDG_STATE_HOME"] = temporary;
       info.Environment["LOCALAPPDATA"] = temporary;
       product = Process.Start(info)!;
@@ -199,6 +198,7 @@ sealed class Fixture : IAsyncDisposable
       SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = TrustPolicy() }
     });
     clients.Add(Application);
+    await StopClock();
     await Seed();
     Bearer = Token();
     Graph = Client();
@@ -311,6 +311,18 @@ sealed class Fixture : IAsyncDisposable
     var body = await response.Content.ReadAsStringAsync();
     Check(response.IsSuccessStatusCode, "Tenant import failed: " + body);
     version = JsonNode.Parse(body)!["etag"]!.ToString();
+  }
+
+  /// Stops the instance's service clock at `Now`, so the tokens this fixture signs are current
+  /// whatever the host time is. `azure-double time stop` and `time set` send the same requests.
+  async Task StopClock()
+  {
+    using var stopped = await Http.PostAsJsonAsync(Portal + "api/management/time/stop", new { });
+    Check(stopped.IsSuccessStatusCode, "Clock stop failed: " + await stopped.Content.ReadAsStringAsync());
+    var instant = DateTimeOffset.FromUnixTimeSeconds(Now).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ",
+        System.Globalization.CultureInfo.InvariantCulture);
+    using var set = await Http.PutAsJsonAsync(Portal + "api/management/time", new { instant });
+    Check(set.IsSuccessStatusCode, "Clock set failed: " + await set.Content.ReadAsStringAsync());
   }
 
   public async Task Fault(int count, int seconds)
