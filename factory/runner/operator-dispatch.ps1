@@ -131,7 +131,11 @@ Add-Status $settings.status "dispatching step $($work.step), attempt $($work.att
 # step's failure sent the run back to it for a repair. The evaluator is then dispatched again on
 # the build it already failed, and the builder never sees the repair tasks. Refuse that dispatch
 # before it spends anything; the runner records the refusal as this attempt's failure.
-if ($work.step -eq 'check-and-repair' -and $record) {
+$moves = @($record.transitions)
+$reusedAfterFailure = $moves.Count -ge 2 -and
+    $moves[-1].from -eq 'build-the-fake' -and $moves[-1].to -eq $work.step -and $moves[-1].reused -and
+    $moves[-2].from -eq $work.step -and $moves[-2].to -eq 'build-the-fake' -and -not $moves[-2].passed
+if ($work.step -eq 'check-and-repair' -and $reusedAfterFailure) {
     $build = "$($work.inputs.'build-the-fake')" -replace '\\', '/'
     $failedBefore = @($record.results | Where-Object {
             $_.step -eq $work.step -and -not $_.passed -and $_.next -eq 'build-the-fake' -and
@@ -145,6 +149,16 @@ if ($work.step -eq 'check-and-repair' -and $record) {
         Write-Output '{"spent": 0}'
         exit 4
     }
+}
+
+# The operator can pause new dispatches, for example while the container host restarts, by
+# creating HOLD next to the status file. The order waits without starting a container or spending
+# anything, then proceeds once the operator removes HOLD.
+$hold = Join-Path (Split-Path -Parent $settings.status) 'HOLD'
+if (Test-Path -LiteralPath $hold) {
+    Add-Status $settings.status "holding step $($work.step), attempt $($work.attempt): $hold exists, so no container starts until the operator removes it"
+    while (Test-Path -LiteralPath $hold) { Start-Sleep -Seconds 15 }
+    Add-Status $settings.status "released hold on step $($work.step), attempt $($work.attempt)"
 }
 
 $arguments = $dispatch + @($forward)
