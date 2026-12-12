@@ -11,7 +11,7 @@ use super::client::{Answer, Failure, Portal};
 
 /// Prints a successful answer on standard output and returns status 0, or prints the error on
 /// standard error and returns status 1.
-pub(super) fn answer(
+pub(in crate::cli) fn answer(
     operation: &Operation,
     portal: &Portal,
     sent: Result<Answer, Failure>,
@@ -19,25 +19,7 @@ pub(super) fn answer(
 ) -> io::Result<ExitCode> {
     let answer = match sent {
         Ok(answer) => answer,
-        Err(failure) => {
-            let (code, message) = match failure {
-                Failure::Unreachable(error) => (
-                    "Unreachable",
-                    format!(
-                        "Azure Double isn't answering at {} ({error}). Start it with 'azure-double start', or pass --portal with the portal address it prints.",
-                        portal.url
-                    ),
-                ),
-                Failure::NoAnswer(error) => (
-                    "NoAnswer",
-                    format!(
-                        "Something at {} accepted the connection but didn't answer as Azure Double does ({error}). Pass --portal with the portal address 'azure-double start' prints.",
-                        portal.url
-                    ),
-                ),
-            };
-            return error(code, &message, json);
-        }
+        Err(failure) => return unanswered(portal, failure, json),
     };
     if !(200..300).contains(&answer.status) {
         return refused(portal, &answer, json);
@@ -62,8 +44,37 @@ pub(super) fn answer(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Prints why a request to `portal` got no answer.
+pub(in crate::cli) fn unanswered(
+    portal: &Portal,
+    failure: Failure,
+    json: bool,
+) -> io::Result<ExitCode> {
+    let (code, message) = match failure {
+        Failure::Unreachable(error) => (
+            "Unreachable",
+            format!(
+                "Azure Double isn't answering at {} ({error}). Start it with 'azure-double start', or pass --portal with the portal address it prints.",
+                portal.url
+            ),
+        ),
+        Failure::NoAnswer(error) => (
+            "NoAnswer",
+            format!(
+                "Something at {} accepted the connection but didn't answer as Azure Double does ({error}). Pass --portal with the portal address 'azure-double start' prints.",
+                portal.url
+            ),
+        ),
+    };
+    error(code, &message, json)
+}
+
 /// Prints the error Azure Double answered with.
-fn refused(portal: &Portal, answer: &Answer, json: bool) -> io::Result<ExitCode> {
+pub(in crate::cli) fn refused(
+    portal: &Portal,
+    answer: &Answer,
+    json: bool,
+) -> io::Result<ExitCode> {
     let body = serde_json::from_slice::<Value>(&answer.body).ok();
     let reported = body.as_ref().and_then(|body| {
         let error = body.get("error")?;
@@ -89,7 +100,7 @@ fn refused(portal: &Portal, answer: &Answer, json: bool) -> io::Result<ExitCode>
 }
 
 /// Prints an error as `Code: message`, or as the API's JSON error with `--output json`.
-fn error(code: &str, message: &str, json: bool) -> io::Result<ExitCode> {
+pub(in crate::cli) fn error(code: &str, message: &str, json: bool) -> io::Result<ExitCode> {
     let text = if json {
         format!(
             "{}\n",

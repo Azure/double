@@ -14,14 +14,14 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[path = "support/https.rs"]
 mod support;
 
 use support::{
     BIN, HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port,
-    https_request,
+    https_request, manage,
 };
 
 const LOGIN: &str = "login.microsoftonline.com";
@@ -388,6 +388,108 @@ fn one_https_listener() -> [&'static str; 13] {
         "--output",
         "json",
     ]
+}
+
+/// `host name list` names each HTTPS listener whose origin has a public DNS name, in the order of
+/// the listeners, and then each name a provider gives, so `hosts apply` can point those names at
+/// the listeners. A listener at `localhost` or at an IP address needs no entry, so it isn't
+/// listed.
+#[test]
+fn host_names_list_the_public_names_of_https_origins() {
+    let state = Scratch::new("host-names");
+    let operator = OperatorAuthority::new();
+    let login = operator.issue_files(&state, LOGIN);
+    let graph = operator.issue_files(&state, GRAPH);
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-origin",
+            "https://login.microsoftonline.com:0",
+            "--graph-origin",
+            "https://graph.microsoft.com:0",
+            "--key-vault-origin",
+            "https://127.0.0.1:0",
+            "--host-certificate",
+            &graph,
+            "--host-certificate",
+            &login,
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let portal = server.ready["endpoints"]["portal"]
+        .as_str()
+        .expect("an origin");
+    manage(
+        &state,
+        portal,
+        &[
+            "example", "item", "set", "--name", "contoso", "--value", "blue",
+        ],
+    );
+
+    assert_eq!(
+        manage(&state, portal, &["host", "name", "list"]),
+        json!([
+            { "name": LOGIN, "address": "127.0.0.1", "host": "authority" },
+            { "name": GRAPH, "address": "127.0.0.1", "host": "graph" },
+            { "name": "contoso.example.test", "address": "127.0.0.1", "host": "keyVault" },
+        ])
+    );
+}
+
+/// Each name maps to the address its listener listens on, so the entries `hosts apply` writes
+/// reach the listener after `start --bind`. A listener on every IPv4 address, `0.0.0.0`, is reached
+/// at `127.0.0.1`.
+#[test]
+fn host_names_map_to_the_address_the_listener_listens_on() {
+    for (scratch, bind, address) in [
+        ("host-names-bind-one", "127.0.0.2", "127.0.0.2"),
+        ("host-names-bind-every", "0.0.0.0", "127.0.0.1"),
+    ] {
+        let state = Scratch::new(scratch);
+        let login = OperatorAuthority::new().issue_files(&state, LOGIN);
+        let Some(server) = Server::start_https(
+            &state,
+            &[
+                "start",
+                "--portal-port",
+                "0",
+                "--resource-manager-port",
+                "0",
+                "--authority-origin",
+                "https://login.microsoftonline.com:0",
+                "--graph-port",
+                "0",
+                "--key-vault-port",
+                "0",
+                "--host-certificate",
+                &login,
+                "--bind",
+                bind,
+                "--output",
+                "json",
+            ],
+        ) else {
+            return;
+        };
+        let portal = server.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("an origin");
+
+        assert_eq!(
+            manage(&state, portal, &["host", "name", "list"]),
+            json!([{ "name": LOGIN, "address": address, "host": "authority" }]),
+            "--bind {bind}"
+        );
+    }
 }
 
 /// Sends one plain-HTTP request and returns whatever arrives before the connection closes.

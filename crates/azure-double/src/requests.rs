@@ -477,6 +477,8 @@ impl Provider for Requests {
 mod tests {
     use std::time::{Duration, SystemTime};
 
+    use azure_double_provider::Origins;
+
     use super::*;
 
     fn at(millis: u64) -> HostTime {
@@ -501,6 +503,7 @@ mod tests {
             operation: LIST,
             input,
             if_match: None,
+            origins: &Origins::default(),
         }) {
             Ok(Reply::List(records)) => records.into_iter().map(|record| record.fields).collect(),
             other => panic!("a list: {other:?}"),

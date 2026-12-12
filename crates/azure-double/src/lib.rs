@@ -9,6 +9,7 @@ mod banner;
 mod cli;
 mod faults;
 mod management;
+mod names;
 mod requests;
 mod server;
 mod utc;

@@ -25,5 +25,14 @@ rcgen = { version = "0.14.12", default-features = false }
 ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 
+[features]
+# Enables the test target that changes /etc/hosts, the system trust store, and port 443. Run it
+# only in a container with the network turned off.
+hosts-file = []
+
+[[test]]
+name = "hosts_file"
+required-features = ["hosts-file"]
+
 [lints]
 workspace = true
