@@ -122,20 +122,26 @@ pub enum Kind {
     /// `true` or `false`.
     Boolean,
     /// A JSON object, such as a file of records to import. The command line reads it from the
-    /// file its option names, or from standard input for `-`. It can't be a path field.
+    /// file its option names, from standard input for `-`, or from the option's value itself
+    /// when that starts with `{`. It can't be a path field.
     Document,
+    /// A JSON object whose values are strings, such as response headers. On the command line, the
+    /// option takes one `name=value` pair and repeats, once for each pair. It can't be a path
+    /// field.
+    Pairs,
 }
 
 impl Kind {
     /// The type's name in the listing and the reference: `string`, `integer`, `boolean`, or
-    /// `object`, as JSON Schema names them.
+    /// `object`, as JSON Schema names them. [`Kind::Document`] and [`Kind::Pairs`] are both
+    /// `object`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Text => "string",
             Self::Integer => "integer",
             Self::Boolean => "boolean",
-            Self::Document => "object",
+            Self::Document | Self::Pairs => "object",
         }
     }
 
@@ -147,6 +153,9 @@ impl Kind {
             Self::Integer => value.is_i64() || value.is_u64(),
             Self::Boolean => value.is_boolean(),
             Self::Document => value.is_object(),
+            Self::Pairs => value
+                .as_object()
+                .is_some_and(|pairs| pairs.values().all(Value::is_string)),
         }
     }
 }
@@ -199,6 +208,19 @@ impl Manage<'_> {
     #[must_use]
     pub fn document(&self, name: &str) -> Option<&Map<String, Value>> {
         self.input.get(name).and_then(Value::as_object)
+    }
+
+    /// Returns the name and value of each pair in the [`Kind::Pairs`] input field `name`, in
+    /// name order, or `None` when the call left it out.
+    #[must_use]
+    pub fn pairs(&self, name: &str) -> Option<Vec<(&str, &str)>> {
+        let pairs = self.input.get(name)?.as_object()?;
+        Some(
+            pairs
+                .iter()
+                .filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+                .collect(),
+        )
     }
 }
 
@@ -368,6 +390,24 @@ mod tests {
         assert!(Kind::Document.accepts(&serde_json::json!({ "beta": "red" })));
         assert!(!Kind::Document.accepts(&serde_json::json!(["beta"])));
         assert!(!Kind::Document.accepts(&Value::from("{}")));
+        assert!(Kind::Pairs.accepts(&serde_json::json!({ "a": "1", "b": "" })));
+        assert!(Kind::Pairs.accepts(&serde_json::json!({})));
+        assert!(!Kind::Pairs.accepts(&serde_json::json!({ "a": 1 })));
+        assert!(!Kind::Pairs.accepts(&serde_json::json!(["a=1"])));
+    }
+
+    #[test]
+    fn hosts_go_by_the_names_start_prints() {
+        use crate::Host;
+
+        for host in Host::ALL {
+            assert_eq!(Host::from_name(host.name()), Some(*host));
+        }
+        assert_eq!(
+            Host::from_name("RESOURCEMANAGER"),
+            Some(Host::ResourceManager)
+        );
+        assert_eq!(Host::from_name("imds"), None);
     }
 
     #[test]

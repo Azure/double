@@ -1,7 +1,7 @@
 //! Runs `start` with HTTPS origins in an executable that adds the example provider. It checks
 //! that each HTTPS listener reports the origin it's bound to, completes a TLS handshake with the
-//! certificate chosen by the server name the client sends, and serves the same routes it serves
-//! over plain HTTP.
+//! certificate chosen by the server name the client sends, serves the same routes it serves over
+//! plain HTTP, and answers with a fault rule the way a plain listener does.
 //!
 //! The clients are rustls clients that trust only the root a test names: the installation root
 //! that `azure-double certificate export` prints, or an operator's own root, as the acceptance
@@ -132,6 +132,81 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
         !answer.starts_with(b"HTTP/"),
         "an HTTPS listener doesn't answer plain HTTP: {answer:?}"
     );
+}
+
+/// A fault rule answers on an HTTPS listener the way it does on a plain one: before the route,
+/// over TLS, until its count runs out. The rule names the listener's host, not its transport.
+#[test]
+fn a_fault_rule_answers_over_https() {
+    let state = Scratch::new("fault-rule");
+    let server = Server::start(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--output",
+            "json",
+        ],
+    );
+    let endpoints = &server.ready["endpoints"];
+    let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
+    let portal = endpoints["portal"].as_str().expect("an origin");
+    // Microsoft documents IMDS's 410 without a body, so this body is the test's own.
+    let body = r#"{"error":"updating","error_description":"IMDS is going through updates."}"#;
+    let output = Command::new(BIN)
+        .args([
+            "fault",
+            "set",
+            "--name",
+            "imds",
+            "--host",
+            "resourceManager",
+            "--path",
+            "/metadata/identity/oauth2/token",
+            "--status",
+            "410",
+            "--body",
+            body,
+            "--count",
+            "1",
+            "--portal",
+            portal,
+        ])
+        .env("XDG_STATE_HOME", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let trusts_root = client(&[&export_root(&state)]);
+    let host = format!("localhost:{resource_manager}");
+    let path = "/metadata/identity/oauth2/token?api-version=2018-02-01";
+    let (status, head, answer) =
+        https_request(&trusts_root, resource_manager, "localhost", &host, path)
+            .expect("the Resource Manager listener answers over TLS");
+    assert_eq!(status, 410, "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    let answer: Value = serde_json::from_slice(&answer).expect("the body is JSON");
+    assert_eq!(answer, serde_json::from_str::<Value>(body).expect("JSON"));
+
+    let (status, head, answer) =
+        https_request(&trusts_root, resource_manager, "localhost", &host, path)
+            .expect("the Resource Manager listener answers over TLS");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(answer, b"example token");
 }
 
 /// The sign-in authority listener serves an operator's certificate for

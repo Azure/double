@@ -229,7 +229,8 @@ fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Par
         if !known {
             return refuse("Unexpected argument", arg, help);
         }
-        if seen.contains(&arg) {
+        let repeats = field.is_some_and(|field| field.kind == Kind::Pairs);
+        if seen.contains(&arg) && !repeats {
             return refuse("Repeated option", arg, help);
         }
         seen.push(arg);
@@ -240,15 +241,22 @@ fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Par
             return refuse("The value isn't UTF-8 text for", arg, help);
         };
         if let Some(field) = field {
-            if field.kind != Kind::Document {
-                values.push((*field, value.to_owned()));
-                continue;
-            }
-            match document(value) {
-                Ok(text) => values.push((*field, text)),
-                Err(problem) => {
-                    let problem = format!("{} {problem}, not", field.option());
-                    return refuse(&problem, OsStr::new(value), help);
+            match field.kind {
+                Kind::Document => match document(value) {
+                    Ok(text) => values.push((*field, text)),
+                    Err(problem) => {
+                        let problem = format!("{} {problem}, not", field.option());
+                        return refuse(&problem, OsStr::new(value), help);
+                    }
+                },
+                Kind::Pairs => {
+                    if let Err(problem) = add_pair(&mut values, field, value) {
+                        let problem = format!("{} {problem}", field.option());
+                        return refuse(&problem, OsStr::new(value), help);
+                    }
+                }
+                Kind::Text | Kind::Integer | Kind::Boolean => {
+                    values.push((*field, value.to_owned()));
                 }
             }
         } else if arg == "--if-match" {
@@ -294,15 +302,22 @@ fn version(value: &str) -> String {
     }
 }
 
-/// Reads a document field's JSON from the file `path`, or from standard input for `-`. Returns the
-/// text without a leading byte order mark, which some Windows editors and shells write, or what is
-/// wrong with it.
-fn document(path: &str) -> Result<String, String> {
-    let read = if path == "-" {
+/// Reads a document field's JSON from the value itself when it starts with `{`, from standard
+/// input for `-`, and otherwise from the file the value names. Returns the text without a leading
+/// byte order mark, which some Windows editors and shells write, or what is wrong with it.
+fn document(value: &str) -> Result<String, String> {
+    let inline = value.trim_start();
+    if inline.starts_with('{') {
+        return match serde_json::from_str::<Value>(inline) {
+            Ok(_) => Ok(inline.to_owned()),
+            Err(error) => Err(format!("needs valid JSON ({error})")),
+        };
+    }
+    let read = if value == "-" {
         let mut text = String::new();
         io::stdin().lock().read_to_string(&mut text).map(|_| text)
     } else {
-        fs::read_to_string(path)
+        fs::read_to_string(value)
     };
     let text = read.map_err(|error| format!("needs a readable JSON file ({error})"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -312,11 +327,38 @@ fn document(path: &str) -> Result<String, String> {
     }
 }
 
+/// Adds one `name=value` pair to a pairs field's JSON object, which the field's first pair starts.
+/// Returns what is wrong with the pair, worded to follow the option's name.
+fn add_pair(values: &mut Vec<(Field, String)>, field: &Field, pair: &str) -> Result<(), String> {
+    let Some((name, value)) = pair.split_once('=').filter(|(name, _)| !name.is_empty()) else {
+        return Err("needs name=value, not".to_owned());
+    };
+    let index = values
+        .iter()
+        .position(|(given, _)| given.name == field.name);
+    let mut pairs: Map<String, Value> = index
+        .and_then(|index| serde_json::from_str(&values[index].1).ok())
+        .unwrap_or_default();
+    if pairs.contains_key(name) {
+        return Err(format!("names {name} twice, in"));
+    }
+    pairs.insert(name.to_owned(), Value::from(value));
+    let text = Value::Object(pairs).to_string();
+    match index {
+        Some(index) => values[index].1 = text,
+        None => values.push((*field, text)),
+    }
+    Ok(())
+}
+
 /// The JSON value for a field's option: a number or a boolean when the text is one and the field
-/// takes one, a document's JSON, and otherwise the text, for the server to accept or explain.
+/// takes one, a document's or pairs field's JSON, and otherwise the text, for the server to
+/// accept or explain.
 fn typed(kind: Kind, value: &str) -> Value {
     match kind {
-        Kind::Document => serde_json::from_str(value).unwrap_or_else(|_| json!(value)),
+        Kind::Document | Kind::Pairs => {
+            serde_json::from_str(value).unwrap_or_else(|_| json!(value))
+        }
         Kind::Integer => value
             .parse::<i64>()
             .map_or_else(|_| json!(value), Value::from),
@@ -369,10 +411,12 @@ fn command_help(operation: &Operation) -> String {
         } else {
             (format!("[{option}]"), "")
         };
-        let suffix = if field.kind == Kind::Document {
-            " Give a JSON file, or - for standard input."
-        } else {
-            ""
+        let suffix = match field.kind {
+            Kind::Document => {
+                " Give a JSON file, inline JSON that starts with {, or - for standard input."
+            }
+            Kind::Pairs => " Give each as name=value, and repeat the option for more than one.",
+            Kind::Text | Kind::Integer | Kind::Boolean => "",
         };
         usage_line.push(shown);
         options.push((option, format!("{prefix}{}{suffix}", field.summary)));

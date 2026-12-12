@@ -4,12 +4,16 @@
 //! segment, and two routes under `/example/items`, whose version is the `api-version` query
 //! parameter. On the Resource Manager listener it serves `/example/v1.0/origins`, which answers
 //! with the origin of every running host, so a test can see that a route reaches only its own
-//! host and that a provider learns where every host is. On the Key Vault listener it serves
-//! `/example/v1.0/host`, on the sign-in authority listener `/example/v1.0/authority/host`, and on
-//! the Microsoft Graph listener `/example/v1.0/graph/host`. Each answers with the request's `Host`
-//! header, so a test can see that a provider receives the host name a client used. It also adds
-//! the `example` command group, and five management operations that list, show, set, import, and
-//! delete items in its own store.
+//! host and that a provider learns where every host is. Also on the Resource Manager listener, it
+//! serves `/metadata/identity/oauth2/token`, the path of the managed-identity token endpoint of the
+//! Azure Instance Metadata Service (IMDS), and answers `example token`. It stands in for the
+//! managed-identity provider's route, so a test can check that a fault rule answers that path
+//! before the route does and that the route answers once the rule's count runs out. On the Key
+//! Vault listener it serves `/example/v1.0/host`, on the sign-in authority listener
+//! `/example/v1.0/authority/host`, and on the Microsoft Graph listener `/example/v1.0/graph/host`.
+//! Each answers with the request's `Host` header, so a test can see that a provider receives the
+//! host name a client used. It also adds the `example` command group, and five management
+//! operations that list, show, set, import, and delete items in its own store.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -32,6 +36,7 @@ const ECHO_BODY: &str = "echo-body";
 const ITEM_GET: &str = "item-get";
 const ITEM_PUT: &str = "item-put";
 const ORIGINS: &str = "origins";
+const IMDS_TOKEN: &str = "imds-token";
 const HOST_NAME: &str = "host-name";
 const AUTHORITY_HOST_NAME: &str = "authority-host-name";
 const GRAPH_HOST_NAME: &str = "graph-host-name";
@@ -85,6 +90,12 @@ impl Provider for Example {
                 path: "/example/v1.0/origins",
             },
             Route {
+                id: IMDS_TOKEN,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/metadata/identity/oauth2/token",
+            },
+            Route {
                 id: HOST_NAME,
                 host: Host::KeyVault,
                 method: Method::GET,
@@ -112,6 +123,7 @@ impl Provider for Example {
                 Bytes::copy_from_slice(word.as_bytes())
             }
             ECHO_BODY => call.request.body().clone(),
+            IMDS_TOKEN => Bytes::from_static(b"example token"),
             ITEM_GET => return items::get(call),
             ITEM_PUT => return items::put(call),
             HOST_NAME | AUTHORITY_HOST_NAME | GRAPH_HOST_NAME => call
