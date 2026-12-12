@@ -17,29 +17,19 @@ pub(crate) fn build_never_changes_an_expectation() {
         .names("build-the-fake: locked-not-implemented: rg-delete");
 }
 
-/// The evaluation runs the locked scenarios against the built product and nothing else, so it
-/// passes without any `faulty_examples`. An evaluation that still lists them is refused.
-pub(crate) fn evaluation_lists_no_faulty_examples() {
-    let tree = Tree::new("no-faulty");
+/// The evaluation holds only the fields its schema defines; an evaluation with another field is
+/// refused, and the refusal names the field.
+pub(crate) fn evaluation_refuses_an_unlisted_field() {
+    let tree = Tree::new("unlisted");
     let evaluation = fixture("check-and-repair");
-    assert!(
-        evaluation.get("faulty_examples").is_none(),
-        "{evaluation:#}"
-    );
     tree.check("check-and-repair", &evaluation)
         .passes("check-and-repair");
 
     let mut listed = fixture("check-and-repair");
-    listed["faulty_examples"] = json!({
-        "constants": { "result": "failed", "failing": ["rg-create-or-update"] }
-    });
+    listed["unlisted"] = json!({ "result": "failed" });
     let refused = tree.check("check-and-repair", &listed);
     refused.names("check-and-repair: schema-invalid: /: ");
-    assert!(
-        refused.stderr.contains("faulty_examples"),
-        "{}",
-        refused.stderr
-    );
+    assert!(refused.stderr.contains("unlisted"), "{}", refused.stderr);
 }
 
 /// A locked scenario that didn't pass against the product fails the evaluation.
