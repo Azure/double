@@ -94,3 +94,7 @@ Return to the checkout root in the same shell and run `cargo test --locked -p fa
 ## Check a packaged service
 
 The [acceptance check](checks/acceptance/README.md) runs a suite's released clients, unchanged, against a packaged product with no external network, and reports each required scenario's outcome. Each required scenario must first trace to a case in the [specification pack](schemas/README.md) that cites its public source and names the client release it targets.
+
+## Check runner recovery
+
+The [workflows check](checks/workflows/README.md) plays fixture cases against the factory runner and fails each case where the runner gives a different answer or records a different transition, repair task, or reused result than the case states. Run it after changing the runner or a workflow's recovery rules.

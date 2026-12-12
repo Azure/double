@@ -1,0 +1,22 @@
+{
+  "description": "Asking for the next step again after a dispatch returns the same work order and reserves nothing more.",
+  "budget": 10,
+  "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
+  "actions": [
+    {"run": {"argv": ["git", "init", "--quiet"]}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1, "reserved": 2}}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1, "reserved": 2}}},
+    {"budget": {"spent": 0, "reserved": 2}},
+    {"submit": {"step": "plan", "output": "workdir/plan.json", "spent": 2, "passed": true}},
+    {"next": {"dispatch": {"step": "write", "attempt": 1, "reserved": 3}}},
+    {"next": {"dispatch": {"step": "write", "attempt": 1, "reserved": 3}}},
+    {"budget": {"spent": 2, "reserved": 3}},
+    {"submit": {"step": "write", "output": "files/change-plain.json", "spent": 3, "passed": true}},
+    {"next": "complete"},
+    {"next": "complete"},
+    {"budget": {"spent": 6, "reserved": 0}},
+    {"run": {"argv": ["git", "rev-list", "--count", "HEAD"], "stdout": "1"}}
+  ],
+  "transitions": ["plan -> write", "write -> publish", "publish -> complete"],
+  "repairs": []
+}

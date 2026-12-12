@@ -1,0 +1,17 @@
+{
+  "description": "The plan fails its check on both allowed attempts, so the run stops for diagnosis without publishing.",
+  "budget": 10,
+  "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
+  "actions": [
+    {"run": {"argv": ["git", "init", "--quiet"]}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1}}},
+    {"submit": {"step": "plan", "output": "files/wrong-plan.json", "spent": 2, "passed": false}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 2}}},
+    {"submit": {"step": "plan", "output": "files/wrong-plan.json", "spent": 2, "passed": false}},
+    {"next": {"blocked": {"cause": "attempts", "step": "plan", "role": "Noor"}}},
+    {"budget": {"spent": 4, "reserved": 0}},
+    {"run": {"argv": ["git", "rev-parse", "--verify", "--quiet", "HEAD"], "exit": 1}}
+  ],
+  "transitions": ["plan -> plan (failed)", "plan -> plan (failed)"],
+  "repairs": ["plan#1 -> Sage", "plan#2 -> Sage"]
+}

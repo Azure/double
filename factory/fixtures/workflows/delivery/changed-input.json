@@ -1,0 +1,23 @@
+{
+  "description": "A changed style reuses the paid plan, writes a new change, and publishes it again. Supplying the same style again changes nothing.",
+  "budget": 12,
+  "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
+  "actions": [
+    {"run": {"argv": ["git", "init", "--quiet"]}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1, "reserved": 2}}},
+    {"submit": {"step": "plan", "output": "workdir/plan.json", "spent": 2, "passed": true}},
+    {"next": {"dispatch": {"step": "write", "attempt": 1, "reserved": 3}}},
+    {"submit": {"step": "write", "output": "files/change-plain.json", "spent": 3, "passed": true}},
+    {"next": "complete"},
+    {"supply": {"input": "style", "file": "files/style-bold.txt", "changed": true}},
+    {"next": {"dispatch": {"step": "write"}}},
+    {"submit": {"step": "write", "output": "files/change-bold.json", "spent": 3, "passed": true}},
+    {"next": "complete"},
+    {"supply": {"input": "style", "file": "files/style-bold.txt", "changed": false}},
+    {"next": "complete"},
+    {"budget": {"spent": 10, "reserved": 0}},
+    {"run": {"argv": ["git", "rev-list", "--count", "HEAD"], "stdout": "2"}}
+  ],
+  "transitions": ["plan -> write", "write -> publish", "publish -> complete", "plan -> write (reused)", "write -> publish", "publish -> complete"],
+  "repairs": []
+}
