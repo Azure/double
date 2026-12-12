@@ -85,7 +85,7 @@ GitHub reads contributor guidelines, the code of conduct, the security policy, a
 - A documentation file counts for a package when it's in that package or in a package that contains it. A change to the repository's own README counts for every package. A change to another package's README doesn't.
 - A test file counts for a package when it's in that package or in a package between it and the repository root. A test in the repository root package counts only for root code, so a change to root fixtures doesn't satisfy a package inside the root.
 
-**Other changes** lists every remaining changed file, such as manifests, lockfiles, the root `CHANGELOG.md`, and data, and any test or documentation file that no code change uses.
+**Other changes** lists every remaining changed file, such as manifests, lockfiles, the root `CHANGELOG.md`, and data, and any test or documentation file that no code change uses. Deleted tests and documentation appear here with the label `deleted` and don't count as updates. An added replacement can count under **Code changes**.
 
 The layout is fixed: the same headings in the same order, and one `- ` line for each file, so an agent reads the report as reliably as a person does. The exit code carries the result.
 

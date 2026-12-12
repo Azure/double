@@ -58,8 +58,9 @@ impl Review {
     /// package when it sits in the package or in a package that contains it, so a change to the
     /// repository's own README counts for every package. A test in the repository root package
     /// counts only for root code, because root test data, such as another check's fixtures,
-    /// doesn't test a package inside the root. Rule files are listed for maintainer review and
-    /// never count as tests or documentation.
+    /// doesn't test a package inside the root. Deleted tests and documentation are listed as
+    /// other changes. Rule files are listed for maintainer review and never count as tests or
+    /// documentation.
     pub fn new(changes: &[Change], packages: &BTreeSet<String>) -> Self {
         let mut rules = Vec::new();
         let mut code: Vec<Package> = Vec::new();
@@ -84,8 +85,10 @@ impl Review {
                         docs: Vec::new(),
                     }),
                 },
-                Kind::Test | Kind::Docs => support.push((change, class.kind, package)),
-                Kind::Other => {}
+                Kind::Test | Kind::Docs if change.status != "deleted" => {
+                    support.push((change, class.kind, package));
+                }
+                Kind::Test | Kind::Docs | Kind::Other => {}
             }
         }
         code.sort_by(|a, b| a.directory.cmp(&b.directory));

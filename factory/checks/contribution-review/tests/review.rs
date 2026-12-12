@@ -250,6 +250,63 @@ fn code_has_tests_and_docs() {
     );
 }
 
+/// A deleted test or document is not an update, and an added replacement is.
+#[test]
+fn deleted_tests_and_docs_do_not_count_as_updates() {
+    let repo = project("deleted-evidence");
+    repo.git(&["rm", "--quiet", TEST.0, DOCS.0]);
+    repo.commit(&[CODE]);
+
+    let (out, report) = repo.review("base", "HEAD");
+    assert_eq!(out.status.code(), Some(1), "{report}");
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+    let code = section(&report, "Code changes");
+    assert!(code.contains(&"- Tests: none"), "{report}");
+    assert!(code.contains(&"- Documentation: none"), "{report}");
+    assert!(
+        code.contains(&"- Result: incomplete, missing a test update and a documentation update."),
+        "{report}"
+    );
+    assert_deleted_evidence_is_listed(&report);
+}
+
+#[test]
+fn added_replacements_count_but_deleted_paths_do_not() {
+    let repo = project("replacement-evidence");
+    repo.git(&["rm", "--quiet", TEST.0, DOCS.0]);
+    repo.commit(&[
+        CODE,
+        ("crates/widget/tests/count_updated.rs", TEST.1),
+        ("crates/widget/usage.md", DOCS.1),
+    ]);
+
+    let (out, report) = repo.review("base", "HEAD");
+    assert_eq!(out.status.code(), Some(0), "{report}");
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+    let code = section(&report, "Code changes");
+    assert!(
+        code.contains(&"- Tests: `crates/widget/tests/count_updated.rs`"),
+        "{report}"
+    );
+    assert!(
+        code.contains(&"- Documentation: `crates/widget/usage.md`"),
+        "{report}"
+    );
+    assert_deleted_evidence_is_listed(&report);
+}
+
+fn assert_deleted_evidence_is_listed(report: &str) {
+    let other = section(report, "Other changes");
+    assert!(
+        other.contains(&"- `crates/widget/tests/count.rs` (deleted)"),
+        "{report}"
+    );
+    assert!(
+        other.contains(&"- `crates/widget/README.md` (deleted)"),
+        "{report}"
+    );
+}
+
 /// A test in the repository root package tests root code, not the code of a package inside it.
 #[test]
 fn root_tests_count_only_for_root_code() {
