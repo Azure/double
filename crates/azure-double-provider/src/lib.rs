@@ -42,8 +42,9 @@ pub struct Route {
     /// The method the route answers. Another method on a matching path gets 405.
     pub method: http::Method,
     /// The path template. Segments are separated by `/`. A segment written `{name}` captures any
-    /// non-empty segment; every other segment matches only itself. The query string is not part of
-    /// the match. When a service puts its API version in the path, the version is a literal
+    /// non-empty segment; every other segment matches only itself, in any ASCII case on the
+    /// [`Host::ResourceManager`] host, whose contract compares the names in a URL without regard to
+    /// case, and in its own case on every other host. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
     /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
     /// a route. When a service sends the version as a query parameter, the provider reads it from
     /// the request and answers an unsupported version itself.
@@ -52,8 +53,8 @@ pub struct Route {
 
 impl Route {
     /// Matches `path` against the template and returns the captured segments in template order,
-    /// or `None` if the path doesn't match. Captured segments are returned as sent, still
-    /// percent-encoded.
+    /// or `None` if the path doesn't match. Captured segments are returned as sent, in their own
+    /// case and still percent-encoded.
     #[must_use]
     pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
         let mut template = self.path.split('/');
@@ -69,12 +70,24 @@ impl Route {
                     {
                         Some(_) if segment.is_empty() => return None,
                         Some(name) => captured.push((name, segment)),
-                        None if pattern != segment => return None,
+                        None if !self.literal_matches(pattern, segment) => return None,
                         None => {}
                     }
                 }
                 _ => return None,
             }
+        }
+    }
+
+    /// Whether the request segment `segment` matches the template's literal segment `pattern`.
+    /// Resource Manager stores and compares "names of entities in the URL" without regard to case
+    /// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
+    /// and its released clients send `resourcegroups` where its specification writes
+    /// `resourceGroups`. No other host's contract says so, so their literals keep their case.
+    fn literal_matches(&self, pattern: &str, segment: &str) -> bool {
+        match self.host {
+            Host::ResourceManager => pattern.eq_ignore_ascii_case(segment),
+            _ => pattern == segment,
         }
     }
 }
@@ -99,6 +112,12 @@ pub enum Host {
     /// Microsoft Graph, the API for directory objects such as users, groups, and applications.
     /// The Azure CLI calls this endpoint `--endpoint-microsoft-graph-resource-id`.
     Graph,
+    /// Azure Key Vault, which stores secrets, keys, and certificates. A client reaches each vault
+    /// at its own host name: the vault's name followed by the Key Vault DNS suffix, which the
+    /// Azure CLI calls `--suffix-keyvault-dns`. The suffix that `azure-double start` prints is
+    /// `.vault.localhost:<port>`, so a provider tells the vaults apart by the request's `Host`
+    /// header.
+    KeyVault,
 }
 
 /// The origin at which each running host is reached, such as `http://127.0.0.1:7401/`.
@@ -183,4 +202,38 @@ pub fn usage_error(problem: &str, argument: &OsStr, help: &str) -> io::Result<Ex
         argument.escape_debug()
     )?;
     Ok(ExitCode::from(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, Route};
+
+    fn route(host: Host) -> Route {
+        Route {
+            id: "resource-group",
+            host,
+            method: http::Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+        }
+    }
+
+    #[test]
+    fn a_resource_manager_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
+        let captured =
+            route(Host::ResourceManager).capture("/SUBSCRIPTIONS/Sub-A/resourcegroups/MyGroup");
+        assert_eq!(
+            captured,
+            Some(vec![
+                ("subscriptionId", "Sub-A"),
+                ("resourceGroupName", "MyGroup")
+            ])
+        );
+    }
+
+    #[test]
+    fn a_literal_on_another_host_matches_only_its_own_case() {
+        let route = route(Host::Graph);
+        assert_eq!(route.capture("/subscriptions/s/resourcegroups/g"), None);
+        assert!(route.capture("/subscriptions/s/resourceGroups/g").is_some());
+    }
 }

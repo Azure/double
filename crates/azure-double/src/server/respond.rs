@@ -65,7 +65,10 @@ impl Served {
                     let response = self.portal(request.method(), request.uri().path());
                     return answer_unread(request, response).await;
                 }
-                Found::Nothing => return answer_unread(request, not_found()).await,
+                Found::Nothing => {
+                    let response = not_implemented(request.method(), request.uri().path());
+                    return answer_unread(request, response).await;
+                }
             };
         let (parts, mut body) = request.into_parts();
         if waits_to_send_too_much(&parts.headers) {
@@ -199,6 +202,26 @@ fn too_large() -> Response<Full<Bytes>> {
 
 fn not_found() -> Response<Full<Bytes>> {
     text(StatusCode::NOT_FOUND, "Not found.\n")
+}
+
+/// Answers a request on a service listener that no route serves: `501` with an error in the
+/// format that Azure services use, `{"error":{"code":...,"message":...}}`, naming the method and
+/// path. A `404` would tell a client that the resource doesn't exist, and some clients act on
+/// that: `az group exists` prints `false`. azure-core doesn't retry `501`, so a client reports it
+/// at once.
+fn not_implemented(method: &Method, path: &str) -> Response<Full<Bytes>> {
+    let body = serde_json::json!({
+        "error": {
+            "code": "NotImplemented",
+            "message": format!("Azure Double doesn't emulate {method} {path}."),
+        }
+    });
+    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
+    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
 }
 
 fn text(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {

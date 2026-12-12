@@ -216,6 +216,7 @@ fn start_help_lists_each_listener_option_and_its_default() {
         ("--resource-manager-port <port>", "7401"),
         ("--authority-port <port>", "7402"),
         ("--graph-port <port>", "7403"),
+        ("--key-vault-port <port>", "7404"),
     ] {
         let line = help
             .lines()
@@ -263,6 +264,14 @@ fn start_rejects_invalid_arguments_with_its_help() {
         (
             &["start", "--graph-port", "7400"],
             "--portal-port and --graph-port both choose port \"7400\"",
+        ),
+        (
+            &["start", "--key-vault-port", "7403"],
+            "--graph-port and --key-vault-port both choose port \"7403\"",
+        ),
+        (
+            &["start", "--key-vault-port", "vault"],
+            "Invalid port \"vault\"",
         ),
     ] {
         let output = run(args);
