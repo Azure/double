@@ -18,6 +18,7 @@
 mod coverage;
 mod late;
 mod proof;
+mod record;
 mod run;
 mod scenarios;
 mod schema;
@@ -158,6 +159,7 @@ fn check_step(
 ) -> Result<Vec<Defect>, String> {
     let schema = workflow::output_schema(workflow, step)?;
     let mut defects = Vec::new();
+    let retained = output;
     let output = match read_json(output)? {
         Ok(value) => value,
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
@@ -204,13 +206,41 @@ fn check_step(
             ));
         }
         "run-acceptance" => {
+            // Every contract proves implemented claims. A pinned run passes no inputs here, so
+            // the check reads what the run accepted from its record, and fails without it.
+            let needed = [
+                "check-and-repair",
+                "write-and-validate-scenarios",
+                "build-the-fake",
+            ];
+            let given: Vec<&str> = needed.into_iter().filter(|n| input(n).is_none()).collect();
+            let recorded = record::accepted(retained, &given);
+            let find = |name: &str| {
+                input(name).or_else(|| {
+                    recorded
+                        .iter()
+                        .find(|(step, _)| step == name)
+                        .map(|(_, value)| value)
+                })
+            };
+            let absent: Vec<&str> = needed.into_iter().filter(|n| find(n).is_none()).collect();
+            if !absent.is_empty() {
+                defects.push(defect(
+                    "proof-inputs-missing",
+                    format!(
+                        "{}: pass each with `--input`, or validate the output where its run's \
+                         record retains it",
+                        absent.join(", ")
+                    ),
+                ));
+            }
             let found = late::accept(
                 &output,
-                input("check-and-repair"),
-                input("write-and-validate-scenarios"),
+                find("check-and-repair"),
+                find("write-and-validate-scenarios"),
             );
-            if current && found.is_empty() {
-                defects.extend(proof::check(&output, input("build-the-fake")));
+            if found.is_empty() && absent.is_empty() {
+                defects.extend(proof::check(&output, find("build-the-fake")));
             }
             defects.extend(found);
         }

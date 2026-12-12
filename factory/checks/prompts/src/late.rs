@@ -27,9 +27,9 @@ fn named_test(test: &str) -> bool {
         && !test.contains(char::is_whitespace)
 }
 
-/// The build implements every locked scenario as written and nothing that isn't locked. Under
-/// the current contract, every scenario left unimplemented says why, and every implemented one
-/// names its own tests.
+/// The build implements every locked scenario as written and nothing that isn't locked, and
+/// every implemented scenario names its own tests under every contract. Under the current
+/// contract, every scenario left unimplemented also says why.
 pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     let Some(scenarios) = scenarios else {
@@ -57,7 +57,7 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> 
         if current && !implemented && text(entry, "reason").trim().is_empty() {
             defects.push(defect("reason-missing", id));
         }
-        if current && implemented {
+        if implemented {
             for test in items(entry, "tests").iter().filter_map(Value::as_str) {
                 if !named_test(test) {
                     defects.push(defect("test-unnamed", format!("{id}: {test}")));

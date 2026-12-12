@@ -2,10 +2,10 @@
 //! the built fake: acceptance runs them, and a control product that answers nothing fails them.
 use crate::{
     adapter::script_acceptance,
-    support::{Tree, fixture, scenario},
+    support::{Tree, WORKFLOW, fixture, scenario},
 };
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::PathBuf};
 
 /// A crate-wide command proves nothing about one scenario; each claim names its own tests.
 pub(crate) fn implemented_claim_names_its_test() {
@@ -25,6 +25,80 @@ fn entry<'a>(list: &'a mut Value, id: &str) -> &'a mut Value {
         .iter_mut()
         .find(|entry| entry["id"] == id)
         .unwrap()
+}
+
+/// A run store as the runner keeps one: each earlier step's accepted output, and the record
+/// that cites them. Returns where the runner retains `run-acceptance`'s output.
+fn store(tree: &Tree, run: &str) -> PathBuf {
+    let dir = tree.root.join("state").join("runs").join(run);
+    let mut results = Vec::new();
+    for (attempt, step) in [
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "check-and-repair",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cited = format!("runs/{run}/steps/{step}/1/output.json");
+        let path = tree.root.join("state").join(&cited);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, fixture(step).to_string()).unwrap();
+        results.push(json!({
+            "step": step, "attempt": attempt + 1, "inputs": {}, "output": cited,
+            "validation": [], "passed": true, "next": "", "spent": 0
+        }));
+    }
+    fs::create_dir_all(dir.join("record")).unwrap();
+    let record = json!({ "run": run, "results": results });
+    fs::write(dir.join("record").join("7.json"), record.to_string()).unwrap();
+    let output = dir.join("steps/run-acceptance/1/output.json");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    output
+}
+
+/// Checks `report` as a run pinned to the first workflow validates `run-acceptance`: with the
+/// output alone, no inputs and no contract.
+fn pinned_acceptance(tree: &Tree, output: &PathBuf, report: &Value) -> crate::support::Checked {
+    fs::write(output, report.to_string()).unwrap();
+    let args = [
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "run-acceptance",
+        "--output",
+    ];
+    let mut args = args.to_vec();
+    args.push(output.to_str().unwrap());
+    tree.prompts(&args)
+}
+
+/// A run pinned to the first workflow is held to the same proof. Its build names each claim's
+/// tests, and its `run-acceptance` validation, which passes only the output, reads the build
+/// and the evaluation the run accepted from the run's record.
+pub(crate) fn pinned_runs_prove_implemented_claims() {
+    let tree = Tree::new("pinned-proof");
+    let mut build = fixture("build-the-fake");
+    scenario(&mut build, "rg-delete")["tests"] =
+        json!(["cargo test -p azure-double-resource-groups"]);
+    tree.check_pinned("build-the-fake", &build, &[]).names(
+        "build-the-fake: test-unnamed: rg-delete: cargo test -p azure-double-resource-groups",
+    );
+
+    let output = store(&tree, "pinned-1");
+    pinned_acceptance(&tree, &output, &fixture("run-acceptance")).passes("run-acceptance");
+    let mut stub = fixture("run-acceptance");
+    entry(&mut stub["control"]["scenarios"], "rg-delete")["outcome"] = json!("passed");
+    pinned_acceptance(&tree, &output, &stub)
+        .names("run-acceptance: implemented-unreached: rg-delete");
+    let mut untested = fixture("run-acceptance");
+    entry(&mut untested["scenarios"], "rg-delete")["tests"] = json!([]);
+    pinned_acceptance(&tree, &output, &untested)
+        .names("run-acceptance: implemented-untested: rg-delete");
+
+    let outside = tree.root.join("files").join("run-acceptance.json");
+    pinned_acceptance(&tree, &outside, &fixture("run-acceptance"))
+        .names("run-acceptance: proof-inputs-missing: ");
 }
 
 /// An accepted report backs each implemented claim with a passed result that ran the claim's
