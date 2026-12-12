@@ -115,12 +115,7 @@ static partial class Acceptance
     Document["applications"]![0]!["publicClient"] = new JsonObject { ["redirectUris"] = new JsonArray(callback) };
     await Import();
     var application = PublicClientApplicationBuilder.Create(Client).WithAuthority(Authority).WithRedirectUri(callback).Build();
-    using var playwright = await Microsoft.Playwright.Playwright.CreateAsync();
-    await using var browser = await playwright.Chromium.LaunchAsync(new()
-    {
-      Headless = true,
-      ExecutablePath = Environment.GetEnvironmentVariable("CHROMIUM_EXECUTABLE")
-    });
+    await using var context = await Browser.NewContextAsync();
     string? nonce = null;
     Task? browserTask = null;
     var options = new SystemWebViewOptions
@@ -136,7 +131,7 @@ static partial class Acceptance
       Phase = "public-client authorization page";
       var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
       if (query.TryGetValue("nonce", out var requestedNonce)) nonce = requestedNonce.ToString();
-      var page = await browser.NewPageAsync();
+      var page = await context.NewPageAsync();
       await page.GotoAsync(uri.ToString());
       await page.Locator("#username").FillAsync($"member@{Domain}");
       await page.Locator("#password").FillAsync(Password);

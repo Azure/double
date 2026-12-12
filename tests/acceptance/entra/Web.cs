@@ -148,12 +148,8 @@ static partial class Acceptance
         await application.StartAsync();
         try
         {
-            using var playwright = await Playwright.CreateAsync();
-            await using var browser = await playwright.Chromium.LaunchAsync(new()
-            {
-                Headless = true, ExecutablePath = Environment.GetEnvironmentVariable("CHROMIUM_EXECUTABLE")
-            });
-            var page = await browser.NewPageAsync();
+            await using var context = await Browser.NewContextAsync();
+            var page = await context.NewPageAsync();
             page.Request += (_, request) =>
             {
                 if (request.Url.Contains("/oauth2/v2.0/authorize?"))

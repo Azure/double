@@ -26,6 +26,8 @@ mod respond;
 mod scopes;
 mod signing;
 mod tenancy;
+#[cfg(test)]
+mod tests;
 mod versions;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
@@ -240,7 +242,7 @@ impl<D: DirectoryRead> Entra<D> {
             scopes: value(query, "scope").to_owned(),
             challenge: value(query, "code_challenge").to_owned(),
             nonce: query.get("nonce").cloned(),
-            expires: now + 600,
+            expires: now + 60,
         };
         let info = requests_client_info(query).then(|| tenancy::client_info(&grant.account));
         let code = opaque()?;
