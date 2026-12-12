@@ -29,6 +29,8 @@ use tokio_rustls::rustls::ServerConfig;
 mod assets;
 mod hosts;
 mod manage;
+#[cfg(test)]
+mod overlap;
 mod query;
 mod respond;
 mod routes;
