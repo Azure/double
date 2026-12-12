@@ -6,7 +6,10 @@
 //! with the origin of every running host, keyed by its name, so a test can see that a route
 //! reaches only its own host and that a provider learns where every host is. There too it serves
 //! `/example/v1.0/fetch?url=<url>`, which answers with what `Origins::fetch` returns for `url`,
-//! so a test can see a provider call another host with no setting of its own. Also on the Resource
+//! so a test can see a provider call another host with no setting of its own. Its
+//! `/example/v1.0/stored/{name}` routes there create and read items in the store its management
+//! operations keep, so a test can change and read its data with calls that run at the same time.
+//! Also on the Resource
 //! Manager listener, it serves `/metadata/identity/oauth2/token`, the path of the managed-identity
 //! token endpoint of the Azure Instance Metadata Service (IMDS), and answers `example token`, so a
 //! test can check that a fault rule answers that path before the route does and that the route
@@ -42,6 +45,7 @@ use serde_json::{Map, Value, json};
 
 mod items;
 mod manage;
+mod stored;
 
 const ECHO_WORD: &str = "echo-word";
 const ECHO_BODY: &str = "echo-body";
@@ -65,6 +69,11 @@ const DISCOVERY: &str = "/{tenant}/discovery/instance";
 /// [`Origins::fetch`] and answers with what it got, as a provider fetches the sign-in authority's
 /// signing keys.
 const FETCH: &str = "fetch";
+/// Resource Manager routes that create and read items in the store the management operations
+/// keep, so a test can send calls that change and read the provider's data at the same time.
+const STORED_CREATE: &str = "stored-create";
+const STORED_READ: &str = "stored-read";
+const STORED: &str = "/example/v1.0/stored/{name}";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -174,6 +183,18 @@ impl Provider for Example {
                 method: Method::GET,
                 path: "/example/v1.0/fetch",
             },
+            Route {
+                id: STORED_CREATE,
+                host: Host::ResourceManager,
+                method: Method::PUT,
+                path: STORED,
+            },
+            Route {
+                id: STORED_READ,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: STORED,
+            },
         ]
     }
 
@@ -204,6 +225,8 @@ impl Provider for Example {
             AUTHORITY_DISCOVERY => return discovery("authority", call),
             GRAPH_DISCOVERY => return discovery("graph", call),
             FETCH => return fetch(call),
+            STORED_CREATE => return stored::create(&self.items, call),
+            STORED_READ => return stored::read(&self.items, call),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
