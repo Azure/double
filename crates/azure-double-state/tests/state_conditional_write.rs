@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use azure_double_state::{
-    ForeignSnapshot, Precondition, PreconditionFailed, Snapshot, Store, Version,
+    ForeignSnapshot, Precondition, PreconditionFailed, PutRefused, Snapshot, Store, Version,
 };
 
 fn entries(snapshot: &Snapshot<&'static str>) -> Vec<(String, &'static str, Version)> {
@@ -212,4 +212,93 @@ fn concurrent_writers_with_one_version_have_one_winner() {
         store.get("account").map(|entry| entry.version),
         Some(winners[0])
     );
+}
+
+/// A check that refuses the entries a write would replace stores nothing and uses no version.
+#[test]
+fn a_refused_check_stores_nothing() {
+    let store = Store::new();
+    let first = store.put("a", "first", Precondition::None).unwrap();
+    let before = entries(&store.snapshot());
+
+    let refused = store.put_checked("b", "second", Precondition::Absent, |current| match current
+        .get("a")
+    {
+        Some(entry) => Err(*entry.value),
+        None => Ok(()),
+    });
+
+    assert_eq!(refused, Err(PutRefused::Check("first")));
+    assert_eq!(entries(&store.snapshot()), before);
+    let next = store.put("c", "third", Precondition::None);
+    assert_eq!(next, Ok(Version::new(first.get() + 1)));
+}
+
+/// The precondition is checked first, and a check that passes stores the value like a put.
+#[test]
+fn a_checked_put_keeps_the_precondition() {
+    let store = Store::new();
+    let first = store.put("a", "first", Precondition::None).unwrap();
+    let checked = |_: &Snapshot<&'static str>| Err::<(), _>("checked");
+
+    let stale = store.put_checked("a", "stale", Precondition::Absent, checked);
+    assert_eq!(
+        stale,
+        Err(PutRefused::Precondition(PreconditionFailed {
+            current: Some(first)
+        }))
+    );
+
+    let stored = store
+        .put_checked("a", "second", Precondition::Matches(first), |current| {
+            assert_eq!(current.get("a").map(|entry| *entry.value), Some("first"));
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert_eq!(read(&store, "a"), Some(("second", stored)));
+}
+
+/// Writers to different keys whose checks refuse any other key: the check runs again on the
+/// state each retry replaces, so exactly one writer stores its entry.
+#[test]
+fn concurrent_checked_writers_to_different_keys_have_one_winner() {
+    let store = Store::new();
+    let start = AtomicBool::new(false);
+    let keys = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+    let results: Vec<_> = thread::scope(|scope| {
+        let writers: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                let (store, start) = (&store, &start);
+                scope.spawn(move || {
+                    while !start.load(Ordering::Acquire) {
+                        std::hint::spin_loop();
+                    }
+                    store.put_checked(key, *key, Precondition::Absent, |current| {
+                        match current.iter().next() {
+                            Some((other, _)) => Err(other.to_owned()),
+                            None => Ok(()),
+                        }
+                    })
+                })
+            })
+            .collect();
+        start.store(true, Ordering::Release);
+        writers
+            .into_iter()
+            .map(|writer| writer.join().unwrap())
+            .collect()
+    });
+
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.len(), 1, "{results:?}");
+    let (winner, _) = snapshot.iter().next().unwrap();
+    for (key, result) in keys.iter().zip(&results) {
+        if *key == winner {
+            assert!(result.is_ok(), "{results:?}");
+        } else {
+            assert_eq!(result, &Err(PutRefused::Check(winner.to_owned())));
+        }
+    }
 }
