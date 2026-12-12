@@ -32,6 +32,10 @@ const NANO: u64 = 1_000_000_000;
 /// The exit code for a work order this program refuses before calling Copilot.
 const REFUSED: u8 = 2;
 
+/// The smallest `--max-ai-credits` Copilot accepts. Version 1.0.125 refuses a lower limit with
+/// "Use at least 30 AI credits." and does no work.
+const MINIMUM: u64 = 30;
+
 struct Options {
     copilot: String,
     plugin: PathBuf,
@@ -150,10 +154,23 @@ fn call(options: &Options) -> Result<Call, String> {
     let prompt = String::from_utf8(read(Path::new(prompt))?)
         .map_err(|error| format!("the prompt isn't UTF-8: {error}"))?;
     let output = PathBuf::from(field("output")?);
-    let credits = order["reserved"]
+    let reserved = order["reserved"]
         .as_u64()
-        .and_then(|reserved| reserved.checked_mul(options.per_unit))
         .ok_or("the work order has no spending reservation")?;
+    let credits = reserved
+        .checked_mul(options.per_unit)
+        .ok_or("the step's spending limit is too large")?;
+    if credits < MINIMUM {
+        let fix = if reserved == 0 {
+            String::new()
+        } else {
+            format!("set --credits-per-unit {} or ", MINIMUM.div_ceil(reserved))
+        };
+        return Err(format!(
+            "step `{step}` may spend {credits} AI credits, and Copilot needs a limit of at least \
+             {MINIMUM}; {fix}raise the step's spending limit"
+        ));
+    }
     let current = env::current_dir()
         .map_err(|error| format!("cannot read the working directory: {error}"))?;
     let plugin = current.join(&options.plugin);
