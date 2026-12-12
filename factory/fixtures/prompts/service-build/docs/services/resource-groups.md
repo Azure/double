@@ -55,4 +55,5 @@ $ curl -s "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resource
 
 ## Differences from Azure
 
-Deleting a resource group that still holds resources doesn't delete those resources, because the emulator has no resource types a group could hold.
+- Deleting a resource group that still holds resources deletes those resources too. The emulator has no resource types a group could hold, so it deletes only the group.
+- `rg-created-vs-existing`: no source shows which status Azure returns when a test creates a group that already exists, so the emulator doesn't implement that case yet.
