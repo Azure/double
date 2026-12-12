@@ -39,7 +39,7 @@ For each pinned client in `{input:select-scope}`:
 
 ## 5. Trace each chosen experience
 
-`{input:select-scope}` lists the experiences users will test and the choice made for each. For every experience whose choice is `emulate`, `local-runtime`, or `review-surface`, record in `experiences` the same `experience` text and the findings that show what a user observes. Each finding lists its sources.
+`{input:select-scope}` lists the experiences users will test and the choice made for each. For every experience whose choice is `emulate`, `local-runtime`, or `review-surface`, record in `experiences` the same `experience` text and the findings that show what a user observes. Each finding lists its sources. Each source starts with an `https://` URL or with the path of a file in this repository, such as `docs/design/ambient-conditions.md#time`; the `prompts` check refuses any other source.
 
 - `emulate`: the requests, responses, and state the surface exposes, from the contract and the client source.
 - `local-runtime`: what the double still owns around the runtime, such as the values the runtime reads from the platform and the endpoints it calls.
@@ -49,7 +49,7 @@ For example, an Azure App Service build that emulates `az webapp deploy` records
 
 ## 6. List every ambient condition
 
-`docs/design/ambient-conditions.md` defines the conditions that change what a client observes. For each one, record its effect on the selected operations, or exactly `no effect found`, and the sources you checked:
+`docs/design/ambient-conditions.md` defines the conditions that change what a client observes. For each one, record its effect on the selected operations, or exactly `no effect found`, and the sources you checked, each starting with an `https://` URL or the path of a file in this repository:
 
 - `time`: expiry, retention, scheduled work, token lifetime
 - `space`: region, location, the caller's network address

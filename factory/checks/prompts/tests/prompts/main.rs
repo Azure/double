@@ -45,6 +45,14 @@ const TESTS: &[(&str, fn())] = &[
         early::unsourced_ambient_condition_fails,
     ),
     (
+        "source_is_a_url_or_repository_path",
+        early::source_is_a_url_or_repository_path,
+    ),
+    (
+        "experience_source_is_located",
+        early::experience_source_is_located,
+    ),
+    (
         "chosen_experience_must_be_discovered",
         early::chosen_experience_must_be_discovered,
     ),

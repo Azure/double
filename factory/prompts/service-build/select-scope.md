@@ -33,7 +33,7 @@ Think through each experience a user will want to test: a deployment script, the
   - `review-surface`: a side effect that can't happen in a hermetic environment and that neither the data plane nor the control plane shows, such as an email. The double records it where the Azure portal, the Azure CLI, and the API can show it for review.
   - `not-emulated`: left out. Say why in `tradeoffs`.
 - `tradeoffs`: what the choice gains and costs, and the [design principle](../../../docs/design/principles.md) it applies, such as P3 (support only proven behavior) or P13 (evidence decides).
-- `sources`: the public pages that show the surface exists and how it behaves.
+- `sources`: the public pages that show the surface exists and how it behaves. Each source starts with the page's `https://` URL, or with the path of a file in this repository, such as `docs/design/principles.md`.
 
 A choice rests on the sources, not on what would be convenient to build. When the sources don't settle a choice, record it in `gaps`.
 

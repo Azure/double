@@ -103,6 +103,41 @@ pub(crate) fn unsourced_ambient_condition_fails() {
         .names("discover-behavior: ambient-unsourced: time");
 }
 
+/// Each source is an `https://` URL or a path in the repository. A slash alone, as in "n/a",
+/// or blank text locates nothing.
+pub(crate) fn source_is_a_url_or_repository_path() {
+    let tree = Tree::new("located");
+    for bad in ["n/a", " ", "https://", "notes/unwritten.md"] {
+        let mut discovery = fixture("discover-behavior");
+        discovery["ambient"]["time"]["sources"] = json!([bad]);
+        tree.check("discover-behavior", &discovery)
+            .names("discover-behavior: ambient-unsourced: time");
+    }
+    for good in [
+        "https://learn.microsoft.com/azure/azure-resource-manager/management/overview",
+        "docs/design/ambient-conditions.md#time",
+    ] {
+        let mut discovery = fixture("discover-behavior");
+        discovery["ambient"]["time"]["sources"] = json!([good]);
+        tree.check("discover-behavior", &discovery)
+            .passes("discover-behavior");
+    }
+}
+
+/// Every source of a scope experience and of a discovered experience's findings is a location.
+pub(crate) fn experience_source_is_located() {
+    let tree = Tree::new("experience-located");
+    let mut scope = fixture("select-scope");
+    scope["experiences"][0]["sources"] = json!(["n/a"]);
+    tree.check("select-scope", &scope)
+        .names("select-scope: experience-unsourced: ");
+
+    let mut discovery = fixture("discover-behavior");
+    discovery["experiences"][0]["findings"][0]["sources"] = json!(["n/a"]);
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: experience-unsourced: ");
+}
+
 pub(crate) fn chosen_experience_must_be_discovered() {
     let tree = Tree::new("experience");
     let mut discovery = fixture("discover-behavior");

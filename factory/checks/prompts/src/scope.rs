@@ -1,6 +1,7 @@
 //! Rules for the scope and discovery outputs that compare them with each other and the design.
 use crate::{Defect, defect};
 use serde_json::Value;
+use std::path::{Component, Path};
 
 /// The array at `key`, or nothing.
 pub(crate) fn items<'v>(value: &'v Value, key: &str) -> &'v [Value] {
@@ -24,6 +25,9 @@ pub(crate) fn select(scope: &Value) -> Vec<Defect> {
         .map(|entry| text(entry, "experience"))
         .collect();
     let mut defects = Vec::new();
+    for experience in items(scope, "experiences") {
+        experience_sourced(experience, std::slice::from_ref(experience), &mut defects);
+    }
     if !official {
         defects.extend(chosen.iter().map(|experience| {
             defect(
@@ -43,11 +47,42 @@ pub(crate) fn select(scope: &Value) -> Vec<Defect> {
     defects
 }
 
-/// Whether `source` names a location someone can open: a URL or a repository path.
+/// Whether `source` starts with a location someone can open: an `https://` URL with a host, or
+/// a path to a file in the repository, relative to its root, with an optional `#` fragment.
 fn located(source: &Value) -> bool {
-    source
-        .as_str()
-        .is_some_and(|source| source.contains("https://") || source.contains('/'))
+    let Some(location) = source.as_str().and_then(|s| s.split_whitespace().next()) else {
+        return false;
+    };
+    if let Some(rest) = location.strip_prefix("https://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        return host.contains('.') && !host.starts_with('.') && !host.ends_with('.');
+    }
+    let file = location.split('#').next().unwrap_or_default();
+    let path = Path::new(file);
+    !file.is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        && path.is_file()
+}
+
+/// Each `sources` entry of `entry` locates its source, and there is at least one.
+fn sourced(entry: &Value) -> bool {
+    let sources = items(entry, "sources");
+    !sources.is_empty() && sources.iter().all(located)
+}
+
+/// A defect for `experience` unless each of `entries` has sources that all name a location.
+fn experience_sourced(experience: &Value, entries: &[Value], defects: &mut Vec<Defect>) {
+    if !entries.iter().all(sourced) {
+        defects.push(defect(
+            "experience-unsourced",
+            format!(
+                "{}: each source is an https:// URL or a repository path",
+                text(experience, "experience")
+            ),
+        ));
+    }
 }
 
 /// The discovery covers the scope and every ambient condition the design lists.
@@ -66,12 +101,15 @@ pub(crate) fn discover(
                     "{anchor}: record its effect, or \"no effect found\" with the sources searched"
                 ),
             ));
-        } else if !items(condition, "sources").iter().any(located) {
+        } else if !sourced(condition) {
             defects.push(defect(
                 "ambient-unsourced",
-                format!("{anchor}: no source names a URL or path"),
+                format!("{anchor}: each source is an https:// URL or a repository path"),
             ));
         }
+    }
+    for experience in items(discovery, "experiences") {
+        experience_sourced(experience, items(experience, "findings"), &mut defects);
     }
     let Some(scope) = scope else {
         return defects;
