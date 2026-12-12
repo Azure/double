@@ -20,7 +20,7 @@ mod graph;
 fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
     vec![
-        Box::new(Entra::new()),
+        Box::new(Entra::new(Arc::clone(&directory))),
         Box::new(Management::new(Arc::clone(&directory))),
         Box::new(graph::Graph::with_clock(directory, clock.clone())),
     ]
