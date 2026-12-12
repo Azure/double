@@ -41,10 +41,9 @@ The [access-token claims reference](https://learn.microsoft.com/en-us/entra/iden
 | Setting | Meaning |
 | --- | --- |
 | `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override; otherwise Graph uses the runtime's authority listener origin |
-| `AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT` | The PEM root certificate for HTTPS authority discovery and key requests; required with an HTTPS authority |
 | `AZURE_DOUBLE_GRAPH_TIME` | Optional Unix seconds that stop Graph's clock at that instant; otherwise Graph follows the host clock |
 
-Use the [HTTPS listener options](cli.md) to supply a certificate for `graph.microsoft.com`. Keep client certificate validation enabled and configure trust only for the test process or its container.
+Use the [HTTPS listener options](cli.md) to supply a certificate for `graph.microsoft.com`. Graph reads an HTTPS authority's discovery document and signing keys with the same trust as every provider, described in [What Azure Double trusts](cli.md#what-azure-double-trusts), and needs no root setting of its own. Keep client certificate validation enabled and configure trust only for the test process or its container.
 
 ## Coverage
 

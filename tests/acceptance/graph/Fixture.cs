@@ -171,7 +171,6 @@ sealed class Fixture : IAsyncDisposable
             "--host-certificate", $"graph.microsoft.com={Path.Combine(temporary, "leaf.pem")},{Path.Combine(temporary, "key.pem")}",
             "--output", "json" }) info.ArgumentList.Add(argument);
       info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
-      info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT"] = Path.Combine(temporary, "root.pem");
       info.Environment["AZURE_DOUBLE_GRAPH_TIME"] = Now.ToString();
       info.Environment["XDG_STATE_HOME"] = temporary;
       info.Environment["LOCALAPPDATA"] = temporary;

@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use azure_double_ambient::{Clock, SystemClock};
 use azure_double_directory::{Directory, Tenant};
-use azure_double_provider::{Call, Host, Response, http};
+use azure_double_provider::{Call, Host, Origins, Response, http};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
-use rustls::pki_types::pem::PemObject;
 use serde_json::Value;
+use tokio_rustls::rustls::{ClientConnection, StreamOwned};
 
 pub(super) struct Identity {
     pub tenant: Arc<Tenant>,
@@ -60,18 +60,21 @@ fn validate(call: &Call<'_>, directory: &Directory) -> Option<Identity> {
         "2.0" => format!("{}/v2.0/.well-known/openid-configuration", tenant.id()),
         _ => return None,
     };
-    let discovery = authority_json(&format!(
-        "{}/{}",
-        authority.to_string().trim_end_matches('/'),
-        discovery_path
-    ))?;
+    let discovery = authority_json(
+        call.origins,
+        &format!(
+            "{}/{}",
+            authority.to_string().trim_end_matches('/'),
+            discovery_path
+        ),
+    )?;
     let keys_url = discovery["jwks_uri"].as_str()?;
     let advertised: http::Uri = keys_url.parse().ok()?;
     if advertised.scheme() != authority.scheme() || advertised.authority() != authority.authority()
     {
         return None;
     }
-    let keys = authority_json(keys_url)?;
+    let keys = authority_json(call.origins, keys_url)?;
     let key = keys["keys"].as_array()?.iter().find(|key| {
         key["kid"].as_str().is_some()
             && key["kid"] == header["kid"]
@@ -122,8 +125,8 @@ fn validate(call: &Call<'_>, directory: &Directory) -> Option<Identity> {
     })
 }
 
-fn authority_json(url: &str) -> Option<Value> {
-    match get_json(url) {
+fn authority_json(origins: &Origins, url: &str) -> Option<Value> {
+    match get_json(origins, url) {
         Ok(value) => Some(value),
         Err(error) => {
             let _ = writeln!(
@@ -160,42 +163,28 @@ pub(super) fn unauthorized(call: &Call<'_>) -> Response {
 trait Connection: Read + Write {}
 impl<T: Read + Write> Connection for T {}
 
-fn get_json(url: &str) -> Result<Value, Box<dyn std::error::Error>> {
+fn get_json(origins: &Origins, url: &str) -> Result<Value, Box<dyn std::error::Error>> {
     let uri: http::Uri = url.parse()?;
     let host = uri.host().ok_or("The authority URL needs a host.")?;
     let tls = match uri.scheme_str() {
-        Some("http") => false,
-        Some("https") => true,
+        Some("http") => None,
+        // Trust what Azure Double trusts, before connecting: in plain-HTTP mode nothing is
+        // trusted, so an HTTPS authority fails closed.
+        Some("https") => Some(origins.tls_client_config()?),
         _ => return Err("The authority URL needs HTTP or HTTPS.".into()),
     };
-    let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
+    let port = uri
+        .port_u16()
+        .unwrap_or(if tls.is_some() { 443 } else { 80 });
     // Runtime listeners bind IPv4 loopback. Preserve the configured name for HTTP and TLS,
     // without letting a missing local name mapping send a DNS query to another machine.
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let socket = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mut stream: Box<dyn Connection> = if tls {
-        let path = std::env::var("AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT")
-            .map_err(|error| format!("Set AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT to the local authority's PEM root certificate: {error}"))?;
-        let mut roots = rustls::RootCertStore::empty();
-        for certificate in rustls::pki_types::CertificateDer::pem_file_iter(path)
-            .map_err(|error| format!("Authority root file: {error}"))?
-        {
-            roots.add(certificate.map_err(|error| format!("Authority root PEM: {error}"))?)?;
-        }
-        #[expect(
-            deprecated,
-            reason = "The workspace uses rustls's ring provider for local TLS."
-        )]
-        let provider = rustls::crypto::ring::default_provider();
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let connection =
-            rustls::ClientConnection::new(Arc::new(config), host.to_owned().try_into()?)?;
-        Box::new(rustls::StreamOwned::new(connection, socket))
+    let mut stream: Box<dyn Connection> = if let Some(config) = tls {
+        let connection = ClientConnection::new(config, host.to_owned().try_into()?)?;
+        Box::new(StreamOwned::new(connection, socket))
     } else {
         Box::new(socket)
     };
@@ -293,4 +282,33 @@ fn read_body(
         .read_exact(&mut body[start..])
         .map_err(|error| format!("Authority response body: {error}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use azure_double_provider::{Origins, TrustError};
+
+    /// In plain-HTTP mode Azure Double records nothing to trust, so a token check against an
+    /// HTTPS authority fails closed with `TrustError` before it connects.
+    #[test]
+    fn an_https_authority_fails_closed_in_plain_http_mode() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        listener
+            .set_nonblocking(true)
+            .expect("a non-blocking listener");
+        let port = listener
+            .local_addr()
+            .expect("the listener's address")
+            .port();
+        let origins = Origins::new(Vec::new());
+        let url = format!("https://localhost:{port}/tenant/v2.0/.well-known/openid-configuration");
+        let error = super::get_json(&origins, &url).expect_err("no trust, no metadata");
+        assert!(error.downcast_ref::<TrustError>().is_some(), "{error}");
+        assert!(
+            listener.accept().is_err(),
+            "the client connected before it checked trust"
+        );
+    }
 }
