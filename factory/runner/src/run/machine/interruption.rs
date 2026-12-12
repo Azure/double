@@ -5,15 +5,6 @@ use crate::{
     run::record::{Cause, Pending, StepResult},
     schema::workflow::Interruption,
 };
-use serde::Serialize;
-
-/// Work that `settle` ended: its step, the attempt, and what it was charged.
-#[derive(Debug, Serialize)]
-pub(crate) struct Settled {
-    step: String,
-    attempt: u32,
-    spent: u64,
-}
 
 /// What pending work's dispatch program reported before the runner process that started it
 /// stopped.
@@ -41,22 +32,6 @@ impl Recovered {
 }
 
 impl Run {
-    /// Ends work a stopped runner process left pending, as `runner run` does when it resumes,
-    /// without dispatching anything. It is charged as its dispatch program's saved report says.
-    /// Use it only when no process can still submit the work's result.
-    pub(crate) fn settle(&mut self, recovered: Recovered) -> Result<Settled, String> {
-        let Some(pending) = self.record.pending.clone() else {
-            return Err("no work is pending, so there is nothing to settle".into());
-        };
-        let settled = Settled {
-            step: pending.step.clone(),
-            attempt: pending.attempt,
-            spent: recovered.charge(pending.reserved),
-        };
-        self.interrupted(pending, recovered)?;
-        Ok(settled)
-    }
-
     /// Handles a step whose work was pending when the process stopped. Work its program said
     /// it never started is released, as when the runner watched it not start: nothing is
     /// charged and no attempt is counted. Other work is charged as `recovered` says. `rerun`

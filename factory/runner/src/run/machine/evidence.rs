@@ -1,7 +1,10 @@
-//! The run's evidence for a reviewer: the commands that started and resumed it, the state it
-//! ended in, and each action taken after it ended with the commit that action produced.
+//! The run's evidence for a reviewer: the commands that started, resumed, and changed it, the
+//! state it ended in, and each action taken after it ended with the commit that action produced.
 use super::Run;
-use crate::run::record::{Cause, Ending, Followup, Invocation, Record, Status};
+use crate::run::{
+    clock,
+    record::{Cause, Change, Ending, Followup, Invocation, Record, Status},
+};
 use std::{
     env,
     fmt::Write as _,
@@ -9,10 +12,29 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// `command` as the record keeps it, with the time the runner received it.
+pub(super) fn invocation(command: Vec<String>, changed: Option<Change>) -> Invocation {
+    let at = Some(clock::now());
+    Invocation {
+        command,
+        at,
+        changed,
+    }
+}
+
 impl Run {
     /// Records the command that resumed the run before it takes any step.
     pub(crate) fn resumed(&mut self, command: Vec<String>) -> Result<(), String> {
-        self.record.invocations.push(Invocation { command });
+        self.invoked(command, None)
+    }
+
+    /// Records `command` and what it changed, and saves the record.
+    pub(super) fn invoked(
+        &mut self,
+        command: Vec<String>,
+        changed: Option<Change>,
+    ) -> Result<(), String> {
+        self.record.invocations.push(invocation(command, changed));
         self.save()
     }
 
@@ -51,16 +73,8 @@ impl Run {
     pub(crate) fn summary(&self) -> String {
         let record = &self.record;
         let mut text = format!("### Workflow run `{}`\n\n", record.run);
-        let begun = record
-            .invocations
-            .first()
-            .is_some_and(|first| starts(&first.command));
-        let (first, rest) = record.invocations.split_at(usize::from(begun));
-        if !first.is_empty() {
-            commands(&mut text, "Started with:", first);
-        }
-        if !rest.is_empty() {
-            commands(&mut text, "Resumed with:", rest);
+        if !record.invocations.is_empty() {
+            commands(&mut text, &record.invocations);
         }
         let ended = ending(record);
         let (state, _) = words(ended);
@@ -158,26 +172,15 @@ fn cause(cause: Cause) -> String {
         .unwrap_or_default()
 }
 
-/// Whether `command` started the run: `start`, or a `run` that names the workflow before the
-/// dispatch program. Any other command resumed it.
-fn starts(command: &[String]) -> bool {
-    let own = &command[..command
-        .iter()
-        .position(|arg| arg == "--")
-        .unwrap_or(command.len())];
-    own.get(1).is_some_and(|name| {
-        name == "start" || (name == "run" && own.iter().any(|arg| arg == "--workflow"))
-    })
-}
-
-/// Each command as a reviewer reads it. A pull request description is public, so the program is
-/// shown by its name, a path under the home directory starts with `~`, and the arguments after
-/// the dispatch program, which can hold a token, are counted and not shown.
-fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
+/// Each command in the order it ran, with what it did and when, as a reviewer reads it. A pull
+/// request description is public, so the program is shown by its name, a path under the home
+/// directory starts with `~`, and the arguments after the dispatch program, which can hold a
+/// token, are counted and not shown.
+fn commands(text: &mut String, invocations: &[Invocation]) {
     let home = env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
     let home = home.filter(|home| home.trim_end_matches(['/', '\\']).len() > 1);
-    let _ = writeln!(text, "{title}\n\n```text");
-    for invocation in invocations {
+    text.push_str("Commands, in the order they ran:\n\n");
+    for (number, invocation) in invocations.iter().enumerate() {
         let command = &invocation.command;
         let end = command
             .iter()
@@ -197,9 +200,80 @@ fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
             1 => line.push("(1 argument not shown)".to_owned()),
             hidden => line.push(format!("({hidden} arguments not shown)")),
         }
-        let _ = writeln!(text, "{}", line.join(" "));
+        let at = invocation
+            .at
+            .as_ref()
+            .map(|at| format!(" at {at}"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            text,
+            "{}. {}{at}:\n   {}",
+            number + 1,
+            did(command, invocation.changed.as_ref()),
+            code(&line.join(" ")),
+        );
     }
-    text.push_str("```\n\n");
+    text.push('\n');
+}
+
+/// What a command did: `start`, or a `run` that names the workflow, started the run, and any
+/// other command without a change resumed it.
+fn did(command: &[String], changed: Option<&Change>) -> String {
+    match changed {
+        None if starts(command) => "Started the run".to_owned(),
+        None => "Resumed the run".to_owned(),
+        Some(Change::Input {
+            name,
+            from: None,
+            to,
+        }) => format!("Supplied input `{name}` as version {to}"),
+        Some(Change::Input {
+            name,
+            from: Some(from),
+            to,
+        }) if from == to => format!("Supplied input `{name}` unchanged from version {to}"),
+        Some(Change::Input {
+            name,
+            from: Some(from),
+            to,
+        }) => format!("Changed input `{name}` from version {from} to version {to}"),
+        Some(Change::Budget { from, to }) => {
+            format!("Raised the spending authorization from {from} to {to} units")
+        }
+        Some(Change::Settled {
+            step,
+            attempt,
+            spent,
+        }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
+    }
+}
+
+/// `text` as Markdown inline code, fenced with more backticks than any run inside it.
+fn code(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+/// Whether `command` started the run: `start`, or a `run` that names the workflow before the
+/// dispatch program.
+fn starts(command: &[String]) -> bool {
+    let own = &command[..command
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(command.len())];
+    own.get(1).is_some_and(|name| {
+        name == "start" || (name == "run" && own.iter().any(|arg| arg == "--workflow"))
+    })
 }
 
 /// The program's name without its directory or extension, such as `runner`.
@@ -288,17 +362,40 @@ fn resolve(workdir: &Path, commit: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    fn shown(command: &[&str]) -> String {
+        let command = command.iter().map(|arg| (*arg).to_owned()).collect();
+        let mut text = String::new();
+        commands(&mut text, &[invocation(command, None)]);
+        text
+    }
+
     /// An argument with a backtick, a pipe, a quote, and blank lines stays on its command's one
-    /// line, so it can't close the code block or add Markdown to the pull request description.
+    /// line, so it can't end the code span or add Markdown to the pull request description.
     #[test]
     fn awkward_arguments_stay_on_one_line() {
-        let command = ["runner", "start", "a `b` | \"c\"\n\n# Heading", "", "x\\y"];
-        let invocation = Invocation {
-            command: command.iter().map(|arg| (*arg).to_owned()).collect(),
-        };
-        let mut text = String::new();
-        commands(&mut text, "Started with:", &[invocation]);
-        let line = "runner start \"a `b` | \\\"c\\\"\\n\\n# Heading\" \"\" x\\y\n";
-        assert_eq!(text, format!("Started with:\n\n```text\n{line}```\n\n"));
+        let text = shown(&["runner", "start", "a `b` | \"c\"\n\n# Heading", "", "x\\y"]);
+        let line = "``runner start \"a `b` | \\\"c\\\"\\n\\n# Heading\" \"\" x\\y``";
+        assert!(text.contains(line), "{text}");
+        assert_eq!(text.lines().count(), 5, "{text}");
+    }
+
+    /// The first command of a record from before `start` and `run --workflow` were told apart
+    /// may be a resumption, so only those two commands are labeled as starting the run.
+    #[test]
+    fn only_start_and_run_with_a_workflow_start_the_run() {
+        let resumed = shown(&["runner", "run", "--run", "r", "--", "pwsh"]);
+        assert!(resumed.contains("1. Resumed the run"), "{resumed}");
+        let started = shown(&["runner", "run", "--workflow", "f.yaml", "--", "pwsh"]);
+        assert!(started.contains("1. Started the run"), "{started}");
+        let started = shown(&["runner", "start", "--workflow", "f.yaml"]);
+        assert!(started.contains("1. Started the run"), "{started}");
+    }
+
+    /// Arguments forwarded to the dispatch program, such as a token, are counted, not shown.
+    #[test]
+    fn forwarded_arguments_are_not_shown() {
+        let text = shown(&["runner", "run", "--", "pwsh", "-token", "SECRET"]);
+        assert!(!text.contains("SECRET"), "{text}");
+        assert!(text.contains("-- pwsh (2 arguments not shown)"), "{text}");
     }
 }
