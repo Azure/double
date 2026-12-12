@@ -2,6 +2,7 @@
 //! on the retained output, and an agent's own report of success changes nothing.
 mod changes;
 mod evidence;
+mod finish;
 mod interruption;
 mod pins;
 mod process;
@@ -13,9 +14,7 @@ pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
 
-use super::record::{
-    Block, Cause, Checking, Pending, Record, Repair, Status, StepResult, Store, Transition,
-};
+use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store, Transition};
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
     yaml,
@@ -420,114 +419,6 @@ impl Run {
         let first = u32::try_from(self.location(&pending.step))
             .map_err(|error| format!("step `{}` has too many results: {error}", pending.step))?;
         self.store.keep_output(&pending.step, first, bytes)
-    }
-
-    /// Settles spending, runs the validation command on the retained output, and takes the
-    /// success or failure transition. A failure also records a repair task. `failure` names the
-    /// step's own command and what went wrong when that command failed. When the check program
-    /// is no longer the pinned file, the result is kept unchecked with the reservation still
-    /// held, and the run blocks until `runner pin`.
-    fn finish(
-        &mut self,
-        pending: &Pending,
-        output: Option<String>,
-        spent: u64,
-        failure: Option<(Vec<String>, String)>,
-    ) -> Result<(), String> {
-        if failure.is_none()
-            && let Some(cited) = &output
-            && let Some(changed) = self.changed(&pending.step)?
-        {
-            let mut kept = pending.clone();
-            kept.checking = Some(Checking {
-                output: cited.clone(),
-                spent,
-            });
-            self.record.pending = Some(kept);
-            return self.block_changed(&pending.step, changed);
-        }
-        let step = self.step(&pending.step)?;
-        let validation = self.expand(
-            step.validation.as_deref().unwrap_or_default(),
-            &pending.inputs,
-            output.as_deref(),
-        );
-        let bytes = match &output {
-            Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string())?,
-            None => Vec::new(),
-        };
-        // When the step's own command failed, its validation doesn't run.
-        let failure = match (failure, &output) {
-            (Some(failure), _) => Some(failure),
-            (None, None) => Some((validation.clone(), "no output was retained".to_owned())),
-            (None, Some(_)) => outcome(
-                &validation,
-                self.spawn(&validation, Some(&bytes), limit(step)),
-            )
-            .1
-            .map(|detail| (validation.clone(), detail)),
-        };
-        let rules = &step.transitions;
-        let next = if failure.is_some() {
-            rules.failure.clone()
-        } else {
-            let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
-            rules
-                .branches
-                .iter()
-                .find(|branch| {
-                    checked
-                        .as_ref()
-                        .and_then(|value| value.pointer(&branch.when))
-                        == Some(&Value::Bool(true))
-                })
-                .map(|branch| branch.to.clone())
-                .or_else(|| rules.success.clone())
-        }
-        .unwrap_or_else(|| BLOCKED.to_owned());
-        if let Some((program, actual)) = &failure {
-            let role = self.role(step, &next);
-            self.record.repairs.push(Repair {
-                step: pending.step.clone(),
-                attempt: pending.attempt,
-                inputs: pending.inputs.clone(),
-                expected: format!("`{}` exits with status 0", program.join(" ")),
-                actual: actual.clone(),
-                artifacts: output.iter().cloned().collect(),
-                role,
-            });
-        }
-        self.record.budget.settle(pending.reserved, spent);
-        self.record.results.push(StepResult {
-            step: pending.step.clone(),
-            attempt: pending.attempt,
-            inputs: pending.inputs.clone(),
-            output,
-            validation,
-            passed: failure.is_none(),
-            next: next.clone(),
-            spent,
-            prompt: pending.prompt.clone(),
-            prompt_file: self.prompt_file(),
-            interrupted: false,
-            revalidated: None,
-        });
-        self.record.pending = None;
-        let passed = failure.is_none();
-        let unstarted = failure
-            .map(|(_, detail)| detail)
-            .filter(|detail| detail.starts_with(CANNOT_START));
-        self.advance(&pending.step, next, passed, false, unstarted)
-    }
-
-    /// The role that receives a repair task: the agent of the step the failure leads to, the
-    /// failing step's own agent, or diagnosis when no agent owns the fix.
-    fn role(&self, step: &Step, next: &str) -> String {
-        self.step(next)
-            .ok()
-            .and_then(|target| target.agent.clone())
-            .or_else(|| step.agent.clone())
-            .unwrap_or_else(|| "Noor".into())
     }
 
     /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
