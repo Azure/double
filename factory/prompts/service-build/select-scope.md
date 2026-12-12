@@ -20,11 +20,11 @@ Read all three files before you start.
 ## Evidence rules
 
 - Cite public sources only: Microsoft Learn, the `Azure/azure-rest-api-specs` repository, Microsoft Graph metadata, released SDK repositories, and package registries.
-- State what a source says, not what a service probably does. When sources disagree, record both in `gaps`.
+- Record only what a source says. When sources disagree, record both in `gaps`.
 
 ## Credentials
 
-You have no real credentials and must not obtain or use any. Don't sign in to Azure, read authentication caches or credential stores, or keep tokens, keys, connection strings, or authenticated traffic in any output.
+Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 

@@ -12,14 +12,14 @@ Prefer static evidence first: the contract and the client source. Then use publi
 ## 1. Read the published service contract
 
 - REST specification: for Azure services, find the operations in `Azure/azure-rest-api-specs`. Record the repository, the full 40-character commit SHA you read, the readme tag that selects the API version, every OpenAPI or TypeSpec file you used, and the repository license. For Microsoft Entra ID and Microsoft Graph, use the published protocol documentation and the Microsoft Graph metadata repository at a commit.
-- For each operation, record the operation ID, HTTP method, path, API version, whether it is a long-running operation (`x-ms-long-running-operation`), whether it is pageable (`x-ms-pageable`), and the `x-ms-examples` files. An example shows one response, not every response.
+- For each operation, record the operation ID, HTTP method, path, API version, whether it is a long-running operation (`x-ms-long-running-operation`), whether it is pageable (`x-ms-pageable`), and the `x-ms-examples` files. An example shows only one possible response.
 - Documentation: read the Microsoft Learn pages for the operations. Record each page with its retrieval date, and keep the relevant text, because unversioned pages change.
 
 ## 2. Read the released clients' source and call shapes
 
 For each pinned client in `{input:select-scope}`:
 
-- Read the source at the release tag's commit, not the default branch. Record the repository, commit, and license.
+- Read the source at the commit that the release tag points to. Record the repository, commit, and license.
 - Verify the dependency set with the package's lockfile and the registry's integrity hashes. Record the lockfile, how you verified integrity, and every resolved dependency version you analyzed.
 - Follow the selected operations into the reachable core, identity, transport, and generated-client code. List the files or modules you read in each group. Write `none: <reason>` for a group the client doesn't have.
 - Record each call shape: operation, method, path template, query parameters, headers, body, and the source file and line that builds it.
@@ -57,7 +57,7 @@ List each question the sources don't settle in `gaps`, such as a response the sp
 
 ## Credentials
 
-You have no real credentials and must not obtain or use any. Don't sign in to Azure, read authentication caches or credential stores, or keep tokens, keys, connection strings, or authenticated traffic in any output. When you quote a recording, keep only the approved test facts needed for comparison and remove authentication material.
+Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
