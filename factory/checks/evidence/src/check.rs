@@ -103,6 +103,16 @@ pub(crate) fn problems(
         }
     }
     let actions = summary::actions(record);
+    if record.actions.is_empty() && !shows(section, summary::NO_ACTIONS) {
+        problem(
+            "action",
+            "actions",
+            format!(
+                "the description doesn't say that run `{run}` keeps no actions after it ended. Under the run's heading, it needs:\n{}",
+                summary::NO_ACTIONS
+            ),
+        );
+    }
     for (number, message) in misplaced(section, &actions, "action", "was taken", run)
         .into_iter()
         .enumerate()

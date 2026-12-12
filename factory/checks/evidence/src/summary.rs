@@ -8,6 +8,9 @@ use std::{env, fmt::Write, path::Path};
 /// earlier step.
 const BLOCKED: &str = "blocked";
 
+/// The line the summary prints when the run keeps no actions after it ended.
+pub(crate) const NO_ACTIONS: &str = "Actions after the run ended: none.";
+
 /// The heading the run's evidence starts with.
 pub(crate) fn heading(record: &Record) -> String {
     format!("### Workflow run `{}`", record.run)

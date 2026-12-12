@@ -4,7 +4,9 @@
 
 - each runner command the record keeps, in the order it ran, as `runner summary` prints it: `start`, `run`, `supply`, `authorize`, `settle`, `revalidate`, and `pin`, each with what it did, when, and every argument, and under `revalidate`, each step it checked again and the steps it sent back to pending;
 - the state the run ended in;
-- each action taken after the run ended, in the order it was taken, with the commit it produced.
+- each action taken after the run ended, in the order it was taken, with the commit it produced, or `Actions after the run ended: none.` when the record keeps none.
+
+The check calls each of these a piece: one command with its lines, the `Terminal state:` line, or one action with its commit.
 
 Each action's commit must be one the pull request adds: the head contains it and the base doesn't. A run still marked running hasn't reached a terminal state, so its evidence fails even when the description shows everything else.
 
@@ -50,6 +52,7 @@ The check prints one JSON report on standard output:
 | `terminal` | `terminal state` | doesn't show the run's `Terminal state:` line. The message also quotes any other `Terminal state:` line the section shows. |
 | `terminal` | `status` | says the run is still running. |
 | `action` | `action <n>` | doesn't show the record's action `<n>`, with its commit, or shows it only before an action taken ahead of it. |
+| `action` | `actions` | keeps no actions after the run ended, and the description doesn't show the `Actions after the run ended: none.` line. |
 | `commit` | `action <n>` | names a commit for action `<n>` that isn't in this repository, that the head doesn't contain, or that the base already contains. |
 
 The check exits 0 when it finds no problems and 1 when it finds any. It also exits 1 with `{"error": "..."}` when it can't check, such as when the record is unreadable or a revision isn't a commit. A missing, repeated, or unknown option is a usage error, with exit status 2.

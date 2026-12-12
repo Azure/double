@@ -408,6 +408,33 @@ fn a_missing_action_fails() {
     );
 }
 
+/// A run that keeps no actions after it ended passes only when the description says so with the
+/// line the summary prints for it.
+#[test]
+fn a_run_without_actions_says_none() {
+    let case = Case::new("no-actions");
+    let mut record = case.record();
+    record["actions"] = json!([]);
+    case.save(11, &record);
+    let none = "Actions after the run ended: none.";
+    let full = case.body();
+    let (start, end) = (
+        full.find("Actions after the run ended:").unwrap(),
+        full.find("## Checklist").unwrap(),
+    );
+    let body = format!("{}{none}\n\n{}", &full[..start], &full[end..]);
+    let (code, report) = case.check(&body, "base", "HEAD");
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["actions"], 0, "{report:#}");
+
+    fails_with(
+        &case.check(&body.replace(&format!("{none}\n"), ""), "base", "HEAD"),
+        "action",
+        "actions",
+        &[none],
+    );
+}
+
 /// An action whose commit the base already contains isn't part of the pull request.
 #[test]
 fn an_action_commit_in_the_base_fails() {
