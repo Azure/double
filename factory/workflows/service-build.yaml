@@ -109,8 +109,9 @@ steps:
     after_interruption: { mode: rerun }
 
   # 7. Write the service's user documentation from the checked results: what it emulates, how
-  # each pinned client reaches it, the generated coverage matrix, and the Portal pages captured
-  # headless and offline in each theme. A failure retries this step.
+  # each pinned client reaches it, the coverage matrix that `prompts --coverage-matrix` generates,
+  # written into the page unchanged, and the Portal pages captured headless and offline in each
+  # theme. A failure retries this step.
   - id: write-service-docs
     kind: agent
     agent: Iris
