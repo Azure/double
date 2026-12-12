@@ -10,6 +10,8 @@ The portal has two pages, **Overview** and **About**. Each page has the same top
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
+The portal's origin also serves the [management API](management.md) under `/api/management`. `GET /api/management` lists every management operation with its HTTP request, its `azure-double` command, and its inputs. A portal page that reads or changes Azure Double's data sends the same request as the matching command, so a change made in the portal can also be made from the command line or a script, and each sees the result of the other. The API refuses a change sent from any other origin, as [who can call it](management.md#who-can-call-it) describes.
+
 The screenshots show a 1280-pixel-wide window in the light theme after the live status request succeeds.
 
 To reproduce them, run `azure-double portal start --port 0`, open its reported URL, and wait for **Local runtime** to show **Ready**. Capture Overview, select **About** and capture it, then return to Overview, press Tab once, and capture the focused skip link. The running executable supplies both the pages and `/api/status`.

@@ -1,0 +1,95 @@
+# Manage Azure Double
+
+A running Azure Double holds data that a test needs to control. The *management API* is the one way to read and change that data. It's a set of HTTP routes on the portal listener under `/api/management`. The `azure-double` command line and the portal send the same requests to the same routes, so whatever a person does in the portal, a script or an agent can do from the command line or over HTTP, and the reverse.
+
+Each management operation is declared once, in the provider that owns the data. That one declaration produces:
+
+- the HTTP route, such as `PUT /api/management/example/items/{name}`;
+- the command, such as `azure-double example item set`, with one option for each input field;
+- an entry in the listing at `GET /api/management`, from which the portal builds a form that sends the same request as the command;
+- an entry in the [management reference](management-reference.md), which lists every operation with its route, command, and fields.
+
+## Use the management API
+
+Start Azure Double with `azure-double start`, or only the portal with `azure-double portal start`. Then run a management command from another terminal. Every command reads or changes the running instance at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address.
+
+The `azure-double` executable doesn't declare any management operations yet. The examples on this page use the [example provider](../crates/azure-double-provider-example/src/manage.rs)'s executable, `azure-double-example`, which serves the same commands and API with five operations on its items:
+
+```console
+$ azure-double-example example item set --name alpha --value blue
+name   alpha
+value  blue
+etag   "1"
+$ azure-double-example example item list
+NAME   VALUE  ETAG
+alpha  blue   "1"
+```
+
+`azure-double --help` lists every management command, and `azure-double <command> --help` lists a command's options and the request it sends. `azure-double management reference` prints the reference for this build, and `azure-double management reference --output json` prints the listing that `GET /api/management` returns.
+
+Each command prints text for a person by default. With `--output json`, it prints the API's JSON response unchanged, so an agent reads the same data from the command as from the route. A command exits with status `0` when it succeeds, `1` when Azure Double refuses the request or isn't answering, and `2` when the command line is wrong.
+
+The same change over HTTP:
+
+```shell
+curl -X PUT http://127.0.0.1:7400/api/management/example/items/alpha \
+  -H "Content-Type: application/json" \
+  -d '{"value":"blue"}'
+```
+
+A path field, such as `name`, goes in the path. Every other field goes in a JSON object in the body. A `DELETE` sends `{}` when it has no body fields.
+
+### Versions and If-Match
+
+Every item that a management operation returns has an *etag*: a version number in double quotes, such as `"3"`. The API sends it in the item's `etag` field and, for a single item, in the `ETag` response header. A change to an existing item must send the version it read, in an `If-Match: "3"` header or with `--if-match 3`. If the item changed after that read, the change fails with `412 PreconditionFailed` and changes nothing, so two people or two agents never overwrite each other's work without seeing it. The error names the current version; read the item again, check it, and retry with that version.
+
+A create sends no `If-Match`. If the item already exists, the request fails with `428 VersionRequired`, which names the version to send. Azure Double takes no lock: each change is checked and applied in one step.
+
+### Errors
+
+Every error is JSON in the form `{"error":{"code":"...","message":"..."}}`, and the command prints it as `Code: message` on standard error. The message says what failed, why, and what to do, such as the command to run or the field to change:
+
+```console
+$ azure-double-example example item set --name a_b --value blue
+InvalidInput: Item name 'a_b' isn't valid. Use 1 to 63 letters, digits, and hyphens, such as 'alpha'.
+```
+
+The server sends an error, or any other answer, after it reads and discards the rest of the request body, up to 64 MiB, as it does for a request that [no provider route](providers.md#matching-order) receives. A client that sends its body after the headers gets the error instead of a reset connection, and a client that sends `Expect: 100-continue` gets the error without sending the body.
+
+### Who can call it
+
+The management API changes data on this machine, and any web page open in a browser can send requests to a loopback port. So the server checks every request before it runs an operation:
+
+- The request must be addressed to `127.0.0.1`, `localhost`, or `[::1]`. This refuses *DNS rebinding*, in which a page points its own host name at this machine.
+- A change must come from the portal's own page or from a program that isn't a browser. Browsers name the sending page in the `Origin` and `Sec-Fetch-Site` headers, and the server refuses a change from any other page.
+- A change must send its body as `Content-Type: application/json`. Before a page on another origin can send JSON, the browser asks the server for permission, a *CORS preflight*, and the server never grants it.
+
+Every listener binds only `127.0.0.1`, so programs on other machines can't reach the API.
+
+## Declare management operations in a provider
+
+A provider declares its operations in `Provider::management` and runs them in `Provider::manage`, both in the [`azure-double-provider`](../crates/azure-double-provider/src/management.rs) crate. `management` returns one `Operation` for each operation:
+
+| Field | Meaning |
+|---|---|
+| `id` | Names the operation. `manage` receives it as `call.operation`. |
+| `summary` | One sentence for the help, the reference, and the portal. |
+| `noun`, `verb` | The command, such as `example item` and `set` for `azure-double example item set`. A noun may have two words, as `example item` does. |
+| `method`, `path` | The request. The path is relative to `/api/management`, such as `/example/items/{name}`. A `{name}` segment takes the input field of that name. |
+| `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
+| `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
+
+A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, or `Kind::Document`. A document is a JSON object, such as the items that `example item import` takes. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, and `object`, the JSON types they accept. The command reads it from a file, or from standard input when the option's value is `-`.
+
+Before `manage` runs, the server checks the input against the declaration: it refuses a missing required field, a field of the wrong kind, and a field the operation doesn't declare. `manage` returns a `Reply` or a `ManagementError`. `ManagementError::invalid_input`, `not_found`, and `stale` build the common errors; `stale` writes the `412` and `428` messages from the version the caller sent and the current one. A provider keeps its data in an `azure-double-state` `Store`, whose conditional writes give each item its version.
+
+Azure Double reads every declaration when it starts. It refuses to start, and names the operation and the problem, when a declaration breaks one of these rules:
+
+- No two operations share a command or a request, and no command starts with another one.
+- A noun doesn't start with a built-in command, such as `start` or `portal`.
+- Each `{name}` in a path is a required `Kind::Text` input field.
+- A `GET` sends no body, so every input field of a `GET` operation is in its path.
+- No input field takes the option of a common one, such as `--portal` or `--if-match`, and no output field is named `etag`, which Azure Double adds itself.
+- No provider declares a portal route under `/api/management`. The [example provider](../crates/azure-double-provider-example/src/manage.rs) declares five operations, and its [tests](../crates/azure-double-provider-example/tests/management.rs) check every operation through both the API and the command line.
+
+After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page`, and commit [management-reference.md](management-reference.md). The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) also lists the command for the example provider's reference.
