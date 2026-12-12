@@ -55,9 +55,9 @@ The fault rule's **header** input takes a JSON object of header names and text v
 
 ### Directory
 
-The **Directory** page manages the Microsoft Entra ID directory that Azure Double emulates: tenants, and the users, groups, applications, service principals, app role assignments, and permission grants in them. It shows each resource in its Microsoft Graph shape: [user](https://learn.microsoft.com/en-us/graph/api/resources/user), [group](https://learn.microsoft.com/en-us/graph/api/resources/group), [application](https://learn.microsoft.com/en-us/graph/api/resources/application), [servicePrincipal](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), [appRoleAssignment](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), [oAuth2PermissionGrant](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), and [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization).
+The **Directory** page manages the Microsoft Entra ID directory that Azure Double emulates: tenants, and the users, groups, applications, service principals, app role assignments, and permission grants in them. It also manages the Azure Resource Manager subscriptions whose home is each tenant. It shows each directory resource in its Microsoft Graph shape: [user](https://learn.microsoft.com/en-us/graph/api/resources/user), [group](https://learn.microsoft.com/en-us/graph/api/resources/group), [application](https://learn.microsoft.com/en-us/graph/api/resources/application), [servicePrincipal](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), [appRoleAssignment](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), [oAuth2PermissionGrant](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), and [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization). It shows each subscription in its Azure Resource Manager [subscription](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) shape, which [Subscriptions](management.md#subscriptions) describes.
 
-1. Under **Import a tenant**, choose a tenant document file and select **Import**. A tenant document is the JSON object that `azure-double tenant import` takes, with `organization`, `users`, `groups`, `applications`, `servicePrincipals`, `appRoleAssignments`, and `oauth2PermissionGrants`. The page selects the tenant it imported.
+1. Under **Import a tenant**, choose a tenant document file and select **Import**. A tenant document is the JSON object that `azure-double tenant import` takes, with `organization`, `users`, `groups`, `applications`, `servicePrincipals`, `appRoleAssignments`, `oauth2PermissionGrants`, and `subscriptions`. The page selects the tenant it imported.
 2. Choose a **Tenant**. Its panel shows the tenant's name, its ID, and how many resources of each kind it holds.
 3. Choose a **Collection**. The table lists its resources. Select **Edit** on a row, or **New** above the table, to open the editor below it.
 4. Change the fields and select **Save**. **Resource file** shows the JSON that Save sends, and **Command** shows the command that sends the same file.
@@ -82,11 +82,16 @@ The editor changes these fields. It keeps everything else in the resource as it 
 | Service principals | Display name, application ID, whether it's enabled, and whether callers need an app role assignment. The editor lists the service principal's app roles. |
 | App role assignments | The principal, and the app role, chosen from each service principal's roles. |
 | Permission grants | The client, the resource, consent for all users or for one user, and the scopes, separated by spaces. |
+| Subscriptions | Display name and state. A new subscription's **Subscription ID** names it, in place of **Id**; Azure Double fills in its resource ID, `/subscriptions/<subscriptionId>`, and its tenant ID. A subscription ID belongs to one tenant, so saving a subscription whose ID another tenant holds is refused. |
 | Tenant settings | The tenant's display name and verified domains, one per line. |
 
 To add a certificate to an application, choose a PEM or DER certificate file under **Add a certificate**. The editor gives it a new key ID and shows it; **Save** uploads it, and Azure Double computes its thumbprint. A file that holds a private key is refused before anything is sent.
 
 **Resource file** shows a user's password as the tenant document holds it, so use only test passwords.
+
+![Directory page in the light theme, showing the Subscriptions collection of the Contoso Harness tenant with two subscriptions, one enabled and one disabled, and the editor open on Contoso Test with its Subscription ID, Display name, State, and command.](images/portal-directory-subscriptions-light-1280.png)
+
+The Subscriptions collection lists each subscription's display name, state, and subscription ID. Its editor shows the same `azure-double tenant resource set` command as every other collection, with `--collection subscriptions` and `subscription.json`.
 
 **Delete** in the editor deletes the resource. Azure Double refuses to delete a resource that another one still refers to, such as a service principal with app role assignments, and the editor shows its message. **Delete tenant** deletes the tenant and everything in it. After either, **Undo** puts back what was deleted.
 

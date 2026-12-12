@@ -16,7 +16,7 @@ const REMOVE = "azure-double tenant resource delete";
 // The collections every editor may need to name or pick a directory object from.
 const LOOKUPS = ["users", "groups", "servicePrincipals"];
 const COUNTS = [["users", "Users"], ["groups", "Groups"], ["applications", "Applications"], ["servicePrincipals", "Service principals"],
-  ["appRoleAssignments", "App role assignments"], ["oauth2PermissionGrants", "Permission grants"]];
+  ["appRoleAssignments", "App role assignments"], ["oauth2PermissionGrants", "Permission grants"], ["subscriptions", "Subscriptions"]];
 
 // Marks `region` busy while `work` runs, so a screen reader, and a test, knows it's still loading.
 async function loading(region, work) {
@@ -140,15 +140,17 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
       let base = structuredClone(item?.document ?? kind.create());
       const working = structuredClone(base);
       const form = kind.form(working, !item, state.lookup);
+      // The property that names a new resource: its id, or a subscription's subscriptionId.
+      const key = kind.key ?? "id";
       // Each read starts again from the resource as it was, so reading never changes it.
       const read = () => {
         for (const key of Object.keys(working)) delete working[key];
         Object.assign(working, structuredClone(base));
         const resource = structuredClone(form.read());
-        if (!current) resource.id = idInput.value.trim();
+        if (!current) resource[key] = idInput.value.trim();
         return resource;
       };
-      const idInput = h("input", { type: "text", autocomplete: "off", spellcheck: "false", value: base.id ?? "", readOnly: Boolean(item) });
+      const idInput = h("input", { type: "text", autocomplete: "off", spellcheck: "false", value: base[key] ?? "", readOnly: Boolean(item) });
       const heading = h("h2", { id: "editor-heading", tabIndex: -1 }, item ? `Edit ${titleOf(kind, item)}` : `New ${kind.thing}`);
       const line = h("code", { className: "command", "data-command-line": true });
       const preview = h("pre", {});
@@ -157,7 +159,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
       const remove = h("button", { type: "button" }, "Delete");
       const close = h("button", { type: "button" }, "Close");
       const element = h("form", { noValidate: true },
-        field("Id", idInput, item ? undefined : "A new GUID. Change it only to match an id your tests expect."),
+        field(kind.keyLabel ?? "Id", idInput, item ? undefined : "A new GUID. Change it only to match an id your tests expect."),
         form.fields.map((entry) => (Array.isArray(entry) ? field(...entry) : entry)),
         h("p", { className: "label" }, "Command"), line,
         h("details", {}, h("summary", {}, `Resource file (${kind.file})`), preview),
@@ -187,7 +189,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
         event.preventDefault();
         void busy(result, async () => {
           const resource = read();
-          const saved = await call(find(SET), { tenant, collection: kind.name, id: current?.id ?? resource.id, resource }, current?.etag);
+          const saved = await call(find(SET), { tenant, collection: kind.name, id: current?.id ?? resource[key], resource }, current?.etag);
           if (!current) {
             heading.textContent = `Edit ${titleOf(kind, saved)}`;
             idInput.readOnly = true;
@@ -258,7 +260,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
     const imported = h("div", { role: "status", className: "result notice", "aria-live": "polite" });
     const importer = h("form", { noValidate: true, className: "panel", "data-command": IMPORT, "aria-labelledby": "import-heading" },
       importHeading,
-      field("Tenant document file", picker, "A JSON file with organization, users, groups, applications, servicePrincipals, appRoleAssignments, and oauth2PermissionGrants."),
+      field("Tenant document file", picker, "A JSON file with organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions."),
       h("p", { className: "label" }, "Command"), importLine,
       h("div", { className: "actions" }, h("button", { type: "submit", className: "primary" }, "Import")), imported);
     const importCommand = () => {
