@@ -14,8 +14,9 @@ use serde_json::Value;
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
+const MIB: usize = 1024 * 1024;
 /// The largest request body the server reads, in bytes.
-const BODY_LIMIT: usize = 1024 * 1024;
+const BODY_LIMIT: usize = 16 * MIB;
 
 fn run(args: &[&str]) -> Output {
     Command::new(BIN)
@@ -99,6 +100,21 @@ fn provider_routes_answer_over_http() {
 
     let (status, head, _) = request(port, "GET", "/", b"");
     assert_eq!(status, 200, "the portal still serves its pages: {head}");
+}
+
+/// Azure Resource Manager documents a limit of 4 MB for a template and another 4 MB for its
+/// parameter file (<https://learn.microsoft.com/azure/azure-resource-manager/templates/best-practices#template-limits>),
+/// and the Azure CLI sends both in the body of one deployment request. A body that size reaches
+/// the provider, so the provider, not the server, decides how its service answers it.
+#[test]
+fn a_body_of_a_documented_azure_size_reaches_the_provider() {
+    let server = Server::start();
+    let port = server.port();
+
+    let body = vec![b'x'; 8 * MIB + 64 * 1024];
+    let (status, head, echoed) = request(port, "POST", "/example/v1.0/echo", &body);
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(echoed.len(), body.len());
 }
 
 /// A provider whose service sends its API version as a query parameter reads it from the request
@@ -186,6 +202,56 @@ fn near_misses_get_the_documented_responses() {
     assert_eq!(body, b"Method not allowed.\n");
 }
 
+/// A request that no route serves gets its 404 or 405 even when its body arrives after the
+/// headers, the way a client that streams its body sends it. The server reads the body before it
+/// answers, so the connection isn't reset with the body unread.
+#[test]
+fn a_late_body_to_an_unserved_route_gets_the_error_answer() {
+    let server = Server::start();
+    let port = server.port();
+
+    let cases = [
+        ("GET", "/example/v2.0/echo/hello", "HTTP/1.1 404 Not Found"),
+        (
+            "PATCH",
+            "/example/v1.0/echo",
+            "HTTP/1.1 405 Method Not Allowed",
+        ),
+        ("POST", "/", "HTTP/1.1 405 Method Not Allowed"),
+    ];
+    let mut answers = Vec::new();
+    for (method, path, _) in cases {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+        stream
+            .set_read_timeout(Some(HANG_LIMIT))
+            .expect("the timeout is valid");
+        let body = b"{\"late\":true}";
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).expect("the head is sent");
+        thread::sleep(Duration::from_millis(300));
+        stream.write_all(body).expect("the body is sent");
+        let mut response = Vec::new();
+        let answer = match stream.read_to_end(&mut response) {
+            Ok(_) => String::from_utf8_lossy(&response)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+            Err(error) => format!("no answer: {error}"),
+        };
+        answers.push(format!("{method} {path}: {answer}"));
+    }
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(method, path, status)| format!("{method} {path}: {status}"))
+        .collect();
+    assert_eq!(answers, expected);
+}
+
 /// A body that ends before its declared length gets 400 without a call to the provider.
 #[test]
 fn unreadable_body_gets_400() {
@@ -209,11 +275,12 @@ fn unreadable_body_gets_400() {
     assert_eq!(body, b"The request body could not be read.\n");
 }
 
-/// A body many times the limit is read to its end before the 413, so a client that sends the
+/// A body far over the limit is read to its end before the 413, so a client that sends the
 /// whole body before reading the answer gets the 413 instead of a reset connection.
 #[test]
 fn a_body_far_over_the_limit_gets_413_after_it_is_sent() {
-    const CHUNKS: usize = 48;
+    /// The body's size in MiB: 47 MiB over the limit, within the 64 MiB the server discards.
+    const CHUNKS: usize = BODY_LIMIT / MIB + 47;
     let server = Server::start();
     let port = server.port();
 
@@ -226,10 +293,10 @@ fn a_body_far_over_the_limit_gets_413_after_it_is_sent() {
         let head = format!(
             "POST /example/v1.0/echo HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n",
-            CHUNKS * BODY_LIMIT
+            CHUNKS * MIB
         );
         writer.write_all(head.as_bytes())?;
-        let chunk = vec![b'x'; BODY_LIMIT];
+        let chunk = vec![b'x'; MIB];
         for _ in 0..CHUNKS {
             writer.write_all(&chunk)?;
         }
