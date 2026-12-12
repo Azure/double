@@ -49,6 +49,11 @@ static RUNS: AtomicUsize = AtomicUsize::new(0);
 
 /// Runs the check on the tenant-store cases and returns its output and the report it wrote.
 fn check(example: &str) -> (Output, Value) {
+    check_cases(example, "tenant-store")
+}
+
+/// Runs the check on one fixtures directory and returns its output and the report it wrote.
+fn check_cases(example: &str, fixtures: &str) -> (Output, Value) {
     let report = std::env::temp_dir().join(format!(
         "factory-security-report-{}-{}-{example}.json",
         std::process::id(),
@@ -58,7 +63,7 @@ fn check(example: &str) -> (Output, Value) {
         .arg("--artifact")
         .arg(package(example))
         .arg("--fixtures")
-        .arg(root().join("factory/fixtures/security/tenant-store"))
+        .arg(root().join("factory/fixtures/security").join(fixtures))
         .arg("--report")
         .arg(&report)
         .output()
@@ -90,4 +95,53 @@ fn security_passes_the_tenant_store() {
         assert!(passed(&report, name), "{report:#}");
     }
     assert_eq!(report["failed"], 0, "{report:#}");
+}
+
+/// A case states the source of the behavior it expects, in the format a specification pack uses,
+/// so each expectation traces to documentation, an API contract, or client source.
+#[test]
+fn security_requires_a_source() {
+    let (out, report) = check_cases("tenant-store", "sources");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}\n{report:#}");
+    for (name, source) in [
+        (
+            "sourced",
+            serde_json::json!({
+                "location": "../tenant-store/contract.md",
+                "license": "MIT",
+                "version": "1"
+            }),
+        ),
+        (
+            "retrieved",
+            serde_json::json!({
+                "location": "../tenant-store/contract.md",
+                "license": "MIT",
+                "retrieved_on": "2024-02-29",
+                "content": "A request without a token returns 401."
+            }),
+        ),
+    ] {
+        assert!(passed(&report, name), "{report:#}");
+        let case = report["cases"]
+            .as_array()
+            .and_then(|cases| cases.iter().find(|case| case["case"] == name))
+            .unwrap();
+        assert_eq!(case["source"], source, "{report:#}");
+    }
+    let malformed =
+        "a source with location, license and either version or retrieved_on and content";
+    for (name, reason) in [
+        ("unsourced", "missing field `source`"),
+        ("version-and-date", malformed),
+        ("invalid-date", malformed),
+    ] {
+        assert!(!passed(&report, name), "{report:#}");
+        let line = stderr
+            .lines()
+            .find(|line| line.starts_with(&format!("case `{name}` failed")))
+            .unwrap_or_else(|| panic!("{stderr}"));
+        assert!(line.contains(reason), "{line}");
+    }
 }

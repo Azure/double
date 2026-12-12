@@ -472,6 +472,7 @@ dependencies = [
 name = "factory-security-check"
 version = "0.1.0"
 dependencies = [
+ "factory-schemas",
  "serde",
  "serde_json",
 ]

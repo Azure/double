@@ -1,0 +1,7 @@
+{
+  "kind": "authentication",
+  "description": "A request without a token is rejected, but the case names no source for that.",
+  "steps": [
+    {"request": {"method": "GET", "path": "/items/report"}, "response": {"status": 401}}
+  ]
+}

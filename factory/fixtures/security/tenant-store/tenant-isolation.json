@@ -1,6 +1,7 @@
 {
   "kind": "tenant-isolation",
   "description": "Two tenants store items with the same name, and neither reads or changes the other's.",
+  "source": {"location": "contract.md", "license": "MIT", "version": "1"},
   "steps": [
     {"request": {"method": "PUT", "path": "/items/report", "token": "tenant-a-writer", "body": "tenant a"}, "response": {"status": 204}},
     {"request": {"method": "GET", "path": "/items/report", "token": "tenant-b-reader"}, "response": {"status": 404}},

@@ -25,7 +25,7 @@ fn check_artifacts(scenario: &Scenario) -> Result<(), &'static str> {
         scenario
             .reference
             .as_ref()
-            .map(|run| (&run.artifact, Some(run.run_id.0.as_str()))),
+            .map(|run| (&run.artifact, Some(run.run_id.as_str()))),
         scenario
             .comparison
             .as_ref()
@@ -36,10 +36,10 @@ fn check_artifacts(scenario: &Scenario) -> Result<(), &'static str> {
             .map(|run| (&run.artifact, None)),
     ];
     for (artifact, expected_run) in locations.into_iter().flatten() {
-        if same_document(&artifact.0, scenario.case.source_location()) {
+        if same_document(artifact.as_str(), scenario.case.source_location()) {
             return Err("execution evidence cannot use the case source location");
         }
-        let run = artifact_run(&artifact.0)
+        let run = artifact_run(artifact.as_str())
             .ok_or("artifact must identify a normalized runs/<run-id>/<output> record")?;
         if expected_run.is_some_and(|expected| expected != run) {
             return Err("reference artifact must identify an output of its run_id");
@@ -52,7 +52,10 @@ fn check_artifacts(scenario: &Scenario) -> Result<(), &'static str> {
         ),
         (&scenario.comparison, "comparison requires a passing result"),
     ] {
-        if run.as_ref().is_some_and(|run| run.result.0 != "passed") {
+        if run
+            .as_ref()
+            .is_some_and(|run| run.result.as_str() != "passed")
+        {
             return Err(message);
         }
     }
@@ -99,7 +102,7 @@ fn same_document(left: &str, right: &str) -> bool {
 }
 
 fn row(scenario: &Scenario) -> Result<Row<'_>, &'static str> {
-    let id = &scenario.case.id.0;
+    let id = scenario.case.id.as_str();
     if !plain_id(id) {
         return Err("case.id must contain only ASCII letters, digits or hyphens");
     }
@@ -118,7 +121,7 @@ fn row(scenario: &Scenario) -> Result<Row<'_>, &'static str> {
         }
     }
     if let Some(run) = &scenario.reference
-        && (run.result.0 != "passed" || run.case != scenario.case)
+        && (run.result.as_str() != "passed" || run.case != scenario.case)
     {
         return Err(
             "reference must be a passed Azure run for the same case, versions and conditions",
@@ -132,7 +135,7 @@ fn row(scenario: &Scenario) -> Result<Row<'_>, &'static str> {
     }
     let complete = scenario.released_client.is_some();
     if let Some(client) = &scenario.released_client
-        && (client.result.0 != "passed"
+        && (client.result.as_str() != "passed"
             || !compared
             || !scenario
                 .case
@@ -170,7 +173,8 @@ pub(crate) fn checked(pack: &Pack) -> Result<Vec<Row<'_>>, String> {
     pack.scenarios
         .iter()
         .map(|scenario| {
-            let row = row(scenario).map_err(|why| format!("{}: {why}", scenario.case.id.0))?;
+            let row =
+                row(scenario).map_err(|why| format!("{}: {why}", scenario.case.id.as_str()))?;
             if !ids.insert(row.scenario) {
                 return Err(format!("duplicate case.id: {}", row.scenario));
             }

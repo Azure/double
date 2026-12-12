@@ -1,6 +1,7 @@
 //! The case file format. Each case is a sequence of requests to a freshly started package and the
-//! response each request must get.
+//! response each request must get, with the source that establishes those responses.
 
+use factory_schemas::Source;
 use serde::{Deserialize, Serialize};
 
 /// The property a case checks.
@@ -23,6 +24,8 @@ pub struct Case {
     pub description: String,
     /// The property the case checks.
     pub kind: Kind,
+    /// The documentation, API contract, or client source that establishes the expected responses.
+    pub source: Source,
     /// The requests, sent in order to one running package.
     pub steps: Vec<Step>,
 }

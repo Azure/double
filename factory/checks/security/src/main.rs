@@ -1,11 +1,14 @@
 //! Runs authentication, authorization, and tenant-isolation cases against a built package. Each
 //! case starts the package afresh, sends its requests in order, and compares each response with
-//! the one the case expects. The report names every case and each response that differed.
+//! the one the case expects. Each case names the source that establishes its expected responses,
+//! and a case without one fails. The report names every case, its source, and each response that
+//! differed.
 mod case;
 mod http;
 mod package;
 
 use case::{Case, Kind};
+use factory_schemas::Source;
 use serde::Serialize;
 use std::{
     env, fs,
@@ -32,12 +35,13 @@ struct Report {
     failed: usize,
 }
 
-/// One case's result. `kind` is empty when the case file can't be read.
+/// One case's result. `kind` and `source` are empty when the case file can't be read.
 #[derive(Debug, Serialize)]
 struct Outcome {
     case: String,
     kind: Option<Kind>,
     description: String,
+    source: Option<Source>,
     passed: bool,
     failures: Vec<String>,
 }
@@ -158,14 +162,20 @@ fn outcome(artifact: &Path, file: &Path) -> Outcome {
     let parsed = fs::read(file)
         .map_err(|error| error.to_string())
         .and_then(|text| serde_json::from_slice::<Case>(&text).map_err(|e| e.to_string()));
-    let (kind, description, failures) = match parsed {
+    let (kind, description, source, failures) = match parsed {
         Ok(case) => {
             let failures = run(artifact, &case);
-            (Some(case.kind), case.description, failures)
+            (
+                Some(case.kind),
+                case.description,
+                Some(case.source),
+                failures,
+            )
         }
         Err(error) => (
             None,
             String::new(),
+            None,
             vec![format!("cannot read the case file: {error}")],
         ),
     };
@@ -173,6 +183,7 @@ fn outcome(artifact: &Path, file: &Path) -> Outcome {
         case: name,
         kind,
         description,
+        source,
         passed: failures.is_empty(),
         failures,
     }
