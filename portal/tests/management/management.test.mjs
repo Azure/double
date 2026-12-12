@@ -1,0 +1,218 @@
+// Checks that the portal manages Azure Double through the same declared operations as the
+// command line. Run with `npm run test:management`; see harness.mjs for the settings it needs.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  PREFIX, audit, browserRequest, cli, commandArgs, documentFiles, getJson, launch, listing,
+  openManagement, portalRun, recordingProxy, requestShape, startInstance,
+} from "./harness.mjs";
+
+const SET = "azure-double example item set";
+const SHOW = "azure-double example item show";
+const LIST = "azure-double example item list";
+const DELETE = "azure-double example item delete";
+const IMPORT = "azure-double example item import";
+const RULE = { name: "graph-users", path: "/v1.0/users/*", count: "4", retryAfter: "2" };
+const REQUESTS = "azure-double request list";
+
+test("same_change_both_ways", async (t) => {
+  const viaPortal = await startInstance(t);
+  const viaCli = await startInstance(t);
+  const proxy = await recordingProxy(t, viaCli.portal);
+  const operations = await listing(viaPortal.portal);
+  const { page, requests } = await openManagement(t, viaPortal.portal);
+  const files = await documentFiles(t);
+  const steps = [
+    [SET, { name: "alpha", value: "blue" }],
+    [SHOW, { name: "alpha" }],
+    [LIST, {}],
+    [SET, { name: "alpha", value: "green", "if-match": "1" }],
+    [SET, { name: "beta", value: "red" }],
+    [DELETE, { name: "beta", "if-match": "3" }],
+    [IMPORT, { items: '{ "gamma": "teal" }' }],
+    [LIST, {}],
+    ["azure-double fault set", RULE],
+    ["azure-double fault show", { name: RULE.name }],
+    ["azure-double fault list", {}],
+    ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
+    [REQUESTS, { host: "portal", status: "404", limit: "2" }],
+    ["azure-double host name list", {}],
+  ];
+  for (const [command, inputs] of steps) {
+    const shown = await portalRun(page, command, inputs);
+    assert.equal(shown.outcome, "ok", `${command}: ${shown.text}`);
+    const ran = await cli(commandArgs(operations, command, inputs, files), proxy.url);
+    assert.equal(ran.code, 0, `${command}: ${ran.stderr}`);
+  }
+  assert.deepEqual(new Set(steps.map(([command]) => command)), new Set(operations.map((operation) => operation.command)));
+
+  // The same requests.
+  const sentByPortal = (await Promise.all(requests.map(browserRequest))).map(requestShape);
+  const sentByCli = proxy.requests.map(requestShape);
+  assert.equal(sentByPortal.length, steps.length);
+  assert.deepEqual(sentByPortal, sentByCli);
+
+  // The same final state.
+  const expected = [{ name: "alpha", value: "green", etag: '"2"' }, { name: "gamma", value: "teal", etag: '"4"' }];
+  for (const instance of [viaPortal, viaCli]) {
+    assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
+    assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
+  }
+
+  // The same read-back, through the command line and the portal, from each instance.
+  for (const instance of [viaPortal, viaCli]) {
+    const ran = await cli(["example", "item", "list", "--output", "json"], instance.portal);
+    assert.deepEqual(JSON.parse(ran.stdout), expected);
+    await page.goto(new URL("management.html", instance.portal).href);
+    await page.waitForFunction(() => document.querySelector("#operations-summary")?.dataset.state === "ready");
+    assert.deepEqual((await portalRun(page, LIST, {})).value, expected);
+  }
+});
+
+test("a_read_sends_its_inputs_in_the_query", async (t) => {
+  const instance = await startInstance(t);
+  const proxy = await recordingProxy(t, instance.portal);
+  const operations = await listing(instance.portal);
+  const operation = operations.find((candidate) => candidate.command === REQUESTS);
+  assert.ok(operation, `${REQUESTS} isn't declared`);
+  assert.equal(operation.method, "GET");
+  assert.ok(operation.input.length > 0 && operation.input.every((input) => input.in === "query"), JSON.stringify(operation.input));
+
+  // One request the log can single out: a Graph path that nothing serves. The log records
+  // whatever status the listener gives it.
+  const status = (await fetch(new URL("v1.0/portal-query-check", instance.graph))).status;
+  assert.ok(status >= 400, String(status));
+  const logged = (await getJson(instance.portal, `${PREFIX}/requests?host=graph`)).body;
+  const entry = logged.find((item) => item.path === "/v1.0/portal-query-check");
+  assert.ok(entry, JSON.stringify(logged));
+  assert.equal(entry.status, status);
+  const inputs = { host: "graph", status: String(status), since: entry.time, limit: "1" };
+
+  const { page, requests } = await openManagement(t, instance.portal);
+  const shown = await portalRun(page, REQUESTS, inputs);
+  assert.equal(shown.outcome, "ok", shown.text);
+  assert.deepEqual(shown.value, [Object.fromEntries(Object.entries(entry).map(([name, value]) => [name, String(value)]))]);
+  const ran = await cli([...commandArgs(operations, REQUESTS, inputs), "--output", "json"], proxy.url);
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.deepEqual(JSON.parse(ran.stdout), [entry]);
+
+  // The same request, its inputs in the query string in the order the operation declares them,
+  // and no body.
+  const sent = (await Promise.all(requests.map(browserRequest))).map(requestShape);
+  assert.deepEqual(sent, proxy.requests.map(requestShape));
+  assert.equal(sent.length, 1);
+  const target = new URL(sent[0].path, "http://127.0.0.1/");
+  assert.equal(target.pathname, `${PREFIX}/requests`);
+  assert.deepEqual([...target.searchParams], operation.input.map((input) => [input.name, inputs[input.name]]));
+  assert.equal(sent[0].body, null);
+  assert.equal(sent[0].contentType, null);
+
+  // A filter that matches nothing shows nothing.
+  const none = await portalRun(page, REQUESTS, { ...inputs, status: "500" });
+  assert.equal(none.outcome, "ok", none.text);
+  assert.equal(none.text, "No items.");
+});
+
+test("every_portal_action_has_a_command", async (t) => {
+  const instance = await startInstance(t);
+  const operations = await listing(instance.portal);
+  const context = await launch(t);
+  const home = await context.newPage();
+  await home.goto(instance.portal);
+  const pages = [...new Set(await home.getByRole("navigation", { name: "Portal" }).locator("[href]")
+    .evaluateAll((links) => links.map((link) => new URL(link.getAttribute("href"), location.href).href)))];
+  await home.close();
+  assert.ok(pages.some((url) => url.endsWith("/management.html")), pages.join(", "));
+
+  const findings = [];
+  let changes = 0;
+  for (const url of pages) {
+    const result = await audit(context, url, operations);
+    findings.push(...result.findings);
+    changes += result.changes;
+  }
+  assert.deepEqual(findings, []);
+  assert.ok(changes >= 2, `the portal sent ${changes} state-changing requests`);
+
+  // The audit itself names a control whose request no operation declares.
+  const rogue = new URL("audit-self-check.html", instance.portal).href;
+  await context.route(rogue, (route) => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><title>Self-check</title><button onclick="fetch('./api/management/everything', {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}' })">Reset everything</button>`,
+  }));
+  const caught = await audit(context, rogue, operations);
+  assert.deepEqual(caught.findings, [
+    "audit-self-check.html: the control \"Reset everything\" sent DELETE /api/management/everything, which no operation declares, so no command makes the same change",
+  ]);
+});
+
+test("actionable_errors", async (t) => {
+  const instance = await startInstance(t);
+  const operations = await listing(instance.portal);
+  const { page } = await openManagement(t, instance.portal);
+  const cases = [
+    [SHOW, { name: "ghost" }, "NotFound"],
+    [SET, { name: "bad name!", value: "x" }, "InvalidInput"],
+    [SET, { name: "alpha" }, "InvalidInput"],
+    [DELETE, { name: "ghost" }, "NotFound"],
+  ];
+  for (const [command, inputs, code] of cases) {
+    const shown = await portalRun(page, command, inputs);
+    const ran = await cli([...commandArgs(operations, command, inputs), "--output", "json"], instance.portal);
+    assert.equal(ran.code, 1, command);
+    const { error } = JSON.parse(ran.stderr);
+    assert.equal(error.code, code, `${command}: ${ran.stderr}`);
+    assert.equal(shown.outcome, "error", command);
+    assert.equal(shown.text, `${error.code}: ${error.message}`);
+  }
+  assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: [] });
+});
+
+test("conditional_write", async (t) => {
+  const instance = await startInstance(t);
+  const { page } = await openManagement(t, instance.portal);
+  const created = await cli(["example", "item", "set", "--name", "alpha", "--value", "blue"], instance.portal);
+  assert.equal(created.code, 0, created.stderr);
+
+  const first = await portalRun(page, SET, { name: "alpha", value: "green", "if-match": '"1"' });
+  assert.equal(first.outcome, "ok", first.text);
+  assert.deepEqual(first.value, { name: "alpha", value: "green", etag: '"2"' });
+  const second = await cli(["example", "item", "set", "--name", "alpha", "--value", "red", "--if-match", "1"], instance.portal);
+  assert.equal(second.code, 1);
+  assert.match(second.stderr, /^PreconditionFailed: .*version 2.*--if-match 2/);
+
+  const third = await cli(["example", "item", "set", "--name", "alpha", "--value", "red", "--if-match", "2"], instance.portal);
+  assert.equal(third.code, 0, third.stderr);
+  const stale = await portalRun(page, SET, { name: "alpha", value: "purple", "if-match": "2" });
+  assert.equal(stale.outcome, "error");
+  assert.match(stale.text, /^PreconditionFailed: .*version 3.*--if-match 3/);
+  const required = await portalRun(page, SET, { name: "alpha", value: "purple" });
+  assert.match(required.text, /^VersionRequired: .*--if-match 3/);
+  assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items/alpha`),
+    { status: 200, body: { name: "alpha", value: "red", etag: '"3"' } });
+});
+
+test("reference_page", async (t) => {
+  const instance = await startInstance(t);
+  const operations = await listing(instance.portal);
+  assert.ok(operations.length > 0);
+  const { page } = await openManagement(t, instance.portal);
+  const navigation = page.getByRole("navigation", { name: "Portal" });
+  assert.equal(await navigation.getByRole("link", { name: "Management", exact: true }).getAttribute("aria-current"), "page");
+  assert.equal(await page.locator("#operations-summary").innerText(), `${operations.length} operations`);
+  const rows = await page.getByRole("table", { name: "Management operations" }).locator("tbody tr")
+    .evaluateAll((all) => all.map((row) => [...row.cells].map((cell) => cell.textContent.trim())));
+  assert.deepEqual(rows, operations.map((operation) =>
+    [operation.command, `${operation.method} ${operation.path}`, operation.changesState ? "Yes" : "No", operation.summary]));
+  const forms = await page.locator("form[data-command]").evaluateAll((all) => all.map((form) => form.dataset.command));
+  assert.deepEqual(forms, operations.map((operation) => operation.command));
+  for (const operation of operations) {
+    const form = page.locator(`form[data-command="${operation.command}"]`);
+    for (const input of operation.input) {
+      assert.equal(await form.getByLabel(input.name, { exact: false }).count() >= 1, true, `${operation.command} ${input.name}`);
+    }
+    assert.equal(await form.locator('input[name="if-match"]').count(), operation.changesState ? 1 : 0, operation.command);
+  }
+});
