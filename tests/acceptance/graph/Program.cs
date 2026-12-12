@@ -420,7 +420,6 @@ static class Scenarios
   public static async Task test_injected_throttling_envelope(Fixture f)
   {
     await f.Read(); await f.Fault(1, 10);
-    var before = DateTimeOffset.UtcNow;
     try { await f.Read(); throw new InvalidOperationException("Injected throttle succeeded"); }
     catch (ODataError error)
     {
@@ -432,7 +431,7 @@ static class Scenarios
           DateTimeStyles.AssumeUniversal);
       Check(error.Error.Message == "Please retry again later." && inner.RequestId != null
           && wire["request-id"]!.GetValue<string>() == inner.RequestId
-          && date >= before.AddSeconds(-1) && date <= DateTimeOffset.UtcNow,
+          && date == DateTimeOffset.FromUnixTimeSeconds(Now),
           "Throttling message or inner error differs");
     }
     Check((await f.Read()).Id == f.U, "Fault recovery failed");
