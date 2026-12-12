@@ -22,7 +22,7 @@ const AGENT_STEPS: &[&str] = &[
 
 /// Builds the runner into a target directory of its own, so the build doesn't wait on the
 /// one running these tests, and copies it into `bin`.
-fn install_runner(bin: &Path) {
+pub(crate) fn install_runner(bin: &Path) {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runner-build");
     let out = Command::new(cargo)

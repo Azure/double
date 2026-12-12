@@ -1,0 +1,124 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "tested": {
+    "api": ["2022-09-01"],
+    "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }],
+    "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192"
+  },
+  "candidate": {
+    "api": ["2024-11-01"],
+    "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" }]
+  },
+  "sources": [
+    {
+      "side": "tested",
+      "kind": "contract",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "side": "tested",
+      "kind": "client",
+      "source": {
+        "location": "https://github.com/Azure/azure-sdk-for-python/tree/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource",
+        "license": "MIT",
+        "version": "23.1.1",
+        "commit": "19bac3b570fbd55754b3c8e6f873663f1b5cf6e0"
+      }
+    },
+    {
+      "side": "candidate",
+      "kind": "contract",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "side": "candidate",
+      "kind": "client",
+      "source": {
+        "location": "https://github.com/Azure/azure-sdk-for-python/tree/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource",
+        "license": "MIT",
+        "version": "23.3.0",
+        "commit": "ef25316618ec0b3b55e49ea51e983809c82e1201"
+      }
+    }
+  ],
+  "changes": [
+    {
+      "area": "contract",
+      "operation": "ResourceGroups_Delete",
+      "tested": "The 202 response declares no headers.",
+      "candidate": "The 202 response declares a location header: the URL to get the status of this long-running operation.",
+      "behavior_change": false,
+      "reason": "The client polls the same way at both versions, and rg-delete passed on the tested client through that poller. The candidate contract declares the header; whether the product's 202 satisfies the candidate client is what rg-delete shows on the candidate run.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L672",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L672-L680"
+      ]
+    },
+    {
+      "area": "client",
+      "operation": "ResourceGroups_Delete",
+      "tested": "begin_delete polls with ARMPolling and no polling options, at api-version 2022-09-01.",
+      "candidate": "begin_delete polls with ARMPolling and no polling options, at api-version 2024-11-01.",
+      "behavior_change": false,
+      "reason": "Only the api-version the request carries differs.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py",
+        "https://github.com/Azure/azure-sdk-for-python/blob/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2024_11_01/operations/_operations.py"
+      ]
+    },
+    {
+      "area": "client",
+      "tested": "ResourceManagementClient sends api-version 2022-09-01 by default.",
+      "candidate": "ResourceManagementClient sends api-version 2024-11-01 by default.",
+      "behavior_change": false,
+      "reason": "The resource group operations, ResourceGroup, and ResourceGroupProperties are the same at both versions apart from the Delete header above; the candidate run proves the product answers the new version.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/_configuration.py#L37",
+        "https://github.com/Azure/azure-sdk-for-python/blob/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2024_11_01/_configuration.py#L36"
+      ]
+    }
+  ],
+  "examined": {
+    "dependencies": {
+      "effect": "23.3.0 adds typing-extensions>=4.6.0; isodate>=0.6.1, azure-common>=1.1, and azure-mgmt-core>=1.3.2 are unchanged. No effect on requests found.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/setup.py",
+        "https://github.com/Azure/azure-sdk-for-python/blob/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource/setup.py"
+      ]
+    },
+    "errors": {
+      "effect": "No effect found: both versions answer errors with the common-types v1 ErrorResponse.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2127",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L2136"
+      ]
+    },
+    "polling": {
+      "effect": "ResourceGroups_Delete is a long-running operation at both versions, and begin_delete uses ARMPolling at both; the candidate contract declares the 202 location header.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L688",
+        "https://github.com/Azure/azure-sdk-for-python/blob/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2024_11_01/operations/_operations.py"
+      ]
+    },
+    "authentication": {
+      "effect": "No effect found: both versions request the https://management.azure.com/.default scope through ARMChallengeAuthenticationPolicy.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/_configuration.py#L47",
+        "https://github.com/Azure/azure-sdk-for-python/blob/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2024_11_01/_configuration.py#L46"
+      ]
+    }
+  },
+  "affected": ["rg-delete"],
+  "behavior_changed": false,
+  "gaps": [
+    "No recorded Azure session covers ResourceGroups_Delete at api-version 2024-11-01, so whether Azure's 202 carries Location is shown by the contract alone."
+  ]
+}

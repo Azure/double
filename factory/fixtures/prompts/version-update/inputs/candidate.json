@@ -1,0 +1,17 @@
+{
+  "api": ["2024-11-01"],
+  "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" }],
+  "sources": [
+    {
+      "location": "https://github.com/Azure/azure-sdk-for-python/tree/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource",
+      "license": "MIT",
+      "version": "23.3.0",
+      "commit": "ef25316618ec0b3b55e49ea51e983809c82e1201"
+    },
+    {
+      "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json",
+      "license": "MIT",
+      "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+    }
+  ]
+}
