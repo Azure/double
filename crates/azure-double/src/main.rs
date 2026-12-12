@@ -7,6 +7,8 @@ use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Directory, Management};
 use azure_double_provider::Provider;
 
+mod graph;
+
 /// The providers this build serves. Adding a provider adds one entry here.
 ///
 /// `Management` serves the management operations of the one tenant store, `directory`. A provider
@@ -15,7 +17,10 @@ use azure_double_provider::Provider;
 /// yet; the built-in fault rules and `azure-double time` already share it.
 fn providers(_clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    vec![Box::new(Management::new(directory))]
+    vec![
+        Box::new(Management::new(Arc::clone(&directory))),
+        Box::new(graph::Graph::new(directory)),
+    ]
 }
 
 fn main() -> ExitCode {
