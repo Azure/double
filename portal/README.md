@@ -94,9 +94,9 @@ After the built pages' tests, the same command runs the [management pages' tests
 
 ```console
 ...
-ℹ tests 44
+ℹ tests 45
 ℹ suites 0
-ℹ pass 44
+ℹ pass 45
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
