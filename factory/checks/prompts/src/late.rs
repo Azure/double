@@ -31,7 +31,7 @@ fn named_test(test: &str) -> bool {
 /// The build implements every locked scenario as written and nothing that isn't locked, and
 /// every implemented scenario names its own tests under every contract. Under the current
 /// contract, every scenario left unimplemented also says why and cites a location discovery read.
-/// A scenario that names a token alidator names a client discovery recorded.
+/// A scenario that names a token validator names a client discovery recorded.
 pub(crate) fn build(
     build: &Value,
     scenarios: Option<&Value>,
