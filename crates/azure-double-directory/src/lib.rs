@@ -23,6 +23,7 @@
 
 mod build;
 mod certificate;
+mod federated;
 mod manage;
 mod subscription;
 mod tenant;
