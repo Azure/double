@@ -30,6 +30,14 @@ const TESTS: &[(&str, fn())] = &[
         dispatch::failed_copilot_still_reports_its_spending,
     ),
     (
+        "reply_without_json_fails",
+        dispatch::reply_without_json_fails,
+    ),
+    (
+        "agent_reply_cannot_report_spending",
+        dispatch::agent_reply_cannot_report_spending,
+    ),
+    (
         "step_without_a_prompt_is_refused",
         dispatch::step_without_a_prompt_is_refused,
     ),
