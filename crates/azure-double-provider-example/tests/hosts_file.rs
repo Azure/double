@@ -39,6 +39,7 @@ use serde_json::Value;
 use support::{BIN, OperatorAuthority, Scratch, Server, manage};
 
 const HOSTS: &str = "/etc/hosts";
+const MANAGEMENT: &str = "management.azure.com";
 const LOGIN: &str = "login.microsoftonline.com";
 const GRAPH: &str = "graph.microsoft.com";
 const VAULTS: &str = "*.vault.azure.net";
@@ -52,14 +53,17 @@ const CAPABILITY: &str = "cap_net_bind_service=ep";
 
 /// The setup in the order a person follows it on a new machine. Before it, the unprivileged
 /// account can't listen on port 443, and `start` names the command that fixes that. Without root,
-/// `apply` changes nothing. As root before the first start, `apply` gives the program the
-/// permission and leaves the hosts file alone, and a second `apply` changes nothing. Then the
-/// unprivileged account starts Azure Double with the sign-in authority, Microsoft Graph, and every
-/// vault on port 443, and `apply` points their names at it, again after a vault is created. A
-/// plain `curl`, with no option that names an address or a certificate, reaches each listener by
-/// its public name. `remove` gives back `/etc/hosts` byte for byte and takes the permission away,
-/// and a second `remove` changes nothing. Before `apply` and after `remove`, the names don't
-/// resolve, which shows the network is off and the entries did the work.
+/// `apply` changes nothing, and as root without the capability that changes file capabilities, it
+/// changes nothing either. As root before the first start, as an installer runs it, `apply` gives
+/// the program the permission and points the host names that released clients have built in for
+/// Azure Resource Manager, the sign-in authority, and Microsoft Graph at this machine, and a second
+/// `apply` changes nothing. Then the unprivileged account starts Azure Double with those three
+/// services and every vault on port 443. `apply` finds the block it wrote before the first start
+/// is the one the instance needs, byte for byte, and adds a vault's name after the vault is
+/// created. A plain `curl`, with no option that names an address or a certificate, reaches each
+/// listener by its public name. `remove` gives back `/etc/hosts` byte for byte and takes the
+/// permission away, and a second `remove` changes nothing. Before `apply` and after `remove`, the
+/// names don't resolve, which shows the network is off and the entries did the work.
 #[test]
 fn the_setup_lets_an_unprivileged_instance_serve_the_public_names_on_port_443() {
     let claim = Claim::new();
@@ -70,16 +74,19 @@ fn the_setup_lets_an_unprivileged_instance_serve_the_public_names_on_port_443() 
     let program = claim.install();
 
     without_the_setup_nothing_changes(&program, &start, &claim.scratch, &original);
+    a_permission_it_cannot_give_changes_nothing(&program, &original);
+    graph_does_not_resolve(&claim.scratch, "before apply");
     for first in [true, false] {
         apply_before_the_first_start(&program, first, &original);
     }
+    let before_start = fs::read(HOSTS).expect("readable");
 
     let server = Server::try_spawn(
         &claim.scratch,
         as_user(start_command(&program, &start, &claim.scratch)),
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    for service in ["authority", "graph", "keyVault"] {
+    for service in ["resourceManager", "authority", "graph", "keyVault"] {
         let entry = server.ready["hosts"]
             .as_array()
             .and_then(|hosts| hosts.iter().find(|host| host["service"] == service))
@@ -90,11 +97,20 @@ fn the_setup_lets_an_unprivileged_instance_serve_the_public_names_on_port_443() 
         .as_str()
         .expect("a portal origin")
         .to_owned();
-    graph_does_not_resolve(&claim.scratch, "before apply");
 
-    let applied = run(hosts(&program, &["apply", "--portal", &portal]));
+    let applied = run(hosts(
+        &program,
+        &["apply", "--portal", &portal, "--output", "json"],
+    ));
     assert_eq!(applied.status.code(), Some(0), "{}", report(&applied));
-    assert_eq!(names_in_hosts(), [LOGIN, GRAPH]);
+    let applied: Value = serde_json::from_slice(&applied.stdout).expect("JSON");
+    assert_eq!(applied["answered"], true, "{applied}");
+    assert_eq!(applied["written"], false, "{applied}");
+    assert_eq!(
+        fs::read(HOSTS).expect("readable"),
+        before_start,
+        "the block written before the first start is the one the instance needs"
+    );
     manage(
         &claim.scratch,
         &portal,
@@ -104,7 +120,7 @@ fn the_setup_lets_an_unprivileged_instance_serve_the_public_names_on_port_443() 
     );
     let applied = run(hosts(&program, &["apply", "--portal", &portal]));
     assert_eq!(applied.status.code(), Some(0), "{}", report(&applied));
-    assert_eq!(names_in_hosts(), [LOGIN, GRAPH, VAULT]);
+    assert_eq!(names_in_hosts(), [MANAGEMENT, LOGIN, GRAPH, VAULT]);
 
     each_name_reaches_its_listener(&claim.scratch);
     an_upgrade_gets_the_permission_again(&program, &portal, &claim.scratch);
@@ -142,8 +158,36 @@ fn without_the_setup_nothing_changes(
     assert_eq!(fs::read(HOSTS).expect("readable"), original);
 }
 
-/// As root before the first start, `apply` gives the program the permission and leaves
-/// `/etc/hosts` alone. It writes only the `first` time.
+/// As root without `CAP_SETFCAP`, the capability that changes a file's capabilities, which a
+/// container can drop, `apply` before the first start can't give the program the permission. A
+/// start on port 443 fails without it, so the command changes neither the program nor
+/// `/etc/hosts`, whose entries would send the names to a port nothing listens on.
+fn a_permission_it_cannot_give_changes_nothing(program: &Path, original: &[u8]) {
+    let mut command = Command::new("/usr/sbin/capsh");
+    command
+        .args([
+            "--drop=cap_setfcap",
+            "--",
+            "-c",
+            "exec \"$0\" hosts apply --yes --output json",
+        ])
+        .arg(program)
+        .stdin(Stdio::null());
+    let refused = run(command);
+    assert_eq!(refused.status.code(), Some(1), "{}", report(&refused));
+    let error: Value = serde_json::from_slice(&refused.stderr).expect("a JSON error");
+    assert_eq!(error["error"]["code"], "AccessDenied", "{error}");
+    let plan: Value = serde_json::from_slice(&refused.stdout).expect("JSON");
+    assert_eq!(plan["answered"], false, "{plan}");
+    assert_eq!(plan["written"], false, "{plan}");
+    assert_eq!(plan["port_permission"]["after"], "", "{plan}");
+    assert_eq!(capabilities(program), "");
+    assert_eq!(fs::read(HOSTS).expect("readable"), original);
+}
+
+/// As root before the first start, `apply` gives the program the permission and points the
+/// built-in host names of Azure Resource Manager, the sign-in authority, and Microsoft Graph at
+/// 127.0.0.1, after every line `/etc/hosts` had. It writes only the `first` time.
 fn apply_before_the_first_start(program: &Path, first: bool, original: &[u8]) {
     let applied = run(hosts(program, &["apply", "--output", "json"]));
     assert_eq!(applied.status.code(), Some(0), "{}", report(&applied));
@@ -152,13 +196,19 @@ fn apply_before_the_first_start(program: &Path, first: bool, original: &[u8]) {
     assert_eq!(applied["written"], first, "{applied}");
     assert_eq!(applied["port_permission"]["after"], CAPABILITY, "{applied}");
     assert_eq!(capabilities(program), CAPABILITY);
-    assert_eq!(fs::read(HOSTS).expect("readable"), original);
+    assert_eq!(names_in_hosts(), [MANAGEMENT, LOGIN, GRAPH]);
+    assert!(
+        fs::read(HOSTS).expect("readable").starts_with(original),
+        "every line /etc/hosts had stays in place"
+    );
 }
 
-/// A plain `curl` reaches each listener by its public name, at 127.0.0.1 on port 443, trusts its
-/// certificate, and sends the name in the `Host` header.
+/// A plain `curl` reaches each listener by its public name, at 127.0.0.1 on port 443, and trusts
+/// its certificate. The Resource Manager listener answers with every listener's origin, its own
+/// among them, and the others with the name the client sent in the `Host` header.
 fn each_name_reaches_its_listener(scratch: &Scratch) {
     for (name, path) in [
+        (MANAGEMENT, "/example/v1.0/origins"),
         (LOGIN, "/example/v1.0/authority/host"),
         (GRAPH, "/example/v1.0/graph/host"),
         (VAULT, "/example/v1.0/host"),
@@ -175,11 +225,17 @@ fn each_name_reaches_its_listener(scratch: &Scratch) {
             "200 127.0.0.1 443 0",
             "curl reaches {name} at 127.0.0.1 on port 443 and trusts its certificate"
         );
-        assert_eq!(
-            fs::read_to_string(scratch.path().join("body")).expect("curl wrote the body"),
-            name,
-            "the listener saw {name} in the Host header"
-        );
+        let body = fs::read_to_string(scratch.path().join("body")).expect("curl wrote the body");
+        if name == MANAGEMENT {
+            let origins: Value = serde_json::from_str(&body).expect("JSON");
+            let origin = origins["resourceManager"].as_str().unwrap_or_default();
+            assert!(
+                origin.starts_with("https://management.azure.com"),
+                "the Resource Manager listener answered {body}"
+            );
+        } else {
+            assert_eq!(body, name, "the listener saw {name} in the Host header");
+        }
     }
 }
 
@@ -285,15 +341,15 @@ fn graph_does_not_resolve(scratch: &Scratch, when: &str) {
     );
 }
 
-/// The `start` arguments that put the sign-in authority, Microsoft Graph, and every vault on port
-/// 443, with the operator's certificates.
+/// The `start` arguments that put Azure Resource Manager, the sign-in authority, Microsoft Graph,
+/// and every vault on port 443, with the operator's certificates.
 fn start_arguments(scratch: &Scratch, operator: &OperatorAuthority) -> Vec<String> {
     let mut arguments: Vec<String> = [
         "start",
         "--portal-port",
         "0",
-        "--resource-manager-port",
-        "0",
+        "--resource-manager-origin",
+        "https://management.azure.com",
         "--authority-origin",
         "https://login.microsoftonline.com",
         "--graph-origin",
@@ -305,7 +361,7 @@ fn start_arguments(scratch: &Scratch, operator: &OperatorAuthority) -> Vec<Strin
     ]
     .map(str::to_owned)
     .into();
-    for name in [LOGIN, GRAPH, VAULTS] {
+    for name in [MANAGEMENT, LOGIN, GRAPH, VAULTS] {
         arguments.push("--host-certificate".to_owned());
         arguments.push(operator.issue_files(scratch, name));
     }
