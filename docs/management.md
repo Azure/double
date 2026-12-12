@@ -79,7 +79,7 @@ A provider declares its operations in `Provider::management` and runs them in `P
 | `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
 | `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
 
-A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, or `Kind::Document`. A document is a JSON object, such as a whole tenant. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, and `object`, the JSON types they accept. The command reads it from a file, or from standard input when the option's value is `-`.
+A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, `Kind::Document`, or `Kind::Pairs`. A document is a JSON object, such as a whole tenant. The command reads it from a file, from inline JSON when the option's value starts with `{`, or from standard input when the value is `-`. *Pairs* are names with text values, such as HTTP headers. The API takes them as a JSON object whose values are strings, and the command takes each one as `name=value` and lets the option repeat, as in `--header x-ms-a=1 --header x-ms-b=2`. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, `object`, and `object`, the JSON types they accept.
 
 Before `manage` runs, the server checks the input against the declaration: it refuses a missing required field, a field of the wrong kind, and a field the operation doesn't declare. `manage` returns a `Reply` or a `ManagementError`. `ManagementError::invalid_input`, `not_found`, and `stale` build the common errors; `stale` writes the `412` and `428` messages from the version the caller sent and the current one. A provider keeps its data in an `azure-double-state` `Store`, whose conditional writes give each item its version.
 
@@ -126,7 +126,18 @@ Each resource reads back in two forms. `resource` is the resource as Microsoft G
 
 ## Fault rules
 
-A *fault rule* makes Azure Double answer chosen requests with an error, so a test can check how a client copes. Every instance has fault rules; no provider declares them. A rule answers requests to Microsoft Graph with `429 Too Many Requests`, the status Microsoft Graph sends when it [throttles](https://learn.microsoft.com/en-us/graph/throttling) a client:
+A *fault rule* makes Azure Double answer chosen requests with an error before any provider sees them, so a test can check how a client copes. Every instance has fault rules; no provider declares them. A rule names:
+
+- the listener whose requests it answers, with `--host`: `portal`, `resourceManager`, `authority`, `graph`, or `keyVault`, the names `azure-double start` prints for its endpoints. Without `--host`, the rule answers Microsoft Graph.
+- the requests it answers, with `--path`, and optionally `--method` and `--principal`;
+- the answer, with `--status`, `--body`, `--header`, and `--retry-after`;
+- how many matching requests it answers, with `--count`.
+
+A rule matches the listener a request arrives on, not how it arrives, so it answers over plain HTTP and over HTTPS alike. On the portal listener, a rule never answers the management API under `/api/management`, so a rule can always be changed or deleted; `fault set` refuses such a path.
+
+### Throttle Microsoft Graph
+
+Without `--status` and `--body`, a rule answers with `429 Too Many Requests`, the status Microsoft Graph sends when it [throttles](https://learn.microsoft.com/en-us/graph/throttling) a client:
 
 ```console
 $ azure-double fault set --name users --path /v1.0/users --count 4 --retry-after 1
@@ -138,8 +149,53 @@ The next 4 requests to `/v1.0/users` on the Microsoft Graph listener get the thr
 {"error":{"code":"TooManyRequests","innerError":{"code":"429","date":"2026-12-12T03:38:40","message":"Please retry after","request-id":"ff4f5eab-a09e-42b4-83c7-2489bca01337","status":"429"},"message":"Please retry again later."}}
 ```
 
-A rule matches the request path one segment at a time, ignoring the letter case and the query string. A `*` segment matches any one segment, so `/v1.0/users/*/memberOf` matches the groups of every user. `--method GET` limits the rule to one method. `--principal <object ID>` limits it to one caller: the user or service principal whose ID is in the `oid` claim of the request's bearer token. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) describes `oid` as the requestor's immutable identifier, which Microsoft Graph returns as the user's `id`. A request without a token doesn't match a rule with a principal. When several rules match, the one whose name sorts first answers.
-
-`azure-double fault show` and `fault list` show each rule's `remaining` count. Each throttled request lowers it, which also changes the rule's etag, so read a rule again before you change or delete it. Changing a rule with `fault set --if-match` starts its count again.
+Without `--retry-after`, the response has no `Retry-After` header. The same guidance tells a client what to do then: "If no `Retry-After` header is provided by the response, we recommend implementing an exponential backoff retry policy."
 
 A released client retries a throttled request on its own. The Microsoft Graph SDK for .NET builds on Kiota's HTTP library, whose retry handler in [version 1.17.1](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/Options/RetryHandlerOption.cs#L17) retries a `429` up to 3 times and waits for the `Retry-After` time between tries. A rule with `--count 3` therefore tests that the client absorbs throttling, and `--count 4` tests what the caller sees when it doesn't.
+
+### Answer with any error
+
+`--status` takes any error status from 400 to 599, and `--body` the JSON object to answer with: a file, inline JSON that starts with `{`, or `-` for standard input. `--header name=value` adds a header and repeats for more than one:
+
+```console
+$ azure-double fault set --name arm-busy --host resourceManager --path '/subscriptions/*/resourceGroups' --status 503 --body '{"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}' --header x-ms-failurecause=client:rate-limiting --retry-after 5 --count 2
+```
+
+The next 2 requests for the resource groups of any subscription on the Resource Manager listener get this answer, whatever their query string:
+
+```http
+HTTP/1.1 503 Service Unavailable
+content-type: application/json
+retry-after: 5
+x-ms-failurecause: client:rate-limiting
+
+{"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}
+```
+
+Azure Resource Manager's [resource provider contract](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content) requires an error's `code` and `message` under `error`, and describes the [`x-ms-failurecause` header](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#x-ms-failurecause-header) that Microsoft.Storage sends with a `503` when it limits a client's rate. The code and message in this example are made up, because Microsoft publishes no `503` body for it.
+
+Microsoft publishes few complete error bodies, and Azure Double never makes one up. So it answers without `--body` only where it knows a documented one: today, Microsoft Graph's `429`. For any other status or listener, a rule must name its body, and `fault set` refuses one that doesn't:
+
+```console
+$ azure-double fault set --name vault --host keyVault --path '/secrets/*' --status 503 --count 1
+InvalidInput: Azure Double knows no error body that Microsoft documents for status 503 on keyVault. Give the JSON object to answer with in --body.
+```
+
+The answer carries the body as the same JSON value, but not always the same text, because Azure Double writes the JSON again: its spacing and the order of its keys can differ. Every answer has `Content-Type: application/json` unless `--header content-type=...` replaces it. A rule can't set `Retry-After` with `--header`, because `--retry-after` sets it, or a header that the server sets for each connection and body, such as `Content-Length` or `Transfer-Encoding`.
+
+### Choose the requests
+
+A rule matches the request path one segment at a time, ignoring the letter case and the query string. A `*` segment matches any one segment, so `/v1.0/users/*/memberOf` matches the groups of every user. `--method GET` limits the rule to one method. `--principal <object ID>` limits it to one caller: the user or service principal whose ID is in the `oid` claim of the request's bearer token. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) describes `oid` as the requestor's immutable identifier, which Microsoft Graph returns as the user's `id`. A request without a token doesn't match a rule with a principal. When several rules match, the one whose name sorts first answers.
+
+A rule answers a matching path even when no provider serves it, so a test can fake an error on a route that Azure Double doesn't emulate yet.
+
+### Watch and change rules
+
+`azure-double fault show` and `fault list` show each rule's `remaining` count. Each answered request lowers it, which also changes the rule's etag, so read a rule again before you change or delete it. When requests race for a rule's last answers, exactly `count` of them get the error. Changing a rule with `fault set --if-match` starts its count again.
+
+```console
+$ azure-double fault list
+NAME      HOST             PATH                             STATUS  HEADER                                        COUNT  REMAINING  RETRY-AFTER  ETAG
+arm-busy  resourceManager  /subscriptions/*/resourceGroups  503     {"x-ms-failurecause":"client:rate-limiting"}  2      2          5            "2"
+users     graph            /v1.0/users                                                                            4      4          1            "1"
+```
