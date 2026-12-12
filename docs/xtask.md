@@ -18,6 +18,9 @@ Tasks:
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
+  dev-container-pins [<file>]
+                 Check that the version pins in .devcontainer/Containerfile,
+                 or in <file>, match the files CI reads them from
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -99,6 +102,12 @@ To run the same checks inside an isolated container, use `cargo xtask ci --runti
 ## cargo xtask deny
 
 This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it.
+
+## cargo xtask dev-container-pins
+
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in the [CI workflow](../.github/workflows/ci.yml). To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
+
+When every pin matches, the task prints one `ok:` line with the number of pins and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask lint-fixtures
 The [lint policy](architecture.md#lint-policy) works only while each lint in it still fires. This task proves that it does. It runs Clippy with the workspace lint configuration on the [lint fixtures](../tests/lint-fixtures), a crate of deliberately incorrect code outside the workspace. Each fixture file names every lint it expects on its own `// expect-lint:` line. The task fails when Clippy reports a different set for any file, so a missing lint is a failure even when another file produces the same lint.
