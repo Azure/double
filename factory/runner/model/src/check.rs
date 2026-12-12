@@ -2,7 +2,7 @@
 use crate::{
     Bounds,
     protocol::{Action, Runner},
-    state::{ATTEMPTS, Cause, Phase, State, Status, Step},
+    state::{ATTEMPTS, Cause, Phase, State, Status, Step, Then},
 };
 use serde::Serialize;
 use stateright::{Checker, Expectation, Model, Property};
@@ -125,6 +125,32 @@ pub(crate) fn properties() -> Vec<Property<Runner>> {
         }),
         Property::sometimes("complete", |_, state: &State| {
             state.disk.status == Status::Complete
+        }),
+        Property::sometimes("spent-to-authorization", |_, state: &State| {
+            let settled = state.world.charged - state.world.unsettled().min(state.disk.reserved);
+            state.disk.authorized > 0 && settled + state.disk.reserved == state.disk.authorized
+        }),
+        Property::sometimes("required-check-fails", |_, state: &State| {
+            matches!(state.phase, Phase::Writing { record, retains: true, .. }
+                if record.tries(Step::Review) > state.disk.tries(Step::Review)
+                    && !record.passed(Step::Review))
+        }),
+        Property::sometimes("authorize-after-charge", |_, state: &State| {
+            matches!(state.phase, Phase::Writing { record, .. }
+                if record.authorized > state.disk.authorized)
+                && state.disk.spent > 0
+        }),
+        Property::sometimes("write-before-dispatch-fails", |_, state: &State| {
+            matches!(
+                state.phase,
+                Phase::Writing {
+                    then: Then::Order(_),
+                    ..
+                }
+            ) && state.left.failed_writes > 0
+        }),
+        Property::sometimes("interrupted-command-verified", |_, state: &State| {
+            state.phase == Phase::Verifying && state.world.unresolved
         }),
     ]
 }
