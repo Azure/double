@@ -92,14 +92,15 @@ pub(crate) enum Transport {
     /// origin is `https://<name>:<port>/` for the first. A name may be a wildcard, such as
     /// `*.vault.azure.net`, for every name one label under it. A listener whose hosts are all one
     /// host answers every request with it. A listener with more chooses by the name each request
-    /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `root` is
-    /// the DER of the installation root that the listener's own certificates chain to, which every
-    /// provider trusts when it calls a host with [`Origins::fetch`]. `certificates` holds each
+    /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `roots`
+    /// holds the DER of the installation root that the listener's own certificates chain to, and of
+    /// each root an operator added after a certificate, which every provider trusts when it calls a
+    /// host with [`Origins::fetch`] or its own client. `certificates` holds each
     /// operator's certificate, DER encoded, with its name, which a provider trusts for that name.
     Https {
         hosts: Vec<(Host, String)>,
         tls: TlsAcceptor,
-        root: Vec<u8>,
+        roots: Vec<Vec<u8>>,
         certificates: Vec<(String, Vec<u8>)>,
     },
 }
@@ -170,15 +171,17 @@ pub(crate) fn run(
     result
 }
 
-/// The distinct installation roots, each DER encoded, that the HTTPS listeners' certificates chain
-/// to.
+/// The distinct roots, each DER encoded, that the HTTPS listeners trust: the installation root and
+/// each root an operator added.
 fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
     let mut roots: Vec<Vec<u8>> = Vec::new();
     for listener in listeners {
-        if let Transport::Https { root, .. } = &listener.transport
-            && !roots.contains(root)
-        {
-            roots.push(root.clone());
+        if let Transport::Https { roots: added, .. } = &listener.transport {
+            for root in added {
+                if !roots.contains(root) {
+                    roots.push(root.clone());
+                }
+            }
         }
     }
     roots

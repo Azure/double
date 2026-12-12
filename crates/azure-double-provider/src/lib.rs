@@ -13,15 +13,18 @@ use std::process::ExitCode;
 
 pub use bytes::Bytes;
 pub use http;
+pub use rustls;
 pub use serde_json;
 
 mod fetch;
 mod management;
+mod trust;
 
 pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
+pub use trust::TrustError;
 
 /// A request whose body the server has read in full.
 pub type Request = http::Request<Bytes>;
@@ -253,9 +256,9 @@ impl Host {
 /// resolver maps to a listener only through an entry in its hosts file. Each host's address is the
 /// one such an entry names.
 ///
-/// The origins also carry the root certificates that the HTTPS listeners' certificates chain to,
-/// and the certificates an operator gave for host names, so that a provider can call another host
-/// with [`Origins::fetch`] and no setting of its own.
+/// The origins also carry the root certificates that Azure Double trusts, and the certificates an
+/// operator gave for host names, so that a provider can call another host with [`Origins::fetch`],
+/// or build an HTTPS client with [`Origins::tls_client_config`], and no setting of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
@@ -285,8 +288,10 @@ impl Origins {
         self
     }
 
-    /// Records the root certificates, each DER encoded, that the HTTPS listeners' certificates
-    /// chain to. [`Origins::fetch`] trusts these roots and no others.
+    /// Records the root certificates, each DER encoded, that Azure Double trusts: the roots the
+    /// HTTPS listeners' certificates chain to and any an operator added. [`Origins::fetch`] and
+    /// [`Origins::tls_client_config`] trust these roots and the recorded certificates, and no
+    /// others.
     #[must_use]
     pub fn with_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
         self.roots = roots;
@@ -295,8 +300,8 @@ impl Origins {
 
     /// Records the certificates, each DER encoded, that an operator gave the HTTPS listeners for
     /// host names, each with its name, such as `graph.microsoft.com` or `*.vault.azure.net`.
-    /// [`Origins::fetch`] trusts exactly the certificate recorded for a name it calls, in place of
-    /// the roots.
+    /// [`Origins::fetch`] and [`Origins::tls_client_config`] trust exactly these certificates,
+    /// each for the names it lists, as well as the roots.
     #[must_use]
     pub fn with_certificates(mut self, certificates: Vec<(String, Vec<u8>)>) -> Self {
         self.certificates = certificates;
