@@ -73,20 +73,6 @@
         }
       }
     },
-    "faulty": {
-      "description": "The same suite run against each faulty fake image, by example name. Each must be rejected.",
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "required": ["run", "accepted", "passed", "required"],
-        "properties": {
-          "run": { "$ref": "common.schema.json#/$defs/text" },
-          "accepted": { "type": "boolean" },
-          "passed": { "$ref": "common.schema.json#/$defs/count" },
-          "required": { "$ref": "common.schema.json#/$defs/count" }
-        }
-      }
-    },
     "accepted": { "type": "boolean" },
     "reasons": { "type": "array", "items": { "type": "string" } }
   }
