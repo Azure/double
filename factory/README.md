@@ -2,6 +2,10 @@
 
 The factory plugin is for contributors. You do not need it to use the emulator.
 
+## Workflows
+
+Every service change runs [service-build](workflows/service-build.yaml), the procedure in the [service-build design](../docs/design/workflows/service-build.md). Each step's instructions are in [prompts](prompts), in a file named after the workflow and step, such as `prompts/service-build/discover-behavior.md`. Each step returns JSON that its check validates against a contract in [workflows/schemas](workflows/schemas). To check a workflow definition, run `runner validate --workflow factory/workflows/service-build.yaml` from the checkout root.
+
 ## Install from a checkout
 
 Use Git, [PowerShell](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux) 7.4 or newer, and [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli). The installation tests use CLI 1.0.124. From the root of your Azure Double checkout, run:

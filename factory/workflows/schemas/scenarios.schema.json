@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Written, validated, and locked scenarios",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "awaiting_reference", "scenarios"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "awaiting_reference": {
+      "description": "True when an authorized reference run has no result yet. The run holds until the `references` input changes.",
+      "type": "boolean"
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["case", "required", "validation", "locked", "azure_validated"],
+        "properties": {
+          "case": { "$ref": "../../schemas/pack.schema.json#/$defs/case" },
+          "required": { "type": "boolean" },
+          "locked": { "type": "boolean" },
+          "azure_validated": { "type": "boolean" },
+          "validation": {
+            "oneOf": [
+              { "$ref": "#/$defs/azure" },
+              { "$ref": "#/$defs/recorded" },
+              { "$ref": "#/$defs/contract" },
+              { "$ref": "#/$defs/awaiting" },
+              { "$ref": "#/$defs/open" }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "azure": {
+      "description": "An authorized reference run against Azure passed this case.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "authorization", "run_id", "executed_on", "artifact"],
+      "properties": {
+        "kind": { "const": "azure" },
+        "authorization": { "$ref": "common.schema.json#/$defs/id" },
+        "run_id": { "$ref": "common.schema.json#/$defs/text" },
+        "executed_on": { "$ref": "common.schema.json#/$defs/date" },
+        "artifact": { "$ref": "common.schema.json#/$defs/artifact" }
+      }
+    },
+    "recorded": {
+      "description": "A recorded successful Azure run covers the same behavior, versions, and conditions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "url", "commit", "client", "api_version", "conditions"],
+      "properties": {
+        "kind": { "const": "recorded" },
+        "url": { "$ref": "common.schema.json#/$defs/text" },
+        "commit": { "$ref": "common.schema.json#/$defs/sha" },
+        "client": { "$ref": "common.schema.json#/$defs/client" },
+        "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
+        "conditions": { "$ref": "common.schema.json#/$defs/text" }
+      }
+    },
+    "contract": {
+      "description": "No reference run is authorized. The case locks from the contract and released-client analysis; Azure validation stays open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "basis", "authorization"],
+      "properties": {
+        "kind": { "const": "contract" },
+        "basis": { "$ref": "common.schema.json#/$defs/cited" },
+        "authorization": {
+          "description": "Where the `references` input records that no reference run covers this case.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    },
+    "awaiting": {
+      "description": "An authorized reference run covers this case and has no result yet.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "authorization"],
+      "properties": {
+        "kind": { "const": "awaiting-reference" },
+        "authorization": { "$ref": "common.schema.json#/$defs/id" }
+      }
+    },
+    "open": {
+      "description": "The sources disagree or don't determine the expected result.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "investigation", "reason"],
+      "properties": {
+        "kind": { "const": "open" },
+        "investigation": { "$ref": "common.schema.json#/$defs/id" },
+        "reason": { "$ref": "common.schema.json#/$defs/text" }
+      }
+    }
+  }
+}
