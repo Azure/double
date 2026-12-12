@@ -1340,6 +1340,65 @@ fn supply_never_replaces_an_input_version_another_writer_kept() {
     assert_eq!(fs::read_to_string(kept).unwrap(), "gadgets\n");
 }
 
+#[test]
+fn submit_never_replaces_an_output_another_writer_kept() {
+    let s = Scratch::new("kept-output");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    s.next("r");
+    // Another `submit` for the same step kept its output and hasn't written its record yet.
+    let other = s.state.join("runs/r/steps/write/1");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other\n").unwrap();
+
+    s.submit("r", "write", "{\"scenarios\": 1}\n", "2");
+
+    assert_eq!(fs::read_to_string(&other).unwrap(), "other\n");
+    let cited = s.results("r", "write")[0]["output"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(cited, "runs/r/steps/write/1");
+    let kept = fs::read_to_string(s.state.join(&cited)).unwrap();
+    assert_eq!(kept, "{\"scenarios\": 1}\n");
+}
+
+/// A result cites a location no earlier result cites, even after a skipped number: the next
+/// result starts after the highest number the step's results cite.
+#[test]
+fn identical_output_after_a_skipped_number_cites_a_new_location() {
+    let s = Scratch::new("skipped");
+    let any_output = SAMPLE.replace(
+        r#"[git, diff, --no-index, --quiet, expected.json, "{output}"]"#,
+        r#"[git, hash-object, "{output}"]"#,
+    );
+    s.start("r", &any_output, "9", &["scope=scope.txt"]);
+    s.next("r");
+    // Another `submit` for the step kept location 1 with other bytes and never recorded it.
+    let other = s.state.join("runs/r/steps/write/1");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other\n").unwrap();
+    s.submit("r", "write", "same\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    s.next("r");
+    s.submit("r", "write", "same\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    let cited: Vec<String> = s
+        .results("r", "write")
+        .iter()
+        .map(|r| r["output"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(cited, ["runs/r/steps/write/2", "runs/r/steps/write/3"]);
+    assert_eq!(
+        s.results("r", "record").len(),
+        2,
+        "the dependent step ran again"
+    );
+}
+
 /// Starts run `r` with the state directory given exactly as `state`, from the working tree.
 fn start_with_state(s: &Scratch, state: &str) -> Output {
     fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();

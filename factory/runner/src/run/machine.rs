@@ -361,17 +361,24 @@ impl Run {
     }
 
     /// Retains an output at the step's next unused location. Locations are numbered per step
-    /// across all inputs, apart from the attempt number, so a new result never replaces an
-    /// output that an earlier result or a dependent step cites.
+    /// across all inputs, apart from the attempt number. They follow the step's result count and
+    /// the highest number any of its results cites, so a new result never replaces an output
+    /// that an earlier result or a dependent step cites.
     fn retain_output(&self, pending: &Pending, bytes: &[u8]) -> Result<String, String> {
-        let kept = self
-            .record
-            .results
-            .iter()
-            .filter(|result| result.step == pending.step)
-            .count();
-        let relative = format!("steps/{}/{}", pending.step, kept + 1);
-        self.store.retain(&relative, bytes)
+        let results = || {
+            self.record
+                .results
+                .iter()
+                .filter(|result| result.step == pending.step)
+        };
+        let cited = results()
+            .filter_map(|result| result.output.as_deref())
+            .filter_map(|output| output.rsplit('/').next()?.parse::<usize>().ok())
+            .max()
+            .unwrap_or(0);
+        let first = u32::try_from(cited.max(results().count()) + 1)
+            .map_err(|error| format!("step `{}` has too many results: {error}", pending.step))?;
+        self.store.keep_output(&pending.step, first, bytes)
     }
 
     /// Settles spending, runs the validation command on the retained output, and takes the
