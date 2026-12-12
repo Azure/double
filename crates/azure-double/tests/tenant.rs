@@ -41,6 +41,7 @@ fn summary() -> Value {
         "servicePrincipals": 3,
         "appRoleAssignments": 2,
         "oauth2PermissionGrants": 1,
+        "subscriptions": 0,
     })
 }
 
@@ -215,6 +216,7 @@ fn commands_print_text_for_a_person() {
             "SERVICE-PRINCIPALS",
             "APP-ROLE-ASSIGNMENTS",
             "OAUTH2-PERMISSION-GRANTS",
+            "SUBSCRIPTIONS",
             "ETAG"
         ],
         "{text}"
@@ -224,6 +226,112 @@ fn commands_print_text_for_a_person() {
         row.starts_with(TENANT) && row.contains("Contoso Harness"),
         "{text}"
     );
+}
+
+/// A subscription seeded with its tenant reads back in ARM's shape through the management API and
+/// through the commands generated from the same declaration, and both give the same answer.
+#[test]
+fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
+    const SUBSCRIPTION: &str = "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905";
+    let text = std::fs::read_to_string(seed()).expect("the seed is readable");
+    let mut document: Value = serde_json::from_str(&text).expect("JSON");
+    document["subscriptions"] = json!([{
+        "subscriptionId": SUBSCRIPTION.to_ascii_uppercase(),
+        "displayName": "Contoso Harness Subscription",
+        "subscriptionPolicies": {
+            "locationPlacementId": "Internal_2014-09-01",
+            "quotaId": "Internal_2014-09-01",
+            "spendingLimit": "Off"
+        }
+    }]);
+    let path = std::env::temp_dir().join(format!(
+        "azure-double-subscriptions-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(&path, document.to_string()).expect("the document is written");
+    let server = Server::start();
+    let output = server.run(&[
+        "tenant",
+        "import",
+        "--document",
+        path.to_str().expect("the path is text"),
+        "--output",
+        "json",
+    ]);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let imported: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(imported["subscriptions"], 1);
+    // The import names each field it filled or stored in another form.
+    for (field, change) in [
+        ("subscriptions[0].id", "added"),
+        ("subscriptions[0].tenantId", "added"),
+        ("subscriptions[0].state", "added"),
+        ("subscriptions[0].subscriptionId", "changed"),
+    ] {
+        assert_eq!(imported["changes"][field], change, "{field}: {imported}");
+    }
+
+    let expected = json!({
+        "id": format!("/subscriptions/{SUBSCRIPTION}"),
+        "subscriptionId": SUBSCRIPTION,
+        "displayName": "Contoso Harness Subscription",
+        "tenantId": TENANT,
+        "state": "Enabled",
+        "subscriptionPolicies": {
+            "locationPlacementId": "Internal_2014-09-01",
+            "quotaId": "Internal_2014-09-01",
+            "spendingLimit": "Off"
+        }
+    });
+    let list = format!("/api/management/tenants/{TENANT}/subscriptions");
+    let listed = server.call("GET", &list, None, None);
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let items = listed.json();
+    assert_eq!(items.as_array().map(Vec::len), Some(1), "{items}");
+    assert_eq!(items[0]["id"], SUBSCRIPTION);
+    assert_eq!(items[0]["displayName"], "Contoso Harness Subscription");
+    assert_eq!(items[0]["resource"], expected);
+
+    let shown = server.call("GET", &format!("{list}/{SUBSCRIPTION}"), None, None);
+    assert_eq!(shown.status, 200, "{}", shown.text());
+    assert_eq!(shown.json()["resource"], expected);
+    assert_eq!(
+        shown.header("etag"),
+        shown.json()["etag"].as_str(),
+        "the body's etag is the header's"
+    );
+
+    // The commands send the same requests, so they print the same JSON.
+    for (verb, id, answer) in [
+        ("list", None, &listed),
+        ("show", Some(SUBSCRIPTION), &shown),
+    ] {
+        let mut command = vec![
+            "tenant",
+            "resource",
+            verb,
+            "--tenant",
+            TENANT,
+            "--collection",
+            "subscriptions",
+            "--output",
+            "json",
+        ];
+        command.extend(id.map(|id| ["--id", id]).into_iter().flatten());
+        let output = server.run(&command);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let printed: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        assert_eq!(printed, answer.json(), "{command:?}");
+    }
+
+    let missing = server.call(
+        "GET",
+        &format!("{list}/5c1e7f20-9a3b-4e6d-8f12-7b4c0d9e2a61"),
+        None,
+        None,
+    );
+    assert_eq!(missing.status, 404, "{}", missing.text());
 }
 
 /// A change sent with a stale version is refused with 412 and the version to read; the current
