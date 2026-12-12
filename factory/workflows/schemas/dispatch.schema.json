@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service builds started for a plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["children", "waiting"],
+  "properties": {
+    "children": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layer", "run", "worktree", "parent", "result"],
+        "properties": {
+          "layer": { "type": "string" },
+          "run": { "$ref": "common.schema.json#/$defs/text" },
+          "worktree": { "$ref": "common.schema.json#/$defs/text" },
+          "parent": { "$ref": "common.schema.json#/$defs/text" },
+          "result": { "$ref": "service-result.schema.json" }
+        }
+      }
+    },
+    "waiting": {
+      "description": "Layers not started because a prerequisite hasn't passed.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layer", "prerequisite"],
+        "properties": {
+          "layer": { "type": "string" },
+          "prerequisite": { "type": "string" }
+        }
+      }
+    }
+  }
+}

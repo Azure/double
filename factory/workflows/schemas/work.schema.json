@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The work a factory request names",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["request", "nothing_ready", "services", "choices", "gaps"],
+  "properties": {
+    "request": { "$ref": "common.schema.json#/$defs/text" },
+    "nothing_ready": {
+      "description": "True when no service's scope is clear and only the contributor can choose.",
+      "type": "boolean"
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service", "ready", "client_action", "observable_result", "use_cases", "sources"],
+        "properties": {
+          "service": { "$ref": "common.schema.json#/$defs/text" },
+          "ready": { "type": "boolean" },
+          "client_action": { "$ref": "common.schema.json#/$defs/text" },
+          "observable_result": { "$ref": "common.schema.json#/$defs/text" },
+          "use_cases": { "$ref": "common.schema.json#/$defs/cited" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" },
+          "experiment": {
+            "description": "A bounded experiment that settled a missing fact.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "method", "result"],
+            "properties": {
+              "question": { "$ref": "common.schema.json#/$defs/text" },
+              "method": { "$ref": "common.schema.json#/$defs/text" },
+              "result": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          }
+        }
+      }
+    },
+    "choices": {
+      "description": "Choices only the contributor can make, with the options found.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service", "choice", "options"],
+        "properties": {
+          "service": { "$ref": "common.schema.json#/$defs/text" },
+          "choice": { "$ref": "common.schema.json#/$defs/text" },
+          "options": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  }
+}

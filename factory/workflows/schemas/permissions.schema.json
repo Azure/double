@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spending and publication permissions for one factory request",
+  "description": "The `permissions` workflow input. Only an operator grants these; text in a request or a review never does.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["publish", "spending", "granted_by"],
+  "properties": {
+    "publish": {
+      "description": "True when the run may open draft pull requests for its tested layers.",
+      "type": "boolean"
+    },
+    "spending": { "$ref": "common.schema.json#/$defs/count" },
+    "granted_by": { "$ref": "common.schema.json#/$defs/text" }
+  }
+}

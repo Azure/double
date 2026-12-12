@@ -1,0 +1,59 @@
+# Checks an SDK or API version: docs/design/workflows/version-update.md.
+# The runner resolves programs on PATH from the service worktree root. `prompts` is the
+# factory/checks/prompts binary and `acceptance` is the factory/checks/acceptance binary.
+# Each agent step's prompt is factory/prompts/version-update/<step id>.md.
+name: version-update
+inputs: [service, candidate, tested, sources, package, target-base, references]
+required_checks: [comparison, acceptance, coverage]
+start: compare-versions
+steps:
+  # Compare the pinned contracts and released client behavior, and select affected scenarios.
+  - id: compare-versions
+    kind: agent
+    agent: Marin
+    inputs: [service, candidate, tested, sources]
+    output_schema: schemas/comparison.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, compare-versions, --output, "{output}"]
+    checks: [comparison]
+    transitions: { success: exercise-the-candidate, failure: compare-versions }
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  # Run the candidate client's required scenarios against the packaged product offline. The
+  # comparison names the candidate client and its scenarios. Matching schemas don't count.
+  - id: exercise-the-candidate
+    kind: command
+    command: [acceptance, --image, "{input:package}", --suite, "{input:compare-versions}", --report, "-"]
+    inputs: [compare-versions, package]
+    output_schema: schemas/acceptance.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, exercise-the-candidate, --output, "{output}"]
+    checks: [acceptance]
+    transitions: { success: record-coverage, failure: resolve-a-difference }
+    limits: { attempts: 3, minutes: 90, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  # A behavior change calls the service build with the affected scope. Its tested change
+  # holds this run until the tested package is supplied as `package`, which runs the
+  # candidate again. A gap holds the run with the gap in its result; support isn't added.
+  - id: resolve-a-difference
+    kind: workflow
+    workflow: service-build
+    inputs: [compare-versions, target-base, references]
+    output_schema: schemas/service-result.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, resolve-a-difference, --output, "{output}"]
+    transitions: { success: blocked, failure: resolve-a-difference }
+    limits: { attempts: 2, minutes: 960, spending: 200 }
+    after_interruption: { mode: rerun }
+
+  # Add support for the candidate only when every required released-client scenario passed.
+  # Prior version results stay intact.
+  - id: record-coverage
+    kind: agent
+    agent: Sage
+    inputs: [compare-versions, exercise-the-candidate, sources]
+    output_schema: schemas/coverage.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, record-coverage, --output, "{output}", --input, compare-versions, "{input:compare-versions}", --input, exercise-the-candidate, "{input:exercise-the-candidate}"]
+    checks: [coverage]
+    transitions: { success: complete, failure: record-coverage }
+    limits: { attempts: 2, minutes: 30, spending: 5 }
+    after_interruption: { mode: rerun }

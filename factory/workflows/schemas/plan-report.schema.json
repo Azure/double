@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Collected results for a planned build",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["children", "combined", "publication", "gaps"],
+  "properties": {
+    "children": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layer", "base", "head", "required", "passed", "missing"],
+        "properties": {
+          "layer": { "type": "string" },
+          "base": { "$ref": "common.schema.json#/$defs/text" },
+          "head": { "$ref": "common.schema.json#/$defs/sha" },
+          "required": { "$ref": "common.schema.json#/$defs/count" },
+          "passed": { "$ref": "common.schema.json#/$defs/count" },
+          "missing": { "$ref": "common.schema.json#/$defs/texts" }
+        }
+      }
+    },
+    "combined": {
+      "description": "The cross-service scenarios, run on the head that contains every layer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["head", "scenarios"],
+      "properties": {
+        "head": { "$ref": "common.schema.json#/$defs/sha" },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "outcome", "artifact"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/id" },
+              "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
+              "artifact": { "$ref": "common.schema.json#/$defs/artifact" }
+            }
+          }
+        }
+      }
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authorized", "layers"],
+      "properties": {
+        "authorized": { "type": "boolean" },
+        "layers": {
+          "description": "Opened draft pull requests in review order, each with its base and tested head.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["layer", "base", "head", "pull_request"],
+            "properties": {
+              "layer": { "type": "string" },
+              "base": { "$ref": "common.schema.json#/$defs/text" },
+              "head": { "$ref": "common.schema.json#/$defs/sha" },
+              "pull_request": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  }
+}

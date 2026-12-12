@@ -4,7 +4,7 @@ The factory plugin is for contributors. You do not need it to use the emulator.
 
 ## Workflows
 
-Every service change runs [service-build](workflows/service-build.yaml), the procedure in the [service-build design](../docs/design/workflows/service-build.md). Each step's instructions are in [prompts](prompts), in a file named after the workflow and step, such as `prompts/service-build/discover-behavior.md`. Each step returns JSON that its check validates against a contract in [workflows/schemas](workflows/schemas). To check a workflow definition, run `runner validate --workflow factory/workflows/service-build.yaml` from the checkout root.
+Every service change runs [service-build](workflows/service-build.yaml), the procedure in the [service-build design](../docs/design/workflows/service-build.md). A request that spans services, or asks for a plan, runs [planning](workflows/planning.yaml), which starts one service build per ready service. A candidate SDK or API version runs [version-update](workflows/version-update.yaml), which calls the service build when the candidate's behavior differs. Each step's instructions are in [prompts](prompts), in a file named after the workflow and step, such as `prompts/service-build/discover-behavior.md`. Each step returns JSON that its check validates against a contract in [workflows/schemas](workflows/schemas). To check a workflow definition, run `runner validate --workflow factory/workflows/service-build.yaml` from the checkout root.
 
 ## Install from a checkout
 

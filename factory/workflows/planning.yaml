@@ -1,0 +1,70 @@
+# Plans a factory request: docs/design/workflows/planning.md.
+# The runner resolves programs on PATH from the contributor's checkout root. `prompts` is the
+# factory/checks/prompts binary. Each agent step's prompt is factory/prompts/planning/<step id>.md.
+# Planning doesn't change the main worktree; each service build runs in its own worktree.
+name: planning
+inputs: [request, coverage, project-base, permissions, references]
+required_checks: [plan]
+start: identify-the-work
+steps:
+  # Name the client action and observable result for each requested service. When only the
+  # contributor can choose and no service is ready, the plan holds for that choice.
+  - id: identify-the-work
+    kind: agent
+    agent: Linden
+    inputs: [request, coverage]
+    output_schema: schemas/work.schema.json
+    validation: [prompts, --workflow, factory/workflows/planning.yaml, --step, identify-the-work, --output, "{output}"]
+    transitions:
+      success: order-the-changes
+      failure: identify-the-work
+      branches:
+        - when: /nothing_ready
+          to: blocked
+    limits: { attempts: 3, minutes: 60, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  # Record each service's scenarios, prerequisites, and parent branch, and a stable review
+  # order. A plan-only request completes here with the plan.
+  - id: order-the-changes
+    kind: agent
+    agent: Sage
+    inputs: [identify-the-work, project-base]
+    output_schema: schemas/plan.schema.json
+    validation: [prompts, --workflow, factory/workflows/planning.yaml, --step, order-the-changes, --output, "{output}", --input, identify-the-work, "{input:identify-the-work}"]
+    checks: [plan]
+    transitions:
+      success: dispatch-ready-work
+      failure: order-the-changes
+      branches:
+        - when: /plan_only
+          to: complete
+    limits: { attempts: 3, minutes: 60, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  # Start one service build per ready service in its own worktree. A dependent build starts
+  # after its prerequisite passes. A required child that didn't pass fails this check, and the
+  # dispatch runs again; children that passed keep their results.
+  - id: dispatch-ready-work
+    kind: workflow
+    workflow: service-build
+    inputs: [order-the-changes, project-base, permissions, references]
+    output_schema: schemas/dispatch.schema.json
+    validation: [prompts, --workflow, factory/workflows/planning.yaml, --step, dispatch-ready-work, --output, "{output}", --input, order-the-changes, "{input:order-the-changes}"]
+    transitions: { success: collect-results, failure: dispatch-ready-work }
+    limits: { attempts: 3, minutes: 960, spending: 400 }
+    after_interruption: { mode: rerun }
+
+  # Record each child's coverage, tested commit, and missing evidence, and run the
+  # cross-service scenarios on the combined head. Publication happens only when permitted.
+  # A build completes only through this step's passing check. Its check isn't a required
+  # check of the workflow, because a plan-only request completes without it.
+  - id: collect-results
+    kind: agent
+    agent: Ellis
+    inputs: [order-the-changes, dispatch-ready-work, permissions]
+    output_schema: schemas/plan-report.schema.json
+    validation: [prompts, --workflow, factory/workflows/planning.yaml, --step, collect-results, --output, "{output}", --input, order-the-changes, "{input:order-the-changes}", --input, dispatch-ready-work, "{input:dispatch-ready-work}", --input, permissions, "{input:permissions}"]
+    transitions: { success: complete, failure: dispatch-ready-work }
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }

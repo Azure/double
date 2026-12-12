@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The ordered plan of layers for a factory request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plan_only", "base", "layers", "cross_service", "review_order", "gaps"],
+  "properties": {
+    "plan_only": {
+      "description": "True when the request asks for a plan and no build.",
+      "type": "boolean"
+    },
+    "base": { "$ref": "common.schema.json#/$defs/text" },
+    "layers": {
+      "description": "One shared change or one service change per layer.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "scope", "parent", "prerequisites", "scenarios"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "kind": { "enum": ["shared", "service"] },
+          "service": { "$ref": "common.schema.json#/$defs/text" },
+          "scope": { "type": "string", "pattern": "^(services|shared)/[a-z0-9][a-z0-9-]*$" },
+          "parent": { "$ref": "common.schema.json#/$defs/text" },
+          "prerequisites": { "type": "array", "items": { "type": "string" } },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "required"],
+              "properties": {
+                "id": { "$ref": "common.schema.json#/$defs/id" },
+                "required": { "type": "boolean" }
+              }
+            }
+          }
+        },
+        "if": { "properties": { "kind": { "const": "service" } } },
+        "then": { "required": ["service"] }
+      }
+    },
+    "cross_service": {
+      "description": "Scenarios that span services and run on the combined head.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "layers", "required"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "layers": { "type": "array", "minItems": 2, "items": { "type": "string" } },
+          "required": { "type": "boolean" }
+        }
+      }
+    },
+    "review_order": {
+      "description": "Every layer name once, parents before children.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  }
+}

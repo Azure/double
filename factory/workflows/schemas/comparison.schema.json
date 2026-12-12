@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Comparison of a candidate SDK or API version with the tested version",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "tested", "candidate", "areas", "suite", "gaps"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "tested": { "$ref": "#/$defs/pinned" },
+    "candidate": { "$ref": "#/$defs/pinned" },
+    "areas": {
+      "description": "Each area compared, with the change or \"no change found\" and its sources.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dependencies", "requests", "responses", "errors", "retries", "polling", "pagination", "authentication"],
+      "properties": {
+        "dependencies": { "$ref": "common.schema.json#/$defs/condition" },
+        "requests": { "$ref": "common.schema.json#/$defs/condition" },
+        "responses": { "$ref": "common.schema.json#/$defs/condition" },
+        "errors": { "$ref": "common.schema.json#/$defs/condition" },
+        "retries": { "$ref": "common.schema.json#/$defs/condition" },
+        "polling": { "$ref": "common.schema.json#/$defs/condition" },
+        "pagination": { "$ref": "common.schema.json#/$defs/condition" },
+        "authentication": { "$ref": "common.schema.json#/$defs/condition" }
+      }
+    },
+    "suite": {
+      "description": "The candidate client and the required scenarios acceptance runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client", "scenarios", "affected"],
+      "properties": {
+        "client": { "$ref": "common.schema.json#/$defs/client" },
+        "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/id" } },
+        "affected": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } }
+      }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  },
+  "$defs": {
+    "pinned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client", "api_versions", "contract", "source"],
+      "properties": {
+        "client": { "$ref": "common.schema.json#/$defs/client" },
+        "api_versions": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/api_version" } },
+        "contract": { "$ref": "common.schema.json#/$defs/source" },
+        "source": { "$ref": "common.schema.json#/$defs/source" }
+      }
+    }
+  }
+}
