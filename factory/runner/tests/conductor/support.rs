@@ -197,7 +197,16 @@ impl Scratch {
 
     /// Starts `run` without waiting, for a test that kills it.
     pub(crate) fn spawn(&self, run: &str, budget: &str) -> Child {
-        self.run_command(run, &start_args(budget))
+        self.spawn_with(run, &start_args(budget))
+    }
+
+    /// Resumes `run` without waiting, for a test that kills it.
+    pub(crate) fn spawn_resume(&self, run: &str) -> Child {
+        self.spawn_with(run, &[])
+    }
+
+    fn spawn_with(&self, run: &str, rest: &[&str]) -> Child {
+        self.run_command(run, rest)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -273,6 +282,13 @@ impl Scratch {
     /// Lets a hanging stand-in finish.
     pub(crate) fn release(&self) {
         fs::write(self.script.with_extension("json.release"), "").unwrap();
+    }
+
+    /// Removes the markers a hanging stand-in created or waited for, so the next one hangs too.
+    pub(crate) fn rearm(&self) {
+        for suffix in ["started", "release", "done"] {
+            fs::remove_file(self.script.with_extension(format!("json.{suffix}"))).unwrap();
+        }
     }
 }
 

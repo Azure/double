@@ -68,6 +68,7 @@ fn model_reaches_hard_states() {
         "unknown-outcome",
         "spending-block",
         "complete",
+        "rerun-past-attempts",
     ] {
         let finding = finding(&report, name);
         assert_eq!(finding.kind, Kind::Reachable);

@@ -129,5 +129,11 @@ pub(crate) fn properties() -> Vec<Property<Runner>> {
         Property::sometimes("complete", |_, state: &State| {
             state.disk.status == Status::Complete
         }),
+        Property::sometimes("rerun-past-attempts", |_, state: &State| {
+            state
+                .disk
+                .pending
+                .is_some_and(|pending| pending.attempt > ATTEMPTS)
+        }),
     ]
 }
