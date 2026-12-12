@@ -3,8 +3,7 @@
 
 use std::error::Error;
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -21,6 +20,8 @@ use rustls::sign::CertifiedKey;
 use crate::der;
 use crate::key::{EcdsaKey, random_bytes};
 use crate::local_names::{AUTHORITY_NAMES, name_constraints};
+#[cfg(unix)]
+use crate::storage::StateDirectory;
 
 /// The file in the state directory that holds the root's private key and certificate.
 pub const ROOT_FILE_NAME: &str = "installation-root.pem";
@@ -74,52 +75,113 @@ impl InstallationRoot {
     /// when the file does not exist. When two processes create the root at once, both get the
     /// one that reached the file first.
     ///
+    /// The directory, and any missing parent this creates, is openable only by its owner. The
+    /// root is read from and written to it only when both belong to the current user and no other
+    /// user can read the file or change the directory's entries. Symbolic links are refused
+    /// rather than followed.
+    ///
+    /// Only Unix systems, such as Linux and macOS, keep a root. Elsewhere this returns
+    /// [`RootError::Unsupported`], because the crate can't check who can read or change a file
+    /// there.
+    ///
     /// # Errors
     ///
-    /// Returns [`RootError::Io`] when the directory or file cannot be read or written, and
-    /// [`RootError::Malformed`] when the file does not hold a root.
+    /// Returns [`RootError::NotPrivate`] when the directory or the file fails those checks,
+    /// [`RootError::Io`] when either cannot be read or written, [`RootError::Malformed`] when
+    /// the file does not hold a root, and [`RootError::Unsupported`] on a system that isn't Unix.
+    #[cfg(unix)]
     pub fn load_or_create(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
-        let path = directory.join(ROOT_FILE_NAME);
-        match fs::read(&path) {
-            Ok(contents) => Self::from_file_contents(&path, &contents),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Self::create(directory, &path, now)
-            }
-            Err(source) => Err(RootError::Io { path, source }),
+        let state = StateDirectory::open(directory)?;
+        match state.read(ROOT_FILE_NAME)? {
+            Some(contents) => Self::from_file_contents(&state.path_of(ROOT_FILE_NAME), &contents),
+            None => Self::create(&state, now),
         }
     }
 
-    /// Generates a root and publishes it at `path` without replacing a file that is already
-    /// there. The root is written to a new temporary file first and then linked to `path`, so
-    /// a reader never sees a partly written root.
-    fn create(directory: &Path, path: &Path, now: SystemTime) -> Result<Self, RootError> {
-        create_private_directory(directory).map_err(io_error(directory))?;
+    /// Loads the root from [`ROOT_FILE_NAME`] in `directory`, or returns `None` when the
+    /// directory or the file does not exist. Creates nothing, so a command that only needs an
+    /// existing root leaves the state directory as it found it.
+    ///
+    /// The checks [`InstallationRoot::load_or_create`] makes apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors [`InstallationRoot::load_or_create`] returns.
+    #[cfg(unix)]
+    pub fn load(directory: &Path) -> Result<Option<Self>, RootError> {
+        let Some(state) = StateDirectory::open_existing(directory)? else {
+            return Ok(None);
+        };
+        state
+            .read(ROOT_FILE_NAME)?
+            .map(|contents| Self::from_file_contents(&state.path_of(ROOT_FILE_NAME), &contents))
+            .transpose()
+    }
+
+    /// Generates a root and stores it in `directory` in place of the root there, if any. The
+    /// file is replaced in one step, so a reader sees the old root or the new one. The old key
+    /// is gone afterward.
+    ///
+    /// The checks [`InstallationRoot::load_or_create`] makes on the directory apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::NotPrivate`] when the directory fails those checks,
+    /// [`RootError::Io`] when the file can't be written, and [`RootError::Certificate`] when
+    /// generating the root fails.
+    #[cfg(unix)]
+    pub fn replace(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
+        let state = StateDirectory::open(directory)?;
         let root = Self::generate(now)?;
-        let suffix = hex(&random_bytes::<8>().map_err(RootError::Certificate)?, "");
-        let temporary = directory.join(format!(".{ROOT_FILE_NAME}.{suffix}.tmp"));
-        write_owner_only(&temporary, root.file_contents().as_bytes())
-            .map_err(io_error(&temporary))?;
-        let linked = fs::hard_link(&temporary, path);
-        fs::remove_file(&temporary).map_err(io_error(&temporary))?;
-        #[cfg(unix)]
-        sync_directory(directory).map_err(io_error(directory))?;
-        match linked {
-            Ok(()) => Ok(root),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let contents = fs::read(path).map_err(io_error(path))?;
-                Self::from_file_contents(path, &contents)
-            }
-            Err(source) => Err(RootError::Io {
-                path: path.to_owned(),
-                source,
-            }),
+        state.replace(
+            &temporary_name(ROOT_FILE_NAME)?,
+            &state,
+            ROOT_FILE_NAME,
+            root.file_contents().as_bytes(),
+        )?;
+        Ok(root)
+    }
+
+    /// Returns [`RootError::Unsupported`]: only Unix systems keep a root.
+    ///
+    /// # Errors
+    ///
+    /// Always returns [`RootError::Unsupported`] for `directory`.
+    #[cfg(not(unix))]
+    pub fn load_or_create(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
+        let _ = now;
+        Err(RootError::Unsupported {
+            path: directory.to_owned(),
+        })
+    }
+
+    /// Generates a root and publishes it in `state` without replacing a root file that is
+    /// already there. When another process published one first, returns that root instead.
+    #[cfg(unix)]
+    fn create(state: &StateDirectory, now: SystemTime) -> Result<Self, RootError> {
+        let root = Self::generate(now)?;
+        let temporary = temporary_name(ROOT_FILE_NAME)?;
+        if state.publish(ROOT_FILE_NAME, &temporary, root.file_contents().as_bytes())? {
+            return Ok(root);
         }
+        let path = state.path_of(ROOT_FILE_NAME);
+        let Some(contents) = state.read(ROOT_FILE_NAME)? else {
+            return Err(RootError::Io {
+                path,
+                source: io::ErrorKind::NotFound.into(),
+            });
+        };
+        Self::from_file_contents(&path, &contents)
     }
 
     /// Reads a root from the contents of its file. The certificate must be one that
     /// [`InstallationRoot::generate`] makes for the stored key, so a planted file can't widen what
     /// the root certifies. The issuer name is derived from the key, so the loaded root signs leaves
     /// that chain to the stored certificate.
+    #[cfg_attr(
+        all(not(unix), not(test)),
+        expect(dead_code, reason = "only Unix systems keep a root file")
+    )]
     fn from_file_contents(path: &Path, contents: &[u8]) -> Result<Self, RootError> {
         let malformed = |reason: String| RootError::Malformed {
             path: path.to_owned(),
@@ -136,6 +198,10 @@ impl InstallationRoot {
     }
 
     /// The root file's contents: the private key, then the certificate, in PEM form.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "only Unix systems keep a root file")
+    )]
     fn file_contents(&self) -> String {
         let key = pem::Pem::new("PRIVATE KEY", self.key.pkcs8());
         format!(
@@ -322,6 +388,13 @@ fn random_serial() -> Result<SerialNumber, RootError> {
     Ok(SerialNumber::from_slice(&bytes))
 }
 
+/// A random name for the temporary file that becomes `name`.
+#[cfg(unix)]
+pub(crate) fn temporary_name(name: &str) -> Result<String, RootError> {
+    let suffix = hex(&random_bytes::<8>().map_err(RootError::Certificate)?, "");
+    Ok(format!(".{name}.{suffix}.tmp"))
+}
+
 /// PEM with LF line endings on every platform.
 fn pem_config() -> pem::EncodeConfig {
     pem::EncodeConfig::new().set_line_ending(pem::LineEnding::LF)
@@ -336,57 +409,6 @@ fn hex(bytes: &[u8], separator: &str) -> String {
         .join(separator)
 }
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> RootError + '_ {
-    move |source| RootError::Io {
-        path: path.to_owned(),
-        source,
-    }
-}
-
-/// Creates `directory` and any missing parents. On Unix only the owner can open the directories
-/// it creates. A directory that already exists keeps its permissions.
-fn create_private_directory(directory: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    owner_only_directory(&mut builder);
-    builder.create(directory)
-}
-
-#[cfg(unix)]
-fn owner_only_directory(builder: &mut fs::DirBuilder) {
-    use std::os::unix::fs::DirBuilderExt as _;
-    builder.mode(0o700);
-}
-
-/// On Windows the directory takes the access control list that it inherits from its parent.
-#[cfg(not(unix))]
-fn owner_only_directory(_builder: &mut fs::DirBuilder) {}
-
-/// Writes `directory`'s entries to disk, so the root file's name survives a crash.
-#[cfg(unix)]
-fn sync_directory(directory: &Path) -> io::Result<()> {
-    fs::File::open(directory)?.sync_all()
-}
-
-/// Writes a new file that only its owner can read.
-fn write_owner_only(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    owner_only(&mut options);
-    let mut file = options.open(path)?;
-    file.write_all(contents)?;
-    file.sync_all()
-}
-
-#[cfg(unix)]
-fn owner_only(options: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    options.mode(0o600);
-}
-
-/// On Windows the file takes the access control list that it inherits from its directory.
-#[cfg(not(unix))]
-fn owner_only(_options: &mut OpenOptions) {}
 impl fmt::Debug for InstallationRoot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InstallationRoot")
@@ -414,6 +436,20 @@ pub enum RootError {
         /// What is wrong with it.
         reason: String,
     },
+    /// Another user could read or change the root file, or the directory that holds it, so
+    /// Azure Double neither reads nor writes it.
+    NotPrivate {
+        /// The file or directory.
+        path: PathBuf,
+        /// What makes it unsafe.
+        reason: String,
+    },
+    /// The system isn't a Unix system, so Azure Double can't check who can read or change the
+    /// root file, and keeps no root.
+    Unsupported {
+        /// The state directory.
+        path: PathBuf,
+    },
     /// Generating a key or signing a certificate failed.
     Certificate(rcgen::Error),
     /// rustls rejected a generated key.
@@ -432,6 +468,20 @@ impl fmt::Display for RootError {
                  unchanged.",
                 path.display()
             ),
+            Self::NotPrivate { path, reason } => write!(
+                f,
+                "{} is not private: {reason}. Azure Double keeps the installation root only where \
+                 no other user can read or change it, and leaves {} unchanged.",
+                path.display(),
+                path.display()
+            ),
+            Self::Unsupported { path } => write!(
+                f,
+                "Azure Double keeps an installation root only on Unix systems, such as Linux and \
+                 macOS, where it can check that no other user can read or change it. It leaves \
+                 {} unchanged.",
+                path.display()
+            ),
             Self::Certificate(source) => {
                 write!(f, "cannot create a certificate: {source}")
             }
@@ -444,7 +494,7 @@ impl Error for RootError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Malformed { .. } => None,
+            Self::Malformed { .. } | Self::NotPrivate { .. } | Self::Unsupported { .. } => None,
             Self::Certificate(source) => Some(source),
             Self::Key(source) => Some(source),
         }
@@ -463,6 +513,8 @@ mod tests {
         InstallationRoot, ROOT_FILE_NAME, RootError, issuer_params, pem_config, root_params,
     };
     use crate::key::EcdsaKey;
+    #[cfg(unix)]
+    use crate::storage::StateDirectory;
     use crate::test_support::{ScratchDirectory, now, verify_server_certificate};
 
     const DAY: Duration = Duration::from_hours(24);
@@ -632,12 +684,14 @@ mod tests {
 
     /// A second process that loses the race to link the root file gets the first process's root
     /// and leaves no temporary file behind.
+    #[cfg(unix)]
     #[test]
     fn create_returns_the_root_another_process_linked_first() {
         let directory = ScratchDirectory::new("root-linked-first");
         let path = directory.path().join(ROOT_FILE_NAME);
-        let first = InstallationRoot::create(directory.path(), &path, now()).unwrap();
-        let second = InstallationRoot::create(directory.path(), &path, now()).unwrap();
+        let state = StateDirectory::open(directory.path()).unwrap();
+        let first = InstallationRoot::create(&state, now()).unwrap();
+        let second = InstallationRoot::create(&state, now()).unwrap();
         assert_eq!(first.fingerprint(), second.fingerprint());
         assert_eq!(
             first.file_contents(),
@@ -648,5 +702,18 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, [ROOT_FILE_NAME]);
+    }
+
+    /// A system that isn't Unix keeps no root, and the state directory stays as it was.
+    #[cfg(not(unix))]
+    #[test]
+    fn load_or_create_keeps_no_root_on_a_system_that_is_not_unix() {
+        let directory = ScratchDirectory::new("root-unsupported");
+        let refused = InstallationRoot::load_or_create(directory.path(), now());
+        assert!(
+            matches!(refused, Err(RootError::Unsupported { .. })),
+            "{refused:?}"
+        );
+        assert!(!directory.path().join(ROOT_FILE_NAME).exists());
     }
 }
