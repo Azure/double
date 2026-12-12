@@ -144,11 +144,11 @@ An agent step's prompt comes from `DIR/factory/prompts/WORKFLOW/STEP.md` when th
 
 ### Run to completion
 
-`run` drives the same record without a person between commands. With `--workflow`, it starts a new run from the `start` flags; with only `--state` and `--run`, it resumes an existing run. It takes steps as `next` does. For each work order, it starts `PROGRAM [ARG]...` in `--workdir` with the path of the work order's file as the last argument. The runner names no agent host; `PROGRAM` is the adapter between a work order and one. The program:
+`run` drives the same record without a person between commands. With `--workflow`, it starts a new run from the `start` flags; with only `--state` and `--run`, it resumes an existing run. It takes steps as `next` does. For each work order, it starts `PROGRAM [ARG]...` in `--workdir` with the path of the work order's file as the last argument. The runner names no agent host. `PROGRAM` passes the work order to an agent host and returns its result. The program:
 
 - reads the work order, a JSON file at `runs/RUN/dispatch/STEP/N/order.json`;
 - writes the work's result to the order's `output` file;
-- may print `{"spent": UNITS}` as its last line of standard output, and otherwise the whole reservation counts as spent;
+- may print `{"spent": UNITS}` on a line of standard output; the runner takes the last line that holds `spent`, and without one the whole reservation counts as spent;
 - may print `{"started": false, "reason": "..."}` instead when it couldn't start the work at all, for example because the agent host is missing;
 - exits with status 0 when the work finished.
 
