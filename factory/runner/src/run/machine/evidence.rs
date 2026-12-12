@@ -23,9 +23,20 @@ pub(super) fn invocation(command: Vec<String>, changed: Option<Change>) -> Invoc
 }
 
 impl Run {
-    /// Records the command that resumed the run before it takes any step.
-    pub(crate) fn resumed(&mut self, command: Vec<String>) -> Result<(), String> {
-        self.invoked(command, None)
+    /// Notes the command that resumes the run before it takes any step. The record keeps it
+    /// with the run's next save, or with `kept` when the command made none, so a command that
+    /// fails first leaves no entry.
+    pub(crate) fn resumed(&mut self, command: Vec<String>) {
+        self.record.invocations.push(invocation(command, None));
+        self.resumed_unsaved = true;
+    }
+
+    /// Saves the resuming command noted by `resumed` unless a save already kept it.
+    pub(crate) fn kept(&mut self) -> Result<(), String> {
+        if self.resumed_unsaved {
+            self.save()?;
+        }
+        Ok(())
     }
 
     /// Records `command` and what it changed, and saves the record.
@@ -38,14 +49,16 @@ impl Run {
         self.save()
     }
 
-    /// Adds an action taken after the run ended. `commit` names a commit in the run's working
-    /// directory, and the record keeps its full ID. Recorded actions never change.
+    /// Adds an action taken after the run ended, and records `command` with the action's number.
+    /// `commit` names a commit in the run's working directory, and the record keeps its full ID.
+    /// Recorded actions never change.
     pub(crate) fn act(
         &mut self,
         by: &str,
         action: &str,
         reason: &str,
         commit: &str,
+        command: Vec<String>,
     ) -> Result<Followup, String> {
         let parts = [
             ("--by", by),
@@ -64,6 +77,11 @@ impl Run {
             after: ending(&self.record),
         };
         self.record.actions.push(action.clone());
+        let number = self.record.actions.len();
+        let changed = Change::Acted { action: number };
+        self.record
+            .invocations
+            .push(invocation(command, Some(changed)));
         self.save()?;
         Ok(action)
     }
@@ -245,6 +263,12 @@ fn did(command: &[String], changed: Option<&Change>) -> String {
             attempt,
             spent,
         }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
+        Some(Change::Submitted {
+            step,
+            attempt,
+            spent,
+        }) => format!("Submitted attempt {attempt} of step `{step}`, reporting {spent} units"),
+        Some(Change::Acted { action }) => format!("Recorded action {action}"),
     }
 }
 

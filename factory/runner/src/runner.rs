@@ -267,21 +267,21 @@ fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> 
         run.stop_before(step)?;
     }
     if !started {
-        run.resumed(flags.line.to_vec())?;
+        run.resumed(flags.line.to_vec());
     }
-    Ok(
-        match dispatch::drive(&mut run, program, &mut io::stderr().lock())? {
-            Outcome::Complete => (format!("run `{id}` is complete"), 0),
-            Outcome::Blocked(block) => {
-                let line = serde_json::json!({ "blocked": block }).to_string();
-                (line, BLOCKED)
-            }
-            Outcome::Paused(step) => {
-                let line = serde_json::json!({ "stopped": { "before": step } }).to_string();
-                (line, PAUSED)
-            }
-        },
-    )
+    let outcome = dispatch::drive(&mut run, program, &mut io::stderr().lock())?;
+    run.kept()?;
+    Ok(match outcome {
+        Outcome::Complete => (format!("run `{id}` is complete"), 0),
+        Outcome::Blocked(block) => {
+            let line = serde_json::json!({ "blocked": block }).to_string();
+            (line, BLOCKED)
+        }
+        Outcome::Paused(step) => {
+            let line = serde_json::json!({ "stopped": { "before": step } }).to_string();
+            (line, PAUSED)
+        }
+    })
 }
 
 /// Starts a run from the flags `start` and `run` share, and keeps the whole command line as the
@@ -316,9 +316,14 @@ fn open(flags: &Flags<'_>) -> Result<Run, String> {
     Run::open(Path::new(flags.one(STATE)), flags.one(RUN))
 }
 
+/// Dispatches the run's next work, recording the command as resuming the run first.
 fn next(flags: &Flags<'_>) -> Result<String, String> {
     let id = flags.one(RUN);
-    Ok(match open(flags)?.next()? {
+    let mut run = open(flags)?;
+    run.resumed(flags.line.to_vec());
+    let halt = run.next()?;
+    run.kept()?;
+    Ok(match halt {
         Stop::Dispatch(order) => order.to_string(),
         Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
         Stop::Complete => format!("run `{id}` is complete"),
@@ -330,7 +335,7 @@ fn submit(flags: &Flags<'_>) -> Result<String, String> {
     let step = flags.one(STEP);
     let output = Path::new(flags.one(OUTPUT));
     let spent = units(flags.one(SPENT))?;
-    let passed = open(flags)?.submit(step, output, spent)?;
+    let passed = open(flags)?.submit(step, output, spent, flags.line.to_vec())?;
     let verdict = if passed {
         "passed its check"
     } else {
@@ -367,7 +372,7 @@ fn status(flags: &Flags<'_>) -> Result<String, String> {
 fn act(flags: &Flags<'_>) -> Result<String, String> {
     let (by, action) = (flags.one(BY), flags.one(ACTION));
     let (reason, commit) = (flags.one(REASON), flags.one(COMMIT));
-    let action = open(flags)?.act(by, action, reason, commit)?;
+    let action = open(flags)?.act(by, action, reason, commit, flags.line.to_vec())?;
     Ok(serde_json::json!({ "action": action }).to_string())
 }
 

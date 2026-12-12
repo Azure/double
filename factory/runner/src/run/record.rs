@@ -69,6 +69,14 @@ pub(crate) enum Change {
         attempt: u32,
         spent: u64,
     },
+    /// `submit`: the dispatched attempt it ended, and the spending it reported.
+    Submitted {
+        step: String,
+        attempt: u32,
+        spent: u64,
+    },
+    /// `act`: the number of the action it added, counting from 1.
+    Acted { action: usize },
 }
 
 /// Something done after the run ended, such as a recovery or a service-specific addition.

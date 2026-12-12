@@ -107,6 +107,14 @@ const TESTS: &[(&str, fn())] = &[
         "supply_and_authorize_are_recorded",
         evidence::supply_and_authorize_are_recorded,
     ),
+    (
+        "next_submit_and_act_are_recorded",
+        evidence::next_submit_and_act_are_recorded,
+    ),
+    (
+        "next_that_fails_is_not_recorded",
+        evidence::next_that_fails_is_not_recorded,
+    ),
 ];
 
 fn main() -> ExitCode {

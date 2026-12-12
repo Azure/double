@@ -65,6 +65,8 @@ pub(crate) struct Run {
     workflow: Workflow,
     /// The step this process stops before, for `runner run --stop-before`. Not recorded.
     stop_before: Option<String>,
+    /// Whether the record holds a resuming command that no saved version has yet.
+    resumed_unsaved: bool,
 }
 
 impl Run {
@@ -78,6 +80,7 @@ impl Run {
             record,
             workflow,
             stop_before: None,
+            resumed_unsaved: false,
         })
     }
 
@@ -160,6 +163,7 @@ impl Run {
             },
             workflow,
             stop_before: None,
+            resumed_unsaved: false,
         };
         for (name, bytes) in supplied {
             run.retain_input(name, &bytes)?;
@@ -171,6 +175,7 @@ impl Run {
     fn save(&mut self) -> Result<(), String> {
         self.store.save(self.version + 1, &self.record)?;
         self.version += 1;
+        self.resumed_unsaved = false;
         Ok(())
     }
 

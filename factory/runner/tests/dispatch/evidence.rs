@@ -47,20 +47,24 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
     scratch.ok("evidence", "act", &flags(&addition));
 
     let started = scratch.run_line("evidence", &start_args("20"));
+    let narrowing = scratch.line("evidence", "act", &flags(&recovery));
     let supplied = scratch.line("evidence", "supply", &["--input", "scope=scope.txt"]);
     let resumed = scratch.run_line("evidence", &[]);
+    let noting = scratch.line("evidence", "act", &flags(&addition));
     let status = scratch.status("evidence");
     let at = stamps(&status, before, file_clock(&scratch));
     assert_eq!(
         status["invocations"],
         json!([
             { "command": started, "at": at[0] },
+            { "command": narrowing, "at": at[1], "changed": { "acted": { "action": 1 } } },
             {
                 "command": supplied,
-                "at": at[1],
+                "at": at[2],
                 "changed": { "input": { "name": "scope", "from": 1, "to": 2 } },
             },
-            { "command": resumed, "at": at[2] },
+            { "command": resumed, "at": at[3] },
+            { "command": noting, "at": at[4], "changed": { "acted": { "action": 2 } } },
         ])
     );
     assert_eq!(
@@ -82,9 +86,16 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
             },
         ])
     );
+    assert_eq!(
+        scratch.ok("evidence", "summary", &[]),
+        evidence_summary(&at, &narrowed, &noted)
+    );
+}
 
-    // The summary shows the runner by name and the scratch root, the runner's home directory
-    // here, as `~`. The record above keeps the exact command lines.
+/// The summary `summary_lists_commands_state_and_actions` expects, with each command's time from
+/// `at` and the two actions' commits. It shows the runner by name and the scratch root, the
+/// runner's home directory there, as `~`. The record keeps the exact command lines.
+fn evidence_summary(at: &[String], narrowed: &str, noted: &str) -> String {
     let (sep, stand_in) = (MAIN_SEPARATOR, env::current_exe().unwrap());
     let dispatch = format!("-- {} (2 arguments not shown)", stand_in.display());
     let started = format!(
@@ -93,18 +104,30 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
     let supplied =
         format!("runner supply --state ~{sep}state --run evidence --input scope=scope.txt");
     let resumed = format!("runner run --state ~{sep}state --run evidence {dispatch}");
-    let (t0, t1, t2) = (&at[0], &at[1], &at[2]);
-    let expected = format!(
+    let act = format!("runner act --state ~{sep}state --run evidence");
+    let narrowing = format!(
+        "{act} --by Operator --action \"Narrowed the scope to gadgets\" --reason \"The plan step used all its attempts\" --commit HEAD"
+    );
+    let noting = format!(
+        "{act} --by Reviewer --action \"Added a note on regional rules\" --reason \"The workflow has no step for regional rules\" --commit {}",
+        &noted[..12]
+    );
+    let (t0, t1, t2, t3, t4) = (&at[0], &at[1], &at[2], &at[3], &at[4]);
+    format!(
         "### Workflow run `evidence`
 
 Commands, in the order they ran:
 
 1. Started the run at {t0}:
    `{started}`
-2. Changed input `scope` from version 1 to version 2 at {t1}:
+2. Recorded action 1 at {t1}:
+   `{narrowing}`
+3. Changed input `scope` from version 1 to version 2 at {t2}:
    `{supplied}`
-3. Resumed the run at {t2}:
+4. Resumed the run at {t3}:
    `{resumed}`
+5. Recorded action 2 at {t4}:
+   `{noting}`
 
 Terminal state: completed.
 
@@ -119,8 +142,7 @@ Actions after the run ended:
    - Why: The workflow has no step for regional rules
    - Commit: {noted}
 "
-    );
-    assert_eq!(scratch.ok("evidence", "summary", &[]), expected);
+    )
 }
 
 fn flags<'a>(pairs: &[(&'a str, &'a str)]) -> Vec<&'a str> {
@@ -302,6 +324,8 @@ pub(crate) fn action_needs_a_commit_from_the_workdir() {
     let out = scratch.start("acted", "20");
     assert!(out.status.success(), "{}", text(&out.stderr));
 
+    let (before, versions) = (scratch.status("acted"), scratch.versions("acted"));
+
     let unknown = "0123456789abcdef0123456789abcdef01234567";
     let action = [
         ("--by", "Operator"),
@@ -312,13 +336,18 @@ pub(crate) fn action_needs_a_commit_from_the_workdir() {
     let out = scratch.invoke("acted", "act", &flags(&action));
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
     assert!(text(&out.stderr).contains(unknown), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
 
     let out = scratch.invoke("acted", "act", &flags(&action[..3]));
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     let blank = [("--reason", " "), ("--commit", "HEAD")];
     let out = scratch.invoke("acted", "act", &flags(&[&action[..2], &blank].concat()));
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert_eq!(scratch.status("acted")["actions"], json!([]));
+    assert_eq!(text(&out.stdout), "");
+    let after = scratch.status("acted");
+    assert_eq!(after["actions"], json!([]));
+    assert_eq!(after, before);
+    assert_eq!(scratch.versions("acted"), versions);
 }
 
 /// `supply` and `authorize` change a run from outside it, so the record keeps each one with the
@@ -425,6 +454,101 @@ Actions after the run ended: none.
         at[0], at[1], at[2], at[3], at[4], at[5], at[6]
     );
     assert_eq!(scratch.ok("inputs", "summary", &[]), expected);
+}
+
+/// `next` that fails before it dispatches anything changes nothing, so the record doesn't keep
+/// it as a resumption.
+pub(crate) fn next_that_fails_is_not_recorded() {
+    let scratch = Scratch::new("failing");
+    commit_all(&scratch.work, "Add the flow");
+    scratch.ok("failing", "start", &start_args("20"));
+    let template = scratch.work.join("factory/prompts/flow/plan.md");
+    fs::create_dir_all(&template).unwrap();
+    let (before, versions) = (scratch.status("failing"), scratch.versions("failing"));
+
+    let out = scratch.invoke("failing", "next", &[]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("cannot read the prompt"), "{stderr}");
+    assert_eq!(scratch.status("failing"), before);
+    assert_eq!(scratch.versions("failing"), versions);
+}
+
+/// `next`, `submit`, and `act` are recorded like the commands that start, resume, and change a
+/// run: `next` as resuming it, `submit` with the attempt it ended and the spending it reported,
+/// and `act` with the number of the action it added. The summary lists each one.
+pub(crate) fn next_submit_and_act_are_recorded() {
+    let scratch = Scratch::new("manual");
+    let before = file_clock(&scratch);
+    commit_all(&scratch.work, "Add the flow");
+    scratch.ok("manual", "start", &start_args("20"));
+    let next = scratch.line("manual", "next", &[]);
+    let mut submitted = Vec::new();
+    for (step, output, spent) in [("plan", PLAN, "2"), ("build", BUILD, "4")] {
+        let order: Value = serde_json::from_str(&scratch.ok("manual", "next", &[])).unwrap();
+        assert_eq!(order["step"], step, "{order}");
+        let file = scratch.root.join(format!("{step}-output.json"));
+        fs::write(&file, output).unwrap();
+        let rest = [
+            "--step",
+            step,
+            "--output",
+            file.to_str().unwrap(),
+            "--spent",
+            spent,
+        ];
+        let verdict = scratch.ok("manual", "submit", &rest);
+        assert_eq!(verdict, format!("step `{step}` passed its check\n"));
+        submitted.push(scratch.line("manual", "submit", &rest));
+    }
+    let done = scratch.ok("manual", "next", &[]);
+    assert_eq!(done, "run `manual` is complete\n");
+    let action = [
+        ("--by", "Operator"),
+        ("--action", "Added a service note"),
+        ("--reason", "The flow has no step for notes"),
+        ("--commit", "HEAD"),
+    ];
+    let acted: Value = serde_json::from_str(&scratch.ok("manual", "act", &flags(&action))).unwrap();
+    let recorded = &scratch.status("manual")["actions"][0];
+    assert_eq!(acted, json!({ "action": recorded }));
+    assert_eq!(acted["action"]["by"], "Operator", "{acted}");
+    assert_eq!(acted["action"]["after"], "completed", "{acted}");
+    assert_eq!(
+        acted["action"]["commit"].as_str().map(str::len),
+        Some(40),
+        "{acted}"
+    );
+
+    let status = scratch.status("manual");
+    let at = stamps(&status, before, file_clock(&scratch));
+    let submit = |step: &str, spent: u64| json!({ "submitted": { "step": step, "attempt": 1, "spent": spent } });
+    assert_eq!(
+        status["invocations"],
+        json!([
+            { "command": scratch.line("manual", "start", &start_args("20")), "at": at[0] },
+            { "command": next, "at": at[1] },
+            { "command": submitted[0], "at": at[2], "changed": submit("plan", 2) },
+            { "command": next, "at": at[3] },
+            { "command": submitted[1], "at": at[4], "changed": submit("build", 4) },
+            { "command": next, "at": at[5] },
+            {
+                "command": scratch.line("manual", "act", &flags(&action)),
+                "at": at[6],
+                "changed": { "acted": { "action": 1 } },
+            },
+        ])
+    );
+    let summary = scratch.ok("manual", "summary", &[]);
+    for listed in [
+        "2. Resumed the run at",
+        "3. Submitted attempt 1 of step `plan`, reporting 2 units at",
+        "5. Submitted attempt 1 of step `build`, reporting 4 units at",
+        "6. Resumed the run at",
+        "7. Recorded action 1 at",
+    ] {
+        assert!(summary.contains(listed), "{summary}");
+    }
 }
 
 /// Each invocation's time, checked: an RFC 3339 UTC time to the second, in order, and between
