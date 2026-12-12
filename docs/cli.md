@@ -872,7 +872,20 @@ exit 1
 
 ## Manage a running Azure Double
 
-The management commands, such as `azure-double tenant import` and `azure-double fault set`, read or change the data of a running Azure Double through its management API. Each one sends one HTTP request to the portal listener, at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address, and prints the answer as text, or as the API's JSON with `--output json`. The portal sends the same requests. `azure-double management reference` prints every management command with its request and options. [Manage Azure Double](management.md) describes how to use them and how a provider declares them.
+The management commands, such as `azure-double tenant import`, `azure-double fault set`, and `azure-double time set`, read or change the data of a running Azure Double through its management API. Each one sends one HTTP request to the portal listener, at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address, and prints the answer as text, or as the API's JSON with `--output json`. The portal sends the same requests. `azure-double management reference` prints every management command with its request and options. [Manage Azure Double](management.md) describes how to use them and how a provider declares them.
+
+### Control the service time
+
+`azure-double time show`, `set`, `stop`, `run`, and `synchronize` read and change the running instance's one service clock, which every provider and the fault rules read. The clock follows the host's clock until a command changes it, and `azure-double time synchronize` makes it follow the host again. A test uses them to move the service time past a token's or code's lifetime instead of waiting for it, as [Reproduce token expiry without waiting](management.md#reproduce-token-expiry-without-waiting) shows:
+
+```console
+$ azure-double time set --instant 2030-01-02T03:04:05Z
+instant  2030-01-02T03:04:05.000Z
+mode     overriddenStopped
+etag     "3"
+```
+
+That output follows `azure-double time stop`, which kept the clock stopped at the instant `set` gives it. [Service time](management.md#service-time) describes each command, its route, and the clock's modes.
 
 ## Manage the installation root
 
