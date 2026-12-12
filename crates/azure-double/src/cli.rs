@@ -10,13 +10,18 @@ use crate::banner;
 use crate::management::Catalog;
 
 mod directory;
+mod management;
 mod portal;
 mod start;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
-const BUILT_IN_GROUPS: [(&str, &str); 2] = [
+const BUILT_IN_GROUPS: [(&str, &str); 3] = [
     ("directory", "Check directory configuration."),
+    (
+        "management",
+        "Print the reference for the management commands and API.",
+    ),
     ("portal", "Run the Azure Double portal on this machine."),
 ];
 
@@ -33,8 +38,10 @@ Command groups:
 ";
 
 /// Follows the group list. It starts without a line continuation, which would drop the indent.
-const HELP_TAIL: &str = "  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
+const GROUP_SYNTAX: &str = "  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
+";
 
+const OPTIONS: &str = "
 Options:
   --help     Show this help.
   --version  Print the package name and version.
@@ -66,11 +73,18 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         Some(command) if command == "start" => return start::run(args, &providers, catalog),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
+        Some(group) if group == "management" => {
+            return management::group(&catalog, &args.collect::<Vec<OsString>>());
+        }
         Some(name) => {
+            let all: Vec<OsString> = std::iter::once(name.to_owned()).chain(args).collect();
+            if let Some(ran) = management::dispatch(&catalog, &groups, &all) {
+                return ran;
+            }
             let Some(group) = groups.iter().find(|group| name == group.name) else {
                 return usage_error("Unknown command or option", name, HELP_COMMAND);
             };
-            return (group.run)(&args.collect::<Vec<OsString>>());
+            return (group.run)(&all[1..]);
         }
     };
     if let Some(extra) = args.next() {
@@ -79,7 +93,7 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
 
     let text = if help {
         show_banner()?;
-        help_text(&groups)
+        help_text(&groups, &catalog)
     } else {
         VERSION.to_owned()
     };
@@ -87,8 +101,9 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Lists the built-in command groups, then each provider's group, with the summaries aligned.
-fn help_text(groups: &[CommandGroup]) -> String {
+/// Lists the built-in command groups, then each provider's group, with the summaries aligned, and
+/// then the management commands.
+fn help_text(groups: &[CommandGroup], catalog: &Catalog) -> String {
     let entries: Vec<(&str, &str)> = BUILT_IN_GROUPS
         .into_iter()
         .chain(groups.iter().map(|group| (group.name, group.summary)))
@@ -103,7 +118,9 @@ fn help_text(groups: &[CommandGroup]) -> String {
         let padding = " ".repeat(width - name.len());
         text.extend(["  ", name, &padding, "  ", summary, "\n"]);
     }
-    text.push_str(HELP_TAIL);
+    text.push_str(GROUP_SYNTAX);
+    text.push_str(&management::help_section(catalog));
+    text.push_str(OPTIONS);
     text
 }
 
