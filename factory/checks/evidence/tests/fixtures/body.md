@@ -4,7 +4,7 @@ Adds queue messages: send, receive with a peek lock, and delete, with the client
 
 ## Principles
 
-- [Evidence decides](../docs/design/principles.md#p13-evidence-decides): the run's evidence follows, as `runner summary` printed it.
+- [Evidence decides](../../../../../docs/design/principles.md#p13-evidence-decides): the run's evidence follows, as `runner summary` printed it.
 
 ## Validation
 
