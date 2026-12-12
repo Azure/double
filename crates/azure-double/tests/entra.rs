@@ -689,13 +689,14 @@ fn tenant_independent_metadata_validates_each_tenants_tokens() {
         }
         assert_ne!(kids[0], kids[1]);
     }
+    // Sign-in at an alias is exercised in `entra_alias.rs`. The personal-account alias and the
+    // v1.0 metadata of an alias stay refused.
     for path in [
-        "/consumers/v2.0/.well-known/openid-configuration".to_owned(),
-        "/organizations/.well-known/openid-configuration".to_owned(),
-        "/common/discovery/keys".to_owned(),
-        Server::authorize("organizations", &format!("{SCOPE} openid"), CALLBACK),
+        "/consumers/v2.0/.well-known/openid-configuration",
+        "/organizations/.well-known/openid-configuration",
+        "/common/discovery/keys",
     ] {
-        let answer = send(&server.authority, "GET", &path, "", &[]);
+        let answer = send(&server.authority, "GET", path, "", &[]);
         assert_eq!(answer.status, 400, "{path}: {}", answer.body);
         assert_eq!(answer.json()["error"], "unsupported_operation", "{path}");
     }

@@ -54,14 +54,28 @@ pub(super) fn registration<D: DirectoryRead>(
         return Some(Registration::Here);
     }
     tenant.service_principal_by_app_id(client)?;
-    let mut holders = directory.tenants().into_iter().filter(|candidate| {
-        candidate
-            .application_by_app_id(client)
-            .is_some_and(|app| MULTITENANT.contains(&text(app.graph(), "signInAudience")))
-    });
+    registering(directory, client)
+        .filter(|holder| {
+            holder
+                .application_by_app_id(client)
+                .is_some_and(|app| multitenant(app.graph()))
+        })
+        .map(Registration::Elsewhere)
+}
+
+/// The one tenant whose application object registers `client`, or `None` when no tenant or more
+/// than one does. A request at `common` or `organizations` names no tenant, so the client's own
+/// registration is the only one that can authenticate it.
+pub(super) fn registering<D: DirectoryRead>(directory: &D, client: &str) -> Option<Arc<D::Tenant>> {
+    let mut holders = directory
+        .tenants()
+        .into_iter()
+        .filter(|candidate| candidate.application_by_app_id(client).is_some());
     let holder = holders.next()?;
-    holders
-        .next()
-        .is_none()
-        .then_some(Registration::Elsewhere(holder))
+    holders.next().is_none().then_some(holder)
+}
+
+/// Whether an application object's `signInAudience` admits accounts from other organizations.
+pub(super) fn multitenant(app: &serde_json::Map<String, serde_json::Value>) -> bool {
+    MULTITENANT.contains(&text(app, "signInAudience"))
 }
