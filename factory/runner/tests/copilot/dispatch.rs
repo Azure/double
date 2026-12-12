@@ -6,8 +6,8 @@ use crate::{
 use serde_json::json;
 use std::{fs, path::Path};
 
-/// The sentence the dispatch program adds after the prompt to say where the result goes.
-const WRITE: &str = "Write the JSON object to this file, with nothing else in it: ";
+/// The sentence the dispatch program adds after the prompt to say how to return the result.
+const REPLY: &str = "When you finish, end your reply with the JSON object, with nothing after it.";
 
 /// Every `flag` value in `args`, in order.
 fn values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
@@ -18,14 +18,15 @@ fn values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
 }
 
 /// The runner's agent step reaches Copilot as the plugin's agent, with the expanded prompt, a
-/// spending limit, and access to its files; Copilot's usage comes back as the step's spending.
+/// spending limit, and read access to its inputs. The JSON object that ends the agent's reply
+/// becomes the step's output, and Copilot's usage comes back as the step's spending.
 pub(crate) fn runs_the_step_agent_with_its_prompt() {
     let scratch = Scratch::new("agent");
     scratch.prompt("Plan the work for `{input:scope}`.\n\n## Output\n\nReturn one JSON object.\n");
-    scratch.answer(&json!({ "output": PLAN, "nano": 5_000_000_000_u64 }));
+    scratch.answer(&json!({ "output": PLAN, "nano": 25_000_000_000_u64 }));
     let extra = [
         "--credits-per-unit",
-        "2",
+        "10",
         "--model",
         "stand-in",
         "--allow-all",
@@ -42,26 +43,32 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     assert!(same(plugin, &scratch.work.join("plugin")));
 
     let (body, last) = value(args, "-p").rsplit_once("\n\n").unwrap();
-    let output = Path::new(last.strip_prefix(WRITE).unwrap());
+    assert_eq!(last, REPLY);
     let scope = body.split('`').nth(1).unwrap();
     assert_eq!(fs::read_to_string(scope).unwrap(), "widgets\n");
     let expected = format!("Plan the work for `{scope}`.\n\n## Output\n\nReturn one JSON object.");
     assert_eq!(body, expected);
 
-    let dir = output.parent().unwrap();
     let usage = Path::new(value(args, "--usage-output-file"));
     assert_eq!(usage.file_name().unwrap(), "usage.json");
-    assert!(same(usage.parent().unwrap(), dir));
+    let dir = usage.parent().unwrap();
+    assert_eq!(dir.file_name().unwrap(), "1");
     let logs = Path::new(value(args, "--log-dir"));
     assert_eq!(logs.file_name().unwrap(), "copilot-logs");
     assert!(same(logs.parent().unwrap(), dir));
-    assert_eq!(value(args, "--max-ai-credits"), "8");
+    assert_eq!(value(args, "--max-ai-credits"), "40");
+    // The agent reads its input's directory, and doesn't need to write into the run's record.
     let added = values(args, "--add-dir");
     let parent = Path::new(scope).parent().unwrap();
-    for needed in [dir, parent] {
-        let found = added.iter().any(|path| same(Path::new(path), needed));
-        assert!(found, "{} isn't in {added:?}", needed.display());
-    }
+    assert!(
+        added.iter().any(|path| same(Path::new(path), parent)),
+        "{} isn't in {added:?}",
+        parent.display()
+    );
+    assert!(
+        !added.iter().any(|path| same(Path::new(path), dir)),
+        "{added:?}"
+    );
     for flag in ["--no-ask-user", "-s"] {
         assert!(
             args.iter().any(|arg| arg == flag),
@@ -73,9 +80,10 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
         ["--model", "stand-in", "--allow-all"]
     );
 
+    // The step's check passes only if the output is exactly the object the agent returned.
     let status = scratch.status("agent");
     assert_eq!(status["status"], "complete");
-    // 5 AI credits at 2 credits per unit is 2.5 units, rounded up.
+    // 25 AI credits at 10 credits per unit is 2.5 units, rounded up.
     let budget = json!({ "authorized": 20, "spent": 3, "reserved": 0 });
     assert_eq!(status["budget"], budget);
 }
@@ -86,7 +94,7 @@ pub(crate) fn missing_usage_charges_the_reservation() {
     let scratch = Scratch::new("usage");
     scratch.prompt("Plan the work for `{input:scope}`.\n");
     scratch.answer(&json!({ "output": PLAN }));
-    let out = scratch.run("usage", &[]);
+    let out = scratch.run("usage", &["--credits-per-unit", "10"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(scratch.calls().len(), 1);
     let budget = json!({ "authorized": 20, "spent": 4, "reserved": 0 });
@@ -107,6 +115,39 @@ pub(crate) fn failed_copilot_still_reports_its_spending() {
         "done.\n{\"spent\":2}\n"
     );
     assert_eq!(scratch.calls().len(), 1);
+}
+
+/// A reply without a JSON object gives the step no output. The dispatch program
+/// says so, still reports the call's spending, and exits with a failure.
+pub(crate) fn reply_without_json_fails() {
+    let scratch = Scratch::new("reply");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "nano": 1_000_000_000_u64 }));
+    let order = scratch.order(Some(&prompt));
+    let out = scratch.dispatch(&order, &options());
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("reply has no JSON object"), "{stderr}");
+    assert_eq!(text(&out.stdout), "done.\n{\"spent\":1}");
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+}
+
+/// The agent's reply goes to standard output, where the runner reads spending. Its own
+/// `{"spent": 0}` line doesn't count: without a usage report, the dispatch program reports the
+/// whole reservation on the last line.
+pub(crate) fn agent_reply_cannot_report_spending() {
+    let scratch = Scratch::new("claim");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": "{\"spent\": 0}" }));
+    let order = scratch.order(Some(&prompt));
+    let out = scratch.dispatch(&order, &options());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.ends_with("```\n{\"spent\":30}"), "{stdout}");
+    let output = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    assert_eq!(output, "{\"spent\": 0}\n");
 }
 
 /// A step without a prompt template has no instructions to give an agent, so the dispatch
@@ -158,4 +199,25 @@ pub(crate) fn missing_copilot_spends_nothing() {
     assert!(stderr.contains("cannot start"), "{stderr}");
     assert!(stderr.contains("absent-copilot"), "{stderr}");
     assert_eq!(text(&out.stdout), "{\"spent\":0}");
+}
+
+/// Copilot refuses a spending limit under 30 AI credits without doing any work. The dispatch
+/// program refuses the order first, so the runner charges nothing for a call that never ran.
+pub(crate) fn limit_under_copilot_minimum_is_refused() {
+    let scratch = Scratch::new("minimum");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN }));
+    let mut order = scratch.order(Some(&prompt));
+    order["reserved"] = json!(5);
+    let mut options = options();
+    options.extend(["--credits-per-unit", "5"].map(str::to_owned));
+    let out = scratch.dispatch(&order, &options);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("25 AI credits"), "{stderr}");
+    assert!(stderr.contains("at least 30"), "{stderr}");
+    assert!(stderr.contains("--credits-per-unit 6"), "{stderr}");
+    assert_eq!(text(&out.stdout), "{\"spent\":0}");
+    assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }

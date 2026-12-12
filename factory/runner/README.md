@@ -216,15 +216,15 @@ runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--cre
 For each work order, `copilot-dispatch`:
 
 - calls `PROGRAM`, `copilot` by default, with the agent `PLUGIN:AGENT`, where `PLUGIN` is the `name` in `DIR/plugin.json` and `AGENT` is the step's agent in lowercase. `DIR` defaults to `factory` under `--workdir`;
-- gives the agent the order's prompt, followed by a sentence that names the order's `output` file as the place to write the JSON result;
-- lets the agent read the directories of the order's input files and write to the directory of its output, in addition to `--workdir`;
+- gives the agent the order's prompt, followed by a sentence that asks it to end its reply with the JSON result, and writes the last JSON object in the reply, as the agent wrote it, to the order's `output` file. Agents return results rather than write files, and some have no tool that writes one;
+- lets the agent read the directories of the order's input files, in addition to `--workdir`;
 - limits the call with `--max-ai-credits` to the step's reservation times `CREDITS`, which defaults to 1;
 - keeps Copilot's usage report in `usage.json` and its logs in `copilot-logs/` beside the work order;
 - passes every argument after its own options to Copilot unchanged, such as `--model MODEL` and the permission options a run without a person needs, such as `--allow-all`.
 
-After the call, it prints the AI credits the call used, divided by `CREDITS` and rounded up, as `{"spent": UNITS}`, and exits with Copilot's exit status. Copilot reports AI credits in billionths, in the usage report's `totalNanoAiu`. Without a usage report it prints nothing, so the runner charges the whole reservation. It refuses a step without a prompt, and a child workflow step, which the runner starts itself: it exits 2 and prints `{"spent": 0}` without calling Copilot.
+After the call, it prints the AI credits the call used, divided by `CREDITS` and rounded up, as `{"spent": UNITS}`, and exits with Copilot's exit status. Copilot reports AI credits in billionths, in the usage report's `totalNanoAiu`. Without a usage report it reports the step's whole reservation. The spending line always comes last, after the agent's reply, so a line in the reply can't change what the step spent. When Copilot succeeds but the reply has no JSON object, it exits 1, and the step fails. It refuses a step without a prompt, a child workflow step, which the runner starts itself, and a step whose limit is under 30 AI credits, which Copilot refuses without doing any work. A refusal exits 2 and prints `{"spent": 0}` without calling Copilot.
 
-Set each step's `spending` limit and the run's `--budget` in the same units as `--credits-per-unit`. With the default, one unit is one AI credit.
+Set each step's `spending` limit and the run's `--budget` in the same units as `--credits-per-unit`. With the default, one unit is one AI credit, so each step's limit must be at least 30. Raise `--credits-per-unit` until the smallest step limit times `CREDITS` reaches 30; the refusal names the value needed.
 
 ### Show what happened in a pull request
 

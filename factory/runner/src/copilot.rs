@@ -1,9 +1,10 @@
 //! Runs a work order's agent through the Copilot command-line program.
 //!
 //! `runner run` starts this program with a work order as its last argument. The program gives
-//! the order's prompt to the plugin agent the step names, says where the agent writes its
-//! result, limits the call to the step's spending reservation, and reports the AI credits the
-//! call used as the step's spending. Every option it doesn't know goes to Copilot unchanged.
+//! the order's prompt to the plugin agent the step names, limits the call to the step's
+//! spending reservation, writes the JSON object that ends the agent's reply to the order's
+//! output file, and reports the AI credits the call used as the step's spending. Every option
+//! it doesn't know goes to Copilot unchanged.
 //!
 //! ```text
 //! copilot-dispatch [--copilot <program>] [--plugin-dir <directory>]
@@ -23,14 +24,19 @@ use std::{
 const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir <directory>] \
                      [--credits-per-unit <credits>] [<Copilot argument>...] <work order>";
 
-/// The sentence after the prompt that says where the agent's result goes.
-const WRITE: &str = "Write the JSON object to this file, with nothing else in it: ";
+/// The sentence after the prompt that says how the agent returns its result. Agents return
+/// results rather than write files, and some have no tool that writes one.
+const REPLY: &str = "When you finish, end your reply with the JSON object, with nothing after it.";
 
 /// Copilot reports AI credits in billionths.
 const NANO: u64 = 1_000_000_000;
 
 /// The exit code for a work order this program refuses before calling Copilot.
 const REFUSED: u8 = 2;
+
+/// The smallest `--max-ai-credits` Copilot accepts. Version 1.0.125 refuses a lower limit with
+/// "Use at least 30 AI credits." and does no work.
+const MINIMUM: u64 = 30;
 
 struct Options {
     copilot: String,
@@ -46,6 +52,10 @@ struct Options {
 struct Call {
     args: Vec<OsString>,
     usage: PathBuf,
+    /// Where the agent's result goes.
+    output: PathBuf,
+    /// The step's spending reservation, in the runner's units.
+    reserved: u64,
 }
 
 fn main() -> ExitCode {
@@ -59,22 +69,40 @@ fn main() -> ExitCode {
     };
     // A usage file left from an earlier call would report someone else's spending.
     let _ = fs::remove_file(&call.usage);
-    let status = Command::new(&options.copilot)
+    let called = Command::new(&options.copilot)
         .args(&call.args)
         .stdin(Stdio::null())
-        .status();
-    let status = match status {
-        Ok(status) => status,
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output();
+    let called = match called {
+        Ok(called) => called,
         Err(error) => return refuse(&format!("cannot start `{}`: {error}", options.copilot)),
     };
-    match spent(&call.usage, options.per_unit) {
-        Some(spent) => report(spent),
-        None => warn(&format!(
-            "Copilot reported no AI credits in `{}`, so the runner charges the reservation",
+    let reply = String::from_utf8_lossy(&called.stdout);
+    let mut stdout = io::stdout().lock();
+    let _ = stdout.write_all(reply.as_bytes());
+    drop(stdout);
+    let failure = if called.status.success() {
+        keep(&reply, &call.output).err()
+    } else {
+        None
+    };
+    let spent = spent(&call.usage, options.per_unit).unwrap_or_else(|| {
+        warn(&format!(
+            "Copilot reported no AI credits in `{}`, so the call reports the step's whole \
+             reservation",
             call.usage.display()
-        )),
+        ));
+        call.reserved
+    });
+    report(spent, &reply);
+    if let Some(failure) = failure {
+        warn(&failure);
+        return ExitCode::FAILURE;
     }
-    status
+    called
+        .status
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
@@ -150,10 +178,23 @@ fn call(options: &Options) -> Result<Call, String> {
     let prompt = String::from_utf8(read(Path::new(prompt))?)
         .map_err(|error| format!("the prompt isn't UTF-8: {error}"))?;
     let output = PathBuf::from(field("output")?);
-    let credits = order["reserved"]
+    let reserved = order["reserved"]
         .as_u64()
-        .and_then(|reserved| reserved.checked_mul(options.per_unit))
         .ok_or("the work order has no spending reservation")?;
+    let credits = reserved
+        .checked_mul(options.per_unit)
+        .ok_or("the step's spending limit is too large")?;
+    if credits < MINIMUM {
+        let fix = if reserved == 0 {
+            String::new()
+        } else {
+            format!("set --credits-per-unit {} or ", MINIMUM.div_ceil(reserved))
+        };
+        return Err(format!(
+            "step `{step}` may spend {credits} AI credits, and Copilot needs a limit of at least \
+             {MINIMUM}; {fix}raise the step's spending limit"
+        ));
+    }
     let current = env::current_dir()
         .map_err(|error| format!("cannot read the working directory: {error}"))?;
     let plugin = current.join(&options.plugin);
@@ -167,7 +208,7 @@ fn call(options: &Options) -> Result<Call, String> {
 
     let mut args: Vec<OsString> = vec![
         "-p".into(),
-        format!("{}\n\n{WRITE}{}", prompt.trim_end(), output.display()).into(),
+        format!("{}\n\n{REPLY}", prompt.trim_end()).into(),
         "--agent".into(),
         format!("{name}:{}", agent.to_lowercase()).into(),
         "--plugin-dir".into(),
@@ -181,17 +222,22 @@ fn call(options: &Options) -> Result<Call, String> {
         "--log-dir".into(),
         dir.join("copilot-logs").into(),
     ];
-    for added in reachable(&order, &output) {
+    for added in reachable(&order) {
         args.push("--add-dir".into());
         args.push(added.into());
     }
     args.extend(options.extra.iter().map(OsString::from));
-    Ok(Call { args, usage })
+    Ok(Call {
+        args,
+        usage,
+        output,
+        reserved,
+    })
 }
 
-/// The directories the agent needs beyond the working directory: the one its result goes in,
-/// and each input directory, or the directory holding each input file.
-fn reachable(order: &Value, output: &Path) -> BTreeSet<PathBuf> {
+/// The directories the agent reads beyond the working directory: each input directory, or the
+/// directory holding each input file.
+fn reachable(order: &Value) -> BTreeSet<PathBuf> {
     let inputs = order["inputs"].as_object().into_iter().flatten();
     let inputs = inputs.filter_map(|(_, path)| path.as_str()).map(Path::new);
     let mut dirs: BTreeSet<PathBuf> = inputs
@@ -204,9 +250,35 @@ fn reachable(order: &Value, output: &Path) -> BTreeSet<PathBuf> {
         })
         .map(Path::to_path_buf)
         .collect();
-    dirs.extend(output.parent().map(Path::to_path_buf));
     dirs.retain(|dir| !dir.as_os_str().is_empty());
     dirs
+}
+
+/// Writes the JSON object that ends the agent's reply to `output`, as the agent wrote it.
+fn keep(reply: &str, output: &Path) -> Result<(), String> {
+    let object = last_object(reply)
+        .ok_or("the agent's reply has no JSON object, so the step has no output")?;
+    fs::write(output, format!("{object}\n"))
+        .map_err(|error| format!("cannot write `{}`: {error}", output.display()))
+}
+
+/// The last JSON object in `text` that isn't part of another one, such as the result after an
+/// agent's working notes, or inside a fenced block.
+fn last_object(text: &str) -> Option<&str> {
+    let mut found = None;
+    let mut at = 0;
+    while let Some(offset) = text[at..].find('{') {
+        let start = at + offset;
+        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        if let Some(Ok(Value::Object(_))) = values.next() {
+            let end = start + values.byte_offset();
+            found = Some(&text[start..end]);
+            at = end;
+        } else {
+            at = start + 1;
+        }
+    }
+    found
 }
 
 /// The call's AI credits in the runner's units, rounded up, from Copilot's usage file.
@@ -216,18 +288,24 @@ fn spent(usage: &Path, per_unit: u64) -> Option<u64> {
     Some(nano.div_ceil(NANO.checked_mul(per_unit)?))
 }
 
-/// Reports spending on a line of its own, after whatever the agent printed. The runner reads
-/// the last line that reports spending.
-fn report(spent: u64) {
+/// Reports spending on a line of its own, after the agent's reply. The runner reads the last
+/// line that reports spending, so this line is always last, and a line in the reply that looks
+/// like a report doesn't count.
+fn report(spent: u64, reply: &str) {
+    let start = if reply.is_empty() || reply.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
     let mut stdout = io::stdout().lock();
-    let _ = writeln!(stdout, "\n{}", json!({ "spent": spent }));
+    let _ = writeln!(stdout, "{start}{}", json!({ "spent": spent }));
     let _ = stdout.flush();
 }
 
 /// Refuses the work order without spending anything.
 fn refuse(error: &str) -> ExitCode {
     warn(error);
-    report(0);
+    report(0, "");
     ExitCode::from(REFUSED)
 }
 
