@@ -6,7 +6,7 @@ use crate::support::{
     BUILD, CLOCK, FLOW, PLAN, Scratch, commit_all, git_command, start_args, text,
 };
 use serde_json::{Value, json};
-use std::{env, fs, path::MAIN_SEPARATOR};
+use std::{fs, path::MAIN_SEPARATOR};
 
 /// The times the tests give the runner's clock, one for each recorded command.
 const TIMES: [&str; 7] = [
@@ -110,11 +110,12 @@ pub(crate) fn summary_lists_commands_state_and_actions() {
 }
 
 /// The summary `summary_lists_commands_state_and_actions` expects, with each command's time from
-/// `at` and the two actions' commits. It shows the runner by name and the scratch root, the
-/// runner's home directory there, as `~`. The record keeps the exact command lines.
+/// `at` and the two actions' commits. It shows the runner by name, the scratch root, the runner's
+/// home directory there, as `~`, and the stand-in dispatch program, which is outside it, as
+/// `<path>`. The record keeps the exact command lines.
 fn evidence_summary(at: &[&str], narrowed: &str, noted: &str) -> String {
-    let (sep, stand_in) = (MAIN_SEPARATOR, env::current_exe().unwrap());
-    let dispatch = format!("-- {} (2 arguments not shown)", stand_in.display());
+    let sep = MAIN_SEPARATOR;
+    let dispatch = "-- <path> (2 arguments not shown)";
     let started = format!(
         "runner run --state ~{sep}state --run evidence --workflow flow.yaml --budget 20 --input scope=scope.txt {dispatch}"
     );
@@ -212,11 +213,8 @@ pub(crate) fn summary_hides_forwarded_arguments() {
     let summary = scratch.ok("hidden", "summary", &[]);
     assert!(!summary.contains("FICTIONAL-SECRET"), "{summary}");
     assert!(!summary.contains("--token"), "{summary}");
-    let shown = format!(
-        "--input scope=scope.txt -- {} (4 arguments not shown)`",
-        env::current_exe().unwrap().display()
-    );
-    assert!(summary.contains(&shown), "{summary}");
+    let shown = "--input scope=scope.txt -- <path> (4 arguments not shown)`";
+    assert!(summary.contains(shown), "{summary}");
 }
 
 /// A run that was started before it dispatched anything has no work in progress, so the summary
@@ -447,9 +445,9 @@ pub(crate) fn supply_and_authorize_are_recorded() {
         ])
     );
 
-    let (sep, stand_in) = (MAIN_SEPARATOR, env::current_exe().unwrap());
+    let sep = MAIN_SEPARATOR;
     let base = format!("--state ~{sep}state --run inputs");
-    let dispatch = format!("-- {} (2 arguments not shown)", stand_in.display());
+    let dispatch = "-- <path> (2 arguments not shown)";
     let expected = format!(
         "### Workflow run `inputs`
 

@@ -20,7 +20,7 @@ fn a_complete_description_passes() {
             "state": "completed",
             "base": case.base,
             "head": case.docs,
-            "commands": 5,
+            "commands": 8,
             "actions": 2,
             "problems": [],
         })
@@ -52,6 +52,9 @@ fn an_empty_description_lists_everything_missing() {
         "command 3",
         "command 4",
         "command 5",
+        "command 6",
+        "command 7",
+        "command 8",
         "terminal state",
         "action 1",
         "action 2",
@@ -63,13 +66,13 @@ fn an_empty_description_lists_everything_missing() {
 #[test]
 fn a_missing_authorize_command_fails() {
     let case = Case::new("authorize");
-    let body = without(&case.body(), "4. Raised the spending authorization");
+    let body = without(&case.body(), "5. Raised the spending authorization");
     fails_with(
         &case.check(&body, "base", "HEAD"),
         "command",
-        "command 4",
+        "command 5",
         &[
-            "4. Raised the spending authorization from 600 to 900 units at 2026-12-14T11:41:27Z:",
+            "5. Raised the spending authorization from 600 to 900 units at 2026-12-14T11:41:27Z:",
             "`runner authorize --state \"~/factory state\" --run queue-messages-1 --amount 300`",
         ],
     );
@@ -84,9 +87,9 @@ fn a_changed_supply_command_fails() {
     fails_with(
         &case.check(&body, "base", "HEAD"),
         "command",
-        "command 3",
+        "command 4",
         &[
-            "3. Changed input `use-case` from version 1 to version 2 at 2026-12-14T11:40:03Z:",
+            "4. Changed input `use-case` from version 1 to version 2 at 2026-12-14T11:40:03Z:",
             "--input \"use-case=~/factory state/inputs/queue-messages-1/use-case-2.md\"`",
         ],
     );
@@ -226,7 +229,7 @@ fn a_run_without_actions_says_none() {
 #[test]
 fn commands_out_of_order_fail() {
     let case = Case::new("command-order");
-    let resumed = "5. Resumed the run at 2026-12-14T11:42:05Z:\n   `runner run --state \"~/factory state\" --run queue-messages-1 -- ~/bin/dispatch`\n";
+    let resumed = "8. Resumed the run at 2026-12-14T11:42:05Z:\n   `runner run --state \"~/factory state\" --run queue-messages-1 -- ~/bin/dispatch`\n";
     let body = case.body().replace(resumed, "").replace(
         "1. Started the run",
         &format!("{resumed}1. Started the run"),
@@ -235,8 +238,8 @@ fn commands_out_of_order_fail() {
     fails_with(
         &case.check(&body, "base", "HEAD"),
         "command",
-        "command 5",
-        &["before command 4", resumed.trim_end()],
+        "command 8",
+        &["before command 7", resumed.trim_end()],
     );
 }
 

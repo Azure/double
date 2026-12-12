@@ -1,0 +1,104 @@
+{
+  "run": "queue-messages-1",
+  "workflow": "name: service-build\ninputs: [service, use-case]\nrequired_checks: []\nstart: select-scope\nsteps:\n  - id: select-scope\n    kind: agent\n    agent: scoper\n    inputs: [service, use-case]\n    output_schema: scope.schema.json\n    validation: [prompts, --step, select-scope, --output, \"{output}\"]\n    transitions: { success: build-the-fake, failure: select-scope }\n    limits: { attempts: 2, minutes: 30, spending: 50 }\n    after_interruption: { mode: rerun }\n  - id: build-the-fake\n    kind: agent\n    agent: builder\n    inputs: [select-scope, use-case]\n    output_schema: build.schema.json\n    validation: [prompts, --step, build-the-fake, --output, \"{output}\"]\n    transitions: { success: complete, failure: build-the-fake }\n    limits: { attempts: 3, minutes: 120, spending: 300 }\n    after_interruption: { mode: rerun }\n",
+  "workdir": "/srv/factory/double",
+  "status": "blocked",
+  "current": "build-the-fake",
+  "inputs": {
+    "service": 1,
+    "use-case": 1
+  },
+  "budget": {
+    "authorized": 600,
+    "spent": 25,
+    "reserved": 0
+  },
+  "pending": null,
+  "blocked": {
+    "step": "build-the-fake",
+    "cause": "check-binary-changed",
+    "resume_when": "an operator confirms the `prompts` found now and runs `runner pin`",
+    "role": null,
+    "decision": null,
+    "check": {
+      "pinned": {
+        "program": "prompts",
+        "path": "/usr/local/bin/prompts",
+        "sha256": "4e87df7b7b6766f0f47a968824c0204c9ccd0ad271a7ca8f29f1a7cdd8aae57f"
+      },
+      "found": {
+        "program": "prompts",
+        "path": "/usr/local/bin/prompts",
+        "sha256": "8ff165ff1814bcefe082e2c3962048df31782acb0a6beca2d797037e075e73e8"
+      }
+    }
+  },
+  "results": [
+    {
+      "step": "select-scope",
+      "attempt": 1,
+      "inputs": {
+        "service": "runs/queue-messages-1/inputs/service/1",
+        "use-case": "runs/queue-messages-1/inputs/use-case/1"
+      },
+      "output": "runs/queue-messages-1/steps/select-scope/1",
+      "validation": [],
+      "passed": true,
+      "next": "build-the-fake",
+      "spent": 25
+    }
+  ],
+  "transitions": [
+    {
+      "from": "select-scope",
+      "to": "build-the-fake",
+      "passed": true,
+      "reused": false
+    }
+  ],
+  "repairs": [],
+  "invocations": [
+    {
+      "command": [
+        "/srv/factory/double/target/release/runner",
+        "start",
+        "--state",
+        "/srv/factory/state",
+        "--run",
+        "queue-messages-1",
+        "--workflow",
+        "factory/workflows/service-build.yaml",
+        "--budget",
+        "600",
+        "--input",
+        "service=/srv/factory/inputs/queue-messages-1/service.md",
+        "--input",
+        "use-case=/srv/factory/inputs/queue-messages-1/use-case.md"
+      ],
+      "at": "2026-12-15T08:30:02Z"
+    },
+    {
+      "command": [
+        "/srv/factory/double/target/release/runner",
+        "run",
+        "--state",
+        "/srv/factory/state",
+        "--run",
+        "queue-messages-1",
+        "--",
+        "/opt/factory/bin/dispatch",
+        "--model",
+        "standard"
+      ],
+      "at": "2026-12-15T08:30:06Z"
+    }
+  ],
+  "actions": [],
+  "checks": {
+    "prompts": {
+      "program": "prompts",
+      "path": "/usr/local/bin/prompts",
+      "sha256": "4e87df7b7b6766f0f47a968824c0204c9ccd0ad271a7ca8f29f1a7cdd8aae57f"
+    }
+  }
+}

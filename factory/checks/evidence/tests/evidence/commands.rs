@@ -1,7 +1,7 @@
 //! Commands that settle, pin, and revalidate a run, and a run blocked on a changed check
 //! program, show as `runner summary` prints them.
 
-use crate::support::{Case, RUN, fails_with, without};
+use crate::support::{BLOCKED_BODY, BLOCKED_RECORD, Case, RUN, fails_with, without};
 use serde_json::{Value, json};
 
 /// A `settle` command, which ends work a stopped runner left pending, shows as the summary prints
@@ -9,46 +9,40 @@ use serde_json::{Value, json};
 #[test]
 fn a_settled_attempt_shows_as_the_summary_prints_it() {
     let case = Case::new("settle");
-    let mut record = case.record();
-    let settle = json!({
-        "command": [
-            "/home/operator/src/double/target/release/runner",
-            "settle",
-            "--state",
-            "/home/operator/factory state",
-            "--run",
-            RUN,
-        ],
-        "at": "2026-12-14T11:41:50Z",
-        "changed": { "settled": { "step": "build", "attempt": 3, "spent": 40 } },
-    });
-    record["invocations"]
-        .as_array_mut()
-        .unwrap()
-        .insert(4, settle);
-    case.save(11, &record);
-    let settled = "5. Settled attempt 3 of step `build`, charging 40 units at 2026-12-14T11:41:50Z:\n   `runner settle --state \"~/factory state\" --run queue-messages-1`\n";
-    let resumed = "Resumed the run at 2026-12-14T11:42:05Z:";
-    let body = case
-        .body()
-        .replace(&format!("5. {resumed}"), &format!("{settled}6. {resumed}"));
-    assert_ne!(body, case.body());
-
-    let (code, report) = case.check(&body, "base", "HEAD");
-    assert_eq!(code, Some(0), "{report:#}");
-    assert_eq!(
-        (&report["version"], &report["commands"]),
-        (&json!(11), &json!(6))
-    );
+    let settled = "3. Settled attempt 1 of step `build-the-fake`, charging 120 units at 2026-12-14T09:48:40Z:\n   `runner settle --state \"~/factory state\" --run queue-messages-1`";
+    assert!(case.body().contains(settled));
 
     fails_with(
-        &case.check(&without(&body, "5. Settled"), "base", "HEAD"),
+        &case.check(&without(&case.body(), "3. Settled"), "base", "HEAD"),
         "command",
-        "command 5",
-        &[settled.trim_end()],
+        "command 3",
+        &[settled],
     );
 }
 
+/// An absolute path outside the home directory shows as `<path>`, whether it is a whole argument
+/// or the value after an argument's `=`, so a description never names a folder on the machine
+/// that ran the factory. A description that shows the path fails.
+#[test]
+fn a_path_outside_home_shows_as_a_placeholder() {
+    let case = Case::new("placeholder");
+    case.save(11, &serde_json::from_str(BLOCKED_RECORD).unwrap());
+    let (code, report) = case.check(BLOCKED_BODY, "base", "HEAD");
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(
+        (&report["state"], &report["commands"], &report["actions"]),
+        (&json!("blocked"), &json!(2), &json!(0))
+    );
+
+    let named = BLOCKED_BODY.replace("-- <path>", "-- /opt/factory/bin/dispatch");
+    assert_ne!(named, BLOCKED_BODY);
+    fails_with(
+        &case.check(&named, "base", "HEAD"),
+        "command",
+        "command 2",
+        &["`runner run --state <path> --run queue-messages-1 -- <path> (2 arguments not shown)`"],
+    );
+}
 /// The runner command `name` with `args`, as the record keeps it.
 fn runner(name: &str, at: &str, args: &[&str], changed: &Value) -> Value {
     let mut command = vec![
@@ -96,7 +90,7 @@ fn pin_and_revalidate_commands_show_as_the_summary_prints_them() {
     let inserted = [
         runner(
             "pin",
-            "2026-12-14T11:41:30Z",
+            "2026-12-14T11:41:40Z",
             &[],
             &json!({ "pin": { "checks": [
                 { "from": program("prompts", 'a'), "to": program("prompts", 'b') },
@@ -105,19 +99,19 @@ fn pin_and_revalidate_commands_show_as_the_summary_prints_them() {
         ),
         runner(
             "revalidate",
-            "2026-12-14T11:41:35Z",
+            "2026-12-14T11:41:45Z",
             &[],
             &json!({ "revalidate": { "steps": [failed], "reset": ["build-the-fake"] } }),
         ),
         runner(
             "pin",
-            "2026-12-14T11:41:40Z",
+            "2026-12-14T11:41:50Z",
             &[],
             &json!({ "pin": { "checks": [] } }),
         ),
         runner(
             "revalidate",
-            "2026-12-14T11:41:45Z",
+            "2026-12-14T11:41:55Z",
             &["--step", "build-the-fake"],
             &json!({ "revalidate": { "steps": [
                 rechecked("select-scope", 2, program("prompts", 'b'), true),
@@ -127,7 +121,7 @@ fn pin_and_revalidate_commands_show_as_the_summary_prints_them() {
     ];
     let invocations = record["invocations"].as_array_mut().unwrap();
     for (offset, invocation) in inserted.into_iter().enumerate() {
-        invocations.insert(4 + offset, invocation);
+        invocations.insert(7 + offset, invocation);
     }
     case.save(11, &record);
     let b = "b".repeat(64);
@@ -137,22 +131,22 @@ fn pin_and_revalidate_commands_show_as_the_summary_prints_them() {
         "   - `build-the-fake`, attempt 1: failed with `scope-check` at `~/bin/scope-check`, SHA-256 `{c}`, and blocked the run\n"
     );
     let shown = format!(
-        "5. Pinned `prompts` to SHA-256 `{b}`, `scope-check` to SHA-256 `{c}` at 2026-12-14T11:41:30Z:\n   \
+        "8. Pinned `prompts` to SHA-256 `{b}`, `scope-check` to SHA-256 `{c}` at 2026-12-14T11:41:40Z:\n   \
          `runner pin --state \"~/factory state\" --run queue-messages-1`\n\
-         6. Checked 1 passing step again at 2026-12-14T11:41:35Z:\n   \
+         9. Checked 1 passing step again at 2026-12-14T11:41:45Z:\n   \
          `runner revalidate --state \"~/factory state\" --run queue-messages-1`\n   \
          - `select-scope`, attempt 1: failed with `prompts` at `~/bin/prompts`, SHA-256 `{b}`, and went back to `select-scope`\n\
          {back}\
-         7. Kept every check program's pin at 2026-12-14T11:41:40Z:\n   \
+         10. Kept every check program's pin at 2026-12-14T11:41:50Z:\n   \
          `runner pin --state \"~/factory state\" --run queue-messages-1`\n\
-         8. Checked 2 passing steps again at 2026-12-14T11:41:45Z:\n   \
+         11. Checked 2 passing steps again at 2026-12-14T11:41:55Z:\n   \
          `runner revalidate --state \"~/factory state\" --run queue-messages-1 --step build-the-fake`\n   \
          - `select-scope`, attempt 2: passed with `prompts` at `~/bin/prompts`, SHA-256 `{b}`\n\
          {blocked}"
     );
     let body = case.body().replace(
-        "5. Resumed the run at 2026-12-14T11:42:05Z:",
-        &format!("{shown}9. Resumed the run at 2026-12-14T11:42:05Z:"),
+        "8. Resumed the run at 2026-12-14T11:42:05Z:",
+        &format!("{shown}12. Resumed the run at 2026-12-14T11:42:05Z:"),
     );
     assert_ne!(body, case.body());
 
@@ -160,20 +154,20 @@ fn pin_and_revalidate_commands_show_as_the_summary_prints_them() {
     assert_eq!(code, Some(0), "{report:#}");
     assert_eq!(
         (&report["version"], &report["commands"]),
-        (&json!(11), &json!(9))
+        (&json!(11), &json!(12))
     );
 
     fails_with(
         &case.check(&body.replace(back, ""), "base", "HEAD"),
         "command",
-        "command 6",
-        &["6. Checked 1 passing step again", back.trim_end()],
+        "command 9",
+        &["9. Checked 1 passing step again", back.trim_end()],
     );
     fails_with(
         &case.check(&body.replace(&blocked, ""), "base", "HEAD"),
         "command",
-        "command 8",
-        &["8. Checked 2 passing steps again", blocked.trim_end()],
+        "command 11",
+        &["11. Checked 2 passing steps again", blocked.trim_end()],
     );
 }
 

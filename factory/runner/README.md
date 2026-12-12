@@ -260,7 +260,7 @@ Commands, in the order they ran:
    `runner run --state ~/state --run notes-1 -- pwsh -NoProfile -File ~/host.ps1`
 5. Checked 1 passing step again at 2026-01-05T09:45:00Z:
    `runner revalidate --state ~/state --run notes-1`
-   - `draft`, attempt 1: passed with `git` at `C:\Program Files\Git\cmd\git.exe`, SHA-256 `eb67dcd0f977339831558d5cbd0e8896c3b3b78eef50f707df403830e2c6e696`
+   - `draft`, attempt 1: passed with `git` at `<path>`, SHA-256 `eb67dcd0f977339831558d5cbd0e8896c3b3b78eef50f707df403830e2c6e696`
 6. Recorded action 1 at 2026-01-05T10:00:00Z:
    `runner act --state ~/state --run notes-1 --by Operator --action "Described the notes in the README" --reason "The workflow has no step for the README" --commit HEAD`
 
@@ -276,6 +276,6 @@ Actions after the run ended:
 
 Each time is the host's clock in UTC. When `FACTORY_RUNNER_CLOCK` holds a time in the same form, such as `2026-01-05T09:00:00Z`, the runner records that time instead, so a test or a sample like this one gets the times it chose. The runner refuses any other value and records nothing for the command. A record written by a runner that kept no times still loads, and the summary lists those commands without one.
 
-The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as the path of `git` above, appear as given, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits. The [evidence check](../checks/evidence/README.md) compares a pull request description with the run's record and the pull request's commits.
+The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name, writes your home directory as `~`, and writes any other absolute path as `<path>`: an argument that is a path, the value after `=` in an argument such as `--input scope=/srv/scope.txt`, and the check program file under `revalidate` and `pin`, such as the path of `git` above. The summary tells a path by its form alone, so on any platform an argument such as `/c` or `C:\notes` also reads as `<path>`. A path inside a longer argument, such as in an action's text, appears as written, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits. The [evidence check](../checks/evidence/README.md) compares a pull request description with the run's record and the pull request's commits.
 
 Run `cargo test --locked -p factory-runner --test run --test dispatch --test copilot` to check the record, the transitions, `run`, `revalidate`, `pin`, the summary, and `copilot-dispatch`. The `dispatch` tests use their own binary as a scripted dispatch program and, for `revalidate` and `pin`, as two versions of a check program on `PATH`; the `copilot` tests use theirs in place of Copilot.

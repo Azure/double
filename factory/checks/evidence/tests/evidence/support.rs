@@ -15,6 +15,13 @@ pub(crate) const RECORD: &str = include_str!("../fixtures/record.json");
 /// A pull request description with the run's summary, as `runner summary` prints it.
 pub(crate) const BODY: &str = include_str!("../fixtures/body.md");
 
+/// A run blocked because its `prompts` check program changed, started from folders outside the
+/// home directory, with no actions.
+pub(crate) const BLOCKED_RECORD: &str = include_str!("../fixtures/blocked-record.json");
+
+/// A pull request description with the blocked run's summary, as `runner summary` prints it.
+pub(crate) const BLOCKED_BODY: &str = include_str!("../fixtures/blocked-body.md");
+
 pub(crate) const RUN: &str = "queue-messages-1";
 
 /// The home directory the check runs with, so the summary writes it as `~` on every platform.

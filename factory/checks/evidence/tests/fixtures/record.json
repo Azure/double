@@ -75,6 +75,24 @@
     {
       "command": [
         "/home/operator/src/double/target/release/runner",
+        "settle",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1"
+      ],
+      "at": "2026-12-14T09:48:40Z",
+      "changed": {
+        "settled": {
+          "step": "build-the-fake",
+          "attempt": 1,
+          "spent": 120
+        }
+      }
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
         "supply",
         "--state",
         "/home/operator/factory state",
@@ -114,6 +132,63 @@
     {
       "command": [
         "/home/operator/src/double/target/release/runner",
+        "pin",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1"
+      ],
+      "at": "2026-12-14T11:41:31Z",
+      "changed": {
+        "pin": {
+          "checks": [
+            {
+              "from": {
+                "program": "prompts",
+                "path": "/usr/local/bin/prompts",
+                "sha256": "4e87df7b7b6766f0f47a968824c0204c9ccd0ad271a7ca8f29f1a7cdd8aae57f"
+              },
+              "to": {
+                "program": "prompts",
+                "path": "/usr/local/bin/prompts",
+                "sha256": "8ff165ff1814bcefe082e2c3962048df31782acb0a6beca2d797037e075e73e8"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
+        "revalidate",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1"
+      ],
+      "at": "2026-12-14T11:41:36Z",
+      "changed": {
+        "revalidate": {
+          "steps": [
+            {
+              "step": "select-scope",
+              "attempt": 1,
+              "output": "runs/queue-messages-1/steps/select-scope/1",
+              "check": {
+                "program": "prompts",
+                "path": "/usr/local/bin/prompts",
+                "sha256": "8ff165ff1814bcefe082e2c3962048df31782acb0a6beca2d797037e075e73e8"
+              },
+              "passed": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
         "run",
         "--state",
         "/home/operator/factory state",
@@ -140,5 +215,12 @@
       "commit": "<docs-commit>",
       "after": "completed"
     }
-  ]
+  ],
+  "checks": {
+    "prompts": {
+      "program": "prompts",
+      "path": "/usr/local/bin/prompts",
+      "sha256": "8ff165ff1814bcefe082e2c3962048df31782acb0a6beca2d797037e075e73e8"
+    }
+  }
 }

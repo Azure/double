@@ -18,11 +18,18 @@ Commands, in the order they ran:
    `runner start --state "~/factory state" --run queue-messages-1 --workflow factory/workflows/service-build.yaml --budget 600 --input "service=~/factory state/inputs/queue-messages-1/service.md" --input "use-case=~/factory state/inputs/queue-messages-1/use-case.md"`
 2. Resumed the run at 2026-12-14T09:02:15Z:
    `runner run --state "~/factory state" --run queue-messages-1 -- ~/bin/dispatch`
-3. Changed input `use-case` from version 1 to version 2 at 2026-12-14T11:40:03Z:
+3. Settled attempt 1 of step `build-the-fake`, charging 120 units at 2026-12-14T09:48:40Z:
+   `runner settle --state "~/factory state" --run queue-messages-1`
+4. Changed input `use-case` from version 1 to version 2 at 2026-12-14T11:40:03Z:
    `runner supply --state "~/factory state" --run queue-messages-1 --input "use-case=~/factory state/inputs/queue-messages-1/use-case-2.md"`
-4. Raised the spending authorization from 600 to 900 units at 2026-12-14T11:41:27Z:
+5. Raised the spending authorization from 600 to 900 units at 2026-12-14T11:41:27Z:
    `runner authorize --state "~/factory state" --run queue-messages-1 --amount 300`
-5. Resumed the run at 2026-12-14T11:42:05Z:
+6. Pinned `prompts` to SHA-256 `8ff165ff1814bcefe082e2c3962048df31782acb0a6beca2d797037e075e73e8` at 2026-12-14T11:41:31Z:
+   `runner pin --state "~/factory state" --run queue-messages-1`
+7. Checked 1 passing step again at 2026-12-14T11:41:36Z:
+   `runner revalidate --state "~/factory state" --run queue-messages-1`
+   - `select-scope`, attempt 1: passed with `prompts` at `<path>`, SHA-256 `8ff165ff1814bcefe082e2c3962048df31782acb0a6beca2d797037e075e73e8`
+8. Resumed the run at 2026-12-14T11:42:05Z:
    `runner run --state "~/factory state" --run queue-messages-1 -- ~/bin/dispatch`
 
 Terminal state: completed.

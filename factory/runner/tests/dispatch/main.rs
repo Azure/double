@@ -11,6 +11,7 @@
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+mod check_fixture;
 mod evidence;
 mod folder;
 mod interruption;
@@ -149,6 +150,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "the_first_command_of_an_older_record_is_not_a_start",
         older_records::the_first_command_of_an_older_record_is_not_a_start,
+    ),
+    (
+        "summary_matches_the_evidence_check_fixture",
+        check_fixture::summary_matches_the_evidence_check_fixture,
     ),
     (
         "start_accepts_a_prepared_run_folder",
