@@ -51,6 +51,7 @@ These changes are waiting for the next release.
 - `factory/checks/acceptance` runs a suite's released clients, unchanged and with no external network, against a packaged service, and passes only when every required scenario passes. ([#81](https://github.com/Azure/double/pull/81) by [@nihaue](https://github.com/nihaue))
 - Under step contract 2, each implemented scenario names its own tests, which must pass against the service and fail against a control product that closes every connection. Every in-scope operation and experience needs a scenario or an exclusion with its source. ([#82](https://github.com/Azure/double/pull/82) by [@nihaue](https://github.com/nihaue))
 - A service-build run records an operation or a request that another emulated service provides, instead of implementing it. The service registry, `docs/services/services.yaml`, names the services a run can point to. ([#83](https://github.com/Azure/double/pull/83) by [@nihaue](https://github.com/nihaue))
+- Under step contract 3, select-scope quotes or sets aside every block of the use case, and the scenarios cover each quoted requirement or list it as unsupported with a source. ([#84](https://github.com/Azure/double/pull/84) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
