@@ -62,7 +62,7 @@ fn named(scope: &Value) -> BTreeSet<&str> {
 }
 
 /// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`
-/// entry, each `covers` entry names something the scope or discovery has, and no scenario tests
+/// entry, each `covers` entry refers to something the scope or discovery has, and no scenario tests
 /// only operations another service provides.
 pub(crate) fn check(
     scenarios: &Value,
@@ -93,7 +93,7 @@ pub(crate) fn check(
                 "external-only-scenario",
                 format!(
                     "{id}: it tests only operations another service provides; that \
-                     service's run owns their scenarios"
+                     service's run writes their scenarios"
                 ),
             ));
         }

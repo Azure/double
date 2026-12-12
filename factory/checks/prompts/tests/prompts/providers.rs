@@ -1,4 +1,4 @@
-//! The service that provides an operation another service's run owns: each `provided_by` names a
+//! The service that provides an operation this run leaves to another run: each `provided_by` is a
 //! service `docs/services/services.yaml` registers, and a request this service itself sends to
 //! another service, as a resource server fetching the authority's signing keys, is recorded as a
 //! dependency sourced from Microsoft's documentation rather than from a released client.
@@ -9,7 +9,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Learn's access-token validation page: a web API validates each token's signature with a key
-/// from the `jwks_uri` the authority's discovery document names.
+/// from the `jwks_uri` the authority's discovery document lists.
 const VALIDATION: &str =
     "https://learn.microsoft.com/entra/identity-platform/access-tokens#validate-the-signature";
 
@@ -39,7 +39,7 @@ fn dependency() -> Value {
         "method": "GET",
         "path": "/{tenant}/discovery/v2.0/keys",
         "provided_by": "entra",
-        "purpose": "Validates the signature of the access token each request carries with the key its `kid` header names",
+        "purpose": "Validates the signature of the access token each request carries with the key its `kid` header identifies",
         "sources": [VALIDATION]
     })
 }

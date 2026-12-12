@@ -79,7 +79,7 @@ pub(crate) fn recorded(discovery: Option<&Value>) -> impl Iterator<Item = &str> 
     entries(discovery).map(|entry| text(entry, "name"))
 }
 
-/// `provider-unregistered` when `provider` names no service the registry lists.
+/// `provider-unregistered` when `provider` resolves to no service the registry lists.
 pub(crate) fn unregistered(name: &str, provider: &str, registry: &Registry) -> Option<Defect> {
     registry.resolve(provider).is_none().then(|| {
         defect(
@@ -146,7 +146,7 @@ fn documentation(source: &str) -> bool {
     })
 }
 
-/// Each recorded operation names a registered service other than this one. A client's call
+/// Each recorded operation gives a registered service other than this one as its provider. A client's call
 /// cites the released client file that sends it; the service's own request cites Microsoft's
 /// documentation that says the service sends it.
 pub(crate) fn check(discovery: &Value, registry: &Registry) -> Vec<Defect> {
@@ -163,7 +163,7 @@ pub(crate) fn check(discovery: &Value, registry: &Registry) -> Vec<Defect> {
             if registry.is_self(provider, service) {
                 defects.push(defect(
                     own,
-                    format!("{name}: provided_by names {service}, the service this run builds"),
+                    format!("{name}: provided_by is {service}, the service this run builds"),
                 ));
             }
             let mut cited = items(entry, "sources").iter().filter_map(Value::as_str);

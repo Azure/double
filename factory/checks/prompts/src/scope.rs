@@ -72,7 +72,7 @@ fn request(operation: &Value) -> Option<(String, String)> {
     Some((words[at].trim_end_matches(':').to_owned(), route(path)))
 }
 
-/// The entry in `found` that a scope operation names: one whose `key` field equals the
+/// The entry in `found` that a scope operation refers to: one whose `key` field equals the
 /// operation's name, or that sends the same method to the same route.
 pub(crate) fn matching<'v>(operation: &Value, found: &'v [Value], key: &str) -> Option<&'v Value> {
     let name = text(operation, "name");
@@ -87,7 +87,7 @@ pub(crate) fn matching<'v>(operation: &Value, found: &'v [Value], key: &str) -> 
 }
 
 /// The scope's official route agrees with the experiences it records, and each operation another
-/// service provides names a registered service.
+/// service provides gives a registered service as its provider.
 pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
     let official = scope["official_implementation"].as_bool().unwrap_or(false);
     let chosen: Vec<&str> = items(scope, "experiences")

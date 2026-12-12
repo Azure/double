@@ -5,7 +5,7 @@
 use std::{fs, path::Path};
 use yaml_rust2::YamlLoader;
 
-/// One registered service: its short name and every form that names it, trimmed and lower case.
+/// One registered service: its short name and every form that refers to it, trimmed and lower case.
 struct Service {
     short: String,
     forms: Vec<String>,
@@ -58,7 +58,7 @@ impl Registry {
         Ok(Self { services })
     }
 
-    /// The short name of the service `name` names: its short name, its name, or an alias,
+    /// The short name of the service `name` refers to: its short name, its name, or an alias,
     /// trimmed and in any case. Nothing else resolves.
     pub(crate) fn resolve(&self, name: &str) -> Option<&str> {
         let name = folded(name);
@@ -92,7 +92,7 @@ impl Registry {
             .map(|(_, short)| short)
     }
 
-    /// Whether `provider` names the service a run's `service` text describes.
+    /// Whether `provider` refers to the service a run's `service` text describes.
     pub(crate) fn is_self(&self, provider: &str, service: &str) -> bool {
         provider.trim().eq_ignore_ascii_case(service.trim())
             || self
