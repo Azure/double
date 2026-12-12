@@ -1,0 +1,752 @@
+//! Every provider's management operations, read and checked once, when the command line starts.
+//!
+//! The server answers each operation under [`MANAGEMENT_PREFIX`] on the portal listener, the
+//! command line turns each into an `azure-double <noun> <verb>` command, and the portal builds a
+//! form for each from the listing at `GET /api/management`. A declaration that any of the three
+//! couldn't serve unambiguously stops Azure Double before it starts, with a message that names the
+//! operation and the problem.
+
+use std::sync::Arc;
+
+use azure_double_provider::http::Method;
+use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
+use serde_json::{Value, json};
+
+/// The first command words that belong to the command line itself. A management noun can't start
+/// with one, so a provider can't take over a built-in command.
+const BUILT_IN_WORDS: [&str; 4] = ["start", "directory", "portal", "management"];
+
+/// The options every management command has. No input field can take one of their names.
+const RESERVED_OPTIONS: [&str; 4] = ["--if-match", "--portal", "--output", "--help"];
+
+/// The methods a management operation can use.
+const METHODS: [Method; 5] = [
+    Method::GET,
+    Method::PUT,
+    Method::POST,
+    Method::PATCH,
+    Method::DELETE,
+];
+
+/// One declared operation and the provider that runs it.
+pub(crate) struct Entry {
+    pub(crate) operation: Operation,
+    pub(crate) provider: Arc<dyn Provider>,
+}
+
+/// Every provider's management operations, in the order the providers are listed and then the
+/// order each declares them.
+pub(crate) struct Catalog {
+    entries: Vec<Entry>,
+}
+
+/// What a management request's method and path select.
+pub(crate) enum Lookup<'a> {
+    /// An operation answers the request. `captured` holds its path fields, still
+    /// percent-encoded.
+    Operation {
+        entry: &'a Entry,
+        captured: Vec<(&'static str, &'a str)>,
+    },
+    /// Operations answer this path, but only for these other methods.
+    OtherMethods(Vec<&'a Method>),
+    /// No operation answers this path.
+    Nothing,
+}
+
+impl Catalog {
+    /// Reads each provider's operations and checks them.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message that names the first operation the server, the command line, or the
+    /// portal couldn't serve unambiguously, and why.
+    pub(crate) fn new(providers: &[Arc<dyn Provider>]) -> Result<Self, String> {
+        let mut entries: Vec<Entry> = Vec::new();
+        for provider in providers {
+            let start = entries.len();
+            for operation in provider.management() {
+                check(&operation).map_err(|problem| refusal(&operation, &problem))?;
+                for (index, earlier) in entries.iter().enumerate() {
+                    let same_provider = index >= start;
+                    if let Some(problem) = conflict(&earlier.operation, &operation, same_provider) {
+                        return Err(refusal(&operation, &problem));
+                    }
+                }
+                entries.push(Entry {
+                    operation,
+                    provider: Arc::clone(provider),
+                });
+            }
+            for route in provider.routes() {
+                if route.host == Host::Portal && overlaps_prefix(route.path) {
+                    return Err(format!(
+                        "Azure Double can't serve the portal route '{} {}': paths under {MANAGEMENT_PREFIX} belong to the management API. Move the route to another path.",
+                        route.method, route.path
+                    ));
+                }
+            }
+        }
+        Ok(Self { entries })
+    }
+
+    /// The operations, in order.
+    pub(crate) fn operations(&self) -> impl Iterator<Item = &Operation> {
+        self.entries.iter().map(|entry| &entry.operation)
+    }
+
+    /// Finds the operation for `method` and `path`, the part of the request path after
+    /// [`MANAGEMENT_PREFIX`].
+    pub(crate) fn find<'a>(&'a self, method: &Method, path: &'a str) -> Lookup<'a> {
+        let mut other_methods = Vec::new();
+        for entry in &self.entries {
+            let Some(captured) = entry.operation.capture(path) else {
+                continue;
+            };
+            if entry.operation.method == *method {
+                return Lookup::Operation { entry, captured };
+            }
+            other_methods.push(&entry.operation.method);
+        }
+        if other_methods.is_empty() {
+            Lookup::Nothing
+        } else {
+            Lookup::OtherMethods(other_methods)
+        }
+    }
+
+    /// The listing at `GET /api/management`: every operation, with its command, its HTTP request,
+    /// and its input and output fields, in order.
+    pub(crate) fn listing(&self) -> Value {
+        let operations: Vec<Value> = self.operations().map(describe).collect();
+        json!({ "operations": operations })
+    }
+}
+
+/// How a field's option is written in help and errors, such as `--value <text>`.
+pub(crate) fn usage(field: &Field) -> String {
+    let placeholder = match field.kind {
+        Kind::Text => "<text>",
+        Kind::Integer => "<integer>",
+        Kind::Boolean => "<true|false>",
+    };
+    format!("{} {placeholder}", field.option())
+}
+
+/// Describes one operation for the listing.
+fn describe(operation: &Operation) -> Value {
+    let input: Vec<Value> = operation
+        .input
+        .iter()
+        .map(|field| {
+            json!({
+                "name": field.name,
+                "option": field.option(),
+                "in": if operation.in_path(field.name) { "path" } else { "body" },
+                "kind": field.kind.name(),
+                "required": field.required,
+                "summary": field.summary,
+            })
+        })
+        .collect();
+    let (kind, fields) = match operation.output {
+        Output::Item(fields) => ("item", fields),
+        Output::List(fields) => ("list", fields),
+        Output::Nothing => ("nothing", &[][..]),
+    };
+    let fields: Vec<Value> = fields
+        .iter()
+        .map(|field| json!({ "name": field.name, "kind": field.kind.name(), "summary": field.summary }))
+        .collect();
+    json!({
+        "command": operation.command(),
+        "noun": operation.noun,
+        "verb": operation.verb,
+        "summary": operation.summary,
+        "method": operation.method.as_str(),
+        "path": format!("{MANAGEMENT_PREFIX}{}", operation.path),
+        "changesState": operation.changes_state(),
+        "input": input,
+        "output": { "kind": kind, "fields": fields },
+    })
+}
+
+/// The message that stops Azure Double for an operation it can't serve.
+fn refusal(operation: &Operation, problem: &str) -> String {
+    format!(
+        "Azure Double can't serve the management operation '{}' ({} {}): {problem}",
+        operation.id, operation.noun, operation.verb
+    )
+}
+
+/// Checks one declaration on its own.
+fn check(operation: &Operation) -> Result<(), String> {
+    let words: Vec<&str> = operation.noun.split(' ').collect();
+    if !words.iter().all(|word| is_word(word)) {
+        return Err(format!(
+            "its noun '{}' must be lowercase words of letters, digits, and hyphens, separated by single spaces, such as 'example item'.",
+            operation.noun
+        ));
+    }
+    if BUILT_IN_WORDS.contains(&words[0]) {
+        return Err(format!(
+            "its noun starts with '{}', which is a built-in command. Choose a noun that starts with the service's name.",
+            words[0]
+        ));
+    }
+    if !is_word(operation.verb) {
+        return Err(format!(
+            "its verb '{}' must be one lowercase word of letters, digits, and hyphens, such as 'list'.",
+            operation.verb
+        ));
+    }
+    if !METHODS.contains(&operation.method) {
+        return Err(format!(
+            "its method {} isn't one of GET, PUT, POST, PATCH, and DELETE.",
+            operation.method
+        ));
+    }
+    if operation.summary.is_empty() {
+        return Err("its summary is empty. Say in one sentence what it does.".to_owned());
+    }
+    check_path(operation)?;
+    check_fields(operation)
+}
+
+/// Checks the path template and the fields it captures.
+fn check_path(operation: &Operation) -> Result<(), String> {
+    let path = operation.path;
+    let well_formed = path.starts_with('/')
+        && path[1..]
+            .split('/')
+            .all(|segment| capture_name(segment).map_or_else(|| is_word(segment), is_field_name));
+    if !well_formed {
+        return Err(format!(
+            "its path '{path}' must start with '/' and have segments of lowercase letters, digits, and hyphens, or a field name in braces, such as '/example/items/{{name}}'."
+        ));
+    }
+    let mut captured: Vec<&str> = Vec::new();
+    for name in path[1..].split('/').filter_map(capture_name) {
+        if captured.contains(&name) {
+            return Err(format!("its path captures '{name}' twice."));
+        }
+        captured.push(name);
+        let Some(field) = operation.input.iter().find(|field| field.name == name) else {
+            return Err(format!(
+                "its path captures '{name}', which isn't one of its input fields. Declare it."
+            ));
+        };
+        if !field.required || field.kind != Kind::Text {
+            return Err(format!(
+                "its path field '{name}' must be a required text field, because every request names it."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks the input and output fields.
+fn check_fields(operation: &Operation) -> Result<(), String> {
+    let output: &[Field] = match operation.output {
+        Output::Item(fields) | Output::List(fields) => fields,
+        Output::Nothing => &[],
+    };
+    for (index, field) in operation.input.iter().enumerate() {
+        check_field(field, "input")?;
+        if operation.input[..index]
+            .iter()
+            .any(|other| other.name == field.name)
+        {
+            return Err(format!(
+                "it declares the input field '{}' twice.",
+                field.name
+            ));
+        }
+        if RESERVED_OPTIONS.contains(&field.option().as_str()) {
+            return Err(format!(
+                "its input field '{}' would take the option {}, which every management command already has. Rename the field.",
+                field.name,
+                field.option()
+            ));
+        }
+        if operation.method == Method::GET && !operation.in_path(field.name) {
+            return Err(format!(
+                "it reads with GET, which sends no body, so its input field '{}' must be in its path.",
+                field.name
+            ));
+        }
+    }
+    for (index, field) in output.iter().enumerate() {
+        check_field(field, "output")?;
+        if output[..index].iter().any(|other| other.name == field.name) {
+            return Err(format!(
+                "it declares the output field '{}' twice.",
+                field.name
+            ));
+        }
+        if field.name == "etag" {
+            return Err(
+                "it declares the output field 'etag', which Azure Double adds to every item that has a version. Rename the field."
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn check_field(field: &Field, role: &str) -> Result<(), String> {
+    if !is_field_name(field.name) {
+        return Err(format!(
+            "its {role} field '{}' must be named in camel case, such as 'displayName'.",
+            field.name
+        ));
+    }
+    if field.summary.is_empty() {
+        return Err(format!(
+            "its {role} field '{}' has an empty summary. Say in one sentence what it holds.",
+            field.name
+        ));
+    }
+    Ok(())
+}
+
+/// Finds a conflict between an operation declared earlier and a new one: the same command, the
+/// same request, a command that is also the start of another, or, within one provider, the same
+/// id.
+fn conflict(earlier: &Operation, new: &Operation, same_provider: bool) -> Option<String> {
+    if same_provider && earlier.id == new.id {
+        return Some(format!(
+            "the operation '{}' declared before it has the same id.",
+            earlier.id
+        ));
+    }
+    if earlier.noun == new.noun && earlier.verb == new.verb {
+        return Some(format!(
+            "the operation '{}' declared before it is also '{}'.",
+            earlier.id,
+            new.command()
+        ));
+    }
+    if earlier.method == new.method && templates_overlap(earlier.path, new.path) {
+        return Some(format!(
+            "the operation '{}' declared before it also answers {} {MANAGEMENT_PREFIX}{}, so one request would match both.",
+            earlier.id, earlier.method, earlier.path
+        ));
+    }
+    let starts = |command: &Operation, noun: &Operation| {
+        let command = format!("{} {} ", command.noun, command.verb);
+        format!("{} ", noun.noun).starts_with(&command)
+    };
+    if starts(earlier, new) || starts(new, earlier) {
+        return Some(format!(
+            "its command and '{}' from the operation '{}' would be ambiguous, because one starts with the other.",
+            earlier.command(),
+            earlier.id
+        ));
+    }
+    None
+}
+
+/// Reports whether one path could match both templates.
+fn templates_overlap(first: &str, second: &str) -> bool {
+    let first: Vec<&str> = first.split('/').collect();
+    let second: Vec<&str> = second.split('/').collect();
+    first.len() == second.len()
+        && first.iter().zip(&second).all(|(one, other)| {
+            one == other || capture_name(one).is_some() || capture_name(other).is_some()
+        })
+}
+
+/// Reports whether a provider's portal route could match a path under [`MANAGEMENT_PREFIX`].
+fn overlaps_prefix(template: &str) -> bool {
+    let segments: Vec<&str> = template.split('/').collect();
+    let prefix: Vec<&str> = MANAGEMENT_PREFIX.split('/').collect();
+    segments.len() >= prefix.len()
+        && segments
+            .iter()
+            .zip(&prefix)
+            .all(|(segment, literal)| segment == literal || capture_name(segment).is_some())
+}
+
+fn capture_name(segment: &str) -> Option<&str> {
+    segment.strip_prefix('{')?.strip_suffix('}')
+}
+
+/// A command or path word: a lowercase letter, then lowercase letters, digits, and hyphens.
+fn is_word(word: &str) -> bool {
+    let mut bytes = word.bytes();
+    bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// A field name in camel case: a lowercase letter, then letters and digits.
+fn is_field_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric())
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_provider::{Call, Response, Route};
+
+    use super::*;
+
+    const NAME: Field = Field {
+        name: "name",
+        kind: Kind::Text,
+        required: true,
+        summary: "The name.",
+    };
+
+    const COLOR: Field = Field {
+        name: "color",
+        kind: Kind::Text,
+        required: false,
+        summary: "The color.",
+    };
+
+    /// A provider that declares the given operations and portal routes.
+    struct Declares(Vec<Operation>, Vec<Route>);
+
+    impl Provider for Declares {
+        fn routes(&self) -> Vec<Route> {
+            self.1.clone()
+        }
+
+        fn handle(&self, _: &Call<'_>) -> Response {
+            Response::default()
+        }
+
+        fn management(&self) -> Vec<Operation> {
+            self.0.clone()
+        }
+    }
+
+    fn set() -> Operation {
+        Operation {
+            id: "thing-set",
+            summary: "Set a thing.",
+            noun: "sample thing",
+            verb: "set",
+            method: Method::PUT,
+            path: "/sample/things/{name}",
+            input: &[NAME, COLOR],
+            output: Output::Item(&[NAME, COLOR]),
+        }
+    }
+
+    fn catalog(providers: Vec<Vec<Operation>>) -> Result<Catalog, String> {
+        let providers: Vec<Arc<dyn Provider>> = providers
+            .into_iter()
+            .map(|operations| Arc::new(Declares(operations, Vec::new())) as Arc<dyn Provider>)
+            .collect();
+        Catalog::new(&providers)
+    }
+
+    /// Checks that the catalog refuses `operation`, after `set()`, with a message that names it
+    /// and contains `problem`.
+    fn refuses(operation: Operation, problem: &str) {
+        let id = operation.id;
+        let Err(message) = catalog(vec![vec![set(), operation]]) else {
+            panic!("the catalog accepts '{id}'");
+        };
+        assert!(message.contains(&format!("'{id}'")), "{message}");
+        assert!(message.contains(problem), "{problem}: {message}");
+    }
+
+    #[test]
+    fn a_valid_catalog_lists_every_operation() {
+        let list = Operation {
+            id: "thing-list",
+            verb: "list",
+            method: Method::GET,
+            path: "/sample/things",
+            input: &[],
+            output: Output::List(&[NAME]),
+            ..set()
+        };
+        let catalog = catalog(vec![vec![list, set()]]).expect("the catalog is valid");
+        let listing = catalog.listing();
+        assert_eq!(
+            listing["operations"][0]["command"],
+            "azure-double sample thing list"
+        );
+        assert_eq!(
+            listing["operations"][1]["path"],
+            "/api/management/sample/things/{name}"
+        );
+        assert_eq!(listing["operations"][1]["changesState"], true);
+        assert_eq!(listing["operations"][1]["input"][0]["in"], "path");
+        assert_eq!(listing["operations"][1]["input"][1]["in"], "body");
+        assert_eq!(listing["operations"][1]["input"][1]["option"], "--color");
+        assert!(matches!(
+            catalog.find(&Method::PUT, "/sample/things/a"),
+            Lookup::Operation { captured, .. } if captured == [("name", "a")]
+        ));
+        assert!(matches!(
+            catalog.find(&Method::DELETE, "/sample/things/a"),
+            Lookup::OtherMethods(methods) if methods == [&Method::PUT]
+        ));
+        assert!(matches!(
+            catalog.find(&Method::GET, "/sample"),
+            Lookup::Nothing
+        ));
+    }
+
+    #[test]
+    fn unclear_names_are_refused() {
+        refuses(
+            Operation {
+                id: "a",
+                noun: "Sample thing",
+                ..set()
+            },
+            "noun",
+        );
+        refuses(
+            Operation {
+                id: "b",
+                noun: "sample  thing",
+                ..set()
+            },
+            "noun",
+        );
+        refuses(
+            Operation {
+                id: "c",
+                noun: "portal thing",
+                ..set()
+            },
+            "built-in command",
+        );
+        refuses(
+            Operation {
+                id: "d",
+                verb: "set it",
+                ..set()
+            },
+            "verb",
+        );
+        refuses(
+            Operation {
+                id: "e",
+                verb: "show",
+                summary: "",
+                ..set()
+            },
+            "summary",
+        );
+    }
+
+    #[test]
+    fn paths_must_be_clear_and_capture_declared_text_fields() {
+        refuses(
+            Operation {
+                id: "a",
+                verb: "a",
+                path: "sample/{name}",
+                ..set()
+            },
+            "path",
+        );
+        refuses(
+            Operation {
+                id: "b",
+                verb: "b",
+                path: "/sample//{name}",
+                ..set()
+            },
+            "path",
+        );
+        refuses(
+            Operation {
+                id: "c",
+                verb: "c",
+                path: "/s/{name}/{name}",
+                ..set()
+            },
+            "twice",
+        );
+        refuses(
+            Operation {
+                id: "d",
+                verb: "d",
+                path: "/s/{size}",
+                ..set()
+            },
+            "'size'",
+        );
+        refuses(
+            Operation {
+                id: "e",
+                verb: "e",
+                path: "/s/{color}",
+                ..set()
+            },
+            "required text",
+        );
+        refuses(
+            Operation {
+                id: "f",
+                verb: "f",
+                method: Method::GET,
+                path: "/s/{name}",
+                ..set()
+            },
+            "GET",
+        );
+        refuses(
+            Operation {
+                id: "g",
+                verb: "g",
+                method: Method::HEAD,
+                ..set()
+            },
+            "HEAD",
+        );
+    }
+
+    #[test]
+    fn fields_must_not_take_the_common_options() {
+        const IF_MATCH: Field = Field {
+            name: "ifMatch",
+            ..COLOR
+        };
+        const SNAKE: Field = Field {
+            name: "display_name",
+            ..COLOR
+        };
+        const ETAG: Field = Field {
+            name: "etag",
+            ..COLOR
+        };
+        refuses(
+            Operation {
+                id: "a",
+                verb: "a",
+                path: "/a/{name}",
+                input: &[NAME, IF_MATCH],
+                ..set()
+            },
+            "--if-match",
+        );
+        refuses(
+            Operation {
+                id: "b",
+                verb: "b",
+                path: "/b/{name}",
+                input: &[NAME, SNAKE],
+                ..set()
+            },
+            "camel case",
+        );
+        refuses(
+            Operation {
+                id: "c",
+                verb: "c",
+                path: "/c/{name}",
+                input: &[NAME, NAME],
+                ..set()
+            },
+            "twice",
+        );
+        refuses(
+            Operation {
+                id: "d",
+                verb: "d",
+                path: "/d/{name}",
+                output: Output::Item(&[ETAG]),
+                ..set()
+            },
+            "'etag'",
+        );
+    }
+
+    #[test]
+    fn two_operations_never_answer_the_same_command_or_request() {
+        refuses(
+            Operation {
+                id: "thing-set",
+                verb: "put",
+                path: "/other/{name}",
+                ..set()
+            },
+            "same id",
+        );
+        refuses(
+            Operation {
+                id: "again",
+                path: "/other/{name}",
+                ..set()
+            },
+            "sample thing set",
+        );
+        refuses(
+            Operation {
+                id: "clash",
+                verb: "put",
+                path: "/sample/{name}/things",
+                ..set()
+            },
+            "PUT",
+        );
+        refuses(
+            Operation {
+                id: "longer",
+                noun: "sample thing set",
+                verb: "x",
+                path: "/x/{name}",
+                ..set()
+            },
+            "ambiguous",
+        );
+        // The same id in another provider is fine; ids only tell a provider's own operations apart.
+        let other = Operation {
+            verb: "put",
+            path: "/other/{name}",
+            ..set()
+        };
+        catalog(vec![vec![set()], vec![other]]).expect("another provider can use the id");
+        // The same path with another method is fine.
+        let delete = Operation {
+            id: "delete",
+            verb: "delete",
+            method: Method::DELETE,
+            ..set()
+        };
+        catalog(vec![vec![set(), delete]]).expect("another method can use the path");
+    }
+
+    #[test]
+    fn portal_routes_stay_out_of_the_management_paths() {
+        for path in ["/api/management", "/api/{part}/things", "/{a}/{b}"] {
+            let route = Route {
+                host: Host::Portal,
+                method: Method::GET,
+                path,
+                id: "r",
+            };
+            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route]));
+            let Err(message) = Catalog::new(&[provider]) else {
+                panic!("the catalog accepts {path}");
+            };
+            assert!(message.contains(path), "{message}");
+        }
+        for (host, path) in [
+            (Host::Portal, "/api/status2"),
+            (Host::Graph, "/api/management"),
+        ] {
+            let route = Route {
+                host,
+                method: Method::GET,
+                path,
+                id: "r",
+            };
+            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route]));
+            if let Err(message) = Catalog::new(&[provider]) {
+                panic!("{path}: {message}");
+            }
+        }
+    }
+}
