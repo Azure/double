@@ -4,7 +4,9 @@
 //! segment, and two routes under `/example/items`, whose version is the `api-version` query
 //! parameter. On the Resource Manager listener it serves `/example/v1.0/origins`, which answers
 //! with the origin of every running host, keyed by its name, so a test can see that a route
-//! reaches only its own host and that a provider learns where every host is. Also on the Resource
+//! reaches only its own host and that a provider learns where every host is. There too it serves
+//! `/example/v1.0/fetch?url=<url>`, which answers with what `Origins::fetch` returns for `url`,
+//! so a test can see a provider call another host with no setting of its own. Also on the Resource
 //! Manager listener, it serves `/metadata/identity/oauth2/token`, the path of the managed-identity
 //! token endpoint of the Azure Instance Metadata Service (IMDS), and answers `example token`, so a
 //! test can check that a fault rule answers that path before the route does and that the route
@@ -59,6 +61,10 @@ const GRAPH_HOST_NAME: &str = "graph-host-name";
 const AUTHORITY_DISCOVERY: &str = "authority-discovery";
 const GRAPH_DISCOVERY: &str = "graph-discovery";
 const DISCOVERY: &str = "/{tenant}/discovery/instance";
+/// A Resource Manager route that fetches the URL in its `url` query parameter with
+/// [`Origins::fetch`] and answers with what it got, as a provider fetches the sign-in authority's
+/// signing keys.
+const FETCH: &str = "fetch";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -162,6 +168,12 @@ impl Provider for Example {
                 method: Method::GET,
                 path: DISCOVERY,
             },
+            Route {
+                id: FETCH,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/example/v1.0/fetch",
+            },
         ]
     }
 
@@ -191,6 +203,7 @@ impl Provider for Example {
                 .unwrap_or_default(),
             AUTHORITY_DISCOVERY => return discovery("authority", call),
             GRAPH_DISCOVERY => return discovery("graph", call),
+            FETCH => return fetch(call),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
@@ -360,6 +373,28 @@ fn discovery(service: &str, call: &Call<'_>) -> Response {
             "query": call.request.uri().query(),
         }),
     )
+}
+
+/// Fetches the URL in the `url` query parameter and answers with the status, `Content-Type`, and
+/// body it got, or with `502` and the error's message when it got no response.
+fn fetch(call: &Call<'_>) -> Response {
+    let (status, content_type, body) = match call.origins.fetch(&query_param(call, "url")) {
+        Ok(fetched) => {
+            let content_type = fetched.headers().get(CONTENT_TYPE).cloned();
+            (fetched.status(), content_type, fetched.into_body())
+        }
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            Some(HeaderValue::from_static("text/plain; charset=utf-8")),
+            Bytes::from(error.to_string()),
+        ),
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    if let Some(content_type) = content_type {
+        response.headers_mut().insert(CONTENT_TYPE, content_type);
+    }
+    response
 }
 
 fn run(args: &[OsString]) -> io::Result<ExitCode> {

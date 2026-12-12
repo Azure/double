@@ -15,7 +15,7 @@ pub(super) struct Routes {
 pub(super) enum Found<'a> {
     /// A route matched; its provider answers the request.
     Route {
-        provider: &'a dyn Provider,
+        provider: Arc<dyn Provider>,
         id: &'static str,
         params: Vec<(&'static str, String)>,
     },
@@ -53,7 +53,7 @@ impl Routes {
                 continue;
             }
             return Found::Route {
-                provider: provider.as_ref(),
+                provider: Arc::clone(provider),
                 id: route.id,
                 params: params
                     .into_iter()

@@ -41,7 +41,7 @@ const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 pub(super) struct Served {
     routes: Routes,
     catalog: Catalog,
-    origins: Origins,
+    origins: Arc<Origins>,
     faults: Arc<Faults>,
     requests: Arc<Requests>,
     /// The reader of the host's clocks, which dates and times each request for the log.
@@ -62,7 +62,7 @@ impl Served {
         Self {
             routes,
             catalog,
-            origins,
+            origins: Arc::new(origins),
             faults,
             requests,
             clock: SystemClock::new(),
@@ -206,13 +206,25 @@ impl Served {
             }
         };
         let request = Request::from_parts(parts, body);
-        let call = Call {
-            route: id,
-            params: &params,
-            request: &request,
-            origins: &self.origins,
+        let origins = Arc::clone(&self.origins);
+        // A provider may call another host, even this server's, while it answers, so it runs on
+        // the blocking pool and the server's thread keeps serving.
+        let handled = tokio::task::spawn_blocking(move || {
+            let call = Call {
+                route: id,
+                params: &params,
+                request: &request,
+                origins: &origins,
+            };
+            provider.handle(&call)
+        })
+        .await;
+        let response = match handled {
+            Ok(response) => response.map(Full::new),
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            Err(_) => text(StatusCode::SERVICE_UNAVAILABLE, "The server is stopping.\n"),
         };
-        (provider.handle(&call).map(Full::new), by)
+        (response, by)
     }
 
     /// Answers a portal request that no provider route matched: the status report or an embedded
