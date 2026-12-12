@@ -1,9 +1,12 @@
 //! The run's evidence for a reviewer: the commands that started, resumed, and changed it, the
 //! state it ended in, and each action taken after it ended with the commit that action produced.
 use super::Run;
-use crate::run::{
-    clock,
-    record::{Cause, Change, Ending, Followup, Invocation, Record, Status},
+use crate::{
+    run::{
+        clock,
+        record::{Cause, Change, Ending, Followup, Invocation, Recheck, Record, Status},
+    },
+    schema::workflow::BLOCKED,
 };
 use std::{
     env,
@@ -233,8 +236,39 @@ fn commands(text: &mut String, invocations: &[Invocation]) {
             did(command, invocation.changed.as_ref()),
             code(&line.join(" ")),
         );
+        if let Some(Change::Revalidate { steps, reset }) = &invocation.changed {
+            rechecks(text, steps, reset, home.as_deref());
+        }
     }
     text.push('\n');
+}
+
+/// One line for each step `revalidate` checked, naming the check program's file and its
+/// SHA-256, then the steps that went back to pending.
+fn rechecks(text: &mut String, steps: &[Recheck], reset: &[String], home: Option<&str>) {
+    for recheck in steps {
+        let path = recheck.check.path.display().to_string();
+        let path = home.map_or_else(|| path.clone(), |home| homed(&path, home));
+        let verdict = if recheck.passed { "passed" } else { "failed" };
+        let sent = match recheck.next.as_deref() {
+            None => String::new(),
+            Some(BLOCKED) => ", and blocked the run".to_owned(),
+            Some(next) => format!(", and went back to `{next}`"),
+        };
+        let _ = writeln!(
+            text,
+            "   - `{}`, attempt {}: {verdict} with {} at {}, SHA-256 `{}`{sent}",
+            recheck.step,
+            recheck.attempt,
+            code(&recheck.check.program),
+            code(&path),
+            recheck.check.sha256,
+        );
+    }
+    if !reset.is_empty() {
+        let names: Vec<String> = reset.iter().map(|step| code(step)).collect();
+        let _ = writeln!(text, "   - Back to pending: {}", names.join(", "));
+    }
 }
 
 /// What a command did: `start`, or a `run` that names the workflow, started the run, and any
@@ -272,6 +306,12 @@ fn did(command: &[String], changed: Option<&Change>) -> String {
             spent,
         }) => format!("Submitted attempt {attempt} of step `{step}`, reporting {spent} units"),
         Some(Change::Acted { action }) => format!("Recorded action {action}"),
+        Some(Change::Revalidate { steps, .. }) if steps.len() == 1 => {
+            "Checked 1 passing step again".to_owned()
+        }
+        Some(Change::Revalidate { steps, .. }) => {
+            format!("Checked {} passing steps again", steps.len())
+        }
     }
 }
 

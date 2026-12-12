@@ -77,6 +77,46 @@ pub(crate) enum Change {
     },
     /// `act`: the number of the action it added, counting from 1.
     Acted { action: usize },
+    /// `revalidate`: each passing step checked again, in record order, up to the first whose
+    /// check failed, and the steps that went back to pending because of that failure.
+    Revalidate {
+        steps: Vec<Recheck>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reset: Vec<String>,
+    },
+}
+
+/// One passing result checked again by `revalidate`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Recheck {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    /// The retained output that was checked.
+    pub(crate) output: String,
+    pub(crate) check: Check,
+    pub(crate) passed: bool,
+    /// Where a failed check sent the run: the step's failure transition, or `blocked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) next: Option<String>,
+}
+
+/// The program a check ran: its name in the workflow, the file the runner found for it, and
+/// that file's SHA-256.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Check {
+    pub(crate) program: String,
+    pub(crate) path: PathBuf,
+    pub(crate) sha256: String,
+}
+
+/// Why a result that passed no longer counts as passing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Revalidated {
+    /// `revalidate` checked the result again and the check failed.
+    Failed,
+    /// The result read an output whose check failed when checked again.
+    Reset,
 }
 
 /// Something done after the run ended, such as a recovery or a service-specific addition.
@@ -145,6 +185,9 @@ pub(crate) struct StepResult {
     /// numbered and charged, but it doesn't count toward the step's attempt limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) interrupted: bool,
+    /// Set when `revalidate` turned this passing result into a failing one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) revalidated: Option<Revalidated>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

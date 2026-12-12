@@ -89,6 +89,7 @@ impl Run {
             spent: charge,
             prompt: pending.prompt,
             interrupted: true,
+            revalidated: None,
         });
         self.record.pending = None;
         self.save()

@@ -5,6 +5,7 @@ mod schema {
 }
 mod run {
     pub(crate) mod clock;
+    pub(crate) mod digest;
     pub(crate) mod dispatch;
     pub(crate) mod machine;
     pub(crate) mod record;
@@ -64,6 +65,10 @@ const STOP_BEFORE: FlagSpec = FlagSpec {
     ..FlagSpec::required("--stop-before", "<step>")
 };
 const STEP: FlagSpec = FlagSpec::required("--step", "<step>");
+const ONLY: FlagSpec = FlagSpec {
+    arity: Arity::Optional,
+    ..STEP
+};
 const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
 const BUDGET: FlagSpec = FlagSpec::required("--budget", "<units>");
 const SPENT: FlagSpec = FlagSpec::required("--spent", "<units>");
@@ -81,6 +86,8 @@ type Exit = Result<(String, u8), String>;
 enum Execute {
     /// Prints one line on standard output and exits 0.
     Record(fn(&Flags<'_>) -> Result<String, String>),
+    /// Prints one line on standard output and exits with the status that comes with it.
+    Judge(fn(&Flags<'_>) -> Exit),
     /// Dispatches the run's work to the program after `--`, then prints where the run stopped
     /// and exits with that stop's status.
     Dispatch(fn(&Flags<'_>, &[String]) -> Exit),
@@ -142,6 +149,11 @@ const COMMANDS: &[Command] = &[
         execute: Execute::Record(settle),
     },
     Command {
+        name: "revalidate",
+        options: &[STATE, RUN, ONLY],
+        execute: Execute::Judge(revalidate),
+    },
+    Command {
         name: "status",
         options: &[STATE, RUN],
         execute: Execute::Record(status),
@@ -162,7 +174,7 @@ impl Command {
     /// Whether `program`, the arguments after `--`, fits the command.
     fn admits(&self, program: Option<&[String]>) -> bool {
         match self.execute {
-            Execute::Record(_) => program.is_none(),
+            Execute::Record(_) | Execute::Judge(_) => program.is_none(),
             Execute::Dispatch(_) => program.is_some_and(|program| !program.is_empty()),
         }
     }
@@ -186,11 +198,15 @@ impl fmt::Display for Command {
     }
 }
 
-/// `runner run`'s exit status when the run stops at a block.
+/// `runner run`'s exit status when the run stops at a block, and `runner revalidate`'s when a
+/// failed check's transition blocks the run.
 const BLOCKED: u8 = 3;
 
 /// `runner run`'s exit status when it stops before the step `--stop-before` names.
 const PAUSED: u8 = 4;
+
+/// `runner revalidate`'s exit status when a check failed and its step went back to repair.
+const SENT_TO_REPAIR: u8 = 5;
 
 fn main() -> ExitCode {
     let line: Vec<String> = env::args().collect();
@@ -219,6 +235,7 @@ fn main() -> ExitCode {
     };
     let outcome = match command.execute {
         Execute::Record(execute) => execute(&flags).map(|out| (out, 0)),
+        Execute::Judge(execute) => execute(&flags),
         Execute::Dispatch(execute) => execute(&flags, program.as_deref().unwrap_or_default()),
     };
     match outcome {
@@ -356,6 +373,22 @@ fn authorize(flags: &Flags<'_>) -> Result<String, String> {
     let mut run = open(flags)?;
     run.authorize(amount, flags.line.to_vec())?;
     Ok(serde_json::json!({ "budget": run.record.budget }).to_string())
+}
+
+/// Checks each passing step again, or only `--step`'s, with the check programs found now. The
+/// line printed is what the record keeps. The status is 0 when every check passed,
+/// `SENT_TO_REPAIR` when one failed and its step went to repair, and `BLOCKED` when one failed
+/// and its failure transition blocked the run.
+fn revalidate(flags: &Flags<'_>) -> Exit {
+    let mut run = open(flags)?;
+    let (change, sent) = run.revalidate(flags.optional(ONLY), flags.line.to_vec())?;
+    let printed = serde_json::to_string(&change).map_err(|error| error.to_string())?;
+    let status = match sent.as_deref() {
+        None => 0,
+        Some(schema::workflow::BLOCKED) => BLOCKED,
+        Some(_) => SENT_TO_REPAIR,
+    };
+    Ok((printed, status))
 }
 
 fn settle(flags: &Flags<'_>) -> Result<String, String> {
