@@ -1,0 +1,153 @@
+//! `prompts` checks each service-build step's returned evidence, runs acceptance on the
+//! evaluated package, and checks that a pull request draft carries its run's summary.
+//!
+//! This test binary also plays the programs around `prompts`. Copied onto `PATH` as
+//! `acceptance`, it answers the acceptance check from a script beside the suite instead of
+//! running containers; started as `<this binary> dispatch <script> <order>`, it is the runner's
+//! dispatch program and answers each agent step from a script. A plain test harness lets one
+//! binary play every part.
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
+              tests and stand-in fail by panicking, as libtest tests do."
+)]
+mod adapter;
+mod early;
+mod late;
+mod stand_in;
+mod support;
+mod walk;
+
+use std::{env, panic, process::ExitCode};
+
+/// Each test, by name.
+const TESTS: &[(&str, fn())] = &[
+    (
+        "every_step_fixture_passes",
+        early::every_step_fixture_passes,
+    ),
+    ("usage_errors_exit_2", early::usage_errors_exit_2),
+    (
+        "official_runtime_routes_to_integration",
+        early::official_runtime_routes_to_integration,
+    ),
+    (
+        "missing_ambient_condition_is_named",
+        early::missing_ambient_condition_is_named,
+    ),
+    (
+        "ambient_conditions_come_from_the_design",
+        early::ambient_conditions_come_from_the_design,
+    ),
+    (
+        "unsourced_ambient_condition_fails",
+        early::unsourced_ambient_condition_fails,
+    ),
+    (
+        "chosen_experience_must_be_discovered",
+        early::chosen_experience_must_be_discovered,
+    ),
+    (
+        "scenario_source_traces_to_discovery",
+        early::scenario_source_traces_to_discovery,
+    ),
+    (
+        "no_reference_authorization_never_holds",
+        early::no_reference_authorization_never_holds,
+    ),
+    (
+        "unrun_authorization_holds_instead_of_locking",
+        early::unrun_authorization_holds_instead_of_locking,
+    ),
+    (
+        "build_never_changes_an_expectation",
+        late::build_never_changes_an_expectation,
+    ),
+    (
+        "evaluation_lists_no_faulty_examples",
+        late::evaluation_lists_no_faulty_examples,
+    ),
+    (
+        "failed_scenario_fails_the_evaluation",
+        late::failed_scenario_fails_the_evaluation,
+    ),
+    (
+        "generated_value_in_scenarios_fails",
+        late::generated_value_in_scenarios_fails,
+    ),
+    (
+        "acceptance_accepts_the_evaluated_image",
+        late::acceptance_accepts_the_evaluated_image,
+    ),
+    (
+        "published_azure_validation_is_earned",
+        late::published_azure_validation_is_earned,
+    ),
+    (
+        "published_counts_match_acceptance",
+        late::published_counts_match_acceptance,
+    ),
+    (
+        "acceptance_runs_on_the_evaluated_package",
+        adapter::acceptance_runs_on_the_evaluated_package,
+    ),
+    (
+        "rejected_acceptance_keeps_its_exit_status",
+        adapter::rejected_acceptance_keeps_its_exit_status,
+    ),
+    (
+        "production_run_completes_without_a_reference",
+        walk::production_run_completes_without_a_reference,
+    ),
+    (
+        "unrun_authorization_holds_the_production_run",
+        walk::unrun_authorization_holds_the_production_run,
+    ),
+    (
+        "pull_request_carries_the_run_summary",
+        walk::pull_request_carries_the_run_summary,
+    ),
+];
+
+fn main() -> ExitCode {
+    if stand_in::started_as_acceptance() {
+        return stand_in::acceptance();
+    }
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let [mode, script, order] = args.as_slice()
+        && mode == "dispatch"
+    {
+        return stand_in::dispatch(script, order);
+    }
+    if args.iter().any(|arg| arg == "--list") {
+        for (name, _) in TESTS {
+            println!("{name}: test");
+        }
+        return ExitCode::SUCCESS;
+    }
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
+    let selected: Vec<_> = TESTS
+        .iter()
+        .filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())))
+        .collect();
+    println!("running {} tests", selected.len());
+    let mut failed = Vec::new();
+    for (name, test) in &selected {
+        let outcome = panic::catch_unwind(test);
+        println!(
+            "test {name} ... {}",
+            if outcome.is_ok() { "ok" } else { "FAILED" }
+        );
+        if outcome.is_err() {
+            failed.push(*name);
+        }
+    }
+    let passed = selected.len() - failed.len();
+    println!("test result: {passed} passed; {} failed", failed.len());
+    if failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

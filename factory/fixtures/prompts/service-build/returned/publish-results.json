@@ -30,5 +30,9 @@
     "rg-created-vs-existing is open under investigation rg-put-status: the specification doesn't say when CreateOrUpdate returns 200 rather than 201.",
     "No recorded Azure run covers resource groups at azure-mgmt-resource 23.1.1."
   ],
-  "gap": false
+  "gap": false,
+  "pull_request": {
+    "title": "Add Azure Resource Manager resource groups",
+    "body": "## Description\n\nAdds resource groups to the Azure Resource Manager (ARM) control plane, so a Python application using the released azure-mgmt-resource 23.1.1 can create a resource group, check that it exists, list the subscription's groups, and delete it, at api-version 2022-09-01. ARM is the management API every Azure resource is created through; a resource group is the container that holds a solution's resources.\n\nThe behavior comes from the published contract at azure-rest-api-specs 2e5d83cb6120f521e833f7dfc56f6397592581dd (tag package-resources-2022-09) and the client's own source at that version. Each scenario cites the lines it came from.\n\n## What this establishes\n\nAll 5 required scenarios passed with the released client against the built image sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1, offline, in the acceptance check.\n\nIt doesn't establish that Azure behaves the same way. No reference run against Azure was authorized, so the scenarios locked from the contract and the client analysis, and Azure validation is open for every scenario. Whether CreateOrUpdate answers 200 or 201 for an existing group is open (rg-created-vs-existing): the specification describes both the same way. Deleting a group that still holds resources isn't emulated; the coverage matrix says so.\n\n## Base\n\nmain at the commit the run tested.\n"
+  }
 }
