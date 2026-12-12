@@ -175,21 +175,50 @@ fn workspace_identity_uses_fnv1a() {
     fs::remove_dir_all(run_dir(&id)).unwrap();
 }
 
+/// Writes `script` to `path` as an executable stand-in for the engine.
+///
+/// Linux refuses to run a file that any process holds open for writing, with
+/// "Text file busy". A process that another test thread starts while this one
+/// holds the file open for writing keeps a copy of that handle until it runs
+/// its own program, so the stand-in could be busy when xtask runs it. Renaming
+/// the file into place doesn't help, because the copy refers to the same file.
+/// A child process writes the file instead, so no process that another test
+/// starts can hold it open.
+#[cfg(unix)]
+fn write_stand_in(path: &Path, script: &str) {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start the stand-in writer");
+    writer
+        .stdin
+        .take()
+        .expect("stand-in writer input")
+        .write_all(script.as_bytes())
+        .expect("send the stand-in");
+    assert!(
+        writer.wait().expect("stand-in writer exit").success(),
+        "write stand-in {}",
+        path.display()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn absence_uses_status_not_diagnostic_text() {
-    use std::os::unix::fs::PermissionsExt as _;
     let id = task(&["start"]);
     let name = task(&["reserve", &id, "container", "client"]);
     let dir = run_dir(&id);
     let shim = dir.join("podman");
     for (status, success) in [(125, false), (1, true)] {
-        fs::write(
+        write_stand_in(
             &shim,
-            format!("#!/bin/sh\necho 'no such container {name}' >&2\nexit {status}\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+            &format!("#!/bin/sh\necho 'no such container {name}' >&2\nexit {status}\n"),
+        );
         let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
             .env("PATH", &dir)
             .args(["run", "cleanup", &id, "--runtime", "podman"])
@@ -206,7 +235,6 @@ fn absence_uses_status_not_diagnostic_text() {
 /// different start error every time.
 #[cfg(unix)]
 fn publish_with_start_error(message: &str, once: bool) -> (String, std::process::Output, String) {
-    use std::os::unix::fs::PermissionsExt as _;
     let id = task(&["start"]);
     let dir = run_dir(&id);
     let labels = format!(r#"{{"org.azure.double.run":"{id}"}}"#);
@@ -235,9 +263,7 @@ esac
 "#,
         dir = dir.display(),
     );
-    fs::write(dir.join("podman"), shim).expect("write stand-in");
-    fs::set_permissions(dir.join("podman"), fs::Permissions::from_mode(0o700))
-        .expect("make stand-in executable");
+    write_stand_in(&dir.join("podman"), &shim);
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
         .args([
@@ -254,7 +280,13 @@ esac
         ])
         .output()
         .expect("launch xtask");
-    let calls = fs::read_to_string(dir.join("calls")).expect("stand-in call log");
+    let calls = fs::read_to_string(dir.join("calls")).unwrap_or_else(|error| {
+        panic!(
+            "stand-in call log: {error}; xtask {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
     (id, out, calls)
 }
 
