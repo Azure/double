@@ -5,6 +5,7 @@
 //! - `output` is the JSON object that ends its reply. The reply starts with a sentence that
 //!   holds another object, as an agent's working notes might, and puts the result in a fenced
 //!   block. Without `output`, the reply is `done.` without a line ending.
+//! - `reply`, when present, is the whole reply, in place of the one `output` makes.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
 //! - `exit` is the exit code, or 0.
 //!
@@ -39,13 +40,14 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         let usage = json!({ "totalNanoAiu": nano, "totalPremiumRequestCost": 1 });
         fs::write(value(&args, "--usage-output-file"), usage.to_string()).unwrap();
     }
-    let reply = answer["output"].as_str().map_or_else(
+    let made = answer["output"].as_str().map_or_else(
         || "done.".to_owned(),
         |output| {
             let output = output.trim_end();
             format!("A result looks like {{\"example\": {{}}}}.\n\n```json\n{output}\n```\n")
         },
     );
+    let reply = answer["reply"].as_str().map_or(made, str::to_owned);
     let mut stdout = io::stdout().lock();
     write!(stdout, "{reply}").unwrap();
     stdout.flush().unwrap();

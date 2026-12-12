@@ -11,6 +11,7 @@
 )]
 mod dispatch;
 mod models;
+mod replies;
 mod stand_in;
 mod support;
 
@@ -37,6 +38,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "reply_without_json_fails",
         dispatch::reply_without_json_fails,
+    ),
+    (
+        "truncated_reply_is_not_json",
+        replies::truncated_reply_is_not_json,
+    ),
+    (
+        "malformed_reply_keeps_no_nested_object",
+        replies::malformed_reply_keeps_no_nested_object,
     ),
     (
         "agent_reply_stays_out_of_the_report",
