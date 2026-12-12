@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "xtask"]
+members = ["crates/*", "factory/checks/plugin", "xtask"]
 exclude = ["experiments/state-store", "tests/lint-fixtures"]
 resolver = "3"
 

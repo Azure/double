@@ -35,6 +35,8 @@ flowchart TD
 
 The design makes the factory an installable Copilot plugin that conforms to the [Agent Plugins](https://agent-plugins.org/specification) standard, so a contributor starts a service or client-version run with one command. A person can use Azure Double without installing or running the factory.
 
+The plugin package is built. [`factory/plugin.json`](../../factory/plugin.json) is the plugin manifest, and [`.github/plugin/marketplace.json`](../../.github/plugin/marketplace.json) lets Copilot CLI install the plugin from a checkout. The [factory plugin guide](../../factory/README.md) gives the installation commands. The [installation tests](../../factory/checks/plugin/plugin.rs) check the manifest against the Agent Plugins schema and install the plugin in an offline container with a fresh Copilot profile.
+
 | Component | Purpose |
 |---|---|
 | Workflow | A declarative definition of steps, inputs, checks, transitions, limits, and restart behavior for one kind of work. |
@@ -106,7 +108,7 @@ Scenarios exercise the expectations without requiring a permanent public matrix 
 
 Independent evaluation challenges the scenarios and implementation using varied inputs, invalid examples, and state transitions. It runs separately from the authoring step and uses the preserved acceptance criteria. At execution time, the evaluator generates new valid names and values and records them for reproduction. Independent clients verify creation, update, reading, listing, deletion, and absence where those operations apply. Expected results derive from the contract and qualified reference evidence. The evaluator does not need secret tests. A canned response that passes one example but ignores a changed request or prior state fails the varied-input scenarios.
 
-Tests vary resource names, values, tenant, principal, and operation order where relevant. A second client observes state changes, and rejected conditional writes or authorization attempts leave state and notification effects unchanged. Deliberately faulty examples that return constants, ignore updates, share tenant state, or authorize every request must fail the corresponding scenarios.
+Tests vary resource names, values, tenant, principal, and operation order where relevant. A second client observes state changes, and rejected conditional writes or authorization attempts leave state and notification effects unchanged. Negative scenarios come from documented error behavior, such as a rejected token, a wrong tenant, or a failed precondition: each sends the rejected request through the released client and checks the documented status and body.
 
 Coverage distinguishes inventoried operations, implemented stateful behavior, reference comparison, and successful released-client execution under [Support only proven behavior](principles.md#p3-support-only-proven-behavior). The report states the suite version, required scenario count, passes, failures, skips, errors, and exclusions. A missing result, a skipped required scenario, or unsupported required behavior is a failure under [Evidence decides](principles.md#p13-evidence-decides) and returns the work to check and repair.
 
@@ -174,7 +176,6 @@ Azure service behavior has no formal model. Observed Azure behavior is the autho
 - [`stateright`](https://docs.rs/stateright) checks the model exhaustively in Rust within bounds of about 3 steps, 1 side-effecting step, 2 crashes, and 1 budget increase.
 - The same model drives `proptest-state-machine` conformance tests of the real runner. A fake provider and a fake filesystem inject a crash at every durable write.
 - Reachability checks confirm that the crash-after-charge and unknown-outcome states occur.
-- Deliberately faulty runners produce counterexamples, such as a runner that resets spending, one that retries without inspecting the outcome, and one that dispatches after a failed write.
 
 The model checks these properties. A spending reservation is budget committed to work already dispatched.
 
@@ -231,7 +232,7 @@ Each factory check writes machine-readable results. It returns zero only when al
 | `factory/checks/agent-routing` | `factory/checks/agent-routing --agents <directory> --table <file> --hooks <directory>` compares definitions and the routing table, detects added, removed, and renamed agents, and runs both startup hooks. The hook context must match the table. |
 | [`.github/skills/contribution-review/SKILL.md`](../../.github/skills/contribution-review/SKILL.md) | The `contribution-review` custom agent follows this skill for a base and head revision. Its report flags changes to agent definitions, `AGENTS.md`, agent instructions, permissions, and project rules for maintainer review. |
 | `factory/checks/acceptance` | `factory/checks/acceptance --image <digest> --suite <suite> --report <file>` starts the packaged product and released clients in the isolated environment and checks connectivity, readiness, required counts, and results. |
-| `factory/checks/models` | `factory/checks/models --model <file> --fixtures <fixtures> --report <file>` runs `stateright` model checking of the runner protocol, including its reachability checks and faulty-runner counterexamples, and runs conformance tests that compare the emulator with each reference model. |
+| `factory/checks/models` | `factory/checks/models --model <file> --fixtures <fixtures> --report <file>` runs `stateright` model checking of the runner protocol, including its reachability checks, and runs conformance tests that compare the emulator with each reference model. |
 | `factory/checks/security` | `factory/checks/security --artifact <package> --fixtures <fixtures> --report <file>` runs the selected authentication, authorization, and tenant-isolation cases against the built package and reports failures. |
 | `factory/checks/source-similarity` | `factory/checks/source-similarity --source <directory> --references <sources> --report <file>` reports matching exact or normalized code spans with their source locations for maintainer review. A match does not decide whether copying occurred. |
 | `.github/workflows/weekly-re-audit.md` | `gh aw compile weekly-re-audit --strict` compiles the scheduled and manually dispatched workflow. The generated workflow runs acceptance, retains results, and opens or updates a GitHub issue for each failure. |
@@ -245,4 +246,4 @@ The implementation also runs these checks:
 - The [AI-Scan CLI](https://github.com/microsoft/accessibility-insights-service/blob/main/packages/cli/README.md) checks each portal page, and the run records its version and results.
 - Human interaction review follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface).
 
-Prompt inspection alone cannot establish that a workflow works. Generated workflows also run against fixtures that exercise successful and failing checks, missing artifacts, repair, restart, and budget changes. Deliberately invalid inputs must make the corresponding checks fail. The runner reports missing evidence rather than accepting an agent-authored success field.
+Prompt inspection alone cannot establish that a workflow works. Generated workflows also run against fixtures that exercise successful and failing checks, missing artifacts, repair, restart, and budget changes. Invalid inputs must make the corresponding checks fail. The runner reports missing evidence rather than accepting an agent-authored success field.
