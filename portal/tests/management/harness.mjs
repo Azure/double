@@ -20,10 +20,11 @@ export const WAIT = 15_000;
 const binary = process.env.AZURE_DOUBLE_EXAMPLE;
 const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-port", "--graph-port", "--key-vault-port"];
 
-// Starts an instance on free ports. It stops when the test ends.
-export async function startInstance(t) {
+// Starts an instance on free ports, with any other `start` options in `options`. It stops when the
+// test ends.
+export async function startInstance(t, options = []) {
   assert.ok(binary, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example executable.");
-  const child = spawn(binary, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), "--output", "json"], {
+  const child = spawn(binary, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(() => child.kill());
@@ -33,7 +34,40 @@ export async function startInstance(t) {
     child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`The instance exited with ${code}.`)); });
   });
   const ready = JSON.parse(line);
-  return { portal: ready.endpoints.portal, graph: ready.endpoints.graph };
+  return { portal: ready.endpoints.portal, graph: ready.endpoints.graph, endpoints: ready.endpoints };
+}
+
+// The words of a command line a page shows, as a POSIX shell splits it: the page quotes a word in
+// single quotes, and writes a single quote inside one as '"'"'.
+export function commandWords(line) {
+  const words = [];
+  let word = null;
+  for (let index = 0; index < line.length;) {
+    const character = line[index];
+    if (character === " ") {
+      if (word !== null) words.push(word);
+      word = null;
+      index += 1;
+    } else if (character === "'" || character === '"') {
+      const end = line.indexOf(character, index + 1);
+      assert.ok(end > index, `an unclosed quote in ${line}`);
+      word = (word ?? "") + line.slice(index + 1, end);
+      index = end + 1;
+    } else {
+      word = (word ?? "") + character;
+      index += 1;
+    }
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+// Runs the command line a page shows against the portal at `portal`, with each file name the page
+// shows replaced by the path `files` maps it to.
+export function runShown(line, portal, executable, files = {}) {
+  const [program, ...args] = commandWords(line);
+  assert.equal(program, "azure-double", line);
+  return cli(args.map((word) => files[word] ?? word), portal, executable);
 }
 
 // Runs a generated command against the portal at `portal`, and returns its exit code and output.
