@@ -48,35 +48,56 @@ exit 0
 
 ## Check a directory configuration
 
-A directory configuration is a JSON file that describes tenants and the users, groups, and applications in each one, using fictional test data. `azure-double directory check <file>` checks that a file has this shape. It only reads the file: it doesn't change the file, start an emulator, or contact Azure. Run `azure-double directory --help` to list the command and its syntax.
+A directory configuration is a JSON file that groups an organization with its users, groups, and applications, using fictional test data. The tenant wrapper is specific to this file; its organization, user, group, and application objects use a supported subset of the Microsoft Graph v1.0 [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization?view=graph-rest-1.0), [user](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0), [group](https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0), and [application](https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0) resource fields. The application fields also follow the [Microsoft Graph app manifest](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest). `azure-double directory check <file>` checks that a file has this shape. It only reads the file: it doesn't change the file, start an emulator, or contact Azure. Run `azure-double directory --help` to list the command and its syntax.
 
 Check a file after you write or change it, and in a script before you rely on it. The exit status says whether the file is valid, and the report names the field to fix. Use fictional data only; never put production credentials in the file.
 
-The following table lists every field the file can hold. Every field is required, and a field the table doesn't list is an error, so a misspelled name fails instead of being ignored. A GUID is 32 hexadecimal digits in the form `8-4-4-4-12`, such as `784a16c7-f35a-4302-aea4-6f8c3619f42c`. A string that must not be empty also can't contain only spaces. Comparisons of IDs and domains ignore case.
+The following table lists every field this checker accepts. It supports only the listed subset of Microsoft Graph fields; a field the table doesn't list is an error, even if Microsoft Graph supports it. Every listed field is required unless marked optional, so a misspelled name fails instead of being ignored. Directory object IDs and application IDs are GUID strings; comparisons ignore case. A GUID has the form `8-4-4-4-12`, such as `c0fd8166-d256-4c8a-9b82-d62dff44d8e5`. A string that must not be empty also can't contain only spaces.
 
 | Object | Field | Type | Rule |
 |---|---|---|---|
-| Root | `tenants` | Array of tenants | Holds at least one tenant. |
-| Tenant | `id` | GUID | Unique among the file's tenants. |
-| Tenant | `domain` | String | Not empty, and unique among the file's tenants. |
-| Tenant | `displayName` | String | Not empty. |
-| Tenant | `users` | Array of users | Can be empty. |
-| Tenant | `groups` | Array of groups | Can be empty. |
-| Tenant | `applications` | Array of applications | Can be empty. |
-| User | `id` | GUID | Unique among the users and groups in its tenant. |
+| Root | `tenants` | Array of tenant entries | Holds at least one entry. Each entry groups one organization with its directory objects; it is not a Microsoft Graph resource. |
+| Tenant entry | `organization` | [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization?view=graph-rest-1.0) object | Contains the organization's Graph properties listed below. |
+| Tenant entry | `users` | Array of [user](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0) objects | Can be empty. |
+| Tenant entry | `groups` | Array of [group](https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0) objects | Can be empty. |
+| Tenant entry | `applications` | Array of [application](https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0) objects | Can be empty. |
+| Organization | `id` | GUID string | Unique among the file's organizations. |
+| Organization | `displayName` | String | Not empty. |
+| Organization | `verifiedDomains` | Array of [verifiedDomain](https://learn.microsoft.com/en-us/graph/api/resources/verifieddomain?view=graph-rest-1.0) objects | Holds at least one domain. |
+| verifiedDomain | `name` | String | Not empty, and unique among the file's verified domains. |
+| verifiedDomain | `capabilities` | String | The domain capabilities. |
+| verifiedDomain | `isDefault` | Boolean | `true` or `false`. |
+| verifiedDomain | `isInitial` | Boolean | `true` or `false`. |
+| verifiedDomain | `type` | String | Not empty. |
+| User | `id` | GUID string | Unique among users and groups in its tenant. |
 | User | `userPrincipalName` | String | Not empty. |
 | User | `displayName` | String | Not empty. |
-| User | `password` | String | Not empty. Use a fictional value. |
-| Group | `id` | GUID | Unique among the users and groups in its tenant. |
+| User | `accountEnabled` | Boolean | `true` or `false`. |
+| User | `mailNickname` | String | Not empty. |
+| User | `passwordProfile` | [passwordProfile](https://learn.microsoft.com/en-us/graph/api/resources/passwordprofile?view=graph-rest-1.0) object | Contains the password properties listed below. |
+| passwordProfile | `password` | String | Not empty. Use a fictional value. |
+| passwordProfile | `forceChangePasswordNextSignIn` | Boolean | Optional; `true` or `false`. |
+| passwordProfile | `forceChangePasswordNextSignInWithMfa` | Boolean | Optional; `true` or `false`. |
+| Group | `id` | GUID string | Unique among users and groups in its tenant. |
 | Group | `displayName` | String | Not empty. |
 | Group | `mailNickname` | String | Not empty. |
+| Group | `mailEnabled` | Boolean | `true` or `false`. |
 | Group | `securityEnabled` | Boolean | `true` or `false`. |
-| Group | `members` | Array of GUIDs | Each GUID is the `id` of a user or group in the same tenant. Can be empty. |
-| Application | `appId` | GUID | Unique among the applications in its tenant. |
+| Group | `members` | Array of [directoryObject](https://learn.microsoft.com/en-us/graph/api/resources/directoryobject?view=graph-rest-1.0) references | Each entry has an `id` GUID string matching a user or group in the same tenant. Can be empty. |
+| Application | `id` | GUID string | The object's identifier. |
+| Application | `appId` | GUID string | Unique among the tenant's applications. |
 | Application | `displayName` | String | Not empty. |
-| Application | `redirectUris` | Array of strings | Can be empty, but no string in it can be. |
-| Application | `certificates` | Array of strings | Can be empty, but no string in it can be. |
-| Application | `graphApplicationPermissions` | Array of strings | Can be empty, but no string in it can be. |
+| Application | `web` | [webApplication](https://learn.microsoft.com/en-us/graph/api/resources/webapplication?view=graph-rest-1.0) object | Contains `redirectUris`. |
+| web | `redirectUris` | Array of strings | Can be empty, but no string in it can be. |
+| Application | `keyCredentials` | Array of [keyCredential](https://learn.microsoft.com/en-us/graph/api/resources/keycredential?view=graph-rest-1.0) objects | Can be empty. Each accepted object has `keyId`, `type`, and `usage`. |
+| keyCredential | `keyId` | GUID | The credential identifier. |
+| keyCredential | `type` | String | Not empty. |
+| keyCredential | `usage` | String | Not empty. |
+| Application | `requiredResourceAccess` | Array of [requiredResourceAccess](https://learn.microsoft.com/en-us/graph/api/resources/requiredresourceaccess?view=graph-rest-1.0) objects | Can be empty. |
+| requiredResourceAccess | `resourceAppId` | String | Not empty. |
+| requiredResourceAccess | `resourceAccess` | Array of [resourceAccess](https://learn.microsoft.com/en-us/graph/api/resources/resourceaccess?view=graph-rest-1.0) objects | Can be empty. |
+| resourceAccess | `id` | GUID | The permission or app role identifier. |
+| resourceAccess | `type` | String | `Scope` or `Role`. |
 
 1. Save this fictional configuration as `directory.json`:
 
@@ -84,15 +105,30 @@ The following table lists every field the file can hold. Every field is required
    {
      "tenants": [
        {
-         "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
-         "domain": "home.test",
-         "displayName": "Home",
+         "organization": {
+           "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
+           "displayName": "Home",
+           "verifiedDomains": [
+             {
+               "capabilities": "Email, OfficeCommunicationsOnline",
+               "isDefault": true,
+               "isInitial": true,
+               "name": "home.test",
+               "type": "Managed"
+             }
+           ]
+         },
          "users": [
            {
              "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
              "userPrincipalName": "member@home.test",
              "displayName": "Member",
-             "password": "not-a-real-password"
+             "accountEnabled": true,
+             "mailNickname": "member",
+             "passwordProfile": {
+               "password": "not-a-real-password",
+               "forceChangePasswordNextSignIn": true
+             }
            }
          ],
          "groups": [
@@ -100,17 +136,41 @@ The following table lists every field the file can hold. Every field is required
              "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
              "displayName": "Administrators",
              "mailNickname": "administrators",
+             "mailEnabled": false,
              "securityEnabled": true,
-             "members": ["e89b2e30-8b27-434e-886e-ab6c6ded30cb"]
+             "members": [
+               {
+                 "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb"
+               }
+             ]
            }
          ],
          "applications": [
            {
+             "id": "d302a4d5-f369-4a90-97d8-43521d09c12e",
              "appId": "4011f379-f70e-4593-837d-9a40242fb760",
              "displayName": "Web app",
-             "redirectUris": ["http://localhost:5080/signin-oidc"],
-             "certificates": [],
-             "graphApplicationPermissions": ["User.Read.All"]
+             "web": {
+               "redirectUris": ["http://localhost:5080/signin-oidc"]
+             },
+             "keyCredentials": [
+               {
+                 "keyId": "c0fd8166-d256-4c8a-9b82-d62dff44d8e5",
+                 "type": "AsymmetricX509Cert",
+                 "usage": "Verify"
+               }
+             ],
+             "requiredResourceAccess": [
+               {
+                 "resourceAppId": "00000003-0000-0000-c000-000000000000",
+                 "resourceAccess": [
+                   {
+                     "id": "df021288-bdef-4463-88db-98f22de89214",
+                     "type": "Role"
+                   }
+                 ]
+               }
+             ]
            }
          ]
        }
