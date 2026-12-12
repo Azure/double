@@ -21,12 +21,18 @@ The configuration file is JSON:
       "rules": "path of a Markdown file with the operator's rules",
       "dispatch": ["copilot-dispatch arguments, such as --credits-per-unit 10 or --allow-all"],
       "models": { "default": "optional model for every agent", "Rowan": "optional model for one agent" },
+      "repair": { "default": "optional model for repair attempts", "Rowan": "optional model for one agent" },
       "status": "optional path of a file that receives one line per dispatch"
     }
 
 When `models` names a model for the order's agent, or a `default`, this script drops any
 `--model` from `dispatch` and passes that model instead, so implementation agents can run on a
 cheaper model than review agents. Each status line names the step's agent and model.
+
+A repair attempt is an order whose attempt is above 1, or one that follows a failed result in
+the run record. When `repair` names a model for it, that model replaces the `models` choice,
+and the status file gets a line naming both models and the failing check output behind the
+switch.
 #>
 param(
     [Parameter(Mandatory)][string]$Config,
@@ -79,6 +85,34 @@ $model = $null
 if ($settings.models) {
     $model = $settings.models.($work.agent)
     if (-not $model) { $model = $settings.models.default }
+}
+# A repair attempt follows a failed check: an earlier attempt of the same step, or a later step
+# whose failure sent the run back here. It runs on the `repair` model, not the first-attempt one.
+$failed = $null
+if ($record -and $record.results) {
+    $last = @($record.results)[-1]
+    if ($last -and -not $last.passed) { $failed = $last }
+}
+if ($settings.repair -and ($work.attempt -gt 1 -or $failed)) {
+    $stronger = $settings.repair.($work.agent)
+    if (-not $stronger) { $stronger = $settings.repair.default }
+    if ($stronger -and $stronger -ne $model) {
+        $why = "attempt $($work.attempt) repeats the step"
+        $trigger = ''
+        if ($failed) {
+            $why = "step $($failed.step), attempt $($failed.attempt), failed its check"
+            $task = @($record.repairs | Where-Object { $_.step -eq $failed.step -and $_.attempt -eq $failed.attempt }) |
+                Select-Object -Last 1
+            if ($task) {
+                $actual = ("$($task.actual)" -replace '\s+', ' ').Trim()
+                if ($actual.Length -gt 400) { $actual = $actual.Substring(0, 400) + '...' }
+                $trigger = "; failing check output: $actual (artifacts: $(@($task.artifacts) -join ', '); record: $($latest.Name))"
+            }
+        }
+        $first = if ($model) { $model } else { 'the dispatch default' }
+        Add-Status $settings.status "repair escalation for step $($work.step), attempt $($work.attempt), agent $($work.agent): model $stronger instead of $first, because $why$trigger"
+        $model = $stronger
+    }
 }
 if ($model) {
     $kept = @()
