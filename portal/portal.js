@@ -26,4 +26,45 @@ async function showRuntimeStatus() {
   }
 }
 
+// Makes an element with its properties and children.
+const make = (name, properties = {}, ...children) => {
+  const element = Object.assign(document.createElement(name), properties);
+  element.append(...children);
+  return element;
+};
+
+// Overview's Services list: the areas of the running instance's management operations, grouped as
+// the Management page groups them, by the first word of each command's noun. The empty state shows
+// only when the instance declares no operation at all.
+async function showServices() {
+  const region = document.querySelector("#services-content");
+  if (!region) return;
+  if (!["http:", "https:"].includes(location.protocol)) {
+    region.replaceChildren(make("p", {}, "Start the portal server to see the installed services."));
+    return;
+  }
+  try {
+    const response = await fetch(new URL("./api/management", location.href), { headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { operations } = await response.json();
+    if (operations.length === 0) {
+      region.replaceChildren(make("div", { className: "empty" },
+        make("p", { className: "empty-title" }, "No services installed"), make("p", {}, "Installed services appear here.")));
+      return;
+    }
+    const areas = new Map();
+    for (const { noun } of operations) {
+      const area = noun.split(" ")[0];
+      areas.set(area, (areas.get(area) ?? 0) + 1);
+    }
+    const items = [...areas].map(([area, total]) =>
+      make("li", {}, `${area[0].toUpperCase()}${area.slice(1)} · ${total} management operation${total === 1 ? "" : "s"}`));
+    region.replaceChildren(make("p", {}, "The running instance declares management operations in these areas:"), make("ul", {}, ...items),
+      make("p", {}, make("a", { href: "./management.html" }, "Open Management")));
+  } catch {
+    region.replaceChildren(make("p", {}, "The installed services are unavailable."));
+  }
+}
+
 void showRuntimeStatus();
+void showServices();
