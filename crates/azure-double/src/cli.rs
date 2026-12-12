@@ -18,7 +18,7 @@ mod start;
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
 const BUILT_IN_GROUPS: [(&str, &str); 3] = [
-    ("directory", "Check directory configuration."),
+    ("directory", "Check a tenant document."),
     (
         "management",
         "Print the reference for the management commands and API.",

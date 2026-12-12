@@ -40,7 +40,7 @@ Commands:
   Run 'azure-double start --help' for its options.
 
 Command groups:
-  directory   Check directory configuration.
+  directory   Check a tenant document.
   management  Print the reference for the management commands and API.
   portal      Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
@@ -68,106 +68,83 @@ $ echo "exit $?"
 exit 0
 ```
 
-## Check a directory configuration
+## Check a tenant document
 
-A directory configuration is a JSON file that describes tenants and the users, groups, and applications in each one, using fictional test data. `azure-double directory check <file>` checks that a file has this shape. It only reads the file: it doesn't change the file, start an emulator, or contact Azure. Run `azure-double directory --help` to list the command and its syntax.
+A *tenant document* is the JSON file that `azure-double tenant import` reads: one Microsoft Entra tenant, written as the Microsoft Graph v1.0 resources it holds. [Tenants](management.md#tenants) lists its keys and the Graph resource page each one follows. `azure-double directory check <file>` checks a tenant document with the same check the import makes, in [azure-double-directory](../crates/azure-double-directory/src/lib.rs), so a document that passes imports into an empty Azure Double. The command only reads the file: it doesn't change the file, start Azure Double, or contact Azure. Run `azure-double directory --help` to list the command and its syntax.
 
-Check a file after you write or change it, and in a script before you rely on it. The exit status says whether the file is valid, and the report names the field to fix. Use fictional data only; never put production credentials in the file.
+Check a document after you write or change it, and in a script before you import it. The exit status says whether the document is valid, and the report names the field to fix and the published page that describes it. Use fictional data only; never put a real password or secret in a tenant document.
 
-The following table lists every field the file can hold. Every field is required, and a field the table doesn't list is an error, so a misspelled name fails instead of being ignored. A GUID is 32 hexadecimal digits in the form `8-4-4-4-12`, such as `784a16c7-f35a-4302-aea4-6f8c3619f42c`. A string that must not be empty also can't contain only spaces. Comparisons of IDs and domains ignore case.
-
-| Object | Field | Type | Rule |
-|---|---|---|---|
-| Root | `tenants` | Array of tenants | Holds at least one tenant. |
-| Tenant | `id` | GUID | Unique among the file's tenants. |
-| Tenant | `domain` | String | Not empty, and unique among the file's tenants. |
-| Tenant | `displayName` | String | Not empty. |
-| Tenant | `users` | Array of users | Can be empty. |
-| Tenant | `groups` | Array of groups | Can be empty. |
-| Tenant | `applications` | Array of applications | Can be empty. |
-| User | `id` | GUID | Unique among the users and groups in its tenant. |
-| User | `userPrincipalName` | String | Not empty. |
-| User | `displayName` | String | Not empty. |
-| User | `password` | String | Not empty. Use a fictional value. |
-| Group | `id` | GUID | Unique among the users and groups in its tenant. |
-| Group | `displayName` | String | Not empty. |
-| Group | `mailNickname` | String | Not empty. |
-| Group | `securityEnabled` | Boolean | `true` or `false`. |
-| Group | `members` | Array of GUIDs | Each GUID is the `id` of a user or group in the same tenant. Can be empty. |
-| Application | `appId` | GUID | Unique among the applications in its tenant. |
-| Application | `displayName` | String | Not empty. |
-| Application | `redirectUris` | Array of strings | Can be empty, but no string in it can be. |
-| Application | `certificates` | Array of strings | Can be empty, but no string in it can be. |
-| Application | `graphApplicationPermissions` | Array of strings | Can be empty, but no string in it can be. |
-
-1. Save this fictional configuration as `directory.json`:
+1. Save this fictional tenant document as `tenant.json`:
 
    ```json
    {
-     "tenants": [
+     "organization": {
+       "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
+       "displayName": "Home",
+       "verifiedDomains": [{ "name": "home.test", "isDefault": true, "isInitial": true }]
+     },
+     "users": [
        {
-         "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
-         "domain": "home.test",
-         "displayName": "Home",
-         "users": [
-           {
-             "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
-             "userPrincipalName": "member@home.test",
-             "displayName": "Member",
-             "password": "not-a-real-password"
-           }
-         ],
-         "groups": [
-           {
-             "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
-             "displayName": "Administrators",
-             "mailNickname": "administrators",
-             "securityEnabled": true,
-             "members": ["e89b2e30-8b27-434e-886e-ab6c6ded30cb"]
-           }
-         ],
-         "applications": [
-           {
-             "appId": "4011f379-f70e-4593-837d-9a40242fb760",
-             "displayName": "Web app",
-             "redirectUris": ["http://localhost:5080/signin-oidc"],
-             "certificates": [],
-             "graphApplicationPermissions": ["User.Read.All"]
-           }
+         "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
+         "displayName": "Member",
+         "userPrincipalName": "member@home.test",
+         "accountEnabled": true,
+         "passwordProfile": { "password": "Not-a-real-password-1" }
+       }
+     ],
+     "groups": [
+       {
+         "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
+         "displayName": "Administrators",
+         "mailNickname": "administrators",
+         "mailEnabled": false,
+         "securityEnabled": true,
+         "members@odata.bind": [
+           "https://graph.microsoft.com/v1.0/directoryObjects/e89b2e30-8b27-434e-886e-ab6c6ded30cb"
          ]
        }
      ]
    }
    ```
 
-2. Check the file. A valid file prints one line with the counts and exits with status `0`:
+2. Check the document. A valid document prints one line with the tenant ID and how many resources of each kind it holds, and exits with status `0`:
 
    ```console
-   $ ./target/debug/azure-double directory check directory.json
-   {"applications":1,"groups":1,"tenants":1,"users":1,"valid":true}
+   $ ./target/debug/azure-double directory check tenant.json
+   {"appRoleAssignments":0,"applications":0,"groups":1,"oauth2PermissionGrants":0,"servicePrincipals":0,"tenant":"784a16c7-f35a-4302-aea4-6f8c3619f42c","users":1,"valid":true}
    $ echo "exit $?"
    exit 0
    ```
 
-On success, the command writes one JSON object to standard output with `valid: true` and total `tenants`, `users`, `groups`, and `applications` counts, then exits with status `0`. If the file cannot be read, contains invalid JSON, or does not match the directory shape, it writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. The array lists each unknown field it reached, then the first rule the file breaks. Each error names the field path without echoing supplied values. Invalid JSON errors include the line and column. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
+On success, the command writes one JSON object to standard output with `valid: true`, the `tenant` ID, and a count for each key of the document other than `organization`, then exits with status `0`. If the file can't be read, isn't JSON, isn't a JSON object, or breaks a rule that `tenant import` enforces, the command writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. The check stops at the first problem, as the import does, so the array holds one error with three fields:
 
-In this run, `misspelled.json` is a copy of `directory.json` whose user also has a misspelled `acountEnabled` field. The report names that field and the command exits with status `1`:
+| Field | Holds |
+|---|---|
+| `path` | Where the problem is, such as `users[0].id`. `file` means the file couldn't be read, and `document` means the text isn't a JSON object. |
+| `message` | The message `tenant import` gives for the same document, with how to fix it. |
+| `doc` | The page that describes the field: the Microsoft Graph reference for the resource or property, or [Tenants](management.md#tenants) for the document as a whole. |
+
+A message can name an ID or sign-in name from the document, as the import's does, but never a password or a client secret. For invalid JSON, it gives the line and column instead of the text. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
+
+In this run, `bad-id.json` is `tenant.json` with the user's `id` changed to `member`, which isn't a GUID:
 
 ```console
-$ ./target/debug/azure-double directory check misspelled.json
-{"errors":["tenants[0].users[0].acountEnabled: unknown field"],"valid":false}
+$ ./target/debug/azure-double directory check bad-id.json
+{"errors":[{"doc":"https://learn.microsoft.com/en-us/graph/api/resources/user","message":"users[0].id is \"member\", which isn't a GUID. Write it as 32 hexadecimal digits in the form 00000000-0000-0000-0000-000000000000.","path":"users[0].id"}],"valid":false}
 $ echo "exit $?"
 exit 1
 ```
 
-In this run, the file doesn't exist, so the report on standard error names the file as the problem:
+In this run, the file doesn't exist, so the report names the file as the problem:
 
 ```console
 $ ./target/debug/azure-double directory check missing.json
-{"errors":["file: could not be read; check that it exists and is readable"],"valid":false}
+{"errors":[{"doc":"https://github.com/Azure/double/blob/main/docs/management.md#tenants","message":"The file can't be read. Check that it exists and that you can read it.","path":"file"}],"valid":false}
 $ echo "exit $?"
 exit 1
 ```
+
+The [directory tests](../crates/azure-double/tests/directory.rs) run the check on every document in the [tenant document corpus](../crates/azure-double-directory/tests/corpus.json), which the [import tests](../crates/azure-double-directory/tests/import.rs) also import, and check that both give the same answer.
 
 ## Start Azure Double
 
@@ -327,7 +304,7 @@ Commands:
   Run 'azure-double start --help' for its options.
 
 Command groups:
-  directory   Check directory configuration.
+  directory   Check a tenant document.
   management  Print the reference for the management commands and API.
   portal      Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
@@ -414,7 +391,7 @@ flowchart TD
     first -- "none or --help" --> extra{"Another argument?"}
     first -- "--version" --> extra
     first -- "start" --> startcmd["Start command<br/>see Start Azure Double"]
-    first -- "directory" --> dircmd["Directory command<br/>see Check a directory configuration"]
+    first -- "directory" --> dircmd["Directory command<br/>see Check a tenant document"]
     first -- "a management command" --> mgmtcmd["Management command<br/>see Manage a running Azure Double"]
     first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
     extra -- "yes" --> usage
@@ -425,8 +402,8 @@ flowchart TD
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output, `directory check` found the file valid, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
-| `1` | `directory check` found the file unreadable or invalid, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
+| `0` | Help or version was written to standard output, `directory check` found the tenant document valid, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
+| `1` | `directory check` found the file unreadable or the tenant document invalid, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
@@ -439,47 +416,48 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.22s
-     Running tests/cli.rs (target/debug/build/azure-double/4a5682befa394a00/out/cli-4a5682befa394a00)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.78s
+     Running tests/cli.rs (target/debug/build/azure-double/217821edf39361c9/out/cli-217821edf39361c9)
 
-running 30 tests
-test directory_check_accepts_ids_that_differ_only_across_tenants ... ok
-test directory_check_rejects_broken_membership_without_leaking_values ... ok
-test directory_check_rejects_a_misspelled_field ... ok
-test directory_check_reports_counts_for_valid_configuration ... ok
-test directory_check_names_every_unknown_field_without_its_value ... ok
-test help_lists_groups_and_notice ... ok
+running 17 tests
 test help_lists_the_start_command ... ok
-test directory_check_usage_errors_show_the_command_syntax ... ok
-test directory_check_rejects_malformed_json_without_echoing_input ... ok
 test start_help_lists_each_listener_option_and_its_default ... ok
-test directory_check_rejects_each_root_rule_by_field_path ... ok
-test directory_help_lists_the_check_command ... ok
 test portal_help_lists_start_options ... ok
-test portal_rejects_invalid_arguments_with_group_help ... ok
-test start_rejects_invalid_arguments_with_its_help ... ok
-test directory_check_rejects_each_application_rule_by_field_path ... ok
 test version_output_is_machine_readable ... ok
+test help_lists_groups_and_notice ... ok
 test unknown_command_is_actionable ... ok
-test directory_check_rejects_each_user_rule_by_field_path ... ok
-test directory_check_rejects_each_group_rule_by_field_path ... ok
-test closed_stdin_does_not_block ... ok
-test directory_check_rejects_each_tenant_rule_by_field_path ... ok
-test terminal::version_on_terminal_has_no_banner ... ok
+test portal_rejects_invalid_arguments_with_group_help ... ok
 test terminal::empty_no_color_keeps_color ... ok
-test terminal::no_color_respected ... ok
-test terminal::no_color_keeps_banner ... ok
+test terminal::version_on_terminal_has_no_banner ... ok
 test terminal::help_redirected_to_file_stays_plain ... ok
 test terminal::banner_precedes_help ... ok
 test terminal::banner_only_on_terminal ... ok
+test terminal::no_color_respected ... ok
+test closed_stdin_does_not_block ... ok
 test terminal::usage_errors_on_terminal_show_only_the_error ... ok
+test terminal::no_color_keeps_banner ... ok
+test start_rejects_invalid_arguments_with_its_help ... ok
 
-test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
 
-$ echo "exit $?"
-exit 0
+$ cargo test --locked -p azure-double --test directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running tests/directory.rs (target/debug/build/azure-double/8c34f9fa5b6b3bbc/out/directory-8c34f9fa5b6b3bbc)
+
+running 9 tests
+test check_reports_a_file_it_cannot_read ... ok
+test check_reads_a_document_that_starts_with_a_byte_order_mark ... ok
+test check_reads_what_tenant_show_writes ... ok
+test check_reports_where_json_breaks_without_echoing_it ... ok
+test check_wants_a_json_object ... ok
+test help_says_the_check_reads_a_tenant_document ... ok
+test usage_errors_show_the_command_syntax ... ok
+test check_accepts_every_document_that_imports_and_counts_what_it_holds ... ok
+test check_refuses_every_document_that_import_refuses_with_the_same_message ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 ```
