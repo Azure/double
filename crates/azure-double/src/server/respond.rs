@@ -1,5 +1,8 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
 //! portal, the management API, an embedded file, or the status report does, or it gets an error.
+//! A fault rule that matches the request answers it before any provider route does.
+
+use std::sync::Arc;
 
 use azure_double_provider::{Call, Host, Origins};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -9,6 +12,7 @@ use hyper::{Method, Request, Response, StatusCode};
 
 use super::routes::{Found, Routes};
 use super::{assets, manage};
+use crate::faults::Faults;
 use crate::management::Catalog;
 
 /// The largest request body a provider or a management operation receives. A larger body gets
@@ -33,14 +37,21 @@ pub(super) struct Served {
     routes: Routes,
     catalog: Catalog,
     origins: Origins,
+    faults: Arc<Faults>,
 }
 
 impl Served {
-    pub(super) fn new(routes: Routes, catalog: Catalog, origins: Origins) -> Self {
+    pub(super) fn new(
+        routes: Routes,
+        catalog: Catalog,
+        origins: Origins,
+        faults: Arc<Faults>,
+    ) -> Self {
         Self {
             routes,
             catalog,
             origins,
+            faults,
         }
     }
 
@@ -57,6 +68,16 @@ impl Served {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
             let portal = self.origins.get(Host::Portal).unwrap_or_default();
             return manage::respond(&self.catalog, portal, request).await;
+        }
+        if let Some(throttled) = self.faults.throttle(
+            host,
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        ) {
+            // Reading the body keeps the connection open for the client's retry.
+            discard(request.into_body()).await;
+            return throttled.map(Full::new);
         }
         let (provider, id, params) =
             match self
