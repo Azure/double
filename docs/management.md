@@ -132,7 +132,7 @@ The import never drops a field, but it stores some fields in another form than t
 | `keyCredentials[].customKeyIdentifier` | `added`: the certificate's SHA-1 thumbprint, when the document leaves it out. |
 | `passwordCredentials[].hint` | `added`: the first three characters of `secretText`, as the [passwordCredential](https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential) resource defines it, when the document leaves it out. |
 | `members@odata.bind[]` | `changed`: an address becomes `directoryObjects/<id>`. |
-| A subscription's `subscriptionId` and `managedByTenants[].tenantId` | `changed`: lowercased. |
+| A subscription's `subscriptionId`, `id`, `tenantId`, and `managedByTenants[].tenantId` | `changed`: lowercased. |
 | A subscription's `id`, `tenantId`, and `state` | `added`: `/subscriptions/<subscriptionId>`, the tenant's ID, and `Enabled`, when the document leaves them out, as [Subscriptions](#subscriptions) describes. |
 
 Importing the harness seed, [contoso.json](../crates/azure-double-directory/tests/seed/contoso.json), changes its certificate and its member addresses:
