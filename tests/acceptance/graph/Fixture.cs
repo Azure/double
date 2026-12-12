@@ -18,10 +18,19 @@ using Microsoft.Kiota.Http.HttpClientLibrary.Middleware.Options;
 
 sealed class Fixture : IAsyncDisposable
 {
-  public readonly string Tenant = Guid.NewGuid().ToString();
-  public readonly string U = Guid.NewGuid().ToString();
-  public readonly string Guest = Guid.NewGuid().ToString();
-  public readonly string[] Groups = Enumerable.Range(0, 20).Select(_ => Guid.NewGuid().ToString()).ToArray();
+  public readonly string Tenant = Values.Guid("tenant");
+  public readonly string U = Values.Guid("user");
+  public readonly string Guest = Values.Guid("guest");
+  public readonly string[] Groups = Enumerable.Range(0, 20).Select(i => Values.Guid("group-" + i)).ToArray();
+  public readonly string Before = Values.Name("before");
+  public readonly string After = Values.Name("after");
+  public readonly string Shared = Values.Name("shared");
+  public readonly string Reader = Values.Name("reader") + "'s Group";
+  public readonly string Alias = Values.Name("alias");
+  public readonly string Domain = Values.Name("domain") + ".example.test";
+  public string Principal => Values.Record("principal", "member@" + Domain);
+  public string GuestPrincipal => Values.Record("guest-principal", "guest_" + Domain + "#EXT#@tenant." + Domain);
+  public string OnPremises => Values.Record("on-premises", "localmember@" + Domain);
   public readonly List<(int Status, string? Retry, long Started, long Completed, string Body)> Attempts = [];
   public readonly List<string> AuthorityRequests = [];
   public readonly System.Collections.Concurrent.ConcurrentQueue<string> Diagnostics = new();
@@ -58,14 +67,14 @@ sealed class Fixture : IAsyncDisposable
     Check(items.Length == expected.Length && items.ToHashSet().SetEquals(expected), "ID sets differ");
   }
 
-  public async Task Start()
+  public static (X509Certificate2 Root, X509Certificate2 Leaf) Certificates(string temporary)
   {
     Directory.CreateDirectory(temporary);
     using var rootKey = RSA.Create(2048);
     var ca = new CertificateRequest("CN=Graph acceptance root", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
     ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-    root = ca.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+    var root = ca.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
     using var leafKey = RSA.Create(2048);
     var request = new CertificateRequest("CN=graph.microsoft.com", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     var san = new SubjectAlternativeNameBuilder();
@@ -78,13 +87,27 @@ sealed class Fixture : IAsyncDisposable
     using var publicLeaf = request.Create(root, DateTimeOffset.UtcNow.AddHours(-1),
         DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
     using var keyedLeaf = publicLeaf.CopyWithPrivateKey(leafKey);
-    leaf = X509CertificateLoader.LoadPkcs12(keyedLeaf.Export(X509ContentType.Pfx), null);
+    var leaf = X509CertificateLoader.LoadPkcs12(keyedLeaf.Export(X509ContentType.Pfx), null);
     File.WriteAllText(Path.Combine(temporary, "root.pem"), root.ExportCertificatePem());
     File.WriteAllText(Path.Combine(temporary, "leaf.pem"), leaf.ExportCertificatePem());
     File.WriteAllText(Path.Combine(temporary, "key.pem"), leafKey.ExportPkcs8PrivateKeyPem());
+    return (root, leaf);
+  }
+
+  public async Task Start()
+  {
+    Directory.CreateDirectory(temporary);
+    if (Values.External)
+    {
+      var path = Environment.GetEnvironmentVariable("GRAPH_CERTIFICATES") ?? "/fixture";
+      root = X509CertificateLoader.LoadCertificateFromFile(Path.Combine(path, "root.pem"));
+      using var pem = X509Certificate2.CreateFromPemFile(Path.Combine(path, "leaf.pem"), Path.Combine(path, "key.pem"));
+      leaf = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pfx), null);
+    }
+    else (root, leaf) = Certificates(temporary);
     var builder = WebApplication.CreateSlimBuilder();
     builder.Logging.ClearProviders();
-    builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(leaf)));
+    builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, Values.External ? 8444 : 0, listen => listen.UseHttps(leaf)));
     authority = builder.Build();
     authority.MapGet("/{tenant}/v2.0/.well-known/openid-configuration", async (string tenant, HttpContext context) =>
     {
@@ -116,7 +139,7 @@ sealed class Fixture : IAsyncDisposable
       return Results.Json(new
       {
         keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256",
-                kid = "test-key", n = B64(key.Modulus!), e = B64(key.Exponent!) } }
+                kid = Values.Name("signing-key"), n = B64(key.Modulus!), e = B64(key.Exponent!) } }
       });
     });
     authority.MapGet("/profile", async () =>
@@ -132,28 +155,37 @@ sealed class Fixture : IAsyncDisposable
     await authority.StartAsync();
     Issuer = authority.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
         .Addresses.Single().Replace("127.0.0.1", "localhost");
-    var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("AZURE_DOUBLE_BINARY")
-        ?? throw new InvalidOperationException("Set AZURE_DOUBLE_BINARY to the built executable"))
-    { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-    foreach (var argument in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
+    if (Values.External)
+    {
+      Portal = "http://127.0.0.1:8080/";
+      Origin = "https://graph.microsoft.com:8443/";
+      graphPort = 8443;
+    }
+    else
+    {
+      var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("AZURE_DOUBLE_BINARY")
+          ?? throw new InvalidOperationException("Set AZURE_DOUBLE_BINARY to the built executable"))
+      { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+      foreach (var argument in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-origin", "https://graph.microsoft.com:0", "--key-vault-port", "0",
             "--host-certificate", $"graph.microsoft.com={Path.Combine(temporary, "leaf.pem")},{Path.Combine(temporary, "key.pem")}",
             "--output", "json" }) info.ArgumentList.Add(argument);
-    info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
-    info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT"] = Path.Combine(temporary, "root.pem");
-    info.Environment["AZURE_DOUBLE_GRAPH_TIME"] = Now.ToString();
-    info.Environment["XDG_STATE_HOME"] = temporary;
-    info.Environment["LOCALAPPDATA"] = temporary;
-    product = Process.Start(info)!;
-    product.ErrorDataReceived += (_, e) => { if (e.Data != null) Diagnostics.Enqueue(e.Data); };
-    product.BeginErrorReadLine();
-    var line = await product.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
-    if (line == null)
-      throw new InvalidOperationException("Product did not report readiness: " + string.Join("; ", Diagnostics));
-    var ready = JsonNode.Parse(line!)!;
-    Portal = ready["endpoints"]!["portal"]!.GetValue<string>();
-    Origin = ready["endpoints"]!["graph"]!.GetValue<string>();
-    graphPort = new Uri(Origin).Port;
+      info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
+      info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY_ROOT"] = Path.Combine(temporary, "root.pem");
+      info.Environment["AZURE_DOUBLE_GRAPH_TIME"] = Now.ToString();
+      info.Environment["XDG_STATE_HOME"] = temporary;
+      info.Environment["LOCALAPPDATA"] = temporary;
+      product = Process.Start(info)!;
+      product.ErrorDataReceived += (_, e) => { if (e.Data != null) Diagnostics.Enqueue(e.Data); };
+      product.BeginErrorReadLine();
+      var line = await product.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+      if (line == null)
+        throw new InvalidOperationException("Product did not report readiness: " + string.Join("; ", Diagnostics));
+      var ready = JsonNode.Parse(line!)!;
+      Portal = ready["endpoints"]!["portal"]!.GetValue<string>();
+      Origin = ready["endpoints"]!["graph"]!.GetValue<string>();
+      graphPort = new Uri(Origin).Port;
+    }
     if (Environment.GetEnvironmentVariable("GRAPH_CONTROL_CLOSE") == "1")
     {
       control = new TcpListener(IPAddress.Loopback, 0);
@@ -177,7 +209,7 @@ sealed class Fixture : IAsyncDisposable
       long exp = Now + 3600, long nbf = Now - 60, bool appOnly = false, bool badSignature = false,
       string? oid = null, string? tenant = null, string version = "2.0", bool clientClaim = true)
   {
-    var header = B64(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", kid = "test-key" }));
+    var header = B64(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", kid = Values.Name("signing-key") }));
     var claims = new Dictionary<string, object>
     {
       ["tid"] = tenant ?? Tenant,
@@ -188,7 +220,7 @@ sealed class Fixture : IAsyncDisposable
       ["exp"] = exp,
       ["nbf"] = nbf
     };
-    if (clientClaim) claims[version == "1.0" ? "appid" : "azp"] = Guid.NewGuid().ToString();
+    if (clientClaim) claims[version == "1.0" ? "appid" : "azp"] = Values.Guid("client-id");
     if (appOnly) claims["roles"] = new[] { "Directory.Read.All" };
     else claims["scp"] = "User.Read Directory.Read.All Group.Read.All User.Read.All";
     var message = header + "." + B64(JsonSerializer.SerializeToUtf8Bytes(claims));
@@ -221,7 +253,7 @@ sealed class Fixture : IAsyncDisposable
     return new GraphServiceClient(http, new AnonymousAuthenticationProvider());
   }
 
-  X509ChainPolicy TrustPolicy() => new()
+  public X509ChainPolicy TrustPolicy() => new()
   {
     TrustMode = X509ChainTrustMode.CustomRootTrust,
     CustomTrustStore = { root },
@@ -241,24 +273,24 @@ sealed class Fixture : IAsyncDisposable
       {
         ["id"] = Tenant,
         ["displayName"] = "Synthetic tenant",
-        ["verifiedDomains"] = new JsonArray(new JsonObject { ["name"] = "example.test" },
-                new JsonObject { ["name"] = "tenant.example.test" })
+        ["verifiedDomains"] = new JsonArray(new JsonObject { ["name"] = Domain },
+                new JsonObject { ["name"] = "tenant." + Domain })
       },
       ["users"] = new JsonArray(Enumerable.Range(0, users).Select(i => (JsonNode)new JsonObject
       {
-        ["id"] = i == 0 ? U : i == 1 ? Guest : Guid.NewGuid().ToString(),
-        ["displayName"] = i == 0 ? "Before" : "Guest",
-        ["userPrincipalName"] = i == 0 ? "member@example.test" : i == 1
-              ? "guest_example.test#EXT#@tenant.example.test" : $"user{i}@example.test",
-        ["onPremisesUserPrincipalName"] = i == 0 ? "localmember@example.test" : null,
+        ["id"] = i == 0 ? U : i == 1 ? Guest : Values.Guid("extra-user-" + i),
+        ["displayName"] = i == 0 ? Before : Values.Name("guest-name"),
+        ["userPrincipalName"] = i == 0 ? Principal : i == 1
+              ? GuestPrincipal : $"user{i}@{Domain}",
+        ["onPremisesUserPrincipalName"] = i == 0 ? OnPremises : null,
         ["userType"] = i == 1 ? "Guest" : "Member"
       }).ToArray()),
       ["groups"] = new JsonArray(Enumerable.Range(0, groups).Select(i => (JsonNode)new JsonObject
       {
         ["id"] = Groups[i],
-        ["displayName"] = i < 2 ? "Shared" : "Reader's Group",
-        ["mailNickname"] = i == 2 ? "readers" : $"group{i}",
-        ["mail"] = i == 2 ? "readers@example.test" : null,
+        ["displayName"] = i < 2 ? Shared : Reader,
+        ["mailNickname"] = i == 2 ? Alias : $"group{i}",
+        ["mail"] = i == 2 ? Alias + "@" + Domain : null,
         ["securityEnabled"] = i != 2,
         ["mailEnabled"] = false
       }).ToArray())

@@ -1,0 +1,591 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "read-directory-resources",
+        "kind": "positive",
+        "initial_state": "An isolated tenant contains 2 synthetic users and 3 synthetic groups with distinct GUIDs. Each fixture records its Graph properties. A locally generated, valid token has explicit consent sufficient for each requested route.",
+        "action": "Using Microsoft.Graph 5.99.0, call Users.GetAsync, Users[id].GetAsync, Groups.GetAsync, Groups[id].GetAsync and DirectoryObjects[id].GetAsync for each seeded user and group. Request id and displayName with $select.",
+        "expected_result": "Each request returns 200. Collections contain the seeded resources in value. Individual reads contain the requested ID and displayName. Directory-object responses identify their concrete resource type so the SDK constructs User or Group instances.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Compare IDs and selected fixture properties exactly. Compare collections as sets keyed by ID; require the expected cardinality. Ignore JSON property order. Check @odata.type against the resource type where polymorphic deserialization requires it. Do not require unselected properties or undocumented null-versus-omitted behavior.",
+        "api_version": "v1.0",
+        "conditions": "Use synthetic fixtures, an isolated store, no faults and no concurrent edits. Route graph.microsoft.com locally over trusted HTTPS with certificate validation enabled. Token validity spans the test. Consent is explicit in this fixture and does not alter the supplied use-case seed.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "lookup-groups",
+        "kind": "positive",
+        "initial_state": "The isolated tenant contains 2 groups named Shared with different IDs and securityEnabled values true and false. Another group has displayName Reader's Group, mailNickname readers and mail readers@example.test.",
+        "action": "Call Groups.GetAsync with displayName eq 'Shared'. Separately query mailNickname eq 'readers' or mail eq 'readers@example.test'. Query displayName eq 'Reader''s Group' with correct URL encoding. Select id, displayName and securityEnabled, and request $top=10.",
+        "expected_result": "The Shared lookup returns both distinct groups and their respective Boolean securityEnabled values. The alias-or-mail lookup returns the matching group. The escaped display-name lookup returns Reader's Group. Each response is 200 with a value collection.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Groups/GroupsRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare ID sets, selected strings and Boolean values exactly. Require no duplicate resource IDs. Ignore collection order and JSON property order. Use exact-case fixture literals; make no collation expectation.",
+        "api_version": "v1.0",
+        "conditions": "Use sufficient documented permissions, valid local authentication, trusted HTTPS, no faults and stable tenant data. All literal escaping and URL encoding use the released client's request construction.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "lookup-absent-group",
+        "kind": "negative",
+        "initial_state": "The isolated tenant contains groups, but none has displayName Absent or mailNickname absent.",
+        "action": "Call Groups.GetAsync with displayName eq 'Absent' or mailNickname eq 'absent', selecting id and securityEnabled.",
+        "expected_result": "The response is 200 with an empty value collection. The application obtains no matching group ID for authorization.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Require value to be an empty array and the SDK collection to contain 0 resources. Do not substitute an unrelated group or a missing-resource error.",
+        "api_version": "v1.0",
+        "conditions": "Valid authentication, sufficient permissions, trusted HTTPS, stable tenant state and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "lookup-member-and-guest-users",
+        "kind": "positive",
+        "initial_state": "The tenant contains a Member with userPrincipalName member@example.test and onPremisesUserPrincipalName localmember@example.test, and a Guest with userPrincipalName guest_example.test#EXT#@tenant.example.test. Their IDs and selected properties are synthetic and recorded in the fixture.",
+        "action": "Call Users.GetAsync with userPrincipalName eq 'member@example.test' or onPremisesUserPrincipalName eq 'localmember@example.test', $select=id,userPrincipalName,onPremisesUserPrincipalName,userType, $top=10 and $count=true. Send ConsistencyLevel: eventual. Repeat for the guest principal name. Read the guest individually by its URL-encoded principal name with # encoded as %23.",
+        "expected_result": "The member query returns the matching Member once. The guest query returns the matching Guest. The selected principal-name fields and userType deserialize correctly. @odata.count is 1 for each filtered collection. The individual guest read returns 200 with the guest's ID.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/UsersRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare selected fixture values exactly and @odata.count numerically. Require a single matching ID even when both disjuncts match that resource. Ignore property order. Do not assert unspecified default properties, collation or null-versus-omitted rules.",
+        "api_version": "v1.0",
+        "conditions": "Use exact-case query literals, correct URL encoding, ConsistencyLevel: eventual, sufficient permissions and stable seeded data. Authentication and HTTPS validation remain enabled; faults are disabled.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-direct-and-transitive-memberships",
+        "kind": "positive",
+        "initial_state": "The tenant contains user U and groups A, B and C, each represented by a synthetic GUID. U is a direct member of A; A is a direct member of B; B is a direct member of C. There are no other edges, hidden memberships or directory roles.",
+        "action": "Call Users[U].MemberOf.GetAsync and Users[U].TransitiveMemberOf.GetAsync. Call Groups[A].MemberOf.GetAsync and Groups[A].TransitiveMemberOf.GetAsync.",
+        "expected_result": "Each request returns 200 with a value collection. U's direct membership contains A; U's transitive membership contains A, B and C. A's direct membership contains B; A's transitive membership contains B and C. The released SDK constructs Group instances for the returned group objects.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Compare membership ID sets and cardinalities exactly, independently of response order. Compare @odata.type for group polymorphism. Do not require directory-role objects or a particular collection ordering.",
+        "api_version": "v1.0",
+        "conditions": "The fixture explicitly supplies Directory.Read.All where the route's documentation requires it. This supplemental fixture does not change the supplied seed. Use stable tenant data, valid authentication, trusted HTTPS and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "check-transitive-group-subset",
+        "kind": "positive",
+        "initial_state": "User U belongs directly to group A, A belongs to B, and unrelated group X exists. U, A, B and X have distinct synthetic GUIDs. There are no hidden memberships.",
+        "action": "POST application/json containing groupIds [A,B,X] to /users/U/checkMemberGroups and /directoryObjects/U/checkMemberGroups through their released request builders. POST groupIds [B,X] to /groups/A/checkMemberGroups. Repeat the user request with 20 distinct existing group IDs, including A and B and 18 nonmembers.",
+        "expected_result": "Each response is 200 with @odata.context and a value array of strings. Both user-target routes return A and B. The group-target route returns B. The 20-ID user request returns A and B.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/Item/CheckMemberGroups/CheckMemberGroupsPostResponse.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare returned strings as sets of fixture GUIDs with exact cardinality. Ignore result order. Check @odata.context as a metadata-context URL for a string collection without requiring a generated host-specific spelling. Do not infer duplicate-input handling.",
+        "api_version": "v1.0",
+        "conditions": "Every supplied group ID identifies an existing group. Requests contain at most 20 distinct IDs. Generic directory-object fixtures explicitly grant Directory.Read.All; object-specific routes have their documented permissions. Use valid authentication, trusted HTTPS, stable tenant state and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "check-no-matching-memberships",
+        "kind": "negative",
+        "initial_state": "User U and group A exist. Unrelated groups X and Y exist. Neither U nor A belongs directly or transitively to X or Y.",
+        "action": "POST groupIds [X,Y] to /users/U/checkMemberGroups, /directoryObjects/U/checkMemberGroups and /groups/A/checkMemberGroups.",
+        "expected_result": "Each response is 200 with an empty value array. The application obtains no matching authorization group.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Require exactly 0 returned strings. Preserve the distinction between an existing nonmember group and an invalid group ID; this case tests only existing groups.",
+        "api_version": "v1.0",
+        "conditions": "Use sufficient route-specific consent, valid local tokens, trusted HTTPS, distinct existing group IDs, no hidden memberships and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "get-transitive-group-ids",
+        "kind": "positive",
+        "initial_state": "U belongs to security group A and nonsecurity group D. A belongs to security group B. All resource IDs are synthetic GUIDs. There are no other memberships.",
+        "action": "POST {\"securityEnabledOnly\":false} to /users/U/getMemberGroups, /directoryObjects/U/getMemberGroups and /groups/A/getMemberGroups. POST {\"securityEnabledOnly\":true} to /users/U/getMemberGroups and /directoryObjects/U/getMemberGroups with U resolved as a user.",
+        "expected_result": "Each response is 200 with a string value collection. The false user-target requests return A, B and D. The false group-target request returns B. The true user-target requests return A and B.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Compare returned GUID sets and cardinalities exactly. Ignore ordering. Check string collection deserialization and metadata context without asserting a continuation contract.",
+        "api_version": "v1.0",
+        "conditions": "Results remain below 11000 IDs. securityEnabledOnly=true is used only for a user target. Consent is explicit and sufficient for each route. Use stable tenant state, valid authentication, trusted HTTPS and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "follow-collection-continuations",
+        "kind": "state-transition",
+        "initial_state": "The tenant contains 5 users and 5 groups. User U belongs to all 5 groups. Group A belongs to 3 other groups. Data remains unchanged throughout pagination.",
+        "action": "Read /users and /groups with $top=2. Read user and group transitiveMemberOf with $top=2. For each response containing @odata.nextLink, issue GET to the complete returned URL. Continue until the link is absent, preserving required headers on each request.",
+        "expected_result": "The requests return 200. Following each sequence collects exactly the matching seeded resources. The last page has no @odata.nextLink. The released collection model exposes the continuation URL without requiring the application to reconstruct its token.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/BaseCollectionPaginationCountResponse.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare the union of page IDs with the expected set and require each resource once. Treat continuation tokens as opaque. Require links to preserve the configured Graph origin and remain locally routed. Check each page contains at most the requested 2 resources; do not lock a token encoding or collection order.",
+        "api_version": "v1.0",
+        "conditions": "Use stable fixtures, sufficient permissions, valid authentication, trusted HTTPS and no faults. Follow links directly through the SDK's raw-URL request builders. Do not use unsupported $skip on /users or /groups. No unverified Graph.Core PageIterator dependency is required.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-own-profile-over-trusted-https",
+        "kind": "positive",
+        "initial_state": "The shared tenant contains synthetic user U. A test authority serves an OIDC discovery document and its advertised jwks_uri over trusted HTTPS. A locally generated RS256 delegated token identifies U. The application runs in its released .NET runtime.",
+        "action": "From a local ASP.NET Core application using Microsoft.Graph 5.99.0, call Me.GetAsync with $select=id,displayName,userPrincipalName. Keep the default Graph endpoint and route it locally. Repeat with locally issued tokens whose audience is respectively https://graph.microsoft.com and 00000003-0000-0000-c000-000000000000. Observe the resource server fetching discovery and the advertised signing-key URL over HTTP.",
+        "expected_result": "Both requests return 200 with U's selected profile. Certificate validation remains enabled. Graph validates the local token's signature, configured issuer, allowed audience and lifetime, and resolves oid in the shared tenant store. Signing keys are obtained through the discovery document's jwks_uri. The application receives a User and runs its own profile-dependent logic.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare U's ID and selected properties exactly. Compare authority fetch destinations with the test discovery document rather than an assumed keys path. Tokens, signatures and private keys are test inputs and never retained in output. Verify HTTPS and certificate validation through successful requests with the test trust configuration.",
+        "api_version": "v1.0",
+        "conditions": "The local token-validation rules are emulator-only. Real Microsoft Graph tokens use proprietary validation rules. Use test-generated keys, explicit process or container trust, isolated local name resolution, sufficient delegated permissions, valid token times and no faults. Do not sign in to Azure or modify host-wide trust.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "reject-invalid-authentication",
+        "kind": "negative",
+        "initial_state": "A synthetic tenant contains U. The test authority publishes its discovery document and signing keys. Each invalid-token variant changes only one condition from an otherwise valid locally issued token.",
+        "action": "GET /users/U without Authorization. Repeat with a malformed bearer token, an invalid RS256 signature, a mismatched issuer, an unsupported audience, an expired token and a token whose not-before time is in the future.",
+        "expected_result": "Each request returns 401 with the documented Graph JSON error envelope. No protected user representation is returned.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Compare status exactly. Require error.code and error.message strings without fixing undocumented wording or operation-specific codes. When innerError is emitted, preserve request-id, date and client-request-id wire names. Treat generated request IDs as opaque strings and dates as parseable timestamps within the observed request interval.",
+        "api_version": "v1.0",
+        "conditions": "Signature, issuer, audience and lifetime variants exercise the explicitly selected emulator-only token contract. Set service time and choose expiry or not-before offsets well outside any documented implementation tolerance. Use trusted HTTPS, synthetic tokens, no faults and no permission changes.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-missing-user-error",
+        "kind": "negative",
+        "initial_state": "A synthetic tenant exists. The requested synthetic user GUID is absent. Authentication and permissions are otherwise valid.",
+        "action": "Call Users[absentId].GetAsync through Microsoft.Graph 5.99.0. Send a synthetic client-request-id and inspect the exception's status, response headers and deserialized error fields.",
+        "expected_result": "The response is 404. The SDK throws a deserialized ODataError carrying ResponseStatusCode 404 and the response headers. The error contains code and message; emitted innerError fields deserialize using request-id, date and client-request-id.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/ODataErrors/InnerError.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare status exactly and verify typed exception deserialization. Do not require Request_ResourceNotFound or a particular message. Compare client-request-id with the sent value when returned. Treat generated request-id as opaque; parse date as DateTimeOffset and compare it with the observed request interval. Reject camelCase requestId as a substitute for request-id.",
+        "api_version": "v1.0",
+        "conditions": "Trusted HTTPS, valid local authentication, sufficient permissions, a definitely absent ID, no retries caused by faults and stable tenant state.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "reject-app-only-own-profile",
+        "kind": "negative",
+        "initial_state": "The tenant and test authority exist. A valid locally generated application-only token has sufficient application permissions for supported directory reads but no delegated user authorization.",
+        "action": "GET /me using the application-only token.",
+        "expected_result": "The request is rejected. It cannot return a successful user profile through application-only authorization.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Require a non-success response and no successful User result. Do not lock the exact rejection status, error code or message; the separate open case records that evidence gap.",
+        "api_version": "v1.0",
+        "conditions": "Valid signature, issuer, audience and lifetime isolate the delegated-versus-application distinction. Use trusted HTTPS and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "injected-throttling-envelope",
+        "kind": "negative",
+        "initial_state": "A valid synthetic user read is available. The base host's existing Graph fault rule is configured for that path with count 1 and retry-after 10.",
+        "action": "Issue one direct HTTP GET /users/U with valid authentication and automatic retries disabled. Configure the fault through the existing host fault control; add no fault behavior to the Graph provider.",
+        "expected_result": "The host intercepts the request before Graph routing and returns 429, Retry-After: 10 and the documented Graph throttling envelope with error.code TooManyRequests. A subsequent fault-free request can reach Graph.",
+        "source": {
+          "location": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs",
+          "license": "MIT",
+          "version": "1.17.1"
+        },
+        "comparison_rules": "Compare status, error.code and integer Retry-After exactly. Require the documented message and innerError field types without fixing generated request-id or date values. Treat request-id as opaque and date as a parseable timestamp within the request interval. Ignore header and JSON property order.",
+        "api_version": "v1.0",
+        "conditions": "This is a local host-injected fault, not a Graph capacity model. Use the target base's existing control contract, isolated fault names, trusted HTTPS and synthetic authentication. No unrelated faults or concurrent requests consume the count.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "retry-throttling-and-recover",
+        "kind": "state-transition",
+        "initial_state": "User U exists. The existing host Graph fault rule targets /users/U with count 2 and retry-after 1. The released Kiota transport uses MaxRetry=3.",
+        "action": "Call Users[U].GetAsync using Microsoft.Graph 5.99.0 with Microsoft.Kiota.Http.HttpClientLibrary 1.17.1. Observe the HTTP attempt sequence through the test transport.",
+        "expected_result": "The initial request and first retry receive 429. The second retry receives 200 and returns U. The request succeeds after 3 HTTP attempts. Retried requests carry the transport's Retry-Attempt header.",
+        "source": {
+          "location": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs",
+          "license": "MIT",
+          "version": "1.17.1"
+        },
+        "comparison_rules": "Compare the status sequence [429,429,200], attempt count 3 and final user ID exactly. Verify integer Retry-After is honored with a bounded timing tolerance; do not require an exact wall-clock duration. Check retry numbering against the released handler. Exclude token and discovery HTTP calls from the Graph attempt count.",
+        "api_version": "v1.0",
+        "conditions": "Explicitly use transport 1.17.1 with MaxRetry=3, no custom ShouldRetry, no cancellation, no early RetriesTimeLimit and an overall timeout above the retry sequence. Use trusted HTTPS and stable token validity. The host fault rule supplies all 429 responses.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "exhaust-throttling-retries",
+        "kind": "negative",
+        "initial_state": "User U exists. The existing host Graph fault rule targets /users/U with count 4 and retry-after 1. The released Kiota transport uses MaxRetry=3.",
+        "action": "Call Users[U].GetAsync through Microsoft.Graph 5.99.0 and transport 1.17.1. Catch and inspect the terminal exception. After the rule is consumed, issue a separate user read.",
+        "expected_result": "The initial request and 3 retries receive 429. The SDK throws AggregateException containing an ApiException for each failed response. It does not return a User or a final standalone ODataError. The separate subsequent read returns 200 with U.",
+        "source": {
+          "location": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs",
+          "license": "MIT",
+          "version": "1.17.1"
+        },
+        "comparison_rules": "Require 4 Graph attempts in the failed call and 4 failed-response exceptions with status 429. Compare exception types rather than message wording. Compare the separate successful read's user ID exactly. Exclude identity traffic from attempt counts and allow bounded real retry waits.",
+        "api_version": "v1.0",
+        "conditions": "Explicit transport 1.17.1, MaxRetry=3, no custom retry delegate, no cancellation, no positive early retry-time limit and sufficient overall timeout. The existing host rule supplies all throttling; Graph implements no fault code.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "reflect-shared-tenant-edits",
+        "kind": "state-transition",
+        "initial_state": "The shared tenant contains U with displayName Before, group A with displayName Before Group, and no membership edge between them. Initial Graph reads confirm those values.",
+        "action": "Through the target base's existing tenant-edit or import control, change U's displayName to After, A's displayName to After Group and add U as a member of A. Wait for the control's successful completion, then read both objects, U's memberOf and U's checkMemberGroups for A. Remove the edge through the same control and repeat the membership reads.",
+        "expected_result": "The next Graph requests return the changed display names and membership A. After removal, memberOf and checkMemberGroups no longer return A. Graph reads the shared tenant state without a second directory store.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Compare display names and membership ID sets exactly after each completed edit. Make requests sequentially so each sees a completed state transition. Do not assert a Graph write API, a management response format or a replication-delay guarantee for Azure.",
+        "api_version": "v1.0",
+        "conditions": "Immediate visibility is an explicitly selected local test-control requirement. Azure documentation permits replication delays. Use the existing host control's target-base contract; discovery did not establish its wire format. Use one isolated tenant, sufficient permissions, valid authentication, trusted HTTPS and no faults.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "check-more-than-twenty-groups",
+        "kind": "negative",
+        "initial_state": "U and 21 distinct synthetic groups exist. Authentication and permissions are otherwise valid.",
+        "action": "POST groupIds containing all 21 IDs to /users/U/checkMemberGroups, /directoryObjects/U/checkMemberGroups and /groups/A/checkMemberGroups with an existing group A.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "check-group-count-over-limit"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "No status, error code, message or truncation behavior is locked. Do not implement an assumed over-limit response.",
+        "api_version": "v1.0",
+        "conditions": "21 distinct existing group IDs isolate the count limit. This case is not implemented while its expectation is undetermined. No reference run is authorized.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "get-member-groups-over-result-limit",
+        "kind": "negative",
+        "initial_state": "A synthetic user has more than 11000 transitive group memberships. Authentication and permissions are valid.",
+        "action": "POST {\"securityEnabledOnly\":false} to /users/U/getMemberGroups and /directoryObjects/U/getMemberGroups.",
+        "expected_result": {
+          "status": "disputed",
+          "investigation": "member-group-limit-error",
+          "conflicting_sources": [
+            {
+              "location": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+              "license": "CC-BY-4.0",
+              "retrieved_on": "2026-12-12",
+              "content": "The documented result-limit error code is Directory_ResultSizeLimitExceeded."
+            },
+            {
+              "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+              "license": "MIT",
+              "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+            }
+          ]
+        },
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-12",
+          "content": "The operation returns the IDs of groups that the specified object belongs to, directly or transitively, up to a maximum of 11000 groups."
+        },
+        "comparison_rules": "Do not choose between Directory_ResultSizeLimitExceeded and DirectoryResultSizeLimitExceeded. No complete over-limit response is locked.",
+        "api_version": "v1.0",
+        "conditions": "Use an isolated synthetic fixture above the documented result limit. This disputed case remains not implemented; no Azure reference check is authorized.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "continue-membership-post-results",
+        "kind": "state-transition",
+        "initial_state": "A membership-action result would require continuation under the pinned metadata's pageable annotation.",
+        "action": "Investigate how to continue checkMemberGroups and getMemberGroups results for user, group and directory-object routes when @odata.nextLink is present.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "membership-post-continuation"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "No continuation method, request body, token format, page size or triggering condition is locked. Do not transfer collection GET pagination rules to these POST actions.",
+        "api_version": "v1.0",
+        "conditions": "This case remains not implemented. The metadata annotation alone cannot supply an executable continuation contract.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "app-only-own-profile-exact-error",
+        "kind": "negative",
+        "initial_state": "A valid locally issued application-only token is available. Signature, issuer, audience and lifetime checks pass.",
+        "action": "GET /me and determine the exact application-only rejection status, code and message.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "app-only-me-error-envelope"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "No exact rejection status, code or message is locked. The separate locked case still requires application-only authorization to be rejected.",
+        "api_version": "v1.0",
+        "conditions": "No faults or other token failures. This exact-wire case remains not implemented; it does not defer the locked rejection requirement.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "membership-target-missing-exact-error",
+        "kind": "negative",
+        "initial_state": "A synthetic directory-object GUID is absent. The submitted group ID exists and authentication is valid.",
+        "action": "POST a valid one-ID groupIds body to /directoryObjects/absentId/checkMemberGroups and determine its operation-specific error code.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "missing-membership-target-code"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/DirectoryObjects/Item/CheckMemberGroups/CheckMemberGroupsRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Do not lock Request_ResourceNotFound or another operation-specific code from general 404 guidance. No complete exact-wire expectation is available.",
+        "api_version": "v1.0",
+        "conditions": "The target alone is absent. Use valid existing group IDs and sufficient generic-route consent. This exact-code case remains not implemented.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "check-duplicate-and-invalid-group-ids",
+        "kind": "negative",
+        "initial_state": "U belongs to existing group A. Authentication and permissions are valid.",
+        "action": "In separate requests, POST groupIds [A,A], a groupIds list containing a malformed GUID string, and a list mixing A with an invalid ID.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "check-group-id-edge-results"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/Item/CheckMemberGroups/CheckMemberGroupsPostRequestBody.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "No duplicate multiplicity, malformed-ID status, error code, message or partial-result behavior is locked. Keep these variants separate when investigating.",
+        "api_version": "v1.0",
+        "conditions": "Each request stays within the 20-ID limit. These edge expectations remain not implemented. Ordinary distinct-existing-ID scenarios remain locked.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "principal-filter-collation-and-malformation",
+        "kind": "negative",
+        "initial_state": "A synthetic user has onPremisesUserPrincipalName LocalMember@example.test.",
+        "action": "Separately query the property with a different-case equality literal and with a malformed OData filter. Use the normal advanced-query headers and selected projection.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "principal-filter-edge-semantics"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/UsersRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "No case-folding, collation or malformed-filter error is locked. The exact-case valid equality and disjunction scenario remains independently locked.",
+        "api_version": "v1.0",
+        "conditions": "Valid authentication, sufficient permissions, stable fixtures, ConsistencyLevel: eventual and $count=true. These edge expectations remain not implemented.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "supplied-seed-route-permissions",
+        "kind": "negative",
+        "initial_state": "The supplied synthetic seed grants User.Read.All and GroupMember.Read.All without adding Directory.Read.All.",
+        "action": "Use the unchanged seed's authorization to call the generic directoryObjects checkMemberGroups and getMemberGroups routes and user memberOf. Determine each route's authorization result.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "seed-route-permission-results"
+        },
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "license": "MIT",
+          "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+        },
+        "comparison_rules": "Do not silently add consent or treat object-specific and generic-route permission tables as interchangeable. No complete route-specific status and error expectation is locked.",
+        "api_version": "v1.0",
+        "conditions": "Preserve the supplied seed exactly. Separate token validity from permission enforcement. This unresolved authorization case remains not implemented; supplemental successful fixtures explicitly state their additional consent.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "conditional-access-challenge-selection",
+        "kind": "negative",
+        "initial_state": "A synthetic policy fixture would require additional claims for a Graph user read. The client declares the relevant capabilities.",
+        "action": "Determine the conditions under which GET /users/U returns a 401 Bearer claims challenge instead of a 403 insufficient_claims response.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "claims-challenge-status-conditions"
+        },
+        "source": {
+          "location": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/ContinuousAccessEvaluation.cs",
+          "license": "MIT",
+          "version": "1.17.1"
+        },
+        "comparison_rules": "No policy-to-status mapping or automatic challenge injection is locked. Do not invent claims or authorization_uri values. Released-client replay behavior alone does not determine the service's triggering conditions.",
+        "api_version": "v1.0",
+        "conditions": "Only synthetic policy inputs are permitted. This service-trigger expectation remains not implemented; no Azure reference run is authorized.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    }
+  ]
+}

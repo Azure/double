@@ -75,6 +75,8 @@ The tests also check the authority request paths, continuation origins, action m
 
 Build the executable with `cargo build -j 6 --locked`. Set `AZURE_DOUBLE_BINARY` to that executable, then run `dotnet run --project tests/acceptance/graph/Graph.Acceptance.csproj`. The test program exits nonzero if any test fails. Pass a test name after `--` to run one case. Set `GRAPH_CONTROL_CLOSE=1` to direct SDK connections to a control listener that closes every connection; every named test must fail against that control.
 
+The [acceptance suite](../tests/acceptance/graph/suite.toml) includes every locked case from its [specification pack](../tests/acceptance/graph/pack.json). Set `GRAPH_SEED` to a 16-digit hexadecimal value to reproduce fixture identifiers and test order. Set `GRAPH_RESULTS` and `GRAPH_GENERATED` to output file paths to retain scenario results and generated values. An independent HTTP client checks resource creation, updates, deletion, tenant and principal isolation, and unchanged tenant state after rejected authentication or conditional imports.
+
 ## Not implemented
 
 - `check-more-than-twenty-groups`: the [checkMemberGroups contract](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0) permits up to 20 groups but does not establish the response above 20. No Azure reference run is authorized.

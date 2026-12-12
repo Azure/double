@@ -14,28 +14,49 @@ using GGet = Microsoft.Graph.Groups.Item.GetMemberGroups.GetMemberGroupsPostRequ
 using OGet = Microsoft.Graph.DirectoryObjects.Item.GetMemberGroups.GetMemberGroupsPostRequestBody;
 using static Fixture;
 
+if (args.Length == 2 && args[0] == "--certificates")
+{
+  var certificates = Fixture.Certificates(args[1]);
+  certificates.Root.Dispose(); certificates.Leaf.Dispose();
+  return 0;
+}
+var results = new List<(string id, string outcome, string detail, string test)>();
 var methods = typeof(Scenarios).GetMethods(BindingFlags.Public | BindingFlags.Static)
-    .Where(m => m.Name.StartsWith("test_") && (args.Length == 0 || args.Contains(m.Name))).ToArray();
+    .Where(m => m.Name.StartsWith("test_") && (args.Length == 0 || args.Contains(m.Name))).OrderBy(m => Values.Order(m.Name)).ToArray();
 Check(methods.Length > 0, "No matching tests");
 var failed = 0;
 foreach (var method in methods)
 {
+  Values.Test = method.Name;
+  Values.Scenario = method.Name switch
+  {
+    "test_v1_application_user_read" => "read-directory-resources",
+    "test_v1_delegated_profile" => "read-own-profile-over-trusted-https",
+    "test_v1_wrong_issuer_rejected" => "reject-invalid-authentication",
+    _ => method.Name[5..].Replace('_', '-')
+  };
   await using var fixture = new Fixture();
   try
   {
     await fixture.Start();
     await ((Task)method.Invoke(null, [fixture])!).WaitAsync(TimeSpan.FromSeconds(90));
+    await Independent.Verify(fixture);
+    results.Add((Values.Scenario, "passed", "Released-client test and independent HTTP verification passed", "tests/acceptance/graph/Program.cs::" + method.Name));
     Console.WriteLine("PASS " + method.Name);
   }
   catch (Exception error)
   {
     failed++;
+    results.Add((Values.Scenario, "failed", error.GetBaseException().Message, "tests/acceptance/graph/Program.cs::" + method.Name));
     Console.WriteLine("FAIL " + method.Name + ": " + error.GetBaseException().Message);
     foreach (var diagnostic in fixture.Diagnostics) Console.WriteLine(diagnostic);
     Console.WriteLine("Authority requests: " + string.Join(",", fixture.AuthorityRequests));
   }
 }
 Console.WriteLine($"{methods.Length - failed} passed; {failed} failed");
+if (Environment.GetEnvironmentVariable("GRAPH_RESULTS") is string resultPath)
+  System.IO.File.WriteAllText(resultPath, System.Text.Json.JsonSerializer.Serialize(new { cases = results.GroupBy(r => r.id).Select(g => new { id = g.Key, outcome = g.All(r => r.outcome == "passed") ? "passed" : "failed", detail = string.Join("; ", g.Select(r => r.detail)), tests = g.Select(r => r.test).ToArray() }) }));
+Values.Save();
 return failed == 0 ? 0 : 1;
 
 static class Scenarios
@@ -66,15 +87,15 @@ static class Scenarios
   {
     f.Group(1)["securityEnabled"] = false;
     await f.Import();
-    foreach (var filter in new[] { "displayName eq 'Shared'",
-            "mailNickname eq 'readers' or mail eq 'readers@example.test'", "displayName eq 'Reader''s Group'" })
+    foreach (var filter in new[] { $"displayName eq '{f.Shared}'",
+            $"mailNickname eq '{f.Alias}' or mail eq '{f.Alias}@{f.Domain}'", $"displayName eq '{f.Reader.Replace("'", "''")}'" })
     {
       var result = await f.Graph.Groups.GetAsync(c =>
       {
         f.Auth(c.Headers); c.QueryParameters.Filter = filter;
         c.QueryParameters.Select = ["id", "displayName", "securityEnabled"]; c.QueryParameters.Top = 10;
       });
-      var expected = filter.Contains("Shared") ? f.Groups[..2] : [f.Groups[2]];
+      var expected = filter.Contains(f.Shared) ? f.Groups[..2] : [f.Groups[2]];
       SetEqual(result!.Value!.Select(x => x.Id), expected);
       foreach (var item in result.Value!)
       {
@@ -91,7 +112,7 @@ static class Scenarios
     var result = await f.Graph.Groups.GetAsync(c =>
     {
       f.Auth(c.Headers);
-      c.QueryParameters.Filter = "displayName eq 'Absent' or mailNickname eq 'absent'";
+      c.QueryParameters.Filter = $"displayName eq '{Values.Name("absent")}' or mailNickname eq '{Values.Name("absent-alias")}'";
       c.QueryParameters.Select = ["id", "securityEnabled"];
     });
     Check(result!.Value!.Count == 0, "Absent lookup returned resources");
@@ -101,10 +122,10 @@ static class Scenarios
   {
     foreach (var (filter, id, type, principal) in new[]
     {
-            ("userPrincipalName eq 'member@example.test' or onPremisesUserPrincipalName eq 'localmember@example.test'",
-                f.U, "Member", "member@example.test"),
-            ("userPrincipalName eq 'guest_example.test#EXT#@tenant.example.test'",
-                f.Guest, "Guest", "guest_example.test#EXT#@tenant.example.test")
+            ($"userPrincipalName eq '{f.Principal}' or onPremisesUserPrincipalName eq '{f.OnPremises}'",
+                f.U, "Member", f.Principal),
+            ($"userPrincipalName eq '{f.GuestPrincipal}'",
+                f.Guest, "Guest", f.GuestPrincipal)
         })
     {
       var result = await f.Graph.Users.GetAsync(c =>
@@ -116,9 +137,9 @@ static class Scenarios
       SetEqual(result!.Value!.Select(x => x.Id), id);
       var user = result.Value!.Single();
       Check(result.OdataCount == 1 && user.UserType == type && user.UserPrincipalName == principal, "User fields differ");
-      if (id == f.U) Check(user.OnPremisesUserPrincipalName == "localmember@example.test", "On-premises name differs");
+      if (id == f.U) Check(user.OnPremisesUserPrincipalName == f.OnPremises, "On-premises name differs");
     }
-    var guest = await f.Graph.Users["guest_example.test#EXT#@tenant.example.test"].GetAsync(c => f.Auth(c.Headers));
+    var guest = await f.Graph.Users[f.GuestPrincipal].GetAsync(c => f.Auth(c.Headers));
     Check(guest!.Id == f.Guest, "Encoded principal lookup differs");
   }
 
@@ -249,8 +270,8 @@ static class Scenarios
       using var response = await f.Application.GetAsync(f.Issuer + "/profile");
       Check(response.IsSuccessStatusCode, "The ASP.NET Core application could not read its profile");
       var user = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
-      Check(user["id"]!.ToString() == f.U && user["displayName"]!.ToString() == "Before"
-          && user["userPrincipalName"]!.ToString() == "member@example.test", "Profile differs");
+      Check(user["id"]!.ToString() == f.U && user["displayName"]!.ToString() == f.Before
+          && user["userPrincipalName"]!.ToString() == f.Principal, "Profile differs");
     }
 
     Check(f.AuthorityRequests.Contains($"/{f.Tenant}/v2.0/.well-known/openid-configuration")
@@ -265,7 +286,7 @@ static class Scenarios
     {
       f.Bearer = f.Token(audience, version: "1.0", clientClaim: clientClaim);
       var user = await f.Graph.Me.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
-      Check(user?.Id == f.U && user.DisplayName == "Before", "v1 delegated profile differs");
+      Check(user?.Id == f.U && user.DisplayName == f.Before, "v1 delegated profile differs");
     }
     Check(f.AuthorityRequests.Contains($"/{f.Tenant}/.well-known/openid-configuration")
         && f.AuthorityRequests.Contains($"/{f.Tenant}/discovery/v2.0/keys"), "v1 discovery or signing keys were not requested");
@@ -305,7 +326,7 @@ static class Scenarios
     foreach (var token in new[] { null, "malformed", f.Token(badSignature: true),
             f.Token(issuer: "https://wrong.example.test"), f.Token(audience: "wrong"),
             f.Token(exp: Now - 3600), f.Token(nbf: Now + 3600),
-            f.Token(oid: Guid.NewGuid().ToString()), f.Token(tenant: Guid.NewGuid().ToString()) })
+            f.Token(oid: Values.Guid("missing-" + Values.Next())), f.Token(tenant: Values.Guid("missing-" + Values.Next())) })
     {
       f.Bearer = token;
       try { await f.Read(); throw new InvalidOperationException("Invalid authentication succeeded"); }
@@ -316,10 +337,10 @@ static class Scenarios
   public static async Task test_read_missing_user_error(Fixture f)
   {
     await f.Read();
-    var requestId = Guid.NewGuid().ToString();
+    var requestId = Values.Guid("missing-" + Values.Next());
     try
     {
-      await f.Graph.Users[Guid.NewGuid().ToString()].GetAsync(c => { f.Auth(c.Headers); c.Headers.Add("client-request-id", requestId); });
+      await f.Graph.Users[Values.Guid("missing-" + Values.Next())].GetAsync(c => { f.Auth(c.Headers); c.Headers.Add("client-request-id", requestId); });
       throw new InvalidOperationException("Missing user succeeded");
     }
     catch (ODataError error)
@@ -387,13 +408,13 @@ static class Scenarios
 
   public static async Task test_reflect_shared_tenant_edits(Fixture f)
   {
-    f.Group(0)["displayName"] = "Before Group"; await f.Import();
-    Check((await f.Read()).DisplayName == "Before", "Initial user differs");
-    Check((await f.Graph.Groups[f.Groups[0]].GetAsync(c => f.Auth(c.Headers)))!.DisplayName == "Before Group", "Initial group differs");
-    f.Document["users"]![0]!["displayName"] = "After";
-    f.Group(0)["displayName"] = "After Group"; f.Members(0, f.U); await f.Import();
-    Check((await f.Read()).DisplayName == "After", "User edit invisible");
-    Check((await f.Graph.Groups[f.Groups[0]].GetAsync(c => f.Auth(c.Headers)))!.DisplayName == "After Group", "Group edit invisible");
+    f.Group(0)["displayName"] = f.Before + " Group"; await f.Import();
+    Check((await f.Read()).DisplayName == f.Before, "Initial user differs");
+    Check((await f.Graph.Groups[f.Groups[0]].GetAsync(c => f.Auth(c.Headers)))!.DisplayName == f.Before + " Group", "Initial group differs");
+    f.Document["users"]![0]!["displayName"] = f.After;
+    f.Group(0)["displayName"] = f.After + " Group"; f.Members(0, f.U); await f.Import();
+    Check((await f.Read()).DisplayName == f.After, "User edit invisible");
+    Check((await f.Graph.Groups[f.Groups[0]].GetAsync(c => f.Auth(c.Headers)))!.DisplayName == f.After + " Group", "Group edit invisible");
     for (var pass = 0; pass < 2; pass++)
     {
       var memberships = await f.Graph.Users[f.U].MemberOf.GetAsync(c => f.Auth(c.Headers));
