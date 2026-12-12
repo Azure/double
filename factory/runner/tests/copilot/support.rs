@@ -93,6 +93,10 @@ impl Scratch {
             .collect()
     }
 
+    /// What the stand-in read from the file its prompt pointed to, or nothing.
+    pub(crate) fn read(&self) -> String {
+        fs::read_to_string(self.stand_in.join("read.md")).unwrap_or_default()
+    }
     /// A process in the working directory, with the stand-in in place of Copilot.
     fn process(&self, program: &str) -> Command {
         let mut process = Command::new(program);

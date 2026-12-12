@@ -88,6 +88,52 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     assert_eq!(status["budget"], budget);
 }
 
+/// Windows limits a command line to 32,767 characters, and a step's prompt with its repair
+/// tasks can be longer. A long prompt goes to a file in the attempt's directory, in a directory
+/// the agent may read, and Copilot gets a short prompt that points to it. The dispatch report
+/// names the file, so the attempt's record says where the prompt went.
+pub(crate) fn long_prompt_goes_to_a_file() {
+    let scratch = Scratch::new("long");
+    let filler = "Keep every scenario's evidence. ".repeat(1_250);
+    scratch.prompt(&format!(
+        "Plan the work for `{{input:scope}}`.\n\n{filler}\n"
+    ));
+    scratch.answer(&json!({ "output": PLAN, "nano": 30_000_000_000_u64 }));
+    let out = scratch.run("long", &["--credits-per-unit", "10"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let calls = scratch.calls();
+    assert_eq!(calls.len(), 1);
+    let args = &calls[0];
+    let given = value(args, "-p");
+    assert!(
+        given.len() < 1_000,
+        "Copilot got {} characters",
+        given.len()
+    );
+    assert!(given.ends_with(REPLY), "{given}");
+    let file = Path::new(given.split('`').nth(1).unwrap());
+    let full = fs::read_to_string(file).unwrap();
+    assert!(full.starts_with("Plan the work for `"), "{}", &full[..80]);
+    assert!(full.contains(filler.trim_end()));
+    assert!(full.ends_with(&format!("\n\n{REPLY}")));
+    // The agent reads the file through a directory it was given.
+    assert_eq!(scratch.read(), full);
+
+    let dir = Path::new(value(args, "--usage-output-file"))
+        .parent()
+        .unwrap();
+    assert!(same(file.parent().unwrap().parent().unwrap(), dir));
+    let added = values(args, "--add-dir");
+    assert!(
+        !added.iter().any(|path| same(Path::new(path), dir)),
+        "{added:?}"
+    );
+    let report = fs::read_to_string(dir.join("stdout.log")).unwrap();
+    let report: Value = serde_json::from_str(report.trim()).unwrap();
+    assert!(same(Path::new(report["prompt"].as_str().unwrap()), file));
+    assert_eq!(scratch.status("long")["status"], "complete");
+}
 /// Without a usage file, the dispatch program reports no spending, so the runner charges the
 /// step's whole reservation rather than an invented amount.
 pub(crate) fn missing_usage_charges_the_reservation() {

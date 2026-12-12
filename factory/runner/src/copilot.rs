@@ -4,7 +4,10 @@
 //! the order's prompt to the plugin agent the step names, limits the call to the step's
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports the AI credits
-//! the call used as the step's spending, which is all it writes to standard output. An order it
+//! the call used as the step's spending, which is all it writes to standard output. A prompt too
+//! long for a command line goes to `prompt/prompt.md` beside the order, which the agent may read,
+//! and Copilot gets a short prompt that points to it; the report then names the file as
+//! `prompt`. An order it
 //! refuses before Copilot starts reports `{"started": false, "reason": ...}` instead, so the
 //! runner counts no attempt. Every option
 //! it doesn't know goes to Copilot unchanged. `--model-for <agent>=<model>` gives one agent its
@@ -35,6 +38,11 @@ const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir
 /// The sentence after the prompt that says how the agent returns its result. Agents return
 /// results rather than write files, and some have no tool that writes one.
 const REPLY: &str = "When you finish, end your reply with the JSON object, with nothing after it.";
+
+/// The longest prompt, in characters, given to Copilot as an argument. Windows limits a whole
+/// command line to 32,767 UTF-16 units, quoting can double an argument's length, and the other
+/// arguments need room, so a longer prompt goes to a file.
+const INLINE: usize = 12_000;
 
 /// Copilot reports AI credits in billionths.
 const NANO: u64 = 1_000_000_000;
@@ -70,6 +78,8 @@ struct Call {
     output: PathBuf,
     /// The step's spending reservation, in the runner's units.
     reserved: u64,
+    /// The file that holds the prompt, when it's too long to give as an argument.
+    prompt: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -114,7 +124,10 @@ fn main() -> ExitCode {
         ));
         call.reserved
     });
-    report(&json!({ "spent": spent }));
+    match &call.prompt {
+        Some(prompt) => report(&json!({ "spent": spent, "prompt": prompt })),
+        None => report(&json!({ "spent": spent })),
+    }
     if let Some(failure) = failure {
         warn(&failure);
         return ExitCode::FAILURE;
@@ -234,12 +247,13 @@ fn call(options: &Options) -> Result<Call, String> {
     let name = manifest["name"]
         .as_str()
         .ok_or("the plugin manifest has no `name`")?;
-    let dir = options.order.parent().unwrap_or(Path::new("."));
+    let dir = current.join(options.order.parent().unwrap_or(Path::new(".")));
     let usage = dir.join("usage.json");
+    let (prompt, file) = given(&format!("{}\n\n{REPLY}", prompt.trim_end()), &dir)?;
 
     let mut args: Vec<OsString> = vec![
         "-p".into(),
-        format!("{}\n\n{REPLY}", prompt.trim_end()).into(),
+        prompt.into(),
         "--agent".into(),
         format!("{name}:{}", agent.to_lowercase()).into(),
         "--plugin-dir".into(),
@@ -253,7 +267,11 @@ fn call(options: &Options) -> Result<Call, String> {
         "--log-dir".into(),
         dir.join("copilot-logs").into(),
     ];
-    for added in reachable(&order) {
+    let file_dir = file
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    for added in reachable(&order).into_iter().chain(file_dir) {
         args.push("--add-dir".into());
         args.push(added.into());
     }
@@ -271,7 +289,28 @@ fn call(options: &Options) -> Result<Call, String> {
         reply: dir.join("reply.md"),
         output,
         reserved,
+        prompt: file,
     })
+}
+
+/// The prompt to give Copilot as an argument: `prompt` itself, or, when it's longer than
+/// `INLINE`, a short prompt that points to `prompt/prompt.md` in `dir`, which holds it, with that
+/// file.
+fn given(prompt: &str, dir: &Path) -> Result<(String, Option<PathBuf>), String> {
+    if prompt.chars().count() <= INLINE {
+        return Ok((prompt.to_owned(), None));
+    }
+    let file = dir.join("prompt").join("prompt.md");
+    file.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&file, prompt))
+        .map_err(|error| format!("cannot write the prompt to `{}`: {error}", file.display()))?;
+    let pointer = format!(
+        "Your instructions are too long for a command line, so they are in the file `{}`. \
+         Read that whole file first, and follow it as your prompt.\n\n{REPLY}",
+        file.display()
+    );
+    Ok((pointer, Some(file)))
 }
 
 /// The directories the agent reads beyond the working directory: each input directory, or the
