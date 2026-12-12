@@ -171,7 +171,7 @@ Each resource reads back in two forms. `resource` is the resource as Microsoft G
 
 ### Subscriptions
 
-The `subscriptions` key holds the subscriptions that Azure Resource Manager lists, in the `Subscription` shape of the [Microsoft.Resources 2022-12-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json). They live in the same directory as the tenant, so the subscriptions that `tenant import`, the management API, and the portal manage are the ones a provider reads with `Directory::subscriptions()` and `Directory::subscription(id)`.
+The `subscriptions` key holds the tenant's subscriptions, in the `Subscription` shape of the [Microsoft.Resources 2022-12-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json). They live in the same directory as the tenant, so every provider that reads the tenant sees the subscriptions that `tenant import` and the management API manage.
 
 ```json
 "subscriptions": [
@@ -192,9 +192,12 @@ A subscription takes the properties the specification publishes: `id`, `subscrip
 - `id`, when given, is `/subscriptions/<subscriptionId>`. Azure Double fills it when the document leaves it out.
 - `tenantId`, when given, is the tenant the document creates. Azure Double fills it when the document leaves it out.
 - `state` is one of `Enabled`, `Warned`, `PastDue`, `Disabled`, and `Deleted`, the values the specification lists. When the document leaves it out, Azure Double uses `Enabled`, the state of an active subscription in [Azure subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states) and in each example of the specification. The specification sets no default.
-- `spendingLimit` is one of `On`, `Off`, and `CurrentPeriodOff`. Azure Double fills no other property.
+- `spendingLimit` is one of `On`, `Off`, and `CurrentPeriodOff`.
+
+Azure Double fills no other property.
 
 Each subscription reads back with the same `resource` and `document`. Two imports into different tenants that run at the same moment can both add the same `subscriptionId`; `Directory::subscription(id)` then returns the one in the tenant with the lowest ID.
+
 ## Fault rules
 
 A *fault rule* makes Azure Double answer chosen requests with an error before any provider sees them, so a test can check how a client copes. Every instance has fault rules; no provider declares them. A rule names:
