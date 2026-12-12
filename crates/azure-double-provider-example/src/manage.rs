@@ -1,7 +1,7 @@
-//! The example provider's management operations, which list, show, set, and delete the items in
-//! its store. They exist to test the management API.
+//! The example provider's management operations, which list, show, set, import, and delete the
+//! items in its store. They exist to test the management API.
 
-use azure_double_provider::http::Method;
+use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::serde_json::{Map, Value};
 use azure_double_provider::{
     Field, Kind, Manage, ManagementError, Operation, Output, Record, Reply,
@@ -11,6 +11,7 @@ use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
 const LIST: &str = "item-list";
 const SHOW: &str = "item-show";
 const SET: &str = "item-set";
+const IMPORT: &str = "item-import";
 const DELETE: &str = "item-delete";
 
 const NAME: Field = Field {
@@ -29,7 +30,14 @@ const VALUE: Field = Field {
 
 const ITEM: &[Field] = &[NAME, VALUE];
 
-/// The four operations, in the order the reference, the help, and the portal list them.
+const ITEMS: Field = Field {
+    name: "items",
+    kind: Kind::Document,
+    required: true,
+    summary: "The items to create, as a JSON object that maps each name to its value, such as {\"alpha\": \"blue\"}.",
+};
+
+/// The operations, in the order the reference, the help, and the portal list them.
 pub(crate) fn operations() -> Vec<Operation> {
     vec![
         Operation {
@@ -63,6 +71,16 @@ pub(crate) fn operations() -> Vec<Operation> {
             output: Output::Item(ITEM),
         },
         Operation {
+            id: IMPORT,
+            summary: "Create several example items at once from a JSON file.",
+            noun: "example item",
+            verb: "import",
+            method: Method::POST,
+            path: "/example/items",
+            input: &[ITEMS],
+            output: Output::List(ITEM),
+        },
+        Operation {
             id: DELETE,
             summary: "Delete an example item at the version you read.",
             noun: "example item",
@@ -84,6 +102,9 @@ pub(crate) fn run(items: &Store<String>, call: &Manage<'_>) -> Result<Reply, Man
             .map(|(name, item)| record(name, &item.value, item.version))
             .collect();
         return Ok(Reply::List(records));
+    }
+    if call.operation == IMPORT {
+        return import(items, call);
     }
     let name = call.text(NAME.name).unwrap_or_default();
     check_name(name)?;
@@ -119,6 +140,65 @@ pub(crate) fn run(items: &Store<String>, call: &Manage<'_>) -> Result<Reply, Man
             Ok(Reply::Nothing)
         }
     }
+}
+
+/// Creates every item in the document, or none when one is invalid or already exists. The store
+/// has no transaction across items, so an item that another call creates while the import runs
+/// stops it, and the error names the items it already created.
+fn import(items: &Store<String>, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+    if call.if_match.is_some() {
+        return Err(ManagementError::invalid_input(
+            "'azure-double example item import' only creates items, so it takes no If-Match. To change an item, run 'azure-double example item set --name <name> --value <text> --if-match <etag>'.",
+        ));
+    }
+    let empty = Map::new();
+    let document = call.document(ITEMS.name).unwrap_or(&empty);
+    let mut entries = Vec::new();
+    for (name, value) in document {
+        check_name(name)?;
+        let Some(value) = value.as_str() else {
+            return Err(ManagementError::invalid_input(format!(
+                "Item '{name}' needs a text value in the file, such as \"{name}\": \"blue\"."
+            )));
+        };
+        if let Some(current) = items.get(name) {
+            return Err(taken(name, current.version, &[]));
+        }
+        entries.push((name.as_str(), value));
+    }
+    let mut records = Vec::new();
+    let mut created = Vec::new();
+    for (name, value) in entries {
+        let version = items
+            .put(name, value.to_owned(), Precondition::Absent)
+            .map_err(|failed| {
+                let current = failed.current.unwrap_or_else(|| Version::new(0));
+                taken(name, current, &created)
+            })?;
+        created.push(name);
+        records.push(record(name, value, version));
+    }
+    Ok(Reply::List(records))
+}
+
+/// The error for an import that names an item that already exists.
+fn taken(name: &str, version: Version, created: &[&str]) -> ManagementError {
+    let outcome = if created.is_empty() {
+        "so the import created nothing".to_owned()
+    } else {
+        format!(
+            "so the import stopped after creating {}",
+            created.join(", ")
+        )
+    };
+    ManagementError::new(
+        StatusCode::CONFLICT,
+        "AlreadyExists",
+        format!(
+            "Item '{name}' already exists, {outcome}. Leave it out of the file, or change it with 'azure-double example item set --name {name} --value <text> --if-match {}'.",
+            version.get()
+        ),
+    )
 }
 
 fn record(name: &str, value: &str, version: Version) -> Record {
@@ -238,6 +318,35 @@ mod tests {
         assert_eq!(
             run(&items, &call(LIST, &Map::new(), None)),
             Ok(Reply::List(Vec::new()))
+        );
+    }
+
+    #[test]
+    fn an_import_creates_every_item_or_none() {
+        let items = Store::new();
+        let alpha = input(json!({ "name": "alpha", "value": "blue" }));
+        run(&items, &call(SET, &alpha, None)).expect("the set creates");
+        let taken = input(json!({ "items": { "beta": "red", "alpha": "x" } }));
+        let error = run(&items, &call(IMPORT, &taken, None)).expect_err("alpha exists");
+        assert_eq!((error.code, error.status.as_u16()), ("AlreadyExists", 409));
+        assert!(
+            error.message.contains("created nothing"),
+            "{}",
+            error.message
+        );
+        assert!(items.get("beta").is_none());
+        let bad = input(json!({ "items": { "gamma": 5 } }));
+        let error = run(&items, &call(IMPORT, &bad, None)).expect_err("not text");
+        assert_eq!(error.code, "InvalidInput");
+        let error = run(&items, &call(IMPORT, &bad, Some(1))).expect_err("no If-Match");
+        assert_eq!(error.code, "InvalidInput");
+        let fresh = input(json!({ "items": { "beta": "red", "gamma": "gold" } }));
+        assert_eq!(
+            run(&items, &call(IMPORT, &fresh, None)),
+            Ok(Reply::List(vec![
+                record("beta", "red", Version::new(2)),
+                record("gamma", "gold", Version::new(3)),
+            ]))
         );
     }
 
