@@ -140,10 +140,13 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 
 /// Where a route is served.
 ///
-/// Each host is one service on the loopback address. A client reaches each Azure service at its
-/// own endpoint, so each service has its own listener, and a route is served only for its host.
-/// HTTPS services whose origins give the same port share one listener, which sends each request
-/// to the host whose name the request targets. `azure-double start` runs every host;
+/// Each host is one service on its own listener. Every listener but the managed identity
+/// listener listens on the loopback address `127.0.0.1`; the managed identity listener listens on
+/// the address in its origin, a loopback address or `169.254.169.254`. A client reaches each
+/// Azure service at its own endpoint, so each service has its own listener, and a route is served
+/// only for its host. HTTPS services whose origins give the same port share one listener, which
+/// sends each request to the host whose name the request targets. `azure-double start` runs every
+/// host but [`Host::ManagedIdentity`], which it runs only when given that listener's origin;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -166,7 +169,23 @@ pub enum Host {
     /// `https://*.vault.azure.net`, so a provider tells the vaults apart by the request's `Host`
     /// header.
     KeyVault,
+    /// The managed identity endpoint, which gives code running in Azure tokens for the identity
+    /// Azure assigns it. It serves the Azure Instance Metadata Service (IMDS) token path,
+    /// [`IMDS_TOKEN_PATH`], which released clients reach at `http://169.254.169.254`, and the
+    /// App Service token path, [`APP_SERVICE_TOKEN_PATH`], which they reach at the URL in
+    /// `IDENTITY_ENDPOINT`. Before a provider sees a token request, the listener checks that an
+    /// App Service request's `X-IDENTITY-HEADER` header carries the `IDENTITY_HEADER` secret and
+    /// that an IMDS request carries the `Metadata: true` header.
+    ManagedIdentity,
 }
+
+/// The path of the IMDS token endpoint, which Microsoft documents at
+/// `http://169.254.169.254/metadata/identity/oauth2/token`.
+pub const IMDS_TOKEN_PATH: &str = "/metadata/identity/oauth2/token";
+
+/// The path of the App Service token endpoint that `azure-double start` reports in
+/// `IDENTITY_ENDPOINT`: `/MSI/token`, as App Service's REST endpoint reference shows it.
+pub const APP_SERVICE_TOKEN_PATH: &str = "/MSI/token";
 
 impl Host {
     /// Every host, in the order `azure-double start` lists their endpoints.
@@ -176,6 +195,7 @@ impl Host {
         Self::Authority,
         Self::Graph,
         Self::KeyVault,
+        Self::ManagedIdentity,
     ];
 
     /// The host's name, as `azure-double start --output json` names its endpoint and as
@@ -188,6 +208,7 @@ impl Host {
             Self::Authority => "authority",
             Self::Graph => "graph",
             Self::KeyVault => "keyVault",
+            Self::ManagedIdentity => "managedIdentity",
         }
     }
 

@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use azure_double_provider::{Host, usage_error};
 use azure_double_tls::host_matches;
 
+use super::managed_identity::{self, HttpOrigin};
 use super::origin::{HostCertificateFiles, HttpsOrigin};
 use super::{AUTHORITY_DISCOVERY_HOST, Arguments, HELP_COMMAND, SERVICES, usage_problem};
 
@@ -29,21 +30,60 @@ pub(super) struct Plan {
     /// The option that chose each service's port, for messages, in [`SERVICES`] order.
     pub(super) chosen_by: Vec<&'static str>,
     pub(super) host_certificates: Vec<HostCertificateFiles>,
+    /// The managed identity listener's origin, when it runs. Its listener follows `listeners`.
+    pub(super) managed_identity: Option<HttpOrigin>,
+    /// The App Service secret the operator chose, if any.
+    pub(super) identity_header: Option<String>,
     pub(super) json: bool,
     /// The file `--request-log` names, if any.
     pub(super) request_log: Option<PathBuf>,
 }
 
+/// Checks the arguments and plans the listeners, as [`plan_services`] does, then adds the managed
+/// identity listener when an origin asks for it. That listener has a port of its own, and the
+/// App Service secret option needs it.
+pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
+    let managed_identity = arguments.managed_identity.take();
+    let identity_header = arguments.identity_header.take();
+    if identity_header.is_some() && managed_identity.is_none() {
+        return Err(usage_problem(&format!(
+            "{} needs the {} listener. Choose its origin with {}.",
+            managed_identity::HEADER_OPTION,
+            managed_identity::LISTENER,
+            managed_identity::ORIGIN_OPTION
+        )));
+    }
+    let mut plan = plan_services(arguments)?;
+    if let Some(origin) = &managed_identity
+        && let Some(other) = plan
+            .listeners
+            .iter()
+            .find(|listener| origin.port != 0 && listener.port == origin.port)
+    {
+        let problem = format!(
+            "{} and {} both choose port",
+            plan.chosen_by[other.services[0]],
+            managed_identity::ORIGIN_OPTION
+        );
+        let port = OsString::from(origin.port.to_string());
+        return Err(usage_error(&problem, &port, HELP_COMMAND));
+    }
+    plan.managed_identity = managed_identity;
+    plan.identity_header = identity_header;
+    Ok(plan)
+}
+
 /// Checks that the arguments name one port for each service and a certificate for each HTTPS
 /// host, then puts each service on its own listener, except that HTTPS services with the same
-/// port and different hosts share one.
-pub(super) fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
+/// port and different hosts share one. The plan it returns has no managed identity listener.
+fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let Arguments {
         ports,
         origins,
         host_certificates,
         json,
         request_log,
+        ..
     } = arguments;
     let (origin_options, origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) = origins
         .into_iter()
@@ -131,6 +171,8 @@ pub(super) fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         listener_of,
         chosen_by,
         host_certificates,
+        managed_identity: None,
+        identity_header: None,
         json,
         request_log,
     })
