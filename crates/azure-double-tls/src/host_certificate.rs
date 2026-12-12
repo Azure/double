@@ -137,6 +137,13 @@ impl HostCertificate {
     pub(crate) fn certified_key(&self) -> &Arc<CertifiedKey> {
         &self.key
     }
+
+    /// The certificates that follow the first in the file, DER encoded, in file order: the
+    /// issuers of the certificate, which an operator adds so that Azure Double trusts them too.
+    #[must_use]
+    pub fn issuers_der(&self) -> &[CertificateDer<'static>] {
+        &self.key.cert[1..]
+    }
 }
 
 /// Reads every PEM certificate in a file, leaf first.

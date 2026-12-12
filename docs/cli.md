@@ -516,6 +516,23 @@ When the command can't create or read the installation root, or can't load a hos
 Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot read graph.pem: I/O error: No such file or directory (os error 2)
 ```
 
+#### What Azure Double trusts
+
+Azure Double's own services, such as an emulator that reads the sign-in authority's signing keys to check a token, call HTTPS servers with no trust setting of their own. Every service trusts the same things, and nothing else, not even the system trust store:
+
+- The installation root, which issues the certificates for `localhost` that the listeners present, as [Manage the installation root](#manage-the-installation-root) describes.
+- Each certificate given with `--host-certificate`, for the names it lists. A server that presents exactly that certificate is trusted, whoever issued it, such as a test issuer outside Azure Double that presents the same certificate at `localhost`.
+- Each certificate that follows the first in a `--host-certificate` certificate file. To add a root, put it after the host certificate in that file. Every service then trusts any server certificate that root issued, on any port, including servers outside Azure Double.
+
+A service refuses any other server during the TLS handshake, before it sends a request. Azure Double reads these files and the installation root when `start` runs, so a change, such as `azure-double certificate rotate`, applies at the next start. When every listener serves plain HTTP, Azure Double records nothing to trust, and a service refuses every HTTPS server.
+
+In this run, `graph.pem` holds the certificate for `graph.microsoft.com` and then `run-root.pem`, the test run's root that issued it. Every service now trusts the installation root, the certificate for `graph.microsoft.com`, and every certificate that `run-root.pem` issued:
+
+```console
+# cat graph-leaf.pem run-root.pem > graph.pem
+# azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
+```
+
 #### Share a port among HTTPS services
 
 Released clients reach Microsoft Graph at `https://graph.microsoft.com` and each vault at `https://<vault>.vault.azure.net`, so both need port 443. HTTPS services whose origins give the same port share one listener on that port. Each service on it needs its own host. A plain-HTTP listener can't use the port, and port `0` is never shared, because the operating system chooses a different port for each listener.

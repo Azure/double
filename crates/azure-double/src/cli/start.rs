@@ -544,7 +544,7 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
         .map(|listener| {
             let first = listener.services[0];
             let transport = match (&plan.origins[first], &resolver) {
-                (Some(_), Some((resolver, root, certificates))) => {
+                (Some(_), Some((resolver, roots, certificates))) => {
                     let hosts = https_hosts(plan, &listener.services);
                     let names = hosts.iter().map(|(_, name)| name.clone());
                     let config = server_config(Arc::new(resolver.for_names(names)))
@@ -552,7 +552,7 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                     Transport::Https {
                         hosts,
                         tls: server::tls_acceptor(config),
-                        root: root.clone(),
+                        roots: roots.clone(),
                         certificates: certificates.clone(),
                     }
                 }
@@ -607,12 +607,13 @@ fn is_local_name(name: &str) -> bool {
 }
 
 /// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
-/// root, and each operator's certificate, with the installation root's DER and each operator's
-/// name and certificate DER, which [`Origins::fetch`] trusts for that name. The first HTTPS
-/// listener creates the installation root. An `Err` holds the message that explains why HTTPS
-/// can't start.
-/// A resolver, the installation root's DER, and each operator's name and certificate DER.
-type Resolver = (HostResolver, Vec<u8>, Vec<(String, Vec<u8>)>);
+/// root, and each operator's certificate, with the roots every provider trusts and each operator's
+/// name and certificate DER, which a provider trusts for the names it lists. The roots are the
+/// installation root and each certificate that follows the first in an operator's file. The first
+/// HTTPS listener creates the installation root. An `Err` holds the message that explains why
+/// HTTPS can't start.
+/// A resolver, the DER of each root to trust, and each operator's name and certificate DER.
+type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
 
 fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<Resolver, String> {
     let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
@@ -637,11 +638,16 @@ fn load_resolver(
         .iter()
         .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
         .collect();
-    Ok((
-        HostResolver::new(leaf, hosts)?,
-        root.certificate_der().to_vec(),
-        certificates,
-    ))
+    let mut roots = vec![root.certificate_der().to_vec()];
+    for issuer in hosts.iter().flat_map(HostCertificate::issuers_der) {
+        if !roots
+            .iter()
+            .any(|known| known.as_slice() == issuer.as_ref())
+        {
+            roots.push(issuer.to_vec());
+        }
+    }
+    Ok((HostResolver::new(leaf, hosts)?, roots, certificates))
 }
 
 /// The message that explains why HTTPS can't start.
