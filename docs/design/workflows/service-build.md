@@ -18,3 +18,21 @@ The [service-build workflow](../../../factory/workflows/service-build.yaml) runs
 | Publish results | Record the tested commit, versions, required count, outcomes, and gaps, and include the service's page and screenshots in the change. Hand the result to the caller for [delivery](README.md#from-a-request-to-a-stack). |
 
 **Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../factory.md#building-a-service) shows the same sequence.
+
+## Document a finished run
+
+A service-build run whose pinned workflow predates the write-service-docs step finishes without a service page. Its page is written afterwards by a separate one-step run, [`service-docs.yaml`](../../../factory/workflows/service-docs.yaml), in the same state folder. That run dispatches the production prompt and applies the production check, so the page meets the same rules as one written in a full run.
+
+1. Commit the current `factory/workflows/`, `factory/schemas/`, `factory/prompts/`, and `docs/services/services.yaml` to the finished run's working-directory branch, so the runner finds the docs prompt and schema there and the check and `prompts --coverage-matrix` resolve each provider through the registry. Build `prompts` from a commit that contains the write-service-docs check, not from the finished run's older check source, and put it on `PATH`. An older `prompts` checks only the page's schema.
+2. Run `runner status --state STATE --run RUN`. For each of select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, and run-acceptance, take the `output` of the last `results[]` entry for that step with `passed: true`. The path is relative to `STATE`.
+3. Start the docs run under a new run name:
+
+   ```text
+   runner run --state STATE --run RUN-docs --workflow factory/workflows/service-docs.yaml --budget UNITS --workdir DIR \
+     --input select-scope=STATE/OUTPUT --input discover-behavior=STATE/OUTPUT \
+     --input write-and-validate-scenarios=STATE/OUTPUT --input build-the-fake=STATE/OUTPUT \
+     --input run-acceptance=STATE/OUTPUT -- PROGRAM [ARG]...
+   ```
+
+   A page that fails the check returns to the step within its attempt limit, as in a full run. A provider missing from the service registry is a blocker for the agent to report. If the provider's page is added in a later pull request of the same stack, `prompts --service-links docs/services` checks the link when that pull request runs CI. The agent never writes a placeholder page.
+4. When the docs run completes, commit the page and its images, then record the commit on the finished run with `runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit COMMIT`. The page ships in the same pull request as the emulator change.

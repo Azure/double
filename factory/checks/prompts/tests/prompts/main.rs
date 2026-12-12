@@ -379,6 +379,10 @@ const TESTS: &[(&str, fn())] = &[
         "unrun_authorization_holds_the_production_run",
         walk::unrun_authorization_holds_the_production_run,
     ),
+    (
+        "finished_run_gets_its_docs_from_its_record",
+        walk::finished_run_gets_its_docs_from_its_record,
+    ),
 ];
 
 fn main() -> ExitCode {
