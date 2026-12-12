@@ -23,7 +23,7 @@ To reproduce them, run `azure-double portal start --port 0`, open its reported U
 3. The current page has a tinted background and a bar on its left edge. Screen readers announce it as the current page.
 4. The **Test double** notice appears on every page. Screen readers announce it as a note named Test double.
 5. The heading names the page.
-6. **Services** is the place for installed services. Azure Double has no installable services yet, so the section says **No services installed**.
+6. **Services** lists the areas of the management operations the running instance declares, such as **Tenant** and **Fault**, each with its number of operations, and links to the [Management](#management) page. It says **No services installed** only when the instance declares no operation.
 7. **Local runtime** shows the responding version, loopback address, and available CLI capability.
 
 Select **About** to open the About page. The navigation marks **About** as the current page.
@@ -51,7 +51,7 @@ The **Management** page lists every management operation the running instance de
 
 A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count.
 
-The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. Its command takes each header as a repeated `--header name=value` instead, but **Command** shows a JSON file for it, because the operation listing describes it the same way as a JSON document input. Copy the command and replace that option before you run it.
+The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. **Command** shows each header as its own `--header name=value`, which is what `azure-double fault set` takes, and **Run** refuses text that isn't such an object before sending anything.
 
 ### Directory
 
@@ -107,11 +107,11 @@ The **Faults** page sets rules that make a listener answer the next matching req
 
 Each refused request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
 
-The header field's command takes each header as `--header name=value`. See the note under [Management](#management).
+**Command** shows each answer header as its own `--header name=value`, which is what `azure-double fault set` takes.
 
 ### Portal actions and their commands
 
-Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, and the request log's `<host>`, `<status>`, `<time>`, and `<count>` stand for the values the page fills in; the page shows the exact command.
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, and `<count>` stand for the values the page fills in; the page shows the exact command.
 
 | Page | Portal action | Request | Command |
 |---|---|---|---|
@@ -119,7 +119,7 @@ Each portal action sends the request in the **Request** column, which is the req
 | Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count>` |
 | Directory | Open the page, or choose a **Tenant** | `GET /api/management/tenants`, then the collection lists in the next row | `azure-double tenant list`, then the next row's command |
 | Directory | Choose a **Collection** | `GET /api/management/tenants/{tenant}/{collection}`, for the chosen collection and for the users, groups, and service principals that the editors offer | `azure-double tenant resource list --tenant <tenant> --collection users` |
-| Directory | Open a resource's address, such as a user principal name link | `GET /api/management/tenants`, then `GET /api/management/tenants/{tenant}/{collection}` for the address's tenant and collection; the editor starts from the listed item | `azure-double tenant resource show --tenant <tenant> --collection users --id <id>` |
+| Directory | Open a resource's address, such as a user principal name link | `GET /api/management/tenants`, then `GET /api/management/tenants/{tenant}/{collection}` for the address's tenant and collection; the editor starts from the listed item | `azure-double tenant list`, then `azure-double tenant resource list --tenant <tenant> --collection users` |
 | Directory | **Import** | `POST /api/management/tenants` | `azure-double tenant import --document tenant.json` |
 | Directory | **New**, then **Save** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json` |
 | Directory | **Edit**, then **Save** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` with `If-Match` | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json --if-match <version>` |
@@ -128,11 +128,11 @@ Each portal action sends the request in the **Request** column, which is the req
 | Directory | **Delete tenant** | `GET /api/management/tenants/{tenant}`, then `DELETE /api/management/tenants/{tenant}` with `If-Match` | `azure-double tenant show --tenant <tenant>`, then `azure-double tenant delete --tenant <tenant> --if-match <version>` |
 | Directory | **Undo** after **Delete tenant** | `POST /api/management/tenants` with the deleted tenant's document | `azure-double tenant import --document tenant.json` |
 | Faults | Open the page, or **Refresh** | `GET /api/management/faults` | `azure-double fault list` |
-| Faults | **Save rule** | `PUT /api/management/faults/{name}`, with `If-Match` when **Version (if-match)** is filled in | `azure-double fault set --name <name> --path '/v1.0/users/*' --count 3 --retry-after 2`, with `--if-match <version>` to replace a rule |
+| Faults | **Save rule** | `PUT /api/management/faults/{name}`, with `If-Match` when **Version (if-match)** is filled in | `azure-double fault set --name <name> --path '/v1.0/users/*' --count 3 --retry-after 2`, with `--header <header>=<value>` for each answer header and `--if-match <version>` to replace a rule |
 | Faults | **Edit** | `GET /api/management/faults/{name}` | `azure-double fault show --name <name>` |
 | Faults | **Delete** | `GET /api/management/faults/{name}`, then `DELETE /api/management/faults/{name}` with `If-Match` | `azure-double fault show --name <name>`, then `azure-double fault delete --name <name> --if-match <version>` |
 
-The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses; `azure-double management reference --output json` prints the same listing. After a change, the page reads its lists again with the list requests above.
+The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Services**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
 
 ## Use the keyboard
 
@@ -160,20 +160,20 @@ The portal follows the operating system's light or dark setting and has no theme
 
 In the dark theme, the page keeps the light theme's layout and markers on darker backgrounds.
 
-![Portal Overview page in the dark theme, with callouts on the current page, the test-double notice, and the empty Services section.](images/portal-overview-dark-1280.png)
+![Portal Overview page in the dark theme, with callouts on the current page, the test-double notice, and the Services section.](images/portal-overview-dark-1280.png)
 
 1. The current page keeps its tinted background and the bar on its left edge.
 2. The **Test double** notice has a dark blue background and a bright left border.
-3. The empty **Services** section has a dashed border on a slightly lighter background.
+3. **Services** lists the declared areas, and **Open Management** is underlined in the dark theme's link color.
 
 In a contrast theme, the browser's forced-colors mode replaces every color with one the theme sets and removes the background tints. Borders take the tints' place, so each part still stands out.
 
-![Portal Overview page in a light contrast theme, with callouts on the top bar line, current page, notice, and empty Services section.](images/portal-overview-high-contrast-1280.png)
+![Portal Overview page in a light contrast theme, with callouts on the top bar line, current page, notice, and Services section.](images/portal-overview-high-contrast-1280.png)
 
 1. A line separates the top bar from the page.
 2. The bar on the current page's left edge uses the theme's highlight color.
 3. The **Test double** notice keeps its left border.
-4. The empty **Services** section keeps its dashed border.
+4. **Services** lists the same areas, and **Open Management** is underlined in the theme's link color.
 
 Focus outlines are 2 pixels wide in every theme. In a contrast theme, the browser chooses their color.
 
