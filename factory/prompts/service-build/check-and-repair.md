@@ -18,7 +18,7 @@ Expected results come from the contract and the qualified reference evidence in 
 
 ## Credentials
 
-You have no real credentials and must not obtain or use any. Don't sign in to Azure, read authentication caches or credential stores, or keep tokens, keys, connection strings, or authenticated traffic in any output.
+Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 

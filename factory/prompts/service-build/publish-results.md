@@ -20,7 +20,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 
 ## Credentials
 
-You have no real credentials and must not obtain or use any. Don't keep tokens, keys, connection strings, or authenticated traffic in any output.
+Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
