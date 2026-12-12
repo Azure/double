@@ -9,11 +9,16 @@
     "package": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["command", "result", "image"],
+      "required": ["command", "result", "image", "suite"],
+      "x-required-from-contract": { "2": ["suite"] },
       "properties": {
         "command": { "$ref": "common.schema.json#/$defs/text" },
         "result": { "enum": ["passed", "failed"] },
-        "image": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        "image": { "type": "string", "pattern": "^(sha256:)?[0-9a-f]{64}$" },
+        "suite": {
+          "description": "The acceptance suite file, relative to the service worktree, that names the required scenarios and the released clients that run them.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
       }
     },
     "seed": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
@@ -49,12 +54,17 @@
     "faulty_examples": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["constants", "ignored-updates", "shared-tenant", "authorize-all"],
+      "required": ["constants", "ignored-updates", "shared-tenant", "authorize-all", "forged-tokens"],
+      "x-required-from-contract": { "2": ["forged-tokens"] },
       "properties": {
         "constants": { "$ref": "#/$defs/faulty" },
         "ignored-updates": { "$ref": "#/$defs/faulty" },
         "shared-tenant": { "$ref": "#/$defs/faulty" },
-        "authorize-all": { "$ref": "#/$defs/faulty" }
+        "authorize-all": { "$ref": "#/$defs/faulty" },
+        "forged-tokens": {
+          "description": "A fake that issues tokens its served jwks_uri doesn't verify: unsigned, or signed with a key the JWKS doesn't hold. A released client that verifies signatures rejects them.",
+          "$ref": "#/$defs/faulty"
+        }
       }
     },
     "repairs": {
@@ -77,10 +87,16 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["result", "failing"],
+          "required": ["result", "failing", "image"],
+          "x-required-from-contract": { "2": ["image"] },
           "properties": {
             "result": { "$ref": "common.schema.json#/$defs/outcome" },
-            "failing": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } }
+            "failing": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } },
+            "image": {
+              "description": "The faulty fake's image digest. run-acceptance runs the suite against it and requires it rejected.",
+              "type": "string",
+              "pattern": "^(sha256:)?[0-9a-f]{64}$"
+            }
           }
         },
         {

@@ -1,29 +1,93 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Acceptance report for the packaged product and released clients",
+  "description": "The report factory/checks/acceptance writes. The check also records the suite, pack, trace, run, engine, inventory, and destinations; this schema names the fields the workflow reads.",
   "type": "object",
-  "additionalProperties": false,
-  "required": ["image", "clients", "required", "passed", "failed", "skipped", "errors", "cases"],
+  "required": ["product", "clients", "required", "passed", "failed", "skipped", "errors", "missing", "excluded", "scenarios", "accepted", "reasons"],
   "properties": {
-    "image": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } },
+    "product": {
+      "description": "The packaged product's image digest.",
+      "type": "string",
+      "pattern": "^(sha256:)?[0-9a-f]{64}$"
+    },
+    "clients": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "image", "versions"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "image": { "$ref": "common.schema.json#/$defs/text" },
+          "versions": {
+            "description": "The released versions the client image contains, by package.",
+            "type": "object",
+            "additionalProperties": { "$ref": "common.schema.json#/$defs/text" }
+          }
+        }
+      }
+    },
     "required": { "$ref": "common.schema.json#/$defs/count" },
     "passed": { "$ref": "common.schema.json#/$defs/count" },
     "failed": { "$ref": "common.schema.json#/$defs/count" },
     "skipped": { "$ref": "common.schema.json#/$defs/count" },
     "errors": { "$ref": "common.schema.json#/$defs/count" },
-    "cases": {
+    "missing": { "$ref": "common.schema.json#/$defs/count" },
+    "excluded": { "$ref": "common.schema.json#/$defs/count" },
+    "scenarios": {
       "type": "array",
       "items": {
         "type": "object",
-        "additionalProperties": false,
-        "required": ["id", "outcome", "artifact"],
+        "required": ["id", "outcome"],
         "properties": {
-          "id": { "$ref": "common.schema.json#/$defs/id" },
-          "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
-          "artifact": { "$ref": "common.schema.json#/$defs/artifact" }
+          "id": { "$ref": "common.schema.json#/$defs/text" },
+          "outcome": {
+            "description": "passed, failed, skipped, missing, or error. A runner's unknown outcome appears as the runner gave it, and the check counts it as an error.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "detail": { "type": "string" },
+          "excluded": { "$ref": "common.schema.json#/$defs/text" },
+          "tests": {
+            "description": "The behavior tests the suite case ran for this scenario, as the build names them.",
+            "$ref": "common.schema.json#/$defs/texts"
+          }
         }
       }
-    }
+    },
+    "control": {
+      "description": "The same suite run against a control product that accepts and closes every connection. A required scenario that passes here never reached the product.",
+      "type": "object",
+      "required": ["run", "scenarios"],
+      "properties": {
+        "run": { "$ref": "common.schema.json#/$defs/text" },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "outcome"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/text" },
+              "outcome": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          }
+        }
+      }
+    },
+    "faulty": {
+      "description": "The same suite run against each faulty fake image, by example name. Each must be rejected.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["run", "accepted", "passed", "required"],
+        "properties": {
+          "run": { "$ref": "common.schema.json#/$defs/text" },
+          "accepted": { "type": "boolean" },
+          "passed": { "$ref": "common.schema.json#/$defs/count" },
+          "required": { "$ref": "common.schema.json#/$defs/count" }
+        }
+      }
+    },
+    "accepted": { "type": "boolean" },
+    "reasons": { "type": "array", "items": { "type": "string" } }
   }
 }

@@ -12,14 +12,14 @@ Prefer static evidence first: the contract and the client source. Then use publi
 ## 1. Read the published service contract
 
 - REST specification: for Azure services, find the operations in `Azure/azure-rest-api-specs`. Record the repository, the full 40-character commit SHA you read, the readme tag that selects the API version, every OpenAPI or TypeSpec file you used, and the repository license. For Microsoft Entra ID and Microsoft Graph, use the published protocol documentation and the Microsoft Graph metadata repository at a commit.
-- For each operation, record the operation ID, HTTP method, path, API version, whether it is a long-running operation (`x-ms-long-running-operation`), whether it is pageable (`x-ms-pageable`), and the `x-ms-examples` files. An example shows one response, not every response.
+- For each operation, record the operation ID, HTTP method, path, API version, whether it is a long-running operation (`x-ms-long-running-operation`), whether it is pageable (`x-ms-pageable`), and the `x-ms-examples` files. An example shows one response, not every response. Later steps match a scope operation to a discovered one by its operation ID, or else by the same method and path, so record the method and path exactly as the contract writes them. Where the protocol publishes no operation ID, as for the OAuth 2.0 and OpenID Connect endpoints, write `none: <description>` for the ID.
 - Documentation: read the Microsoft Learn pages for the operations. Record each page with its retrieval date, and keep the relevant text, because unversioned pages change.
 
 ## 2. Read the released clients' source and call shapes
 
 For each pinned client in `{input:select-scope}`:
 
-- Read the source at the release tag's commit, not the default branch. Record the repository, commit, and license.
+- Read the source at the release tag's commit, not the default branch. Record the repository as `owner/name` or its `https://github.com/` URL, the full commit, and the license. Later steps cite a file you read as `https://github.com/<owner>/<name>/blob/<commit>/<path>`, so list each file by its path in the repository.
 - Verify the dependency set with the package's lockfile and the registry's integrity hashes. Record the lockfile, how you verified integrity, and every resolved dependency version you analyzed.
 - Follow the selected operations into the reachable core, identity, transport, and generated-client code. List the files or modules you read in each group. Write `none: <reason>` for a group the client doesn't have.
 - Record each call shape: operation, method, path template, query parameters, headers, body, and the source file and line that builds it.
@@ -37,7 +37,17 @@ For each pinned client in `{input:select-scope}`:
 - Authentication: token acquisition (authority, tenant, scopes or resource, flow, cache behavior, and refresh) and challenges (`WWW-Authenticate` responses, claims challenges, continuous access evaluation, and the client's retry on a challenge). Cite both the protocol documentation and the client source.
 - Also record errors (envelope shape and codes the client maps to typed errors), retries (status codes, `Retry-After`, and limits), and polling (`Azure-AsyncOperation`, `Location`, terminal states). Each finding lists its sources.
 
-## 5. List every ambient condition
+## 5. Trace each chosen experience
+
+`{input:select-scope}` lists the experiences users will test and the choice made for each. For every experience whose choice is `emulate`, `local-runtime`, or `review-surface`, record in `experiences` the same `experience` text and the findings that show what a user observes. Each finding lists its sources.
+
+- `emulate`: the requests, responses, and state the surface exposes, from the contract and the client source.
+- `local-runtime`: what the double still owns around the runtime, such as the values the runtime reads from the platform and the endpoints it calls.
+- `review-surface`: what the side effect contains, so the double can record it for review where the portal, the CLI, and the API show it.
+
+For example, an Azure App Service build that emulates `az webapp deploy` records that the Azure CLI posts the zip package to the Kudu endpoint `https://<app>.scm.azurewebsites.net/api/publish?type=zip`, cites the CLI source at its release tag that builds the request, and cites [Deploy files to App Service](https://learn.microsoft.com/azure/app-service/deploy-zip) and the [Kudu REST API](https://github.com/projectkudu/kudu/wiki/REST-API). An application on the local runtime that reads `IDENTITY_ENDPOINT` records the request and response shape from the [managed identity REST endpoint reference](https://learn.microsoft.com/azure/app-service/overview-managed-identity#rest-endpoint-reference).
+
+## 6. List every ambient condition
 
 `docs/design/ambient-conditions.md` defines the conditions that change what a client observes. For each one, record its effect on the selected operations, or exactly `no effect found`, and the sources you checked:
 
@@ -51,7 +61,7 @@ For each pinned client in `{input:select-scope}`:
 - `device-state`: enrollment and compliance
 - `injected-signals`: timestamped metric samples
 
-## 6. Record gaps
+## 7. Record gaps
 
 List each question the sources don't settle in `gaps`, such as a response the specification omits, sources that disagree, or a recording that doesn't match the pinned versions.
 
@@ -61,4 +71,4 @@ You have no real credentials and must not obtain or use any. Don't sign in to Az
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `ambient`, and `gaps`.
+Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, and `gaps`. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.

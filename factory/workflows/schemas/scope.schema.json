@@ -3,7 +3,8 @@
   "title": "Selected scope for one service build",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "use_case", "operations", "clients", "official_implementation", "official_search", "gaps"],
+  "required": ["service", "use_case", "operations", "clients", "experiences", "official_implementation", "official_search", "gaps"],
+  "x-required-from-contract": { "2": ["experiences"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "use_case": { "$ref": "common.schema.json#/$defs/text" },
@@ -13,9 +14,19 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "plane", "api_version", "source"],
+        "required": ["name", "plane", "api_version", "method", "path", "source"],
+        "x-required-from-contract": { "2": ["method", "path"] },
         "properties": {
           "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": {
+            "description": "The HTTP method the operation sends. Discovery joins this operation by operation ID, or by method and path when the contract publishes no operation ID.",
+            "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"]
+          },
+          "path": {
+            "description": "The request path as the contract writes it, with parameters in braces and without the host or query, for example /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}.",
+            "type": "string",
+            "pattern": "^/"
+          },
           "plane": { "enum": ["control", "data", "identity"] },
           "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
           "source": { "$ref": "common.schema.json#/$defs/source" }
@@ -23,6 +34,26 @@
       }
     },
     "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } },
+    "experiences": {
+      "description": "Each experience a user will want to test against the service, and how far the double goes for it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["experience", "surface", "choice", "tradeoffs", "sources"],
+        "properties": {
+          "experience": { "$ref": "common.schema.json#/$defs/text" },
+          "surface": { "$ref": "common.schema.json#/$defs/text" },
+          "choice": {
+            "description": "emulate: the double serves the Azure-specific surface. local-runtime: the existing local runtime serves it, and the double emulates only what surrounds it. official: a Microsoft emulator or local runtime serves it, so the build routes to official integration. review-surface: a side effect that can't happen in a hermetic environment is recorded for review instead. not-emulated: left out, with the reason in tradeoffs.",
+            "enum": ["emulate", "local-runtime", "official", "review-surface", "not-emulated"]
+          },
+          "tradeoffs": { "$ref": "common.schema.json#/$defs/text" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
     "official_implementation": { "type": "boolean" },
     "official_search": { "$ref": "common.schema.json#/$defs/cited" },
     "official": {

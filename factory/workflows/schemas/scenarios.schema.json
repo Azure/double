@@ -3,12 +3,30 @@
   "title": "Written, validated, and locked scenarios",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "awaiting_reference", "scenarios"],
+  "required": ["service", "awaiting_reference", "unsupported", "scenarios"],
+  "x-required-from-contract": { "2": ["unsupported"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "awaiting_reference": {
       "description": "True when an authorized reference run has no result yet. The run holds until the `references` input changes.",
       "type": "boolean"
+    },
+    "unsupported": {
+      "description": "Each in-scope operation or experience the build doesn't serve, with why and the sources discovery read that show it. Every other in-scope item is covered by a scenario.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "reason", "sources"],
+        "properties": {
+          "item": {
+            "description": "The scope operation's name or experience text, exactly as select-scope writes it.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "reason": { "$ref": "common.schema.json#/$defs/text" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
     },
     "scenarios": {
       "type": "array",
@@ -16,9 +34,14 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["case", "required", "validation", "locked", "azure_validated"],
+        "required": ["case", "covers", "required", "validation", "locked", "azure_validated"],
+        "x-required-from-contract": { "2": ["covers"] },
         "properties": {
           "case": { "$ref": "../../schemas/pack.schema.json#/$defs/case" },
+          "covers": {
+            "description": "The scope operations and experiences this scenario exercises, each written exactly as select-scope writes its name or experience text.",
+            "$ref": "common.schema.json#/$defs/cited"
+          },
           "required": { "type": "boolean" },
           "locked": { "type": "boolean" },
           "azure_validated": { "type": "boolean" },
