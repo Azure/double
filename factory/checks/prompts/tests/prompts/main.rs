@@ -344,6 +344,10 @@ const TESTS: &[(&str, fn())] = &[
         docs::portal_pages_come_from_the_scope,
     ),
     ("page_shows_its_commands", docs::page_shows_its_commands),
+    (
+        "operation_and_client_links_have_sources",
+        docs::operation_and_client_links_have_sources,
+    ),
     ("links_resolve", docs::links_resolve),
     (
         "provided_operations_have_rows",
