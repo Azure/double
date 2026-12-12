@@ -10,6 +10,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod evidence;
+mod repair;
 mod run;
 mod stand_in;
 mod support;
@@ -46,6 +47,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "action_needs_a_commit_from_the_workdir",
         evidence::action_needs_a_commit_from_the_workdir,
+    ),
+    (
+        "retry_prompt_names_earlier_failure",
+        repair::retry_prompt_names_earlier_failure,
+    ),
+    (
+        "failure_transition_redispatches_with_repair_task",
+        repair::failure_transition_redispatches_with_repair_task,
     ),
 ];
 

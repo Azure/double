@@ -2,6 +2,7 @@
 //! on the retained output, and an agent's own report of success changes nothing.
 mod evidence;
 mod process;
+mod repairs;
 mod work;
 
 use process::{limit, outcome};
@@ -155,7 +156,9 @@ impl Run {
                     continue;
                 }
             };
-            if let Some(result) = self.reusable(&id, &inputs) {
+            if !self.repairing(step)
+                && let Some(result) = self.reusable(&id, &inputs)
+            {
                 let next = result.next.clone();
                 self.advance(&id, next, true, true)?;
                 continue;
