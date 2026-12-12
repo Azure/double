@@ -10,7 +10,7 @@ use serde_json::Value;
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces: the directory's, then the built-in fault rules', the request log's, and the host
 /// names list.
-const DECLARED: [(&str, &str, &str); 14] = [
+const DECLARED: [(&str, &str, &str); 19] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -38,6 +38,15 @@ const DECLARED: [(&str, &str, &str); 14] = [
         "DELETE",
         "/api/management/tenants/{tenant}/{collection}/{id}",
         "tenant resource delete",
+    ),
+    ("GET", "/api/management/time", "time show"),
+    ("PUT", "/api/management/time", "time set"),
+    ("POST", "/api/management/time/stop", "time stop"),
+    ("POST", "/api/management/time/run", "time run"),
+    (
+        "POST",
+        "/api/management/time/synchronize",
+        "time synchronize",
     ),
     ("GET", "/api/management/faults", "fault list"),
     ("GET", "/api/management/faults/{name}", "fault show"),
