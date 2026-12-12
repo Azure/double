@@ -368,6 +368,10 @@ fn text(bytes: &[u8]) -> String {
 /// The program the installer installs as root.
 const ROOT_PROGRAM: &str = "/usr/local/bin/azure-double";
 
+/// Where `install-root-upgrade-kept` moves the program it installed as root, to put a symbolic
+/// link to it at [`ROOT_PROGRAM`].
+const LINKED: &str = "/usr/local/lib/azure-double-linked";
+
 /// The program the installer installs as `dev`.
 fn dev_program() -> String {
     format!("{HOME}/.local/bin/{PACKAGE}")
@@ -1128,7 +1132,8 @@ impl Target<'_> {
     /// back, because the person answers `n` on a terminal, passes `--name-resolution no`, or
     /// runs it without a terminal, it keeps the program that was installed, which still has the
     /// permission, exits with status 1, and says how to upgrade. `dev` can then start Azure
-    /// Double on port 443 with no other step.
+    /// Double on port 443 with no other step. The same holds where the program is a symbolic
+    /// link.
     fn install_root_upgrade_kept(&self, release: &Release) -> Check {
         self.set_up_name_resolution(release)?;
         self.capabilities_are(
@@ -1175,7 +1180,58 @@ impl Target<'_> {
             )?;
             self.unchanged_install(&inode, after)?;
         }
-        Ok(())
+        self.upgrade_kept_through_a_link(&installer, &upgrade)
+    }
+
+    /// The same, where the installed program is a symbolic link to the file with the permission,
+    /// as when it was installed some other way. `getcap` reads a link itself, which has no
+    /// capabilities, and `hosts apply` gives the permission to the file the link leads to, so
+    /// answering `n` must still keep the link, and the file it leads to, as they were. The check
+    /// then puts the program back where it was, for the checks after it.
+    fn upgrade_kept_through_a_link(&self, installer: &str, upgrade: &str) -> Check {
+        let linked = self.root(
+            "mkdir -p \"${2%/*}\" && mv \"$1\" \"$2\" && ln -s \"$2\" \"$1\"",
+            &[ROOT_PROGRAM, LINKED],
+        )?;
+        expect(
+            linked.status.success(),
+            "could not make the program a symbolic link to the file with the permission",
+            &linked,
+        )?;
+        let declined = self.terminal("root", "sh \"$1\"", &[installer], "n\n")?;
+        let after = "after answering n to installing again over a symbolic link";
+        self.starts_on_443(ROOT_PROGRAM, after)?;
+        expect(
+            declined.status.code() == Some(1)
+                && text(&declined.stdout).contains(&format!(
+                    "{KEPT}it put back the {PACKAGE} that was installed before.\n{upgrade}"
+                )),
+            &format!("{after}, the installer did not put back the link and say how to upgrade"),
+            &declined,
+        )?;
+        let link = self.root(
+            "[ -L \"$1\" ] && [ \"$(readlink \"$1\")\" = \"$2\" ] && [ -f \"$2\" ] && echo kept",
+            &[ROOT_PROGRAM, LINKED],
+        )?;
+        expect(
+            link.status.success() && text(&link.stdout) == "kept\n",
+            &format!("{after}, {ROOT_PROGRAM} is not the link to {LINKED} it was"),
+            &link,
+        )?;
+        self.capabilities_are(LINKED, PORT_PERMISSION, after)?;
+        self.hosts_have_the_block(after)?;
+        self.no_hidden_files(after)?;
+        let restored = self.root("rm \"$1\" && mv \"$2\" \"$1\"", &[ROOT_PROGRAM, LINKED])?;
+        expect(
+            restored.status.success(),
+            "could not put the program back where the link was",
+            &restored,
+        )?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            PORT_PERMISSION,
+            "after putting the program back",
+        )
     }
 
     /// Checks that the program the installer installs as root is the file `inode` names, with
