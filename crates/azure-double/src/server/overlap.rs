@@ -3,7 +3,8 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -21,13 +22,15 @@ const CALLS: usize = 4;
 /// How long a call waits for the others before it answers alone.
 const WAIT_LIMIT: Duration = Duration::from_secs(3);
 
+/// How often a waiting call looks again.
+const LOOK: Duration = Duration::from_millis(10);
+
 /// A provider whose one route waits until [`CALLS`] calls have arrived, and answers `together`
 /// if they arrived while it waited or `alone` if [`WAIT_LIMIT`] passed first. A call that arrives
 /// while another waits can only have run at the same time as it.
 #[derive(Default)]
 struct Gathering {
-    arrived: Mutex<usize>,
-    arrival: Condvar,
+    arrived: AtomicUsize,
 }
 
 impl Provider for Gathering {
@@ -41,21 +44,16 @@ impl Provider for Gathering {
     }
 
     fn handle(&self, _call: &Call<'_>) -> Response {
-        let mut arrived = self
-            .arrived
-            .lock()
-            .expect("no call panics holding the lock");
-        *arrived += 1;
-        self.arrival.notify_all();
-        let (_arrived, waited) = self
-            .arrival
-            .wait_timeout_while(arrived, WAIT_LIMIT, |arrived| *arrived < CALLS)
-            .expect("no call panics holding the lock");
-        let answer = if waited.timed_out() {
-            "alone"
-        } else {
-            "together"
-        };
+        self.arrived.fetch_add(1, Ordering::SeqCst);
+        let looks = WAIT_LIMIT.as_millis() / LOOK.as_millis();
+        let together = (0..looks).any(|_| {
+            if self.arrived.load(Ordering::SeqCst) >= CALLS {
+                return true;
+            }
+            thread::sleep(LOOK);
+            false
+        });
+        let answer = if together { "together" } else { "alone" };
         Response::new(Bytes::from_static(answer.as_bytes()))
     }
 }
@@ -76,7 +74,7 @@ fn start() -> SocketAddr {
         let ready = |_: &_, addresses: &[Vec<SocketAddr>]| {
             sender
                 .send(addresses[0][0])
-                .map_err(|_| std::io::Error::other("the test stopped waiting"))
+                .map_err(|_stopped| std::io::Error::other("the test stopped waiting"))
         };
         run(
             listeners,
