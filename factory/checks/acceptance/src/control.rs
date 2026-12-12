@@ -1,24 +1,18 @@
 //! The control session that shows the required scenarios test the product.
 //!
-//! The control product accepts and closes every connection on the product's port, so a required
-//! scenario that passes against it never reached the product.
+//! The control product runs the tools program's `control` mode from the suite's `tools` image.
+//! It accepts and closes every connection on the product's port, so a required scenario that
+//! passes against it never reached the product.
 
 use serde_json::{Value, json};
 
-use crate::session::{self, Product};
+use crate::session::{self, Product, TOOLS};
 use crate::suite::Suite;
-
-const CONTROL: &str = include_str!("control.py");
 
 /// Runs the suite against the control product, records the outcomes under `report.control`,
 /// and adds a reason for each required scenario that passed.
 pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut Vec<String>) {
-    let args = [
-        "python3".to_owned(),
-        "-c".to_owned(),
-        CONTROL.replace('\r', ""),
-        suite.product.ready.to_string(),
-    ];
+    let args = command(suite);
     let none = std::collections::BTreeMap::new();
     let product = Product {
         image: &suite.tools,
@@ -58,4 +52,45 @@ pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut V
         scenarios.push(json!({"id": id, "outcome": entry["outcome"]}));
     }
     report["control"] = json!({"run": finished.id, "scenarios": scenarios});
+}
+
+/// The control product's command: the tools program's `control` mode on the product's port.
+fn command(suite: &Suite) -> Vec<String> {
+    vec![
+        TOOLS.to_owned(),
+        "control".to_owned(),
+        suite.product.ready.to_string(),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command;
+    use crate::suite;
+
+    #[test]
+    fn control_product_runs_the_tools_program_on_the_ready_port() {
+        let suite = suite::parse(
+            r#"
+name = "sample"
+version = "1"
+pack = "pack.json"
+tools = "tools"
+required = ["first"]
+
+[product]
+ready = 8080
+
+[[client]]
+name = "runner"
+image = "runner"
+results = "/tmp/results.json"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            command(&suite),
+            ["/usr/local/bin/acceptance-tools", "control", "8080"]
+        );
+    }
 }

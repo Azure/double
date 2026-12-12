@@ -16,9 +16,9 @@ use crate::suite::Suite;
 use crate::verdict::{self, Case};
 use crate::versions;
 
-/// The program in the `tools` image that runs the name recorder and the probes, built from
-/// `tools.rs`.
-const TOOLS: &str = "/usr/local/bin/acceptance-tools";
+/// The program in the `tools` image that runs the name recorder, the probes, and the control
+/// listener, built from `tools.rs`.
+pub const TOOLS: &str = "/usr/local/bin/acceptance-tools";
 /// The name the boundary probe looks up last, as `MARKER` in `tools.rs`.
 const MARKER: &str = "boundary.acceptance.invalid";
 /// Environment names that hand a container the engine or host credentials.

@@ -1,8 +1,9 @@
-//! The name recorder and the environment probes that run in the product's network namespace.
+//! The name recorder, the environment probes, and the control listener that run in the
+//! product's network namespace.
 //!
 //! The acceptance check runs this program from the suite's `tools` image, which
 //! [the Containerfile](../Containerfile) builds. It uses only the standard library, so `rustc`
-//! builds it with no crates. It has three modes:
+//! builds it with no crates. It has four modes:
 //!
 //! - `recorder HOST...` answers DNS lookups on 127.0.0.1, UDP port 53. Each `HOST` resolves to
 //!   127.0.0.1, every other name is reported as not existing, and nothing is forwarded. It
@@ -11,6 +12,10 @@
 //!   connection, then tries external addresses and a public name lookup. It looks up [`MARKER`]
 //!   last, so the recorder's log shows where client lookups begin.
 //! - `readiness SECONDS PORT...` only waits for the ports.
+//! - `control PORT` listens on `PORT` on 127.0.0.1 and `::1` and closes each connection as soon
+//!   as it accepts it, so no request gets an answer. The acceptance check runs it as the control
+//!   product. IPv6 may be off in the namespace, so an address it can't bind is reported on
+//!   standard error, and the mode fails only when it binds neither address.
 //!
 //! Both probes print one JSON object with what they observed and a list of findings.
 
@@ -18,7 +23,9 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
+};
 use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
@@ -35,8 +42,11 @@ fn main() -> ExitCode {
     let result = match args.split_first() {
         Some((mode, hosts)) if mode == "recorder" => record(hosts),
         Some((mode, rest)) if mode == "boundary" || mode == "readiness" => probe(mode, rest),
+        Some((mode, rest)) if mode == "control" => control(rest),
         _ => Err(
-            "usage: acceptance-tools recorder HOST... | boundary|readiness SECONDS PORT...".into(),
+            "usage: acceptance-tools recorder HOST... | boundary|readiness SECONDS PORT... \
+             | control PORT"
+                .into(),
         ),
     };
     match result {
@@ -179,6 +189,59 @@ fn probe(mode: &str, args: &[String]) -> Result<(), String> {
     });
     let text = observation(seconds, &local, boundary.as_ref());
     writeln!(io::stdout(), "{text}").map_err(|e| e.to_string())
+}
+
+/// Closes every connection on the port until the container stops.
+fn control(args: &[String]) -> Result<(), String> {
+    let [port] = args else {
+        return Err("give the product's port".into());
+    };
+    let port: u16 = port.parse().map_err(|e| format!("{port}: {e}"))?;
+    let (listeners, failures) = listen(port);
+    for failure in &failures {
+        writeln!(io::stderr(), "{failure}").map_err(|e| e.to_string())?;
+    }
+    if listeners.is_empty() {
+        return Err(format!("no control listener on port {port}"));
+    }
+    let threads: Vec<_> = listeners
+        .into_iter()
+        .map(|listener| thread::spawn(move || close_each(&listener)))
+        .collect();
+    for thread in threads {
+        let _ = thread.join();
+    }
+    Ok(())
+}
+
+/// Binds `port` on 127.0.0.1 and `::1`, and returns the listeners and a message for each
+/// address it couldn't bind.
+fn listen(port: u16) -> (Vec<TcpListener>, Vec<String>) {
+    let mut listeners = Vec::new();
+    let mut failures = Vec::new();
+    for address in [
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ] {
+        match TcpListener::bind(SocketAddr::new(address, port)) {
+            Ok(listener) => listeners.push(listener),
+            Err(error) => failures.push(format!(
+                "no control listener on {address}:{port}: {}",
+                describe(&error)
+            )),
+        }
+    }
+    (listeners, failures)
+}
+
+/// Accepts each connection and closes it at once.
+fn close_each(listener: &TcpListener) {
+    for connection in listener.incoming() {
+        if let Err(error) = connection {
+            let _ = writeln!(io::stderr(), "accept: {}", describe(&error));
+            thread::sleep(PAUSE);
+        }
+    }
 }
 
 /// Calls `attempt` until `again` is false for its result or the attempts run out.
@@ -416,6 +479,21 @@ mod tests {
             quote("a\"b\\c\n\u{e9}\u{1f600}"),
             r#""a\"b\\c\u000a\u00e9\ud83d\ude00""#
         );
+    }
+
+    #[test]
+    fn control_reports_an_address_it_cannot_bind() {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind a free port");
+        let port = taken.local_addr().expect("the bound address").port();
+        let (listeners, failures) = listen(port);
+        let bound: Vec<bool> = listeners
+            .iter()
+            .map(|l| l.local_addr().expect("the bound address").is_ipv6())
+            .collect();
+        assert_eq!(bound, [true]);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        let expected = format!("no control listener on 127.0.0.1:{port}: ");
+        assert!(failures[0].starts_with(&expected), "{failures:?}");
     }
 
     #[test]

@@ -75,7 +75,7 @@ Every container other than the version commands joins the product's namespace. T
 
 A test can pass without ever reaching the product: it might check a constant, catch its own connection error, or read a value it wrote itself. A runner's `passed` doesn't show that the product did anything. The control run checks the suite as well as the product. It starts only after the product's own run has no reasons, so a failing product isn't charged for it.
 
-The check starts the suite's `tools` image as the product, running a listener that accepts and immediately closes every connection on the product's `ready` port, on 127.0.0.1 and `::1`. Readiness succeeds, but no request gets an answer. Each required scenario that passes anyway adds the reason `required scenario <id> passed against a control product that closes every connection, so its test never reaches the product`. A control run in which no runner ran adds a reason too, because it shows nothing about the tests. The control runs as its own harness run with its own run ID.
+The check starts the suite's `tools` image as the product, running `acceptance-tools control <ready port>`, a listener that accepts and immediately closes every connection on the product's `ready` port, on 127.0.0.1 and `::1`. The listener reports an address it can't bind on standard error, such as `::1` when the namespace has no IPv6, and stops only when it binds neither. Readiness succeeds, but no request gets an answer. Each required scenario that passes anyway adds the reason `required scenario <id> passed against a control product that closes every connection, so its test never reaches the product`. A control run in which no runner ran adds a reason too, because it shows nothing about the tests. The control runs as its own harness run with its own run ID.
 
 ## Suite file
 
@@ -85,7 +85,7 @@ A suite is a TOML file. [pass.toml](tests/fixtures/pass.toml) is a complete exam
 |---|---|---|
 | `name`, `version` | Yes | The suite's name and version, recorded in the report. |
 | `pack` | Yes | The specification pack, relative to the suite file. See [Specification pack](#specification-pack). |
-| `tools` | Yes | The image that runs the probes and the name recorder, built from [Containerfile](Containerfile). See [Run the tests](#run-the-tests) for the build command. |
+| `tools` | Yes | The image that runs the probes, the name recorder, and the control listener, built from [Containerfile](Containerfile). See [Run the tests](#run-the-tests) for the build command. |
 | `hosts` | No | Host names that resolve to `127.0.0.1`, such as the names clients use for the product. |
 | `ready_seconds` | No | How long the product and service clients have to start listening. Default `60`. |
 | `required` | Yes | Scenario IDs that must each pass. List each ID once. |
@@ -174,10 +174,10 @@ The scoring tests and the specification pack tests start no containers, and they
 cargo test --locked -p factory-acceptance-check --bin acceptance --test trace
 ```
 
-The unit tests of the probes and the name recorder in [tools.rs](src/tools.rs) also start no containers:
+The unit tests of the probes, the name recorder, and the control listener in [tools.rs](src/tools.rs) also start no containers, and neither does [tests/tools.rs](tests/tools.rs), which runs the control listener on this machine and checks that it closes each connection on 127.0.0.1 and `::1`:
 
 ```console
-cargo test --locked -p factory-acceptance-check --bin acceptance-tools
+cargo test --locked -p factory-acceptance-check --bin acceptance-tools --test tools
 ```
 
 The other tests start real containers, so they need a running Podman engine, the pinned image that the fixtures name, and the tools image built from [Containerfile](Containerfile). They run only with the `engine` feature.
