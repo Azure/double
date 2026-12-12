@@ -23,6 +23,12 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | [Ambient sources](ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
 
+### Services
+
+Each emulated service has a page for test authors. It lists the operations the emulator serves, the released clients that reach it, the scenarios the acceptance run passed, and the differences from Azure.
+
+- [Microsoft Graph](services/graph.md)
+
 ## The factory
 
 The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](design/factory.md#delivering-services-in-a-pull-request-stack) for maintainers to review.
