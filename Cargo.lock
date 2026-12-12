@@ -51,6 +51,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "http",
+ "serde_json",
 ]
 
 [[package]]
@@ -59,6 +60,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double",
  "azure-double-provider",
+ "azure-double-state",
  "serde_json",
 ]
 

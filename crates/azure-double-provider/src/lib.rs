@@ -1,9 +1,10 @@
 //! The contract between Azure Double and the providers that emulate Azure services.
 //!
-//! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes and,
-//! optionally, one command group for the `azure-double` command line. The executable lists its
-//! providers in one place and passes them to the command line and the server, which serve every
-//! provider the same way. Adding a provider changes neither of them.
+//! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes,
+//! optionally one command group for the `azure-double` command line, and the management
+//! operations that let a person or an agent manage its configuration and data. The executable
+//! lists its providers in one place and passes them to the command line and the server, which
+//! serve every provider the same way. Adding a provider changes neither of them.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -11,6 +12,13 @@ use std::process::ExitCode;
 
 pub use bytes::Bytes;
 pub use http;
+pub use serde_json;
+
+mod management;
+
+pub use management::{
+    Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
+};
 
 /// A request whose body the server has read in full.
 pub type Request = http::Request<Bytes>;
@@ -29,6 +37,31 @@ pub trait Provider: Send + Sync {
     /// The command group this provider adds to the `azure-double` command line, if any.
     fn command_group(&self) -> Option<CommandGroup> {
         None
+    }
+
+    /// The management operations this provider declares. Azure Double reads them once, when it
+    /// starts, and serves each one as an HTTP request under [`MANAGEMENT_PREFIX`], an
+    /// `azure-double <noun> <verb>` command, and a portal form. It refuses to start when a
+    /// declaration is invalid, and names the operation and the problem.
+    fn management(&self) -> Vec<Operation> {
+        Vec::new()
+    }
+
+    /// Runs one of this provider's management operations, whose input the server has checked
+    /// against the declaration.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ManagementError`] that says what failed, why, and what to do next.
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        Err(ManagementError::new(
+            http::StatusCode::NOT_FOUND,
+            "UnknownOperation",
+            format!(
+                "The provider declares the management operation '{}' but doesn't run it.",
+                call.operation
+            ),
+        ))
     }
 }
 
@@ -57,38 +90,51 @@ impl Route {
     /// case and still percent-encoded.
     #[must_use]
     pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
-        let mut template = self.path.split('/');
-        let mut segments = path.split('/');
-        let mut captured = Vec::new();
-        loop {
-            match (template.next(), segments.next()) {
-                (None, None) => return Some(captured),
-                (Some(pattern), Some(segment)) => {
-                    match pattern
-                        .strip_prefix('{')
-                        .and_then(|rest| rest.strip_suffix('}'))
-                    {
-                        Some(_) if segment.is_empty() => return None,
-                        Some(name) => captured.push((name, segment)),
-                        None if !self.literal_matches(pattern, segment) => return None,
-                        None => {}
-                    }
+        capture(self.path, path, matches!(self.host, Host::ResourceManager))
+    }
+}
+
+/// Matches `path` against a path `template` and returns the captured segments in template order,
+/// or `None` if the path doesn't match. With `any_case`, a literal segment matches in any ASCII
+/// case; a captured segment always keeps the case it was sent in.
+fn capture<'p>(
+    template: &'static str,
+    path: &'p str,
+    any_case: bool,
+) -> Option<Vec<(&'static str, &'p str)>> {
+    let mut template = template.split('/');
+    let mut segments = path.split('/');
+    let mut captured = Vec::new();
+    loop {
+        match (template.next(), segments.next()) {
+            (None, None) => return Some(captured),
+            (Some(pattern), Some(segment)) => {
+                match pattern
+                    .strip_prefix('{')
+                    .and_then(|rest| rest.strip_suffix('}'))
+                {
+                    Some(_) if segment.is_empty() => return None,
+                    Some(name) => captured.push((name, segment)),
+                    None if !literal_matches(pattern, segment, any_case) => return None,
+                    None => {}
                 }
-                _ => return None,
             }
+            _ => return None,
         }
     }
+}
 
-    /// Whether the request segment `segment` matches the template's literal segment `pattern`.
-    /// Resource Manager stores and compares "names of entities in the URL" without regard to case
-    /// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
-    /// and its released clients send `resourcegroups` where its specification writes
-    /// `resourceGroups`. No other host's contract says so, so their literals keep their case.
-    fn literal_matches(&self, pattern: &str, segment: &str) -> bool {
-        match self.host {
-            Host::ResourceManager => pattern.eq_ignore_ascii_case(segment),
-            _ => pattern == segment,
-        }
+/// Whether the request segment `segment` matches the template's literal segment `pattern`.
+/// Resource Manager stores and compares "names of entities in the URL" without regard to case
+/// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
+/// and its released clients send `resourcegroups` where its specification writes
+/// `resourceGroups`, so its routes match with `any_case`. No other host's contract says so, so
+/// their literals keep their case.
+fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
+    if any_case {
+        pattern.eq_ignore_ascii_case(segment)
+    } else {
+        pattern == segment
     }
 }
 
