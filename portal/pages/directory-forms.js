@@ -303,4 +303,30 @@ function organization() {
   };
 }
 
-export const COLLECTIONS = [users(), groups(), applications(), servicePrincipals(), appRoleAssignments(), oauth2PermissionGrants(), organization()];
+// An ARM subscription in the tenant. Its subscription ID names it, as Subscriptions_Get does, and
+// Azure Double fills its resource id (/subscriptions/{subscriptionId}) and its tenant.
+const STATES = ["Enabled", "Warned", "PastDue", "Disabled", "Deleted"];
+function subscriptions() {
+  return {
+    name: "subscriptions", label: "Subscriptions", thing: "subscription", file: "subscription.json",
+    key: "subscriptionId", keyLabel: "Subscription ID",
+    columns: ["Display name", "State", "Subscription ID"],
+    row: (item) => [item.displayName, item.document.state ?? "Enabled", item.id],
+    create: () => ({ subscriptionId: uuid(), state: "Enabled" }),
+    form(document) {
+      const name = text(document.displayName);
+      const state = choose(STATES.map((value) => [value, value]), document.state ?? "Enabled");
+      return {
+        fields: [["Display name", name], ["State", state]],
+        read() {
+          put(document, "displayName", name.value.trim());
+          document.state = state.value;
+          return document;
+        },
+      };
+    },
+  };
+}
+
+export const COLLECTIONS = [users(), groups(), applications(), servicePrincipals(), appRoleAssignments(), oauth2PermissionGrants(),
+  subscriptions(), organization()];

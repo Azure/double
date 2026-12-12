@@ -7,12 +7,22 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { themes } from "../../launch.mjs";
 import { contrast, readRing } from "../focus.mjs";
-import { TENANT, startWithContent } from "./directory.mjs";
+import { TENANT, resetDirectory, seed, startWithContent } from "./directory.mjs";
 import { browserIn, openPage, press, settled } from "./pages.mjs";
 
 const axeSource = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const PAGES = ["management.html", "directory.html", "faults.html"];
-const COLLECTIONS = ["Users", "Groups", "Applications", "Service principals", "App role assignments", "Permission grants", "Tenant settings"];
+const COLLECTIONS = ["Users", "Groups", "Applications", "Service principals", "App role assignments", "Permission grants", "Subscriptions",
+  "Tenant settings"];
+
+// The seed tenant has no subscription, so one is added for the Subscriptions editor to open.
+async function startWithSubscription(t) {
+  const instance = await startWithContent(t);
+  const document = await seed();
+  document.subscriptions = [{ subscriptionId: "f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01", displayName: "Contoso Test" }];
+  await resetDirectory(instance.portal, document);
+  return instance;
+}
 
 // Presses Tab until focus leaves `within` (or the page), checking each focus ring, and returns the
 // controls in `within` that focus never reached.
@@ -48,7 +58,7 @@ async function tabThrough(page, theme, file, within = "body") {
 test("keyboard_reaches_every_control_with_a_visible_ring", async (t) => {
   for (const theme of Object.keys(themes)) {
     await t.test(theme, async (t) => {
-      const instance = await startWithContent(t);
+      const instance = await startWithSubscription(t);
       const context = await browserIn(t, theme);
       const failures = [];
       for (const file of PAGES) {
@@ -90,7 +100,7 @@ function nextRequest(page) {
 // The skip link (WCAG 2.2 SC 2.4.1) moves focus past the navigation and leaves the page as it is,
 // and Back from it returns to the same page as it is, with no request.
 test("skip_link_keeps_what_the_page_shows", async (t) => {
-  const instance = await startWithContent(t);
+  const instance = await startWithSubscription(t);
   const context = await browserIn(t);
   for (const file of [...PAGES, `directory.html?tenant=${TENANT}&collection=users`]) {
     const { page } = await openPage(t, instance.portal, file, context);
@@ -124,7 +134,7 @@ async function axe(page, where) {
 test("axe_finds_nothing_after_each_interaction", async (t) => {
   for (const theme of Object.keys(themes)) {
     await t.test(theme, async (t) => {
-      const instance = await startWithContent(t);
+      const instance = await startWithSubscription(t);
       const context = await browserIn(t, theme);
       const found = [];
       const management = (await openPage(t, instance.portal, "management.html", context)).page;
@@ -155,7 +165,7 @@ test("axe_finds_nothing_after_each_interaction", async (t) => {
 });
 
 test("ai_scan_passes_pages_with_content", async (t) => {
-  const instance = await startWithContent(t);
+  const instance = await startWithSubscription(t);
   const { scan } = await import("../../ai-scan.mjs");
   const report = await scan(new URL("../../ai-scan-report/with-content/", import.meta.url), instance.portal);
   assert.deepEqual(report.errors, []);
