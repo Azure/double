@@ -3,6 +3,7 @@
 use super::Run;
 use crate::run::record::{Cause, Ending, Followup, Invocation, Record, Status};
 use std::{
+    env,
     fmt::Write as _,
     path::Path,
     process::{Command, Stdio},
@@ -136,13 +137,52 @@ fn cause(cause: Cause) -> String {
         .unwrap_or_default()
 }
 
+/// Each command as a reviewer reads it. A pull request description is public, so the program
+/// is shown by its name, and a path under the home directory starts with `~`.
 fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
+    let home = env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+    let home = home.filter(|home| home.trim_end_matches(['/', '\\']).len() > 1);
     let _ = writeln!(text, "{title}\n\n```text");
     for invocation in invocations {
-        let line: Vec<String> = invocation.command.iter().map(|arg| quoted(arg)).collect();
+        let line: Vec<String> = invocation
+            .command
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| match (index, &home) {
+                (0, _) => quoted(&program(arg)),
+                (_, Some(home)) => quoted(&homed(arg, home)),
+                (_, None) => quoted(arg),
+            })
+            .collect();
         let _ = writeln!(text, "{}", line.join(" "));
     }
     text.push_str("```\n\n");
+}
+
+/// The program's name without its directory or extension, such as `runner`.
+fn program(arg: &str) -> String {
+    Path::new(arg)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(arg)
+        .to_owned()
+}
+
+/// `arg` with each `home` that begins a path replaced by `~`. A longer name that only starts
+/// the same way, such as a sibling directory, stays as written.
+fn homed(arg: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    let mut shown = String::new();
+    let mut rest = arg;
+    while let Some(at) = rest.find(home) {
+        let after = &rest[at + home.len()..];
+        let whole = after.is_empty() || after.starts_with(['/', '\\']);
+        shown.push_str(&rest[..at]);
+        shown.push_str(if whole { "~" } else { home });
+        rest = after;
+    }
+    shown.push_str(rest);
+    shown
 }
 
 /// An argument as a shell reads it: quoted when it is empty or has whitespace.
