@@ -20,8 +20,13 @@ The configuration file is JSON:
     {
       "rules": "path of a Markdown file with the operator's rules",
       "dispatch": ["copilot-dispatch arguments, such as --credits-per-unit 10 or --allow-all"],
+      "models": { "default": "optional model for every agent", "Rowan": "optional model for one agent" },
       "status": "optional path of a file that receives one line per dispatch"
     }
+
+When `models` names a model for the order's agent, or a `default`, this script drops any
+`--model` from `dispatch` and passes that model instead, so implementation agents can run on a
+cheaper model than review agents. Each status line names the step's agent and model.
 #>
 param(
     [Parameter(Mandatory)][string]$Config,
@@ -69,9 +74,26 @@ if ($work.prompt -and -not $work.workflow) {
     Set-Content -LiteralPath $forward -Value ($work | ConvertTo-Json -Depth 8) -Encoding utf8
 }
 
-Add-Status $settings.status "dispatching step $($work.step), attempt $($work.attempt), reserved $($work.reserved)"
-$arguments = @($settings.dispatch) + @($forward)
+$dispatch = @($settings.dispatch)
+$model = $null
+if ($settings.models) {
+    $model = $settings.models.($work.agent)
+    if (-not $model) { $model = $settings.models.default }
+}
+if ($model) {
+    $kept = @()
+    for ($i = 0; $i -lt $dispatch.Count; $i++) {
+        if ($dispatch[$i] -eq '--model') { $i++ } else { $kept += $dispatch[$i] }
+    }
+    $dispatch = $kept + @('--model', $model)
+} else {
+    $at = [array]::IndexOf($dispatch, '--model')
+    $model = if ($at -ge 0 -and $at + 1 -lt $dispatch.Count) { $dispatch[$at + 1] } else { "Copilot's default" }
+}
+
+Add-Status $settings.status "dispatching step $($work.step), attempt $($work.attempt), agent $($work.agent), model $model, reserved $($work.reserved)"
+$arguments = $dispatch + @($forward)
 & copilot-dispatch @arguments
 $code = $LASTEXITCODE
-Add-Status $settings.status "step $($work.step), attempt $($work.attempt): the agent finished with exit status $code; the runner checks its output next"
+Add-Status $settings.status "step $($work.step), attempt $($work.attempt), agent $($work.agent), model ${model}: the agent finished with exit status $code; the runner checks its output next"
 exit $code
