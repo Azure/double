@@ -11,6 +11,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod evidence;
+mod folder;
 mod interruption;
 mod older_records;
 mod pinned;
@@ -131,6 +132,26 @@ const TESTS: &[(&str, fn())] = &[
     (
         "the_first_command_of_an_older_record_is_not_a_start",
         older_records::the_first_command_of_an_older_record_is_not_a_start,
+    ),
+    (
+        "start_accepts_a_prepared_run_folder",
+        folder::start_accepts_a_prepared_run_folder,
+    ),
+    (
+        "standalone_start_records_the_run_once",
+        folder::standalone_start_records_the_run_once,
+    ),
+    (
+        "start_takes_over_a_folder_a_stopped_start_left",
+        folder::start_takes_over_a_folder_a_stopped_start_left,
+    ),
+    (
+        "start_refuses_names_the_runner_writes_even_as_links",
+        folder::start_refuses_names_the_runner_writes_even_as_links,
+    ),
+    (
+        "overlapping_starts_claim_the_run_once",
+        folder::overlapping_starts_claim_the_run_once,
     ),
 ];
 

@@ -196,16 +196,37 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// Creates the run's directory. A run with a record version is an error; a directory that
-    /// a stopped `start` left without one is taken over, so the run ID can be used again.
+    /// Creates the run's directory. The folder may already exist, such as with an operator's
+    /// notes, as long as it holds none of the names the runner writes. A run with a record
+    /// version is an error; a directory that a stopped `start` left without one is taken over,
+    /// so the run ID can be used again. Otherwise creating `record` claims the run, so only one
+    /// start succeeds.
     pub(crate) fn create(state: &Path, run: &str) -> Result<Self, String> {
         let store = Self::at(state, run)?;
-        fs::create_dir_all(store.dir().join("record"))
-            .map_err(|error| format!("cannot create the run directory: {error}"))?;
-        if store.latest()? > 0 {
-            return Err(format!("run `{run}` already exists"));
+        let dir = store.dir();
+        match fs::symlink_metadata(dir.join("record")) {
+            Ok(meta) if meta.is_dir() => {
+                if store.latest()? > 0 {
+                    return Err(format!("run `{run}` already exists"));
+                }
+                // A stopped start may have kept inputs, but nothing else.
+                refuse_reserved(&dir, run, &["steps", "dispatch"])?;
+                return Ok(store);
+            }
+            Ok(_) => return Err(holds(run, "record")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("cannot read the run directory: {error}")),
         }
-        Ok(store)
+        fs::create_dir_all(&dir)
+            .map_err(|error| format!("cannot create the run directory: {error}"))?;
+        refuse_unclaimed(&dir, run)?;
+        match fs::create_dir(dir.join("record")) {
+            Ok(()) => Ok(store),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(format!("run `{run}` already exists"))
+            }
+            Err(error) => Err(format!("cannot create the run directory: {error}")),
+        }
     }
 
     pub(crate) fn open(state: &Path, run: &str) -> Result<Self, String> {
@@ -411,9 +432,39 @@ fn synced(dir: &Path, stem: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     }
 }
 
+/// Fails if the run folder holds a name in `names` that the runner writes. A link counts
+/// whether or not its target exists.
+fn refuse_reserved(dir: &Path, run: &str, names: &[&str]) -> Result<(), String> {
+    match names
+        .iter()
+        .find(|name| fs::symlink_metadata(dir.join(name)).is_ok())
+    {
+        Some(name) => Err(holds(run, name)),
+        None => Ok(()),
+    }
+}
+
+/// The checks before this start claims the run by creating `record`. A `record` that appears
+/// meanwhile means another start claimed the run first, and the names found are its own.
+fn refuse_unclaimed(dir: &Path, run: &str) -> Result<(), String> {
+    refuse_reserved(dir, run, &["steps", "inputs", "dispatch"]).map_err(|error| {
+        match fs::symlink_metadata(dir.join("record")) {
+            Ok(meta) if meta.is_dir() => format!("run `{run}` already exists"),
+            _ => error,
+        }
+    })
+}
+
+fn holds(run: &str, name: &str) -> String {
+    format!(
+        "the folder of run `{run}` already holds `{name}`, which the runner writes; move it \
+         before starting the run"
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::claim;
+    use super::{claim, refuse_unclaimed};
     use std::{fs, path::PathBuf, process};
 
     /// A directory under the system temporary directory, removed when the test ends.
@@ -467,5 +518,19 @@ mod tests {
 
         assert_eq!(number, 2);
         assert!(fs::symlink_metadata(dir.join("2")).unwrap().is_file());
+    }
+
+    /// A start that finds `inputs` and a `record` claimed in the meantime lost a race to another
+    /// start, and says the run exists rather than blaming the folder.
+    #[test]
+    fn a_start_that_lost_the_race_reports_the_run_exists() {
+        let scratch = Scratch::new("race");
+        let dir = &scratch.0;
+        fs::create_dir_all(dir.join("inputs")).unwrap();
+        fs::create_dir_all(dir.join("record")).unwrap();
+
+        let error = refuse_unclaimed(dir, "r").unwrap_err();
+
+        assert_eq!(error, "run `r` already exists");
     }
 }
