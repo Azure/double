@@ -40,4 +40,3 @@ env = { EVALUATION_SEED = "39906c64c7d6b358-web", ACCEPTANCE_SCENARIOS = "web-si
 "Microsoft.AspNetCore.Authentication.OpenIdConnect" = "10.0.0"
 "Microsoft.Identity.Client" = "4.90.1"
 "Microsoft.Identity.Web" = "4.16.1"
-
