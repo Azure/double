@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Map, Value};
 
-use crate::Collection;
 use crate::certificate;
 use crate::tenant::{ClientSecret, Resource, Tenant};
+use crate::{Collection, Problem};
 
 type Object = Map<String, Value>;
 
@@ -46,20 +46,24 @@ pub(crate) fn is_guid(text: &str) -> bool {
 }
 
 /// Checks the document's top-level keys and returns the tenant's id: its organization's id.
-pub(crate) fn tenant_id(document: &Object) -> Result<String, String> {
+pub(crate) fn tenant_id(document: &Object) -> Result<String, Problem> {
     if let Some(key) = document
         .keys()
         .find(|key| Collection::from_name(key).is_none())
     {
-        return Err(format!(
-            "The document has '{key}', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, and oauth2PermissionGrants."
+        return Err(Problem::new(
+            key.as_str(),
+            format!(
+                "The document has '{key}', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, and oauth2PermissionGrants."
+            ),
         ));
     }
     let Some(Value::Object(organization)) = document.get(Collection::Organization.name()) else {
-        return Err(
+        return Err(Problem::new(
+            Collection::Organization.name(),
             "The document needs an 'organization' object: the Graph organization resource, whose id is the tenant's id and whose verifiedDomains list the domains users sign in with."
                 .to_owned(),
-        );
+        ));
     };
     guid(organization, "organization")
 }
@@ -71,7 +75,7 @@ pub(crate) fn build(
     document: &Object,
     previous: Option<&Tenant>,
     versions: &AtomicU64,
-) -> Result<Tenant, String> {
+) -> Result<Tenant, Problem> {
     let mut parts = Parts {
         tenant: tenant_id(document)?,
         ..Parts::default()
@@ -203,7 +207,7 @@ impl Parts {
             .map(|(_, graph)| graph)
     }
 
-    fn organization(&mut self, document: &Object) -> Result<(), String> {
+    fn organization(&mut self, document: &Object) -> Result<(), Problem> {
         let at = "organization";
         let Some(Value::Object(organization)) = document.get(at) else {
             unreachable!("tenant_id checked the organization");
@@ -218,8 +222,9 @@ impl Parts {
                         .and_then(Value::as_str)
                         .filter(|name| !name.is_empty())
                         .ok_or_else(|| {
-                            format!(
-                                "organization.verifiedDomains[{index}] needs a name: a domain users sign in with, such as \"contoso.example\"."
+                            Problem::at(
+                                format!("organization.verifiedDomains[{index}]"),
+                                "needs a name: a domain users sign in with, such as \"contoso.example\".",
                             )
                         })?;
                     if let Some(other) = self
@@ -227,18 +232,21 @@ impl Parts {
                         .iter()
                         .position(|known| known.eq_ignore_ascii_case(name))
                     {
-                        return Err(format!(
-                            "organization.verifiedDomains[{index}].name is {name:?}, which organization.verifiedDomains[{other}] already has."
+                        return Err(Problem::at(
+                            format!("organization.verifiedDomains[{index}].name"),
+                            format!(
+                                "is {name:?}, which organization.verifiedDomains[{other}] already has."
+                            ),
                         ));
                     }
                     self.domains.push(name.to_owned());
                 }
             }
             Some(_) => {
-                return Err(
-                    "organization.verifiedDomains needs to be an array of Graph verifiedDomain objects, such as [{\"name\": \"contoso.example\", \"isDefault\": true}]."
-                        .to_owned(),
-                );
+                return Err(Problem::at(
+                    "organization.verifiedDomains",
+                    "needs to be an array of Graph verifiedDomain objects, such as [{\"name\": \"contoso.example\", \"isDefault\": true}].",
+                ));
             }
         }
         let mut organization = organization.clone();
@@ -258,18 +266,21 @@ impl Parts {
         item: &Object,
         at: &str,
         collection: Collection,
-    ) -> Result<String, String> {
+    ) -> Result<String, Problem> {
         let id = guid(item, at)?;
         if let Some((_, other)) = self.objects.get(&id) {
-            return Err(format!(
-                "{at}.id is {id}, which {other} already has. Every user, group, application, and service principal needs its own id."
+            return Err(Problem::at(
+                format!("{at}.id"),
+                format!(
+                    "is {id}, which {other} already has. Every user, group, application, and service principal needs its own id."
+                ),
             ));
         }
         self.objects.insert(id.clone(), (collection, at.to_owned()));
         Ok(id)
     }
 
-    fn user(&mut self, item: &Object, at: &str, id: &str) -> Result<(Object, Object), String> {
+    fn user(&mut self, item: &Object, at: &str, id: &str) -> Result<(Object, Object), Problem> {
         let example = self
             .domains
             .first()
@@ -277,14 +288,18 @@ impl Parts {
         let upn = match item.get("userPrincipalName") {
             Some(Value::String(upn)) if upn.contains('@') => upn,
             _ => {
-                return Err(format!(
-                    "{at} needs a userPrincipalName: the name the user signs in with, such as \"alex@{example}\"."
+                return Err(Problem::at(
+                    at,
+                    format!(
+                        "needs a userPrincipalName: the name the user signs in with, such as \"alex@{example}\"."
+                    ),
                 ));
             }
         };
         if let Some(other) = self.principal_names.get(&upn.to_lowercase()) {
-            return Err(format!(
-                "{at}.userPrincipalName is {upn:?}, which {other} already has (sign-in names ignore case)."
+            return Err(Problem::at(
+                format!("{at}.userPrincipalName"),
+                format!("is {upn:?}, which {other} already has (sign-in names ignore case)."),
             ));
         }
         let domain = upn.rsplit_once('@').map_or("", |(_, domain)| domain);
@@ -293,13 +308,16 @@ impl Parts {
             .iter()
             .any(|known| known.eq_ignore_ascii_case(domain))
         {
-            return Err(format!(
-                "{at}.userPrincipalName is {upn:?}, whose domain isn't in organization.verifiedDomains ({}). Use one of those domains, or add {domain:?} to verifiedDomains.",
-                if self.domains.is_empty() {
-                    "none".to_owned()
-                } else {
-                    self.domains.join(", ")
-                }
+            return Err(Problem::at(
+                format!("{at}.userPrincipalName"),
+                format!(
+                    "is {upn:?}, whose domain isn't in organization.verifiedDomains ({}). Use one of those domains, or add {domain:?} to verifiedDomains.",
+                    if self.domains.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        self.domains.join(", ")
+                    }
+                ),
             ));
         }
         self.principal_names
@@ -314,7 +332,10 @@ impl Parts {
                         self.passwords.insert(id.to_owned(), password.clone());
                     }
                     Some(_) => {
-                        return Err(format!("{at}.passwordProfile.password needs to be text."));
+                        return Err(Problem::at(
+                            format!("{at}.passwordProfile.password"),
+                            "needs to be text.",
+                        ));
                     }
                 }
                 let mut shown = profile.clone();
@@ -326,35 +347,54 @@ impl Parts {
                 }
             }
             Some(_) => {
-                return Err(format!(
-                    "{at}.passwordProfile needs to be an object, such as {{\"password\": \"...\", \"forceChangePasswordNextSignIn\": false}}."
+                return Err(Problem::at(
+                    format!("{at}.passwordProfile"),
+                    "needs to be an object, such as {\"password\": \"...\", \"forceChangePasswordNextSignIn\": false}.",
                 ));
             }
         }
         if let Some(home) = item.get(HOME_TENANT) {
-            match item.get("userType") {
-                Some(Value::String(kind)) if kind == "Guest" => {}
-                other => {
-                    let shown = other.map_or_else(|| "missing".to_owned(), ToString::to_string);
-                    return Err(format!(
-                        "{at} has {HOME_TENANT}, but its userType is {shown}. Only a guest has a home tenant: set \"userType\": \"Guest\", or remove the annotation."
-                    ));
-                }
-            }
-            match home {
-                Value::String(home) if is_guid(home) => {
-                    self.home_tenants
-                        .insert(id.to_owned(), home.to_ascii_lowercase());
-                }
-                _ => {
-                    return Err(format!(
-                        "{at}.{HOME_TENANT} is {home}, which isn't a GUID. Give the id of the guest's home tenant. {GUID_FORM}"
-                    ));
-                }
-            }
+            self.home_tenant(item, home, at, id)?;
             graph.remove(HOME_TENANT);
         }
         Ok((item.clone(), graph))
+    }
+
+    /// Checks a user's `@azureDouble.homeTenantId`, which only a guest has, and records it.
+    fn home_tenant(
+        &mut self,
+        item: &Object,
+        home: &Value,
+        at: &str,
+        id: &str,
+    ) -> Result<(), Problem> {
+        match item.get("userType") {
+            Some(Value::String(kind)) if kind == "Guest" => {}
+            other => {
+                let shown = other.map_or_else(|| "missing".to_owned(), ToString::to_string);
+                return Err(Problem::at(
+                    at,
+                    format!(
+                        "has {HOME_TENANT}, but its userType is {shown}. Only a guest has a home tenant: set \"userType\": \"Guest\", or remove the annotation."
+                    ),
+                ));
+            }
+        }
+        match home {
+            Value::String(home) if is_guid(home) => {
+                self.home_tenants
+                    .insert(id.to_owned(), home.to_ascii_lowercase());
+            }
+            _ => {
+                return Err(Problem::at(
+                    format!("{at}.{HOME_TENANT}"),
+                    format!(
+                        "is {home}, which isn't a GUID. Give the id of the guest's home tenant. {GUID_FORM}"
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Checks an application or a service principal: its appId and its credentials.
@@ -363,24 +403,29 @@ impl Parts {
         item: &Object,
         at: &str,
         collection: Collection,
-    ) -> Result<(Object, Object), String> {
+    ) -> Result<(Object, Object), Problem> {
         let app_id = match item.get("appId") {
             Some(Value::String(app_id)) if is_guid(app_id) => app_id.to_ascii_lowercase(),
             Some(other) => {
-                return Err(format!(
-                    "{at}.appId is {other}, which isn't a GUID. {GUID_FORM}"
+                return Err(Problem::at(
+                    format!("{at}.appId"),
+                    format!("is {other}, which isn't a GUID. {GUID_FORM}"),
                 ));
             }
             None => {
-                return Err(format!(
-                    "{at} needs appId: the GUID a client sends as client_id. {OWN_ID}"
+                return Err(Problem::at(
+                    at,
+                    format!("needs appId: the GUID a client sends as client_id. {OWN_ID}"),
                 ));
             }
         };
         if let Some(other) = self.app_ids.get(&(collection, app_id.clone())) {
-            return Err(format!(
-                "{at}.appId is {app_id}, which {other} already has. Give each {} its own appId.",
-                collection.singular()
+            return Err(Problem::at(
+                format!("{at}.appId"),
+                format!(
+                    "is {app_id}, which {other} already has. Give each {} its own appId.",
+                    collection.singular()
+                ),
             ));
         }
         self.app_ids
@@ -403,7 +448,7 @@ impl Parts {
 
     /// Checks each group's `members@odata.bind` and records the memberships. Every directory
     /// object is known by now, so a group may list one the document has after it.
-    fn memberships(&mut self, document: &Object) -> Result<(), String> {
+    fn memberships(&mut self, document: &Object) -> Result<(), Problem> {
         for (index, item) in items(document, Collection::Groups)?.iter().enumerate() {
             let at = format!("groups[{index}].{MEMBERS}");
             let group = guid(object(item, &at, Collection::Groups)?, &at)?;
@@ -411,8 +456,11 @@ impl Parts {
                 None | Some(Value::Null) => continue,
                 Some(Value::Array(urls)) => urls,
                 Some(_) => {
-                    return Err(format!(
-                        "{at} needs to be an array of member URLs, such as [\"{MEMBER_REFERENCE}<id>\"]."
+                    return Err(Problem::at(
+                        at,
+                        format!(
+                            "needs to be an array of member URLs, such as [\"{MEMBER_REFERENCE}<id>\"]."
+                        ),
                     ));
                 }
             };
@@ -420,23 +468,29 @@ impl Parts {
             for (position, url) in urls.iter().enumerate() {
                 let at = format!("{at}[{position}]");
                 let (wanted, what, id) = member(url).ok_or_else(|| {
-                    format!(
-                        "{at} is {url}, which isn't a member URL. Write each member as {MEMBER_REFERENCE}{{id}}."
+                    Problem::at(
+                        at.clone(),
+                        format!("is {url}, which isn't a member URL. Write each member as {MEMBER_REFERENCE}{{id}}."),
                     )
                 })?;
                 let found = self.objects.get(&id).map(|(collection, _)| *collection);
                 if !found.is_some_and(|collection| wanted.contains(&collection)) {
-                    return Err(format!(
-                        "{at} names {id}, which isn't {what} in the document."
+                    return Err(Problem::at(
+                        at,
+                        format!("names {id}, which isn't {what} in the document."),
                     ));
                 }
                 if id == group {
-                    return Err(format!(
-                        "{at} names the group itself. A group can't be a member of itself."
+                    return Err(Problem::at(
+                        at,
+                        "names the group itself. A group can't be a member of itself.",
                     ));
                 }
                 if members.contains(&id) {
-                    return Err(format!("{at} names {id} again. List each member once."));
+                    return Err(Problem::at(
+                        at,
+                        format!("names {id} again. List each member once."),
+                    ));
                 }
                 members.push(id);
             }
@@ -485,7 +539,7 @@ impl Parts {
         self.roles = roles;
     }
 
-    fn assignments(&mut self, document: &Object) -> Result<(), String> {
+    fn assignments(&mut self, document: &Object) -> Result<(), Problem> {
         let collection = Collection::AppRoleAssignments;
         let mut seen = BTreeMap::new();
         for (index, item) in items(document, collection)?.iter().enumerate() {
@@ -510,13 +564,17 @@ impl Parts {
             let role = match item.get("appRoleId") {
                 Some(Value::String(role)) if is_guid(role) => role.to_ascii_lowercase(),
                 Some(other) => {
-                    return Err(format!(
-                        "{at}.appRoleId is {other}, which isn't a GUID. {GUID_FORM}"
+                    return Err(Problem::at(
+                        format!("{at}.appRoleId"),
+                        format!("is {other}, which isn't a GUID. {GUID_FORM}"),
                     ));
                 }
                 None => {
-                    return Err(format!(
-                        "{at} needs appRoleId: the id of one of the resource's appRoles, or {DEFAULT_ROLE} for the default role."
+                    return Err(Problem::at(
+                        at,
+                        format!(
+                            "needs appRoleId: the id of one of the resource's appRoles, or {DEFAULT_ROLE} for the default role."
+                        ),
                     ));
                 }
             };
@@ -526,9 +584,12 @@ impl Parts {
                 .is_some_and(|roles| roles.contains(&role));
             if role != DEFAULT_ROLE && !offered {
                 let name = self.display_name(&resource);
-                return Err(format!(
-                    "{at}.appRoleId is {role}, which isn't in the appRoles of service principal {resource} ({}). Use the id of one of its appRoles, or {DEFAULT_ROLE} for the default role.",
-                    name.as_str().unwrap_or_default()
+                return Err(Problem::at(
+                    format!("{at}.appRoleId"),
+                    format!(
+                        "is {role}, which isn't in the appRoles of service principal {resource} ({}). Use the id of one of its appRoles, or {DEFAULT_ROLE} for the default role.",
+                        name.as_str().unwrap_or_default()
+                    ),
                 ));
             }
             let mut document = item.clone();
@@ -556,7 +617,7 @@ impl Parts {
         Ok(())
     }
 
-    fn grants(&mut self, document: &Object) -> Result<(), String> {
+    fn grants(&mut self, document: &Object) -> Result<(), Problem> {
         let collection = Collection::PermissionGrants;
         let mut seen = BTreeMap::new();
         for (index, item) in items(document, collection)?.iter().enumerate() {
@@ -583,8 +644,9 @@ impl Parts {
                 item.get("principalId"),
             ) {
                 (Some("Principal"), None | Some(Value::Null)) => {
-                    return Err(format!(
-                        "{at} has consentType \"Principal\", so it needs principalId: the id of the user who consented."
+                    return Err(Problem::at(
+                        at,
+                        "has consentType \"Principal\", so it needs principalId: the id of the user who consented.",
                     ));
                 }
                 (Some("Principal"), Some(_)) => Value::from(self.reference(
@@ -596,22 +658,27 @@ impl Parts {
                 )?),
                 (Some("AllPrincipals"), None | Some(Value::Null)) => Value::Null,
                 (Some("AllPrincipals"), Some(_)) => {
-                    return Err(format!(
-                        "{at} has consentType \"AllPrincipals\", so its principalId must be null: the grant covers every user."
+                    return Err(Problem::at(
+                        at,
+                        "has consentType \"AllPrincipals\", so its principalId must be null: the grant covers every user.",
                     ));
                 }
                 _ => {
                     let shown = item
                         .get("consentType")
                         .map_or_else(|| "missing".to_owned(), ToString::to_string);
-                    return Err(format!(
-                        "{at}.consentType is {shown}. Use \"AllPrincipals\", for every user, or \"Principal\", for one user."
+                    return Err(Problem::at(
+                        format!("{at}.consentType"),
+                        format!(
+                            "is {shown}. Use \"AllPrincipals\", for every user, or \"Principal\", for one user."
+                        ),
                     ));
                 }
             };
             if !item.get("scope").is_some_and(Value::is_string) {
-                return Err(format!(
-                    "{at} needs scope: the delegated permissions it grants, separated by spaces, such as \"openid profile User.Read\"."
+                return Err(Problem::at(
+                    at,
+                    "needs scope: the delegated permissions it grants, separated by spaces, such as \"openid profile User.Read\".",
                 ));
             }
             let mut document = item.clone();
@@ -632,7 +699,7 @@ impl Parts {
         property: &str,
         allowed: &[Collection],
         purpose: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, Problem> {
         let what = match allowed {
             [Collection::Users] => "a user",
             [Collection::ServicePrincipals] => "a service principal",
@@ -645,12 +712,13 @@ impl Parts {
                 if found.is_some_and(|collection| allowed.contains(&collection)) {
                     Ok(id)
                 } else {
-                    Err(format!(
-                        "{at}.{property} is {id}, which isn't {what} in the document."
+                    Err(Problem::at(
+                        format!("{at}.{property}"),
+                        format!("is {id}, which isn't {what} in the document."),
                     ))
                 }
             }
-            _ => Err(format!("{at} needs {property}: {purpose}.")),
+            _ => Err(Problem::at(at, format!("needs {property}: {purpose}."))),
         }
     }
 
@@ -700,53 +768,65 @@ impl Parts {
 }
 
 /// The items of one collection, or none when the document leaves it out.
-fn items(document: &Object, collection: Collection) -> Result<&[Value], String> {
+fn items(document: &Object, collection: Collection) -> Result<&[Value], Problem> {
     match document.get(collection.name()) {
         None | Some(Value::Null) => Ok(&[]),
         Some(Value::Array(items)) => Ok(items),
-        Some(_) => Err(format!(
-            "'{}' needs to be an array of Graph {} resources.",
+        Some(_) => Err(Problem::new(
             collection.name(),
-            collection.singular()
+            format!(
+                "'{}' needs to be an array of Graph {} resources.",
+                collection.name(),
+                collection.singular()
+            ),
         )),
     }
 }
 
-fn object<'a>(item: &'a Value, at: &str, collection: Collection) -> Result<&'a Object, String> {
+fn object<'a>(item: &'a Value, at: &str, collection: Collection) -> Result<&'a Object, Problem> {
     item.as_object().ok_or_else(|| {
-        format!(
-            "{at} needs to be a JSON object: one Graph {} resource.",
-            collection.singular()
+        Problem::at(
+            at,
+            format!(
+                "needs to be a JSON object: one Graph {} resource.",
+                collection.singular()
+            ),
         )
     })
 }
 
 /// Refuses Azure Double annotations other than a user's home tenant.
-fn annotations(item: &Object, at: &str, collection: Collection) -> Result<(), String> {
+fn annotations(item: &Object, at: &str, collection: Collection) -> Result<(), Problem> {
     let unknown = item.keys().find(|key| {
         key.starts_with(OWN_ANNOTATIONS)
             && !(collection == Collection::Users && key.as_str() == HOME_TENANT)
     });
     match unknown {
-        Some(key) => Err(format!(
-            "{at} has {key}, which Azure Double doesn't know. Azure Double's only annotation is {HOME_TENANT}, on a guest user."
+        Some(key) => Err(Problem::at(
+            at,
+            format!(
+                "has {key}, which Azure Double doesn't know. Azure Double's only annotation is {HOME_TENANT}, on a guest user."
+            ),
         )),
         None => Ok(()),
     }
 }
 
 /// Checks that `item.id` is a GUID, and returns it in lowercase.
-fn guid(item: &Object, at: &str) -> Result<String, String> {
+fn guid(item: &Object, at: &str) -> Result<String, Problem> {
     match item.get("id") {
         Some(Value::String(id)) if is_guid(id) => Ok(id.to_ascii_lowercase()),
-        Some(Value::String(id)) => Err(format!(
-            "{at}.id is {id:?}, which isn't a GUID. {GUID_FORM}"
+        Some(Value::String(id)) => Err(Problem::at(
+            format!("{at}.id"),
+            format!("is {id:?}, which isn't a GUID. {GUID_FORM}"),
         )),
-        Some(other) => Err(format!(
-            "{at}.id is {other}, which isn't a GUID. {GUID_FORM}"
+        Some(other) => Err(Problem::at(
+            format!("{at}.id"),
+            format!("is {other}, which isn't a GUID. {GUID_FORM}"),
         )),
-        None => Err(format!(
-            "{at} needs an id: the GUID that names it. {OWN_ID}"
+        None => Err(Problem::at(
+            at,
+            format!("needs an id: the GUID that names it. {OWN_ID}"),
         )),
     }
 }
@@ -758,21 +838,30 @@ fn relation_id(
     at: &str,
     collection: Collection,
     seen: &mut BTreeMap<String, String>,
-) -> Result<String, String> {
+) -> Result<String, Problem> {
     match item.get("id") {
         Some(Value::String(id)) if !id.is_empty() && !id.contains('/') => {
             if let Some(other) = seen.get(id) {
-                return Err(format!("{at}.id is {id:?}, which {other} already has."));
+                return Err(Problem::at(
+                    format!("{at}.id"),
+                    format!("is {id:?}, which {other} already has."),
+                ));
             }
             seen.insert(id.clone(), at.to_owned());
             Ok(id.clone())
         }
-        Some(other) => Err(format!(
-            "{at}.id is {other}, which isn't a valid id. An id is text without '/', such as a GUID."
+        Some(other) => Err(Problem::at(
+            format!("{at}.id"),
+            format!(
+                "is {other}, which isn't a valid id. An id is text without '/', such as a GUID."
+            ),
         )),
-        None => Err(format!(
-            "{at} needs an id: text without '/' that no other {} has, such as a GUID. {OWN_ID}",
-            collection.singular()
+        None => Err(Problem::at(
+            at,
+            format!(
+                "needs an id: text without '/' that no other {} has, such as a GUID. {OWN_ID}",
+                collection.singular()
+            ),
         )),
     }
 }
@@ -793,13 +882,14 @@ fn member(url: &Value) -> Option<(&'static [Collection], &'static str, String)> 
 }
 
 /// Checks each `keyCredentials` entry, and stores its key as base64 DER.
-fn key_credentials(document: &mut Object, at: &str) -> Result<(), String> {
+fn key_credentials(document: &mut Object, at: &str) -> Result<(), Problem> {
     let credentials = match document.get("keyCredentials") {
         None | Some(Value::Null) => return Ok(()),
         Some(Value::Array(credentials)) => credentials,
         Some(_) => {
-            return Err(format!(
-                "{at}.keyCredentials needs to be an array of Graph keyCredential objects."
+            return Err(Problem::at(
+                format!("{at}.keyCredentials"),
+                "needs to be an array of Graph keyCredential objects.",
             ));
         }
     };
@@ -817,13 +907,14 @@ fn key_credentials(document: &mut Object, at: &str) -> Result<(), String> {
 
 /// Checks each `passwordCredentials` entry, fills in `hint` from `secretText`, and returns the
 /// secrets.
-fn password_credentials(document: &mut Object, at: &str) -> Result<Vec<ClientSecret>, String> {
+fn password_credentials(document: &mut Object, at: &str) -> Result<Vec<ClientSecret>, Problem> {
     let credentials = match document.get_mut("passwordCredentials") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(credentials)) => credentials,
         Some(_) => {
-            return Err(format!(
-                "{at}.passwordCredentials needs to be an array of Graph passwordCredential objects."
+            return Err(Problem::at(
+                format!("{at}.passwordCredentials"),
+                "needs to be an array of Graph passwordCredential objects.",
             ));
         }
     };
@@ -832,8 +923,9 @@ fn password_credentials(document: &mut Object, at: &str) -> Result<Vec<ClientSec
     for (index, credential) in credentials.iter_mut().enumerate() {
         let at = format!("{at}.passwordCredentials[{index}]");
         let Value::Object(credential) = credential else {
-            return Err(format!(
-                "{at} needs to be a Graph passwordCredential object, such as {{\"keyId\": \"...\", \"displayName\": \"harness\", \"secretText\": \"...\"}}."
+            return Err(Problem::at(
+                at,
+                "needs to be a Graph passwordCredential object, such as {\"keyId\": \"...\", \"displayName\": \"harness\", \"secretText\": \"...\"}.",
             ));
         };
         key_id(credential, &at, &mut seen)?;
@@ -850,7 +942,9 @@ fn password_credentials(document: &mut Object, at: &str) -> Result<Vec<ClientSec
                 start: text("startDateTime"),
                 end: text("endDateTime"),
             }),
-            Some(_) => return Err(format!("{at}.secretText needs to be text.")),
+            Some(_) => {
+                return Err(Problem::at(format!("{at}.secretText"), "needs to be text."));
+            }
         }
         if credential.get("hint").is_none_or(Value::is_null) {
             let hint: String = secrets
@@ -868,23 +962,28 @@ fn key_id(
     credential: &mut Object,
     at: &str,
     seen: &mut BTreeMap<String, String>,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let key_id = match credential.get("keyId") {
         Some(Value::String(key_id)) if is_guid(key_id) => key_id.to_ascii_lowercase(),
         Some(other) => {
-            return Err(format!(
-                "{at}.keyId is {other}, which isn't a GUID. {GUID_FORM}"
+            return Err(Problem::at(
+                format!("{at}.keyId"),
+                format!("is {other}, which isn't a GUID. {GUID_FORM}"),
             ));
         }
         None => {
-            return Err(format!(
-                "{at} needs keyId: a GUID that names the credential. Graph chooses one when it adds a credential; a tenant document gives it, so the same document always makes the same directory. {GUID_FORM}"
+            return Err(Problem::at(
+                at,
+                format!(
+                    "needs keyId: a GUID that names the credential. Graph chooses one when it adds a credential; a tenant document gives it, so the same document always makes the same directory. {GUID_FORM}"
+                ),
             ));
         }
     };
     if let Some(other) = seen.get(&key_id) {
-        return Err(format!(
-            "{at}.keyId is {key_id}, which {other} already has. Give each credential its own keyId."
+        return Err(Problem::at(
+            format!("{at}.keyId"),
+            format!("is {key_id}, which {other} already has. Give each credential its own keyId."),
         ));
     }
     seen.insert(key_id.clone(), at.to_owned());

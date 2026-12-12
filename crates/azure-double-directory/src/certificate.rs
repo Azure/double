@@ -15,6 +15,8 @@ use base64::engine::general_purpose::{
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use serde_json::{Map, Value};
 
+use crate::Problem;
+
 /// One certificate key credential of an application, as a sign-in authority needs it to check a
 /// client assertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,19 +55,27 @@ impl KeyCredential {
 /// Checks one `keyCredentials` entry at `at`, such as `applications[0].keyCredentials[0]`, and
 /// returns it with `key` as base64 DER and `customKeyIdentifier` filled with the thumbprint when
 /// the caller left it out.
-pub(crate) fn normalize(entry: &Value, at: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn normalize(entry: &Value, at: &str) -> Result<Map<String, Value>, Problem> {
     let Value::Object(entry) = entry else {
-        return Err(format!(
-            "{at} needs to be a Graph keyCredential object, such as {{\"type\": \"AsymmetricX509Cert\", \"usage\": \"Verify\", \"key\": \"-----BEGIN CERTIFICATE-----...\"}}."
+        return Err(Problem::at(
+            at,
+            "needs to be a Graph keyCredential object, such as {\"type\": \"AsymmetricX509Cert\", \"usage\": \"Verify\", \"key\": \"-----BEGIN CERTIFICATE-----...\"}.",
         ));
     };
     let how = "Give the public certificate as PEM text (-----BEGIN CERTIFICATE-----) or as its DER bytes in base64.";
+    let key_at = || format!("{at}.key");
     let Some(Value::String(key)) = entry.get("key") else {
-        return Err(format!("{at}.key is missing or isn't text. {how}"));
+        return Err(Problem::at(
+            key_at(),
+            format!("is missing or isn't text. {how}"),
+        ));
     };
-    let der = decode(key).map_err(|problem| format!("{at}.key {problem}"))?;
+    let der = decode(key).map_err(|problem| Problem::at(key_at(), problem))?;
     if !is_certificate(&der) {
-        return Err(format!("{at}.key isn't an X.509 certificate. {how}"));
+        return Err(Problem::at(
+            key_at(),
+            format!("isn't an X.509 certificate. {how}"),
+        ));
     }
     let mut entry = entry.clone();
     if entry.get("customKeyIdentifier").is_none_or(Value::is_null) {

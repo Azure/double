@@ -109,6 +109,30 @@ impl Collection {
         }
     }
 
+    /// The Microsoft Graph v1.0 reference page for the collection's resource type.
+    #[must_use]
+    pub const fn reference(self) -> &'static str {
+        match self {
+            Self::Organization => {
+                "https://learn.microsoft.com/en-us/graph/api/resources/organization"
+            }
+            Self::Users => "https://learn.microsoft.com/en-us/graph/api/resources/user",
+            Self::Groups => "https://learn.microsoft.com/en-us/graph/api/resources/group",
+            Self::Applications => {
+                "https://learn.microsoft.com/en-us/graph/api/resources/application"
+            }
+            Self::ServicePrincipals => {
+                "https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal"
+            }
+            Self::AppRoleAssignments => {
+                "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment"
+            }
+            Self::PermissionGrants => {
+                "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant"
+            }
+        }
+    }
+
     /// Reports whether the collection holds directory objects, whose ids are GUIDs that are
     /// unique across users, groups, applications, and service principals.
     const fn is_directory_object(self) -> bool {
@@ -121,6 +145,114 @@ impl Collection {
     const fn index(self) -> usize {
         self as usize
     }
+}
+
+/// The page that describes the tenant document as a whole: the tenant section of the management
+/// guide.
+pub const DOCUMENT_REFERENCE: &str =
+    "https://github.com/Azure/double/blob/main/docs/management.md#tenants";
+
+/// The Microsoft Graph v1.0 reference pages for the properties a problem names more precisely than
+/// its resource type, by property name.
+const PROPERTY_REFERENCES: [(&str, &str); 5] = [
+    (
+        "members@odata.bind",
+        "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+    ),
+    (
+        "keyCredentials",
+        "https://learn.microsoft.com/en-us/graph/api/resources/keycredential",
+    ),
+    (
+        "passwordCredentials",
+        "https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential",
+    ),
+    (
+        "passwordProfile",
+        "https://learn.microsoft.com/en-us/graph/api/resources/passwordprofile",
+    ),
+    (
+        "verifiedDomains",
+        "https://learn.microsoft.com/en-us/graph/api/resources/verifieddomain",
+    ),
+];
+
+/// What is wrong with a tenant document: the field to fix, how to fix it, and the published page
+/// that describes the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// Where the field is, such as `users[1].userPrincipalName`, or the document key, such as
+    /// `organization`.
+    pub path: String,
+    /// What is wrong and how to fix it, as [`Directory::import`] reports it. It never repeats a
+    /// password or a client secret.
+    pub message: String,
+    /// The page that describes the field: the Microsoft Graph v1.0 reference for its property or
+    /// its resource type, or [`DOCUMENT_REFERENCE`] for the document's own keys.
+    pub reference: &'static str,
+}
+
+impl Problem {
+    /// The problem with the field at `path`, whose message is the path followed by `rest`, such as
+    /// `users[1].id` and `is "alex", which isn't a GUID.`
+    pub(crate) fn at(path: impl Into<String>, rest: impl std::fmt::Display) -> Self {
+        let path = path.into();
+        let message = format!("{path} {rest}");
+        Self::new(path, message)
+    }
+
+    /// The problem with the document's own key `path`, described by `message`.
+    pub(crate) fn new(path: impl Into<String>, message: String) -> Self {
+        let path = path.into();
+        let reference = reference(&path);
+        Self {
+            path,
+            message,
+            reference,
+        }
+    }
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// The page that describes the field at `path`: the reference for the property in
+/// [`PROPERTY_REFERENCES`] that the path names, else its collection's resource type, else the
+/// tenant document's.
+fn reference(path: &str) -> &'static str {
+    let names = |property: &str| {
+        path.match_indices(property).any(|(start, _)| {
+            path[..start].ends_with('.')
+                && matches!(
+                    path[start + property.len()..].chars().next(),
+                    None | Some('.' | '[')
+                )
+        })
+    };
+    if let Some((_, page)) = PROPERTY_REFERENCES
+        .iter()
+        .find(|(property, _)| names(property))
+    {
+        return page;
+    }
+    let first = path.split(['.', '[']).next().unwrap_or_default();
+    Collection::from_name(first).map_or(DOCUMENT_REFERENCE, Collection::reference)
+}
+
+/// Checks a tenant document with the same check [`Directory::import`] makes.
+///
+/// Returns the tenant the document describes without storing it. `azure-double directory check`
+/// runs it, so a document that passes imports into an empty directory.
+///
+/// # Errors
+///
+/// The first problem in the document, as the import reports it, with the field's path and the
+/// page that describes the field.
+pub fn check(document: &Map<String, Value>) -> Result<Tenant, Problem> {
+    build::build(document, None, &AtomicU64::new(0))
 }
 
 /// The tenants of one Azure Double environment.
@@ -360,7 +492,8 @@ impl Directory {
         document: &Map<String, Value>,
         if_match: Option<u64>,
     ) -> Result<(Arc<Tenant>, u64), ManagementError> {
-        let id = build::tenant_id(document).map_err(ManagementError::invalid_input)?;
+        let id = build::tenant_id(document)
+            .map_err(|problem| ManagementError::invalid_input(problem.message))?;
         loop {
             let current = self.tenants.get(&id);
             check_version(
@@ -371,7 +504,7 @@ impl Directory {
             let previous = current.as_ref().map(|entry| &**entry.value);
             let tenant = Arc::new(
                 build::build(document, previous, &self.versions)
-                    .map_err(ManagementError::invalid_input)?,
+                    .map_err(|problem| ManagementError::invalid_input(problem.message))?,
             );
             let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
                 Precondition::Matches(entry.version)
@@ -397,7 +530,7 @@ impl Directory {
             let document = edit(&current.value)?;
             let next = Arc::new(
                 build::build(&document, Some(&**current.value), &self.versions)
-                    .map_err(ManagementError::invalid_input)?,
+                    .map_err(|problem| ManagementError::invalid_input(problem.message))?,
             );
             // A failed put means another change won the race: edit the newer tenant.
             if self
