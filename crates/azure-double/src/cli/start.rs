@@ -10,6 +10,7 @@ use azure_double_provider::{Host, Origins, Provider, usage_error};
 use hyper::Uri;
 use serde_json::{Map, Value, json};
 
+use crate::faults::Faults;
 use crate::management::Catalog;
 use crate::server::{self, Failure};
 
@@ -107,6 +108,7 @@ pub(super) fn run(
     mut args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
+    faults: Arc<Faults>,
 ) -> io::Result<ExitCode> {
     let mut ports = SERVICES.map(|service| service.port);
     let mut json = false;
@@ -145,7 +147,7 @@ pub(super) fn run(
         .zip(ports)
         .map(|(service, port)| (service.host, port))
         .collect();
-    let reported = server::run(&listeners, providers, catalog, |origins| {
+    let reported = server::run(&listeners, providers, catalog, faults, |origins| {
         let text = if json {
             ready_json(origins)
         } else {
