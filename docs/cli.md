@@ -54,6 +54,10 @@ Management commands:
   tenant resource show    Show one resource in a tenant.
   tenant resource set     Create a resource in a tenant, or replace one at the version you read.
   tenant resource delete  Delete a resource that nothing else refers to, at the version you read.
+  fault list              List the fault rules.
+  fault show              Show one fault rule and how many more requests it answers.
+  fault set               Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.
+  fault delete            Delete a fault rule at the version you read.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
@@ -358,7 +362,7 @@ exit 1
 
 ## Manage a running Azure Double
 
-The management commands, such as `azure-double tenant import`, read or change the data of a running Azure Double through its management API. Each one sends one HTTP request to the portal listener, at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address, and prints the answer as text, or as the API's JSON with `--output json`. The portal sends the same requests. `azure-double management reference` prints every management command with its request and options. [Manage Azure Double](management.md) describes how to use them and how a provider declares them.
+The management commands, such as `azure-double tenant import` and `azure-double fault set`, read or change the data of a running Azure Double through its management API. Each one sends one HTTP request to the portal listener, at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address, and prints the answer as text, or as the API's JSON with `--output json`. The portal sends the same requests. `azure-double management reference` prints every management command with its request and options. [Manage Azure Double](management.md) describes how to use them and how a provider declares them.
 
 ## Banner
 When standard error is an interactive terminal, `azure-double` and `azure-double --help` write a small banner to standard error before the help. The banner shows the Azure Double mark, a blue cube tilted on its corner with a half-filled white circle, beside the name and a one-line description. It takes eight lines of art followed by one blank line before the help. The art is 16 columns wide, and the widest line, the one with the description, is 59 columns. The banner is written in one piece and never waits for input. Other invocations, including `--version` and usage errors, never show it, and standard output never contains the banner, color, or escape sequences.
@@ -420,6 +424,10 @@ Management commands:
   tenant resource show    Show one resource in a tenant.
   tenant resource set     Create a resource in a tenant, or replace one at the version you read.
   tenant resource delete  Delete a resource that nothing else refers to, at the version you read.
+  fault list              List the fault rules.
+  fault show              Show one fault rule and how many more requests it answers.
+  fault set               Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.
+  fault delete            Delete a fault rule at the version you read.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
@@ -514,7 +522,7 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) check the `management` group, the help, and the generated reference, and the [tenant tests](../crates/azure-double/tests/tenant.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) and [fault tests](../crates/azure-double/tests/fault.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli

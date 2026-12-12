@@ -1,11 +1,11 @@
 # Manage Azure Double
 
-A running Azure Double holds data that a test needs to control, such as the tenants and users that sign in. The *management API* is the one way to read and change that data. It's a set of HTTP routes on the portal listener under `/api/management`. The `azure-double` command line and the portal send the same requests to the same routes, so whatever a person does in the portal, a script or an agent can do from the command line or over HTTP, and the reverse.
+A running Azure Double holds data that a test needs to control: the tenants and users that sign in, and the faults that a client should run into. The *management API* is the one way to read and change that data. It's a set of HTTP routes on the portal listener under `/api/management`. The `azure-double` command line and the portal send the same requests to the same routes, so whatever a person does in the portal, a script or an agent can do from the command line or over HTTP, and the reverse.
 
 Each management operation is declared once, in the provider that owns the data. That one declaration produces:
 
-- the HTTP route, such as `PUT /api/management/example/items/{name}`;
-- the command, such as `azure-double example item set`, with one option for each input field;
+- the HTTP route, such as `PUT /api/management/faults/{name}`;
+- the command, such as `azure-double fault set`, with one option for each input field;
 - an entry in the listing at `GET /api/management`, from which the portal builds a form that sends the same request as the command;
 - an entry in the [management reference](management-reference.md), which lists every operation with its route, command, and fields.
 
@@ -13,16 +13,18 @@ Each management operation is declared once, in the provider that owns the data. 
 
 Start Azure Double with `azure-double start`, or only the portal with `azure-double portal start`. Then run a management command from another terminal. Every command reads or changes the running instance at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address.
 
-The examples in this section use the [example provider](../crates/azure-double-provider-example/src/manage.rs)'s executable, `azure-double-example`, which serves the same commands and API with five operations on its items:
-
 ```console
-$ azure-double-example example item set --name alpha --value blue
-name   alpha
-value  blue
-etag   "1"
-$ azure-double-example example item list
-NAME   VALUE  ETAG
-alpha  blue   "1"
+$ azure-double fault set --name users --path /v1.0/users --count 4 --retry-after 1
+name        users
+host        graph
+path        /v1.0/users
+count       4
+remaining   4
+retryAfter  1
+etag        "1"
+$ azure-double fault list
+NAME   HOST   PATH         COUNT  REMAINING  RETRY-AFTER  ETAG
+users  graph  /v1.0/users  4      4          1            "1"
 ```
 
 `azure-double --help` lists every management command, and `azure-double <command> --help` lists a command's options and the request it sends. `azure-double management reference` prints the reference for this build, and `azure-double management reference --output json` prints the listing that `GET /api/management` returns.
@@ -32,9 +34,9 @@ Each command prints text for a person by default. With `--output json`, it print
 The same change over HTTP:
 
 ```shell
-curl -X PUT http://127.0.0.1:7400/api/management/example/items/alpha \
+curl -X PUT http://127.0.0.1:7400/api/management/faults/users \
   -H "Content-Type: application/json" \
-  -d '{"value":"blue"}'
+  -d '{"path":"/v1.0/users","count":4,"retryAfter":1}'
 ```
 
 A path field, such as `name`, goes in the path. Every other field goes in a JSON object in the body. A `DELETE` sends `{}` when it has no body fields.
@@ -50,8 +52,8 @@ A create sends no `If-Match`. If the item already exists, the request fails with
 Every error is JSON in the form `{"error":{"code":"...","message":"..."}}`, and the command prints it as `Code: message` on standard error. The message says what failed, why, and what to do, such as the command to run or the field to change:
 
 ```console
-$ azure-double-example example item set --name a_b --value blue
-InvalidInput: Item name 'a_b' isn't valid. Use 1 to 63 letters, digits, and hyphens, such as 'alpha'.
+$ azure-double fault set --name x --path v1.0/users --count 1 --retry-after 1
+InvalidInput: The path 'v1.0/users' must start with '/', such as /v1.0/users or /v1.0/users/*/memberOf.
 ```
 
 The server sends an error, or any other answer, after it reads and discards the rest of the request body, up to 64 MiB, as it does for a request that [no provider route](providers.md#matching-order) receives. A client that sends its body after the headers gets the error instead of a reset connection, and a client that sends `Expect: 100-continue` gets the error without sending the body.
@@ -74,8 +76,8 @@ A provider declares its operations in `Provider::management` and runs them in `P
 |---|---|
 | `id` | Names the operation. `manage` receives it as `call.operation`. |
 | `summary` | One sentence for the help, the reference, and the portal. |
-| `noun`, `verb` | The command, such as `example item` and `set` for `azure-double example item set`. A noun may have two words, as `example item` does. |
-| `method`, `path` | The request. The path is relative to `/api/management`, such as `/example/items/{name}`. A `{name}` segment takes the input field of that name. |
+| `noun`, `verb` | The command, such as `fault` and `set` for `azure-double fault set`. A noun may have two words, such as `tenant resource`. |
+| `method`, `path` | The request. The path is relative to `/api/management`, such as `/faults/{name}`. A `{name}` segment takes the input field of that name. |
 | `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
 | `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
 
@@ -162,3 +164,25 @@ With `--output json`, `changes` is an object in the reply. A document read back 
 Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
 
 `azure-double tenant resource list --tenant <id> --collection <key>` lists one kind of resource, such as `users`. `tenant resource show`, `set`, and `delete` also take `--id <id>` and read or change one resource at a time. `azure-double tenant show --tenant <id>` prints the whole tenant as a tenant document. A resource that another resource refers to, such as a user in a group, can't be deleted until the reference is removed.
+
+## Fault rules
+
+A *fault rule* makes Azure Double answer chosen requests with an error, so a test can check how a client copes. Every instance has fault rules; no provider declares them. A rule answers requests to Microsoft Graph with `429 Too Many Requests`, the status Microsoft Graph sends when it [throttles](https://learn.microsoft.com/en-us/graph/throttling) a client:
+
+```console
+$ azure-double fault set --name users --path /v1.0/users --count 4 --retry-after 1
+```
+
+The next 4 requests to `/v1.0/users` on the Microsoft Graph listener get the throttling response. Then requests reach the Microsoft Graph routes again. The response has `Retry-After: 1` and the body from the [sample response](https://learn.microsoft.com/en-us/graph/throttling#sample-response) in Microsoft Graph's throttling guidance, with the time of the response in `date` and a new `request-id`:
+
+```json
+{"error":{"code":"TooManyRequests","innerError":{"code":"429","date":"2026-12-12T03:38:40","message":"Please retry after","request-id":"ff4f5eab-a09e-42b4-83c7-2489bca01337","status":"429"},"message":"Please retry again later."}}
+```
+
+A test can't pin `innerError.date` or `innerError.request-id`. The date comes from the instance's clock, which follows the host clock, and each `request-id` is a new random GUID, and no command or management route sets the instance's clock or its random seed. Microsoft Graph's [throttling sample response](https://learn.microsoft.com/en-us/graph/throttling#sample-response) and its [error response](https://learn.microsoft.com/en-us/graph/errors#error-resource-type) show `date` as the time of the response and `request-id` as the ID of the request, and the error response says to code against the `code` properties. So a test checks the format of these two fields, not their values.
+
+A rule matches the request path one segment at a time, ignoring the letter case and the query string. A `*` segment matches any one segment, so `/v1.0/users/*/memberOf` matches the groups of every user. `--method GET` limits the rule to one method. `--principal <object ID>` limits it to one caller: the user or service principal whose ID is in the `oid` claim of the request's bearer token. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) describes `oid` as the requestor's immutable identifier, which Microsoft Graph returns as the user's `id`. A request without a token doesn't match a rule with a principal. When several rules match, the one whose name sorts first answers.
+
+`azure-double fault show` and `fault list` show each rule's `remaining` count. Each throttled request lowers it, which also changes the rule's etag, so read a rule again before you change or delete it. Changing a rule with `fault set --if-match` starts its count again.
+
+The Microsoft Graph SDK for .NET retries a throttled request on its own. Microsoft.Graph 5.99.0 uses Kiota's HTTP library 1.17.1, whose [retry handler](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs#L100-L155) retries a `429`, `503`, or `504` up to [3 times by default](https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/Options/RetryHandlerOption.cs#L17), waits the `Retry-After` seconds before each retry, and sends each retry with a `Retry-Attempt` header. After the third retry is throttled too, it throws an `AggregateException` that holds every `429`. Run unchanged against the rule above with `--retry-after 1`, a `GraphServiceClient` from Microsoft.Graph 5.99.0 sends the request and then three retries, one second apart. With `--count 3`, the first request and the first two retries get the `429`, and the third retry passes the rule to the Microsoft Graph routes. With `--count 4`, all four get the `429`, and the call throws an `AggregateException` that holds all four. So `--count 3` checks a client that absorbs throttling with this handler's defaults, and `--count 4` checks what the caller gets when the handler gives up. The test [`the_graph_retry_handler_absorbs_a_count_of_3_and_not_a_count_of_4`](../crates/azure-double/tests/fault.rs) sends the same requests that handler sends, so CI checks both counts without a .NET client.
