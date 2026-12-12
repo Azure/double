@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   PREFIX, audit, browserRequest, cli, commandArgs, documentFiles, getJson, launch, listing,
-  openManagement, portalRun, recordingProxy, requestShape, startInstance,
+  openManagement, portalRun, recordingProxy, requestShape, runShown, startInstance,
 } from "./harness.mjs";
 
 const SET = "azure-double example item set";
@@ -68,6 +68,32 @@ test("same_change_both_ways", async (t) => {
     await page.waitForFunction(() => document.querySelector("#operations-summary")?.dataset.state === "ready");
     assert.deepEqual((await portalRun(page, LIST, {})).value, expected);
   }
+});
+
+// A fault rule's headers go on the command line one name and value per --header option, so the
+// command this page shows for them, run as shown, sends the request the page sends.
+test("headers_show_one_option_each", async (t) => {
+  const instance = await startInstance(t);
+  const viaCli = await startInstance(t);
+  const proxy = await recordingProxy(t, viaCli.portal);
+  const { page, requests } = await openManagement(t, instance.portal);
+  const command = "azure-double fault set";
+  const inputs = {
+    name: "graph-users", path: "/v1.0/users/*", count: "4",
+    header: JSON.stringify({ "x-ms-ratelimit-remaining-subscription-reads": "0", "x-test-note": "it's busy" }),
+  };
+  const form = page.locator(`form[data-command="${command}"]`);
+  for (const [name, value] of Object.entries(inputs)) await form.locator(`[name="${name}"]`).fill(value);
+  const line = await form.locator("[data-command-line]").innerText();
+  assert.equal(line, "azure-double fault set --name graph-users --path '/v1.0/users/*' " +
+    `--header x-ms-ratelimit-remaining-subscription-reads=0 --header 'x-test-note=it'"'"'s busy' --count 4`);
+  const shown = await portalRun(page, command, inputs);
+  assert.equal(shown.outcome, "ok", shown.text);
+  const ran = await runShown(line, proxy.url);
+  assert.equal(ran.code, 0, ran.stderr);
+  const sentByPortal = (await Promise.all(requests.map(browserRequest))).map(requestShape);
+  assert.equal(sentByPortal.length, 1);
+  assert.deepEqual(sentByPortal, proxy.requests.map(requestShape));
 });
 
 test("a_read_sends_its_inputs_in_the_query", async (t) => {
