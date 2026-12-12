@@ -395,3 +395,59 @@ fn counts_fixtures_as_test_data() {
         "{report}"
     );
 }
+
+/// GitHub reads contributor guidelines, the code of conduct, the security policy, and issue and
+/// pull request templates from the repository root, `docs`, and `.github`. Each sets rules for contributors, as
+/// do the editor settings that contributors are told to follow. A file with the same name inside a
+/// package is ordinary documentation. GitHub ignores case in a template's name and accepts any
+/// extension, such as `.md` or `.txt`.
+#[test]
+fn flags_contributor_guidelines() {
+    let repo = project("guidelines");
+    repo.commit(&[
+        ("CONTRIBUTING.md", "Open one pull request per change.\n"),
+        ("docs/CODE_OF_CONDUCT.md", "Be kind.\n"),
+        (".github/SECURITY.md", "Report vulnerabilities privately.\n"),
+        (
+            ".github/pull_request_template.md",
+            "Describe how you tested the change.\n",
+        ),
+        (
+            ".github/PULL_REQUEST_TEMPLATE/service.md",
+            "Cite the documentation for each behavior.\n",
+        ),
+        (
+            "docs/Pull_Request_Template.txt",
+            "List the commands you ran.\n",
+        ),
+        (".github/ISSUE_TEMPLATE/bug.yml", "name: Bug\n"),
+        (
+            ".github/ISSUE_TEMPLATE/config.yml",
+            "blank_issues_enabled: false\n",
+        ),
+        (".editorconfig", "root = true\n"),
+        ("crates/gadget/SECURITY.md", "Gadgets hold no secrets.\n"),
+    ]);
+    let (out, report) = repo.review("base", "HEAD");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}\n{report}");
+    let flagged: Vec<&str> = section(&report, "Maintainer review required")
+        .into_iter()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(
+        flagged,
+        [
+            "- `.editorconfig` (added): editor settings",
+            "- `.github/ISSUE_TEMPLATE/bug.yml` (added): issue template",
+            "- `.github/ISSUE_TEMPLATE/config.yml` (added): issue template",
+            "- `.github/PULL_REQUEST_TEMPLATE/service.md` (added): pull request template",
+            "- `.github/SECURITY.md` (added): security policy",
+            "- `.github/pull_request_template.md` (added): pull request template",
+            "- `CONTRIBUTING.md` (added): contributor guidelines",
+            "- `docs/CODE_OF_CONDUCT.md` (added): code of conduct",
+            "- `docs/Pull_Request_Template.txt` (added): pull request template",
+        ],
+        "{report}"
+    );
+}

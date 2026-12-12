@@ -54,6 +54,18 @@ const TOOL_RULES: [&str; 7] = [
     "rust-toolchain",
 ];
 
+/// Files that GitHub reads from the repository root, `docs`, and `.github` to set rules for
+/// contributors, matched without regard to case, with the kind of rule each sets.
+const GUIDELINES: [(&str, &str); 3] = [
+    ("contributing.md", "contributor guidelines"),
+    ("code_of_conduct.md", "code of conduct"),
+    ("security.md", "security policy"),
+];
+
+/// The name of a pull request template before its extension. GitHub ignores case in the name and
+/// accepts any extension, such as `.md` or `.txt`.
+const TEMPLATE: &str = "pull_request_template";
+
 /// Classifies a repository-relative path with `/` separators. A rule file is program source when
 /// it has a source extension, such as a hook script, and otherwise counts as neither a test nor
 /// documentation: an agent definition doesn't document a code change.
@@ -130,8 +142,41 @@ fn rule(path: &str) -> Option<&'static str> {
         Some("project values")
     } else if TOOL_RULES.contains(&name) {
         Some("lint or toolchain rules")
+    } else if name == ".editorconfig" {
+        Some("editor settings")
     } else {
-        None
+        guideline(&directories, name)
+    }
+}
+
+/// Names the contributor rule a file sets when it's one GitHub reads: a guideline file or a pull
+/// request template in the repository root, `docs`, or `.github`, or any file in an
+/// `ISSUE_TEMPLATE` or `PULL_REQUEST_TEMPLATE` directory in one of those. The issue template
+/// directory also holds `config.yml`, which configures the template chooser.
+fn guideline(directories: &[&str], name: &str) -> Option<&'static str> {
+    let read_by_github = |directories: &[&str]| matches!(directories, [] | ["docs" | ".github"]);
+    match directories.split_last() {
+        Some((last, parents))
+            if last.eq_ignore_ascii_case("PULL_REQUEST_TEMPLATE") && read_by_github(parents) =>
+        {
+            Some("pull request template")
+        }
+        Some((last, parents))
+            if last.eq_ignore_ascii_case("ISSUE_TEMPLATE") && read_by_github(parents) =>
+        {
+            Some("issue template")
+        }
+        _ if read_by_github(directories) => {
+            let stem = name.split_once('.').map_or(name, |(stem, _)| stem);
+            if stem.eq_ignore_ascii_case(TEMPLATE) {
+                return Some("pull request template");
+            }
+            GUIDELINES
+                .iter()
+                .find(|(file, _)| name.eq_ignore_ascii_case(file))
+                .map(|(_, rule)| *rule)
+        }
+        _ => None,
     }
 }
 
