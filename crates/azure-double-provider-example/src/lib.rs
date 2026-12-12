@@ -4,13 +4,15 @@
 //! segment, and two routes under `/example/items`, whose version is the `api-version` query
 //! parameter. On the Resource Manager listener it serves `/example/v1.0/origins`, which answers
 //! with the origin of every running host, so a test can see that a route reaches only its own
-//! host and that a provider learns where every host is. It also adds the `example` command group.
+//! host and that a provider learns where every host is. On the Key Vault listener it serves
+//! `/example/v1.0/host`, which answers with the request's `Host` header, so a test can see that a
+//! provider receives the host name a client used. It also adds the `example` command group.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use azure_double_provider::http::header::{CONTENT_TYPE, HeaderValue};
+use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Bytes, Call, CommandGroup, Host, Provider, Response, Route, usage_error,
@@ -24,6 +26,11 @@ const ECHO_BODY: &str = "echo-body";
 const ITEM_GET: &str = "item-get";
 const ITEM_PUT: &str = "item-put";
 const ORIGINS: &str = "origins";
+/// A Resource Manager route with the path of a resource group, registered as Resource Manager
+/// writes it (`resourceGroups`), which answers with the `resourceGroupName` it captured, so a test
+/// can see a client's other casing (`resourcegroups`) reach it and the captured name keep its case.
+const RESOURCE_GROUP: &str = "resource-group";
+const HOST_NAME: &str = "host-name";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -70,6 +77,18 @@ impl Provider for Example {
                 method: Method::GET,
                 path: "/example/v1.0/origins",
             },
+            Route {
+                id: RESOURCE_GROUP,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+            },
+            Route {
+                id: HOST_NAME,
+                host: Host::KeyVault,
+                method: Method::GET,
+                path: "/example/v1.0/host",
+            },
         ]
     }
 
@@ -80,8 +99,20 @@ impl Provider for Example {
                 Bytes::copy_from_slice(word.as_bytes())
             }
             ECHO_BODY => call.request.body().clone(),
+            RESOURCE_GROUP => {
+                let name = call
+                    .param("resourceGroupName")
+                    .expect("the route captures {resourceGroupName}");
+                Bytes::copy_from_slice(name.as_bytes())
+            }
             ITEM_GET => return items::get(call),
             ITEM_PUT => return items::put(call),
+            HOST_NAME => call
+                .request
+                .headers()
+                .get(HOST)
+                .map(|host| Bytes::copy_from_slice(host.as_bytes()))
+                .unwrap_or_default(),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
@@ -112,6 +143,7 @@ fn origins(call: &Call<'_>) -> Response {
             "resourceManager": origins.get(Host::ResourceManager),
             "authority": origins.get(Host::Authority),
             "graph": origins.get(Host::Graph),
+            "keyVault": origins.get(Host::KeyVault),
         }),
     )
 }
