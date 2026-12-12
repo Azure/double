@@ -219,6 +219,7 @@ pub(crate) fn discover(
         let provider = text(operation, "provided_by").trim();
         if let Some(entry) = external::entry(operation, discovery) {
             defects.extend(external::mismatch(operation, entry, registry));
+            defects.extend(external::untraced(operation, discovery));
             continue;
         }
         if !provider.is_empty() {

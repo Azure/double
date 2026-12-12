@@ -92,6 +92,29 @@ pub(crate) fn unregistered(name: &str, provider: &str, registry: &Registry) -> O
     })
 }
 
+/// `dependency-untraced` when discovery records a scope operation as a dependency without
+/// citing the page select-scope gives as the operation's `source`. Locations compare
+/// normalized, so the anchor and letter case don't matter.
+pub(crate) fn untraced(operation: &Value, discovery: &Value) -> Option<Defect> {
+    let entry = matching(operation, items(discovery, "dependencies"), "name")?;
+    let location = text(&operation["source"], "location");
+    let wanted = normalize(location);
+    let traced = !wanted.is_empty()
+        && items(entry, "sources")
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|source| normalize(source) == wanted);
+    (!traced).then(|| {
+        defect(
+            "dependency-untraced",
+            format!(
+                "{}: cite {location}, the page select-scope gives as this operation's source",
+                text(operation, "name")
+            ),
+        )
+    })
+}
+
 /// Whether `source` is a released client file this discovery analyzed, at the commit it
 /// analyzed.
 fn client_file(source: &str, discovery: &Value) -> bool {

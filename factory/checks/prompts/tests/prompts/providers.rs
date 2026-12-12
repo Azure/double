@@ -82,8 +82,9 @@ fn vault_discovery() -> Value {
 }
 
 /// A request the service itself sends to another service is discovered from the published
-/// documentation that says it sends it, needs no released client's source, and still names a
-/// registered provider other than this service, under every contract.
+/// documentation that says it sends it: the page select-scope cites for the operation, at any
+/// anchor. It needs no released client's source, and its provider is a registered service other
+/// than this one, under every contract.
 pub(crate) fn own_request_to_another_service_is_a_dependency() {
     let tree = Tree::new("dependency-discover");
     let scope = vault_scope();
@@ -105,6 +106,20 @@ pub(crate) fn own_request_to_another_service_is_a_dependency() {
     client_cited["dependencies"][0]["sources"] = json!([CALLER]);
     tree.check_with("discover-behavior", &client_cited, &inputs)
         .names(&format!("discover-behavior: dependency-unsourced: {KEYS}"));
+
+    let mut elsewhere = discovery.clone();
+    elsewhere["dependencies"][0]["sources"] =
+        json!(["https://learn.microsoft.com/entra/identity-platform/v2-protocols-oidc"]);
+    tree.check_with("discover-behavior", &elsewhere, &inputs)
+        .names(&format!("discover-behavior: dependency-untraced: {KEYS}"));
+
+    let mut same_page = discovery.clone();
+    same_page["dependencies"][0]["sources"] = json!([
+        "https://learn.microsoft.com/entra/identity-platform/v2-protocols-oidc",
+        "HTTPS://learn.microsoft.com/entra/identity-platform/access-tokens#payload-claims"
+    ]);
+    tree.check_with("discover-behavior", &same_page, &inputs)
+        .passes("discover-behavior");
 
     let mut claimed = discovery.clone();
     claimed["dependencies"].as_array_mut().unwrap().push(json!({
