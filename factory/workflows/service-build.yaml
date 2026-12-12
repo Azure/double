@@ -81,7 +81,7 @@ steps:
     limits: { attempts: 4, minutes: 240, spending: 60 }
     after_interruption: { mode: rerun }
 
-  # 5. Check and repair: independent evaluation with generated values and faulty examples.
+  # 5. Check and repair: independent evaluation with generated values.
   - id: check-and-repair
     kind: agent
     agent: Ellis

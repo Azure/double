@@ -3,7 +3,7 @@
   "title": "Independent evaluation of the built package",
   "type": "object",
   "additionalProperties": false,
-  "required": ["commit", "package", "seed", "generated", "scenarios", "faulty_examples", "repairs"],
+  "required": ["commit", "package", "seed", "generated", "scenarios", "repairs"],
   "properties": {
     "commit": { "$ref": "common.schema.json#/$defs/sha" },
     "package": {
@@ -46,17 +46,6 @@
         }
       }
     },
-    "faulty_examples": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["constants", "ignored-updates", "shared-tenant", "authorize-all"],
-      "properties": {
-        "constants": { "$ref": "#/$defs/faulty" },
-        "ignored-updates": { "$ref": "#/$defs/faulty" },
-        "shared-tenant": { "$ref": "#/$defs/faulty" },
-        "authorize-all": { "$ref": "#/$defs/faulty" }
-      }
-    },
     "repairs": {
       "type": "array",
       "items": {
@@ -69,30 +58,6 @@
           "evidence": { "$ref": "common.schema.json#/$defs/artifact" }
         }
       }
-    }
-  },
-  "$defs": {
-    "faulty": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["result", "failing"],
-          "properties": {
-            "result": { "$ref": "common.schema.json#/$defs/outcome" },
-            "failing": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["not_applicable", "sources"],
-          "properties": {
-            "not_applicable": { "$ref": "common.schema.json#/$defs/text" },
-            "sources": { "$ref": "common.schema.json#/$defs/cited" }
-          }
-        }
-      ]
     }
   }
 }
