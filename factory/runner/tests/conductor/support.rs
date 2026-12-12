@@ -168,9 +168,14 @@ impl Scratch {
             .unwrap()
     }
 
-    /// Runs another record command and returns its standard output.
+    /// Runs another record command and waits for it to finish.
+    pub(crate) fn invoke(&self, run: &str, command: &str, rest: &[&str]) -> Output {
+        self.command(run, command, rest).output().unwrap()
+    }
+
+    /// Runs another record command, checks that it succeeded, and returns its standard output.
     pub(crate) fn ok(&self, run: &str, command: &str, rest: &[&str]) -> String {
-        let out = self.command(run, command, rest).output().unwrap();
+        let out = self.invoke(run, command, rest);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "runner {command} failed: {stderr}");
         String::from_utf8(out.stdout).unwrap()

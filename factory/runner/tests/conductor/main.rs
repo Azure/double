@@ -55,6 +55,14 @@ const TESTS: &[(&str, fn())] = &[
         interruption::interrupted_work_reruns_past_attempt_limit,
     ),
     (
+        "interrupted_work_is_charged_its_saved_report",
+        interruption::interrupted_work_is_charged_its_saved_report,
+    ),
+    (
+        "settle_ends_a_stopped_runners_work",
+        interruption::settle_ends_a_stopped_runners_work,
+    ),
+    (
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
         pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
     ),
