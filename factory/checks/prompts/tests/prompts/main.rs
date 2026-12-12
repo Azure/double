@@ -59,6 +59,10 @@ const TESTS: &[(&str, fn())] = &[
         early::scenario_source_traces_to_discovery,
     ),
     (
+        "locked_scenario_names_its_client",
+        early::locked_scenario_names_its_client,
+    ),
+    (
         "no_reference_authorization_never_holds",
         early::no_reference_authorization_never_holds,
     ),

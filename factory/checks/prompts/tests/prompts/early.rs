@@ -121,6 +121,24 @@ pub(crate) fn scenario_source_traces_to_discovery() {
         .names("write-and-validate-scenarios: untraced-source: rg-delete");
 }
 
+/// Acceptance runs a locked or required scenario through the client release its case names,
+/// so a case without one fails here, at the step that wrote it, under any contract. An open
+/// case that acceptance doesn't run can leave the client out.
+pub(crate) fn locked_scenario_names_its_client() {
+    let tree = Tree::new("client");
+    let mut missing = fixture("write-and-validate-scenarios");
+    scenario(&mut missing, "rg-delete")["case"]["client"] = json!(null);
+    tree.check("write-and-validate-scenarios", &missing)
+        .names("write-and-validate-scenarios: client-missing: rg-delete");
+    tree.check_pinned("write-and-validate-scenarios", &missing, &[])
+        .names("write-and-validate-scenarios: client-missing: rg-delete");
+
+    let mut open = fixture("write-and-validate-scenarios");
+    scenario(&mut open, "rg-created-vs-existing")["case"]["client"] = json!(null);
+    tree.check("write-and-validate-scenarios", &open)
+        .passes("write-and-validate-scenarios");
+}
+
 /// Without a reference authorization the scenarios lock from the contract and the run goes on;
 /// claiming to wait for a reference that nobody authorized is a defect, not a hold.
 pub(crate) fn no_reference_authorization_never_holds() {
