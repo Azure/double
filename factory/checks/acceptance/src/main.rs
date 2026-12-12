@@ -34,7 +34,7 @@ use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
      [--timeout SECONDS] [--control]\n       \
-     acceptance --image EVALUATION --suite required --report FILE|- [--timeout SECONDS]";
+     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS]";
 
 fn main() -> ExitCode {
     match check() {

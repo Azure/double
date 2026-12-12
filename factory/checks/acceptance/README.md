@@ -14,21 +14,22 @@ cargo run --locked -p factory-acceptance-check -- --image <product image> --suit
 
 | Option | Required | Description |
 |---|---|---|
-| `--image` | Yes | The packaged product image, as a digest, ID, or local name. The check never pulls an image, so it must already be in the local Podman store. |
-| `--suite` | Yes | The suite file, described in [Suite file](#suite-file). |
+| `--image` | Yes, without `--evaluation` | The packaged product image, as a digest, ID, or local name. The check never pulls an image, so it must already be in the local Podman store. |
+| `--suite` | Yes, without `--evaluation` | The suite file, described in [Suite file](#suite-file). |
+| `--evaluation` | No | A check-and-repair evaluation file that supplies the image and suite. See [Evaluation form](#evaluation-form). |
 | `--report` | Yes | Where to write the JSON report. The check overwrites an existing file. `-` writes the report to standard output only. |
 | `--timeout` | No | Seconds each runner may take before Podman stops it. Default `600`. |
 | `--control` | No | After the product passes, run the suite against a control product. See [Control run](#control-run). |
 
 ### Evaluation form
 
-The first service-build workflow passes the check-and-repair evaluation file instead of an image:
+To run the image and suite that a check-and-repair evaluation records, name the evaluation file instead of the image and suite:
 
 ```console
-acceptance --image <evaluation file> --suite required --report -
+acceptance --evaluation <evaluation file> --report <report file> [--timeout <seconds>]
 ```
 
-When `--image` names an existing file, the check reads it as an evaluation. `--suite` must then be `required`. The check runs the product image in `package.image` with the suite in `package.suite`, read relative to the current directory, and turns on `--control`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose current prompt writes the suite and its specification pack.
+The check runs the product image in the evaluation's `package.image` with the suite in its `package.suite`, read relative to the current directory, and turns on `--control`. `--evaluation` can't be combined with `--image` or `--suite`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose prompt writes the suite and its specification pack. `--image` takes only an image: a value that names an existing file exits 2 and points to `--evaluation`.
 
 ## Output and exit codes
 

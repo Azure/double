@@ -127,17 +127,16 @@ fn invalid_pack_cannot_run() {
     assert!(!report.exists(), "no report for a run that couldn't start");
 }
 
-/// Runs the check the way the first service-build workflow does: `--image` names the evaluation
-/// file, `--suite required` means the suite the evaluation names, and `--report -` means standard
+/// Runs the check on an evaluation file: `--evaluation` names it, and `--report -` means standard
 /// output only. `cwd` is the service worktree that relative suite paths start from.
-fn pinned(cwd: &Path, evaluation: &Value) -> Output {
+fn evaluated(cwd: &Path, evaluation: &Value) -> Output {
     let path = cwd.join("evaluation.json");
     fs::write(&path, evaluation.to_string()).expect("write the evaluation");
     Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .current_dir(cwd)
-        .args(["--image"])
+        .arg("--evaluation")
         .arg(&path)
-        .args(["--suite", "required", "--report", "-"])
+        .args(["--report", "-"])
         .output()
         .expect("start the acceptance check")
 }
@@ -161,14 +160,19 @@ fn worktree(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Valu
 }
 
 #[test]
-fn pinned_arguments_read_the_evaluation() {
-    let dir = worktree("pinned", "counts.toml", "counts-pack.json", |scenarios| {
-        scenarios.retain(|scenario| scenario["case"]["id"] != "product-answers");
-    });
+fn evaluation_option_reads_the_evaluation() {
+    let dir = worktree(
+        "evaluation",
+        "counts.toml",
+        "counts-pack.json",
+        |scenarios| {
+            scenarios.retain(|scenario| scenario["case"]["id"] != "product-answers");
+        },
+    );
     let evaluation = json!({
         "package": { "image": IMAGE.rsplit_once('@').unwrap().1, "suite": "suite.toml" }
     });
-    let output = pinned(&dir, &evaluation);
+    let output = evaluated(&dir, &evaluation);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("the report is on stdout");
@@ -180,13 +184,29 @@ fn pinned_arguments_read_the_evaluation() {
     assert!(!dir.join("-").exists(), "`--report -` writes no file");
 
     let unsuited = json!({ "package": { "image": evaluation["package"]["image"] } });
-    let output = pinned(&dir, &unsuited);
+    let output = evaluated(&dir, &unsuited);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
         stderr.contains("package.suite") && stderr.contains("check-and-repair"),
         "{stderr}"
     );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .current_dir(&dir)
+        .args([
+            "--image",
+            "evaluation.json",
+            "--suite",
+            "suite.toml",
+            "--report",
+            "-",
+        ])
+        .output()
+        .expect("start the acceptance check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--evaluation"), "{stderr}");
     fs::remove_dir_all(&dir).expect("remove the worktree");
 }
 

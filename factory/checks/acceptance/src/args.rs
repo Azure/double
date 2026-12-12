@@ -1,9 +1,8 @@
-//! The command line, including the form the first service-build workflow passes.
+//! The command line.
 //!
-//! The current form names the product image and the suite file. The first workflow passed the
-//! evaluation file as `--image`, the word `required` as `--suite`, and `-` as `--report`; the
-//! check reads that form as the evaluation's `package.image` and `package.suite` and the
-//! control run, with the report on standard output only.
+//! `--image` and `--suite` name the product image and the suite file. `--evaluation` names a
+//! check-and-repair evaluation file instead, and the check reads the image and suite from its
+//! `package.image` and `package.suite` and turns on the control run.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -41,17 +40,30 @@ pub fn parse() -> Result<Args, String> {
             return Err(format!("{flag} is given twice"));
         }
     }
+    let evaluated = found.remove("--evaluation");
+    let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
+    let report = take("--report")?;
+    let report = (report != "-").then(|| PathBuf::from(&report));
+    let timeout = take("--timeout").unwrap_or_else(|_| "600".into());
+    if let Some(path) = evaluated {
+        if let Some(flag) = found.keys().next() {
+            return Err(format!(
+                "--evaluation supplies the image and suite, so leave out {flag}"
+            ));
+        }
+        return evaluation(Path::new(&path), report, timeout);
+    }
     let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
     let image = take("--image")?;
     let suite = take("--suite")?;
-    let report = take("--report")?;
-    let timeout = take("--timeout").unwrap_or_else(|_| "600".into());
     if let Some(flag) = found.keys().next() {
         return Err(format!("unknown argument {flag}"));
     }
-    let report = (report != "-").then(|| PathBuf::from(&report));
     if Path::new(&image).is_file() {
-        return evaluation(Path::new(&image), &suite, report, timeout);
+        return Err(format!(
+            "--image takes a product image, and {image} is a file; pass an evaluation file with \
+             --evaluation"
+        ));
     }
     Ok(Args {
         image,
@@ -62,20 +74,9 @@ pub fn parse() -> Result<Args, String> {
     })
 }
 
-/// The arguments the first workflow's form names: the evaluation at `path` supplies the image
-/// and the suite relative to the current directory.
-fn evaluation(
-    path: &Path,
-    suite: &str,
-    report: Option<PathBuf>,
-    timeout: String,
-) -> Result<Args, String> {
-    if suite != "required" {
-        return Err(format!(
-            "--image names the evaluation file {}, so --suite must be `required`, not {suite}",
-            path.display()
-        ));
-    }
+/// The arguments `--evaluation` names: the evaluation at `path` supplies the image and the suite
+/// relative to the current directory, and the control run is on.
+fn evaluation(path: &Path, report: Option<PathBuf>, timeout: String) -> Result<Args, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let evaluation: Value = serde_json::from_str(&text)
         .map_err(|e| format!("{} is not an evaluation: {e}", path.display()))?;
