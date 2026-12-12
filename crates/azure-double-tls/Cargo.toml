@@ -13,6 +13,7 @@ pem = { version = "4.0.0", default-features = false, features = ["std"] }
 rcgen = { version = "0.14.12", default-features = false }
 ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-webpki = { version = "0.103.17", default-features = false }
 time = { version = "0.3.55", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
