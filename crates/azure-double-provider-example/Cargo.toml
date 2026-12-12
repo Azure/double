@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 azure-double = { version = "0.1.0", path = "../azure-double" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 serde_json = "1.0.157"
 
 [lints]
