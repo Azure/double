@@ -192,11 +192,10 @@ pub(crate) fn every_scope_item_has_a_scenario() {
 }
 
 /// A run pinned to the first workflow passes its validations without `--contract`, so the
-/// fields this contract added don't fail its earlier steps; the current contract requires them.
+/// fields contract 2 added don't fail its earlier steps; the current contract requires them.
 pub(crate) fn pinned_runs_keep_their_contract() {
     let tree = Tree::new("pinned");
     let mut scope = fixture("select-scope");
-    scope.as_object_mut().unwrap().remove("experiences");
     for operation in scope["operations"].as_array_mut().unwrap() {
         let operation = operation.as_object_mut().unwrap();
         operation.remove("method");
@@ -214,6 +213,21 @@ pub(crate) fn pinned_runs_keep_their_contract() {
         .passes("build-the-fake");
     tree.check("build-the-fake", &build)
         .names("build-the-fake: reason-missing: rg-created-vs-existing");
+}
+
+/// Contract 1 requires every field the base step check requires, so a pinned run records the
+/// experiences in scope and discovery, the suite it evaluated, and the pull request it published.
+pub(crate) fn contract_one_keeps_the_base_fields() {
+    let tree = Tree::new("contract-one");
+    let mut scope = fixture("select-scope");
+    scope.as_object_mut().unwrap().remove("experiences");
+    tree.check_pinned("select-scope", &scope, &[])
+        .names("select-scope: evidence-missing: ");
+
+    let mut discovery = fixture("discover-behavior");
+    discovery.as_object_mut().unwrap().remove("experiences");
+    tree.check_pinned("discover-behavior", &discovery, &[])
+        .names("discover-behavior: evidence-missing: ");
 
     let mut evaluation = fixture("check-and-repair");
     evaluation["package"]
@@ -221,7 +235,10 @@ pub(crate) fn pinned_runs_keep_their_contract() {
         .unwrap()
         .remove("suite");
     tree.check_pinned("check-and-repair", &evaluation, &[])
-        .passes("check-and-repair");
-    tree.check("check-and-repair", &evaluation)
         .names("check-and-repair: evidence-missing: ");
+
+    let mut result = fixture("publish-results");
+    result.as_object_mut().unwrap().remove("pull_request");
+    tree.check_pinned("publish-results", &result, &[])
+        .names("publish-results: evidence-missing: ");
 }

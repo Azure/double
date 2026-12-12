@@ -224,6 +224,10 @@ const TESTS: &[(&str, fn())] = &[
         coverage::pinned_runs_keep_their_contract,
     ),
     (
+        "contract_one_keeps_the_base_fields",
+        coverage::contract_one_keeps_the_base_fields,
+    ),
+    (
         "implemented_claim_names_its_test",
         proof::implemented_claim_names_its_test,
     ),

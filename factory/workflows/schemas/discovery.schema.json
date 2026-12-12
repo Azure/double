@@ -4,7 +4,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["service", "contract", "clients", "observations", "behavior", "experiences", "ambient", "gaps"],
-  "x-required-from-contract": { "2": ["experiences"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "contract": {

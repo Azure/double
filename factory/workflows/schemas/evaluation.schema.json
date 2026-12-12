@@ -10,7 +10,6 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["command", "result", "image", "suite"],
-      "x-required-from-contract": { "2": ["suite"] },
       "properties": {
         "command": { "$ref": "common.schema.json#/$defs/text" },
         "result": { "enum": ["passed", "failed"] },
