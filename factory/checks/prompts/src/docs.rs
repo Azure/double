@@ -718,7 +718,7 @@ fn commands(docs: &Value, page: &str, scope: &Value) -> Vec<Defect> {
 ///
 /// A link to a registered service's page in `docs/services/` is left to the stack-top check,
 /// `prompts --service-links`: services provide operations to each other in a cycle, so a
-/// provider's page can land in a pull request above this one.
+/// provider's page can be added in a later pull request of the same stack.
 fn link_rules(
     docs: &Value,
     root: &Path,
