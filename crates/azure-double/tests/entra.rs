@@ -120,6 +120,7 @@ impl Server {
         json!({
             "organization":{"id":tenant,"verifiedDomains":[{"name":format!("{tenant}.example")}]},
             "users":[{"id":USER,"accountEnabled":true,"userType":"Member",
+                      "displayName":"Synthetic Member",
                       "userPrincipalName":format!("member@{tenant}.example"),
                       "passwordProfile":{"password":self.password}}],
             "applications":[{"id":CLIENT,"appId":CLIENT,
@@ -681,6 +682,40 @@ fn delegated_version_one_access_tokens_keep_a_version_two_identity_token() {
     );
     assert_eq!(identity.get("scp"), None);
     assert_eq!(identity.get("appid"), None);
+}
+
+/// The ID token claims reference requires the `profile` scope for `name` and
+/// `preferred_username`. Identity.Web reads the signed-in user's name from `preferred_username`,
+/// and MSAL.NET reads the account's username from it.
+#[test]
+fn profile_scope_adds_the_user_names_to_the_identity_token() {
+    let server = Server::start();
+    for (scopes, profile) in [
+        (format!("{SCOPE} openid profile"), true),
+        (format!("{SCOPE} openid"), false),
+    ] {
+        let login = server.login(TENANT, &scopes);
+        let code = parameter(login.header("location").expect("callback"), "code");
+        let response = server.redeem(TENANT, &code, VERIFIER, &server.secret);
+        assert_eq!(response.status, 200, "{}", response.body);
+        let tokens = response.json();
+        let identity = server.verify(
+            tokens["id_token"].as_str().expect("ID"),
+            TENANT,
+            CLIENT,
+            Some("request-specific-nonce"),
+        );
+        if profile {
+            assert_eq!(identity["name"], "Synthetic Member");
+            assert_eq!(
+                identity["preferred_username"],
+                format!("member@{TENANT}.example")
+            );
+        } else {
+            assert_eq!(identity.get("name"), None);
+            assert_eq!(identity.get("preferred_username"), None);
+        }
+    }
 }
 
 /// The certificate-credentials page names the token endpoint as an assertion's `aud`. MSAL.NET

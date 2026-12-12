@@ -51,6 +51,13 @@ static partial class Acceptance
     public static Task test_web_certificate_redemption_with_an_authority() =>
         WebFlow(false, [Scope], Redemption.MsalWithAuthority);
 
+    /// <summary>
+    /// The profile scope that Microsoft.Identity.Web always requests adds preferred_username to the
+    /// ID token, and Microsoft.Identity.Web names the signed-in user from that claim.
+    /// </summary>
+    public static Task test_web_user_name_from_profile_claims() =>
+        WebFlow(false, [Scope], Redemption.Handler, userName: true);
+
     /// <summary>Microsoft Graph's service principal, and the tenant's consent for the app to sign users in.</summary>
     internal static void GraphConsent()
     {
@@ -71,7 +78,7 @@ static partial class Acceptance
         });
     }
 
-    internal static async Task WebFlow(bool logout, string[] scopes, Redemption redemption)
+    internal static async Task WebFlow(bool logout, string[] scopes, Redemption redemption, bool userName = false)
     {
         const string appOrigin = "https://localhost:18582";
         bool msal = redemption != Redemption.Handler;
@@ -130,6 +137,7 @@ static partial class Acceptance
         application.UseAuthentication();
         application.UseAuthorization();
         application.MapGet("/private", () => "Authenticated local session.").RequireAuthorization();
+        application.MapGet("/user", (HttpContext context) => context.User.Identity?.Name ?? "").RequireAuthorization();
         application.MapGet("/logout", async context =>
         {
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -177,6 +185,12 @@ static partial class Acceptance
             if (msal)
                 CheckAssertion(sink.Assertion, clientCertificate!, redemption == Redemption.Msal, false);
             Check(!identity.TryGetClaim("idp", out var idp) || idp.Value == identity.Issuer);
+            if (userName)
+            {
+                await page.GotoAsync(appOrigin + "/user");
+                Check((await page.TextContentAsync("body"))?.Trim() == $"member@{Domain}");
+                Check(identity.TryGetClaim("name", out var name) && name.Value == DisplayName);
+            }
             if (logout)
             {
                 string? sentState = null, returnedState = null;
