@@ -1,0 +1,8 @@
+[package]
+name = "unlicensed-dependency"
+version = "0.1.0"
+description = "A crate that declares a license but ships no license text"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/unlicensed-dependency"
+publish = false
