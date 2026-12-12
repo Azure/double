@@ -132,7 +132,7 @@ pub(crate) fn properties() -> Vec<Property<Runner>> {
         }),
         Property::sometimes("required-check-fails", |_, state: &State| {
             matches!(state.phase, Phase::Writing { record, retains: true, .. }
-                if record.tries(Step::Review) > state.disk.tries(Step::Review)
+                if record.checked(Step::Review) > state.disk.checked(Step::Review)
                     && !record.passed(Step::Review))
         }),
         Property::sometimes("authorize-after-charge", |_, state: &State| {
@@ -151,6 +151,12 @@ pub(crate) fn properties() -> Vec<Property<Runner>> {
         }),
         Property::sometimes("interrupted-command-verified", |_, state: &State| {
             state.phase == Phase::Verifying && state.world.unresolved
+        }),
+        Property::sometimes("rerun-past-attempts", |_, state: &State| {
+            state
+                .disk
+                .pending
+                .is_some_and(|pending| pending.attempt > ATTEMPTS)
         }),
     ]
 }

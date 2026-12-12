@@ -100,8 +100,11 @@ pub struct Record {
     pub current: Option<Step>,
     /// The attempt in progress.
     pub pending: Option<Pending>,
-    /// Recorded attempts per step, including interrupted ones.
+    /// Recorded attempts per step, including interrupted ones. Numbers the next attempt.
     pub tries: [u8; 3],
+    /// Attempts per step that ended with a checked result. Only these count toward the limit,
+    /// so an interrupted attempt runs again; the budget and the bounded crashes end reruns.
+    pub checked: [u8; 3],
     /// Whether each step has a passing result.
     pub passed: [bool; 3],
     /// Total authorized spending.
@@ -121,6 +124,7 @@ impl Record {
             current: Some(Step::Draft),
             pending: None,
             tries: [0; 3],
+            checked: [0; 3],
             passed: [false; 3],
             authorized,
             spent: 0,
@@ -132,6 +136,12 @@ impl Record {
     #[must_use]
     pub const fn tries(&self, step: Step) -> u8 {
         self.tries[step.index()]
+    }
+
+    /// Attempts of `step` that ended with a checked result.
+    #[must_use]
+    pub const fn checked(&self, step: Step) -> u8 {
+        self.checked[step.index()]
     }
 
     /// Whether `step` has a passing result.
@@ -160,7 +170,7 @@ impl Record {
     }
 
     /// Ends the pending attempt without a usable result: the possible charge counts as spent and
-    /// the attempt counts as failed.
+    /// the attempt is numbered, but it doesn't count toward the step's attempt limit.
     pub(crate) fn interrupted(mut self) -> Self {
         if let Some(pending) = self.settle(None) {
             self.tries[pending.step.index()] += 1;
@@ -175,6 +185,7 @@ impl Record {
         };
         let step = pending.step;
         self.tries[step.index()] += 1;
+        self.checked[step.index()] += 1;
         if !passed {
             return self;
         }

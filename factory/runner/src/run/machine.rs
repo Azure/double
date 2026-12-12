@@ -1,5 +1,6 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
+mod interruption;
 mod process;
 mod work;
 
@@ -7,7 +8,7 @@ use process::{limit, outcome};
 
 use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow},
+    workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
     yaml,
 };
 use serde_json::Value;
@@ -196,8 +197,8 @@ impl Run {
         );
         let command = step.kind == Some(Kind::Command);
         let agent = step.kind == Some(Kind::Agent);
-        let attempts = self.attempts(id, &inputs);
-        if attempts >= limit {
+        let (tried, counted) = self.attempts(id, &inputs);
+        if counted >= limit {
             let when = "a corrected input after diagnosis".to_owned();
             return self.block(id, Cause::Attempts, when, Some("Noor".into()));
         }
@@ -223,7 +224,7 @@ impl Run {
         };
         let pending = Pending {
             step: id.to_owned(),
-            attempt: attempts + 1,
+            attempt: tried + 1,
             inputs,
             reserved: needed,
             prompt,
@@ -237,15 +238,21 @@ impl Run {
         }
     }
 
-    /// Counts attempts on the same inputs; a changed input starts a new count.
-    fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> u32 {
-        let count = self
-            .record
-            .results
-            .iter()
-            .filter(|result| result.step == id && &result.inputs == inputs)
-            .count();
-        u32::try_from(count).unwrap_or(u32::MAX)
+    /// Counts attempts on the same inputs; a changed input starts a new count. Returns every
+    /// attempt, which numbers the next one, and those that count toward the attempt limit,
+    /// which leaves out interrupted ones.
+    fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> (u32, u32) {
+        let same = || {
+            self.record
+                .results
+                .iter()
+                .filter(|result| result.step == id && &result.inputs == inputs)
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        (
+            count(same().count()),
+            count(same().filter(|result| !result.interrupted).count()),
+        )
     }
 
     fn block(
@@ -426,6 +433,7 @@ impl Run {
             next: next.clone(),
             spent,
             prompt: pending.prompt.clone(),
+            interrupted: false,
         });
         self.record.pending = None;
         let passed = failure.is_none();
@@ -498,56 +506,6 @@ impl Run {
             .filter(|check| !passed.contains(check))
             .map(|check| format!("`{check}`"))
             .collect()
-    }
-
-    /// Handles a command step that was running when the process stopped. The possible charge
-    /// counts as spent. `rerun` starts a new attempt. `verify` exits 0 when the action took
-    /// effect, 1 when it did not, and anything else leaves the outcome unknown for diagnosis.
-    fn interrupted(&mut self, pending: Pending) -> Result<(), String> {
-        let step = self.step(&pending.step)?;
-        let verified = match &step.after_interruption {
-            Some(Interruption::Verify { command }) => {
-                let argv = self.expand(command, &pending.inputs, None);
-                Some(self.verify(&argv, limit(step)))
-            }
-            _ => None,
-        };
-        match verified {
-            Some(Some((true, stdout))) => {
-                let output = self.retain_output(&pending, &stdout)?;
-                return self.finish(&pending, Some(output), pending.reserved, None);
-            }
-            Some(None) => {
-                self.record
-                    .budget
-                    .settle(pending.reserved, pending.reserved);
-                self.record.pending = None;
-                let when = "diagnosis establishes whether the interrupted action took effect";
-                return self.block(
-                    &pending.step,
-                    Cause::UnknownOutcome,
-                    when.into(),
-                    Some("Noor".into()),
-                );
-            }
-            Some(Some((false, _))) | None => {}
-        }
-        self.record
-            .budget
-            .settle(pending.reserved, pending.reserved);
-        self.record.results.push(StepResult {
-            step: pending.step.clone(),
-            attempt: pending.attempt,
-            inputs: pending.inputs,
-            output: None,
-            validation: Vec::new(),
-            passed: false,
-            next: pending.step.clone(),
-            spent: pending.reserved,
-            prompt: pending.prompt,
-        });
-        self.record.pending = None;
-        self.save()
     }
 
     /// Supplies or changes a workflow input. A change restarts the walk from the start step, so
