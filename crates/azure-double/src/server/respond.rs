@@ -11,7 +11,15 @@ use super::assets;
 use super::routes::{Found, Routes};
 
 /// The largest request body a provider receives. A larger body gets 413.
-const BODY_LIMIT: usize = 1024 * 1024;
+///
+/// The limit only bounds the memory a request can take. It is above the request sizes that
+/// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
+/// so a provider receives those requests and answers an oversized one with its service's own
+/// error. Azure Resource Manager accepts a template and a parameter file of up to 4 MB each, which
+/// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
+/// to 4 MB. A route whose service accepts a larger body, such as a Microsoft Graph file upload of
+/// up to 250 MB, gets this 413 above 16 MiB.
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the
@@ -49,11 +57,14 @@ impl Served {
                     id,
                     params,
                 } => (provider, id, params),
-                Found::OtherMethods(methods) => return method_not_allowed(&methods),
-                Found::Nothing if host == Host::Portal => {
-                    return self.portal(request.method(), request.uri().path());
+                Found::OtherMethods(methods) => {
+                    return answer_unread(request, method_not_allowed(&methods)).await;
                 }
-                Found::Nothing => return not_found(),
+                Found::Nothing if host == Host::Portal => {
+                    let response = self.portal(request.method(), request.uri().path());
+                    return answer_unread(request, response).await;
+                }
+                Found::Nothing => return answer_unread(request, not_found()).await,
             };
         let (parts, mut body) = request.into_parts();
         if waits_to_send_too_much(&parts.headers) {
@@ -139,14 +150,33 @@ fn method_not_allowed(methods: &[&Method]) -> Response<Full<Bytes>> {
 /// Reports whether the request announces a body over [`BODY_LIMIT`] and waits for
 /// `100 Continue` before it sends it.
 fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
-    let expects_continue = headers
-        .get(EXPECT)
-        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+    let expects_continue = waits_to_continue(headers);
     let announced = headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
     expects_continue && announced.is_some_and(|length| length > BODY_LIMIT as u64)
+}
+
+/// Returns `response` for a request that no provider receives, after reading and discarding its
+/// body. A client may send the body after the headers, and closing the connection with the body
+/// unread would reset it before the client reads the answer. A client that waits for
+/// `100 Continue` gets the answer without sending the body.
+async fn answer_unread(
+    request: Request<Incoming>,
+    response: Response<Full<Bytes>>,
+) -> Response<Full<Bytes>> {
+    if !waits_to_continue(request.headers()) {
+        discard(request.into_body()).await;
+    }
+    response
+}
+
+/// Reports whether the request waits for `100 Continue` before it sends its body.
+fn waits_to_continue(headers: &HeaderMap) -> bool {
+    headers
+        .get(EXPECT)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"))
 }
 
 /// Reads and discards the rest of a body, up to [`DISCARD_LIMIT`] bytes.
