@@ -1,5 +1,5 @@
 FROM 595c87e11b736dfaf20c025f7a90f39ab48f694e6495cab2c854db92ee1f76cb
-COPY product /product
+COPY --chmod=755 product /product
 COPY certs /certs
 COPY product.sh /product.sh
 ENTRYPOINT ["/bin/bash", "/product.sh"]
