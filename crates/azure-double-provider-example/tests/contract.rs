@@ -209,6 +209,77 @@ fn unreadable_body_gets_400() {
     assert_eq!(body, b"The request body could not be read.\n");
 }
 
+/// A body many times the limit is read to its end before the 413, so a client that sends the
+/// whole body before reading the answer gets the 413 instead of a reset connection.
+#[test]
+fn a_body_far_over_the_limit_gets_413_after_it_is_sent() {
+    const CHUNKS: usize = 48;
+    let server = Server::start();
+    let port = server.port();
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let mut writer = stream.try_clone().expect("the stream can be shared");
+    let sending = thread::spawn(move || {
+        let head = format!(
+            "POST /example/v1.0/echo HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n",
+            CHUNKS * BODY_LIMIT
+        );
+        writer.write_all(head.as_bytes())?;
+        let chunk = vec![b'x'; BODY_LIMIT];
+        for _ in 0..CHUNKS {
+            writer.write_all(&chunk)?;
+        }
+        writer.flush()
+    });
+    let (status, head, body) = read_response(&mut stream);
+    let sent = sending.join().expect("the sending thread doesn't panic");
+    assert!(
+        sent.is_ok(),
+        "the server stopped reading the body: {sent:?}"
+    );
+    assert_eq!(status, 413, "{head}");
+    assert_eq!(body, b"Request body too large.\n");
+}
+
+/// A client that announces a body over the limit and waits for `100 Continue` gets the 413
+/// instead, so it never sends the body.
+#[test]
+fn an_announced_body_over_the_limit_gets_413_before_it_is_sent() {
+    let server = Server::start();
+    let port = server.port();
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let head = format!(
+        "POST /example/v1.0/echo HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\
+         Expect: 100-continue\r\nConnection: close\r\n\r\n",
+        BODY_LIMIT + 1
+    );
+    stream.write_all(head.as_bytes()).expect("the head is sent");
+    let mut status_line = [0; 12];
+    stream
+        .read_exact(&mut status_line)
+        .expect("the server answers before the body");
+    assert_eq!(
+        String::from_utf8_lossy(&status_line),
+        "HTTP/1.1 413",
+        "the server asked for the body instead of refusing it"
+    );
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the server closes");
+    assert!(
+        rest.ends_with(b"\r\n\r\nRequest body too large.\n"),
+        "{}",
+        String::from_utf8_lossy(&rest)
+    );
+}
+
 /// A server started by a test. Dropping it kills and reaps the process.
 struct Server {
     child: Child,

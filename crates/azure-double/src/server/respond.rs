@@ -4,7 +4,7 @@
 use azure_double_provider::{Call, Host, Origins};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{ALLOW, CONTENT_TYPE, HeaderValue};
+use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 
 use super::assets;
@@ -12,6 +12,11 @@ use super::routes::{Found, Routes};
 
 /// The largest request body a provider receives. A larger body gets 413.
 const BODY_LIMIT: usize = 1024 * 1024;
+
+/// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
+/// client that sends its whole body before it reads the answer then gets the 413; closing the
+/// connection with the body unread would reset it instead.
+const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
@@ -50,11 +55,17 @@ impl Served {
                 }
                 Found::Nothing => return not_found(),
             };
-        let (parts, body) = request.into_parts();
-        let body = match Limited::new(body, BODY_LIMIT).collect().await {
+        let (parts, mut body) = request.into_parts();
+        if waits_to_send_too_much(&parts.headers) {
+            // Hyper asks for the body only when it is read, so answering now means the client
+            // never sends it.
+            return too_large();
+        }
+        let body = match Limited::new(&mut body, BODY_LIMIT).collect().await {
             Ok(collected) => collected.to_bytes(),
             Err(error) if error.is::<LengthLimitError>() => {
-                return text(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.\n");
+                discard(body).await;
+                return too_large();
             }
             Err(_) => {
                 return text(
@@ -123,6 +134,34 @@ fn method_not_allowed(methods: &[&Method]) -> Response<Full<Bytes>> {
         HeaderValue::from_str(&allow).expect("method names are valid header text"),
     );
     response
+}
+
+/// Reports whether the request announces a body over [`BODY_LIMIT`] and waits for
+/// `100 Continue` before it sends it.
+fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
+    let expects_continue = headers
+        .get(EXPECT)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+    let announced = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    expects_continue && announced.is_some_and(|length| length > BODY_LIMIT as u64)
+}
+
+/// Reads and discards the rest of a body, up to [`DISCARD_LIMIT`] bytes.
+async fn discard(mut body: Incoming) {
+    let mut discarded = 0;
+    while discarded < DISCARD_LIMIT {
+        match body.frame().await {
+            Some(Ok(frame)) => discarded += frame.data_ref().map_or(0, Bytes::len),
+            Some(Err(_)) | None => return,
+        }
+    }
+}
+
+fn too_large() -> Response<Full<Bytes>> {
+    text(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.\n")
 }
 
 fn not_found() -> Response<Full<Bytes>> {
