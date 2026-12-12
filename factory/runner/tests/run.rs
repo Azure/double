@@ -650,6 +650,8 @@ fn failed_write_blocks_paid_dispatch() {
         failed.stdout.is_empty(),
         "dispatched without a durable reservation"
     );
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("cannot write the run record"), "{stderr}");
 
     fs::remove_dir(&obstruction).unwrap();
     let status = s.status("r");
@@ -691,6 +693,46 @@ steps:
     limits: { attempts: 1, minutes: 5, spending: 1 }
     after_interruption: { mode: rerun }
 "#;
+
+/// Only files are versions of the record, so a stray directory with a version's name
+/// doesn't stop the run from being read or advanced.
+#[test]
+fn stray_directory_is_not_a_record_version() {
+    let s = Scratch::new("stray");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    fs::create_dir(s.state.join("runs/r/record/99.json")).unwrap();
+    assert_eq!(s.status("r")["run"], "r");
+    assert_eq!(s.next("r")["step"], "write");
+}
+
+/// A symbolic link at the next version's name blocks the write for good, so the command says
+/// it cannot write the record instead of asking for a retry that fails the same way.
+#[cfg(unix)]
+#[test]
+fn symbolic_link_at_the_next_record_version_is_a_write_error() {
+    let s = Scratch::new("version-link");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    let record = s.state.join("runs/r/record");
+    let latest = fs::read_dir(&record).unwrap().count();
+    let blocked = record.join(format!("{}.json", latest + 1));
+    std::os::unix::fs::symlink(record.join("1.json"), &blocked).unwrap();
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+
+    let state = s.state.to_str().unwrap();
+    let out = s.runner(&[
+        "supply",
+        "--state",
+        state,
+        "--run",
+        "r",
+        "--input",
+        "scope=scope.txt",
+    ]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot write the run record"), "{stderr}");
+}
 
 #[test]
 fn reuse_checks_inputs() {
