@@ -2,7 +2,7 @@
 
 <!-- cargo xtask guide-check runs every runnable block on this page and compares its output with the lines shown. docs/xtask.md#cargo-xtask-guide-check describes the words after each block's language. -->
 
-Azure Double runs local fakes of Azure services on one machine, so an application's tests can call them in place of Azure. This guide takes you from the source to a running Azure Double with a test tenant in it, and points the Azure CLI at it. Each step shows the commands to run and what they print, so you can check that each step worked before you go on.
+Azure Double runs local fakes of Azure services on one machine, so an application's tests can call them in place of Azure. This guide takes you from the source to a running Azure Double with a test tenant in it, and registers it as a cloud in the Azure CLI. Each step shows the commands to run and what they print, so you can check that each step worked before you go on.
 
 You need:
 
@@ -202,9 +202,9 @@ The `etag` is the tenant's version. To replace a tenant, send the version you re
 
 ## 4. Point clients at Azure Double
 
-Released Azure clients reach Azure Double through their own settings, with no change to the client.
+A released Azure client finds Azure Double through its own settings, such as the endpoints of a cloud. This version serves no Azure service yet: a request that reaches the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), sign-in authority, Microsoft Graph, or [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) listener gets `501`, and the [request log](#5-inspect-and-manage-azure-double) shows it as `unrouted`. What works now is registering Azure Double as a cloud in the Azure CLI.
 
-### The Azure CLI
+### Register Azure Double with the Azure CLI
 
 The Azure CLI keeps the endpoints of each cloud it knows. Run the commands that `azure-double start` printed to register Azure Double as a cloud named `AzureDouble` and select it:
 
@@ -218,20 +218,21 @@ $ az cloud show --query endpoints.resourceManager --output tsv
 https://localhost:7401/
 ```
 
-`az cloud set --name AzureCloud` switches back to public Azure. [Register with the Azure CLI](cli.md#register-with-the-azure-cli) describes what the Azure CLI uses each endpoint for.
+The Azure CLI suggests `az login`, but registration is the only step that works at this version. `az login` and the commands that call Azure don't work with Azure Double yet. `az cloud set --name AzureCloud` switches back to public Azure. [Register with the Azure CLI](cli.md#register-with-the-azure-cli) describes what the Azure CLI uses each endpoint for.
 
-### Other clients
+### Not yet available
 
-- Sign-in with the Microsoft Authentication Library (MSAL) or Azure Identity: not yet available.
-- Microsoft Graph with the Microsoft Graph SDKs: not yet available.
-- Key Vault with the Azure Key Vault client libraries: not yet available.
+- Sign-in and commands that call Azure with the Azure CLI, such as `az login`: not yet available.
+- Sign-in with the [Microsoft Authentication Library (MSAL)](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview) or [Azure Identity](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/identity-readme): not yet available.
+- Microsoft Graph with the [Microsoft Graph SDKs](https://learn.microsoft.com/en-us/graph/sdks/sdks-overview): not yet available.
+- Azure Key Vault with the Azure Key Vault client libraries: not yet available.
 - Azure Resource Manager with the Azure management libraries: not yet available.
 
 ## 5. Inspect and manage Azure Double
 
 Open the portal at `http://127.0.0.1:7400/` in a browser on the same machine. Its Overview and About pages each show the live status of the running Azure Double. The [portal guide](portal.md) describes the pages.
 
-Each management command reads or changes the running Azure Double through the same management API that the portal uses. `azure-double tenant list` lists the tenants, with how many resources of each kind they hold:
+Each management command reads or changes the running Azure Double through the management API, which the portal's origin serves under `/api/management`. `azure-double tenant list` lists the tenants, with how many resources of each kind they hold:
 
 ```console runnable
 $ azure-double tenant list
