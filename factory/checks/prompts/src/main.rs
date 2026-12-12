@@ -8,9 +8,9 @@
 //!   2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The current workflow passes `--contract 2`. A run pinned to a workflow from before
-//!   contracts were numbered passes none and is checked under contract 1, so the fields and
-//!   rules contract 2 added don't fail steps that ran under the prompts of their time.
+//!   The service-build workflow passes `--contract 2`. A validation that passes none is
+//!   checked under contract 1, which holds a step to the base fields and rules and not to the
+//!   fields and rules contract 2 adds.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 mod coverage;

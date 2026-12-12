@@ -1,6 +1,6 @@
-//! The accepted outputs of a run's earlier steps, read from the runner's run record. A run
-//! pinned to the first workflow validates `run-acceptance` with its output alone, so the
-//! check finds the build and the evaluation that run accepted where the runner keeps them:
+//! The accepted outputs of a run's preceding steps, read from the runner's run record. A run
+//! under contract 1 validates `run-acceptance` with its output alone, so the check finds the
+//! build and the evaluation that run accepted where the runner keeps them:
 //! `<state>/runs/<run>/record/<version>.json` cites each step's retained output relative to
 //! `<state>`, and the output under validation sits inside `<state>/runs/<run>/`.
 use crate::read_json;

@@ -114,8 +114,8 @@ fn store(tree: &Tree, run: &str) -> PathBuf {
     output
 }
 
-/// Checks `report` as a run pinned to the first workflow validates `run-acceptance`: with the
-/// output alone, no inputs and no contract.
+/// Checks `report` as a contract 1 run validates `run-acceptance`: with the output alone, no
+/// inputs and no contract.
 fn pinned_acceptance(tree: &Tree, output: &PathBuf, report: &Value) -> crate::support::Checked {
     fs::write(output, report.to_string()).unwrap();
     let args = [
@@ -130,7 +130,7 @@ fn pinned_acceptance(tree: &Tree, output: &PathBuf, report: &Value) -> crate::su
     tree.prompts(&args)
 }
 
-/// A run pinned to the first workflow is held to the same proof. Its build names each claim's
+/// A contract 1 run is held to the same proof. Its build names each claim's
 /// tests, and its `run-acceptance` validation, which passes only the output, reads the build
 /// and the evaluation the run accepted from the run's record.
 pub(crate) fn pinned_runs_prove_implemented_claims() {

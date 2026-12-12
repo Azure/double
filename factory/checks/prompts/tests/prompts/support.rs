@@ -170,7 +170,7 @@ impl Tree {
         self.check_under(Some("2"), step, output, inputs)
     }
 
-    /// Checks `output` as a run pinned to the first workflow does: without `--contract`.
+    /// Checks `output` as a contract 1 run does: without `--contract`.
     pub(crate) fn check_pinned(
         &self,
         step: &str,

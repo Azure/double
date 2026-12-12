@@ -191,8 +191,8 @@ pub(crate) fn every_scope_item_has_a_scenario() {
     );
 }
 
-/// A run pinned to the first workflow passes its validations without `--contract`, so the
-/// fields contract 2 added don't fail its earlier steps; the current contract requires them.
+/// A run whose workflow passes no `--contract` runs under contract 1, so the fields contract 2
+/// adds don't fail its steps; contract 2 requires them.
 pub(crate) fn pinned_runs_keep_their_contract() {
     let tree = Tree::new("pinned");
     let mut scope = fixture("select-scope");
