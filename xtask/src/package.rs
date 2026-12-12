@@ -219,6 +219,11 @@ fn installer(version: &str, files: &[File]) -> Result<Vec<u8>, Box<dyn Error>> {
     }
 }
 
+/// The installer's shell script, with `@NAME@` where [`installer_script`] puts each value. It
+/// installs the files, offers to point Azure's host names at Azure Double with
+/// `azure-double hosts apply`, and with `--uninstall` undoes that and removes the files.
+const INSTALLER: &str = include_str!("installer.sh");
+
 fn installer_script(
     version: &str,
     files: &[File],
@@ -249,40 +254,21 @@ fn installer_script(
         start += length;
     }
     let staging = staging.join(" ");
-    Ok(format!(
-        r#"#!/bin/sh
-# Installs {PACKAGE} {version} for {TARGET}. Run it with: sh {name}
-# As root, it installs into /usr/local. As another user, it installs into ~/.local, when
-# ~/.local/bin is on PATH, as it is in a login shell on Azure Linux.
-set -eu
-if [ ! -f "$0" ] || [ ! -r "$0" ]; then
-  echo "{PACKAGE}: run this installer as: sh <file>" >&2
-  exit 1
-fi
-incomplete() {{
-  echo "{PACKAGE}: $0 is incomplete, so nothing was installed." >&2
-  exit 1
-}}
-if [ "$(id -u)" -eq 0 ]; then
-  prefix=/usr/local
-else
-  prefix="${{HOME:?HOME is not set}}/.local"
-fi
-case ":$PATH:" in
-  *":$prefix/bin:"*) ;;
-  *)
-    echo "{PACKAGE}: $prefix/bin is not on PATH, so nothing was installed." >&2
-    echo "Add $prefix/bin to PATH and run this installer again, or run it as root to install into /usr/local/bin." >&2
-    exit 1
-    ;;
-esac
-mkdir -p "$prefix/bin" "$prefix/share/doc/{PACKAGE}"
-trap 'rm -f {staging}' EXIT
-{copies}{moves}echo "Installed {PACKAGE} {version} in $prefix/bin/{PACKAGE}."
-exit 0
-"#,
-        name = installer_name(version),
-    ))
+    let installed = files
+        .iter()
+        .map(|file| format!("\"$prefix/{}\"", file.path))
+        .collect::<Vec<_>>()
+        .join(" ");
+    // The template marks each value with `@NAME@`, which no value holds.
+    Ok(INSTALLER
+        .replace("@PACKAGE@", PACKAGE)
+        .replace("@VERSION@", version)
+        .replace("@TARGET@", TARGET)
+        .replace("@INSTALLER@", &installer_name(version))
+        .replace("@INSTALLED@", &installed)
+        .replace("@STAGING@", &staging)
+        .replace("@COPIES@\n", &copies)
+        .replace("@MOVES@\n", &moves))
 }
 
 /// The archive: one directory named [`stem`] that holds the files under their prefix paths,
