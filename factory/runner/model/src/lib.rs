@@ -3,8 +3,8 @@
 //! The model runs a three-step workflow: a paid agent step, a command whose effect lands
 //! outside the run, and a paid agent step that carries the workflow's required check.
 //! [`check`] explores every interleaving of crashes, failed writes, and budget increases within
-//! [`Bounds`] with `stateright`, and the runner's conformance tests drive the real runner through
-//! the same transitions.
+//! [`Bounds`] with `stateright`. The model checks the protocol, not the runner's code: no test
+//! yet drives the real runner through the same transitions.
 #![expect(
     clippy::multiple_crate_versions,
     reason = "stateright depends on two getrandom versions through rand and ahash, and serde_derive on a newer syn than its other dependents; no single version satisfies both"
