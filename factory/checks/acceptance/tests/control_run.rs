@@ -9,6 +9,17 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+/// Files a test writes, removed when the test ends, whether it passes or fails.
+struct Scratch(Vec<PathBuf>);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 
 fn fixture(name: &str) -> PathBuf {
@@ -33,7 +44,7 @@ fn named_suite() -> PathBuf {
     );
     let to = r#"{"id": "product-answers", "outcome": outcome("http://127.0.0.1:8080/"), "tests": ["run.py::test_product_answers"]}"#;
     text = text.replacen(from, to, 1);
-    let path = env::temp_dir().join(format!("extra-{}-named.toml", std::process::id()));
+    let path = env::temp_dir().join(format!("control-run-{}-named.toml", std::process::id()));
     fs::write(&path, text).expect("write the suite");
     path
 }
@@ -50,7 +61,8 @@ fn outcome<'a>(list: &'a Value, id: &str) -> &'a Value {
 #[test]
 fn control_product_fails_the_scenarios_that_reach_the_product() {
     let suite = named_suite();
-    let report = env::temp_dir().join(format!("extra-{}-report.json", std::process::id()));
+    let report = env::temp_dir().join(format!("control-run-{}-report.json", std::process::id()));
+    let _scratch = Scratch(vec![suite.clone(), report.clone()]);
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .args(["--image", IMAGE, "--suite"])
         .arg(&suite)
