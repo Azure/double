@@ -24,7 +24,13 @@ const STOP_LIMIT: Duration = Duration::from_secs(3);
 /// How often a test checks whether a child process has exited.
 const POLL: Duration = Duration::from_millis(10);
 /// The endpoint names in `--output json`, in the order the tests list them.
-const ENDPOINTS: [&str; 4] = ["portal", "resourceManager", "authority", "graph"];
+const ENDPOINTS: [&str; 5] = [
+    "portal",
+    "resourceManager",
+    "authority",
+    "graph",
+    "keyVault",
+];
 
 #[test]
 fn start_reports_every_endpoint_as_json() {
@@ -36,7 +42,13 @@ fn start_reports_every_endpoint_as_json() {
     assert_eq!(keys(&ready), ["endpoints", "ready"], "{ready}");
     assert_eq!(
         keys(&ready["endpoints"]),
-        ["authority", "graph", "portal", "resourceManager"],
+        [
+            "authority",
+            "graph",
+            "keyVault",
+            "portal",
+            "resourceManager"
+        ],
         "{ready}"
     );
     let ports: Vec<u16> = ENDPOINTS
@@ -67,15 +79,97 @@ fn only_the_portal_listener_serves_the_portal() {
     let report: Value = serde_json::from_slice(&body).expect("the status is JSON");
     assert_eq!(report["portal"]["address"], endpoints["portal"], "{report}");
 
-    // This build has no providers, so the other listeners have nothing to serve yet.
-    for name in ["resourceManager", "authority", "graph"] {
+    let (status, head, body) = request(portal, "GET", "/missing");
+    assert_eq!(status, 404, "the portal keeps its own answer: {head}");
+    assert_eq!(body, b"Not found.\n");
+}
+
+/// A service listener answers a path that no route serves with `501` and an error in the Azure
+/// error format that names the request, so a client never reads the answer as a resource that
+/// doesn't exist, and azure-core doesn't retry it.
+#[test]
+fn an_unrouted_path_on_a_service_listener_answers_501_naming_the_request() {
+    let mut server = Server::start(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    let endpoints = &ready["endpoints"];
+
+    for name in ["resourceManager", "authority", "graph", "keyVault"] {
         let port = port_of(&endpoints[name]);
-        for path in ["/", "/api/status"] {
-            let (status, head, body) = request(port, "GET", path);
-            assert_eq!(status, 404, "{name} {path}: {head}");
-            assert_eq!(body, b"Not found.\n", "{name} {path}");
+        for (method, path, named) in [
+            ("GET", "/", "GET /"),
+            ("GET", "/api/status", "GET /api/status"),
+            (
+                "HEAD",
+                "/azure-double-test/unrouted/group-7c1",
+                "HEAD /azure-double-test/unrouted/group-7c1",
+            ),
+            (
+                "DELETE",
+                "/azure-double-test/unrouted/a%22b?$select=id",
+                "DELETE /azure-double-test/unrouted/a%22b",
+            ),
+        ] {
+            let (status, head, body) = request(port, method, path);
+            assert_eq!(status, 501, "{name} {method} {path}: {head}");
+            assert!(
+                head.lines()
+                    .any(|line| line == "content-type: application/json"),
+                "{name} {method} {path}: {head}"
+            );
+            if method == "HEAD" {
+                assert!(body.is_empty(), "{name}: HEAD gets no body");
+                continue;
+            }
+            let error: Value = serde_json::from_slice(&body).expect("the error is JSON");
+            assert_eq!(
+                error,
+                serde_json::json!({"error": {
+                    "code": "NotImplemented",
+                    "message": format!("Azure Double doesn't emulate {named}."),
+                }}),
+                "{name} {method} {path}"
+            );
         }
     }
+}
+
+/// A client that sends its body after the headers still gets the `501`, because the server reads
+/// the body before it answers instead of resetting the connection.
+#[test]
+fn a_late_body_to_an_unrouted_path_gets_the_501() {
+    let mut server = Server::start(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    let port = port_of(&ready["endpoints"]["resourceManager"]);
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let body = b"{\"location\":\"westus\"}";
+    let head = format!(
+        "PUT /azure-double-test/unrouted/late-3e HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).expect("the head is sent");
+    thread::sleep(Duration::from_millis(300));
+    stream.write_all(body).expect("the body is sent");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .expect("the listener answers without a reset");
+    let response = String::from_utf8(response).expect("the answer is text");
+    assert!(
+        response.starts_with("HTTP/1.1 501 Not Implemented\r\n"),
+        "{response}"
+    );
+    assert!(
+        response.ends_with(
+            "{\"error\":{\"code\":\"NotImplemented\",\"message\":\"Azure Double doesn't emulate \
+             PUT /azure-double-test/unrouted/late-3e.\"}}"
+        ),
+        "{response}"
+    );
 }
 
 #[test]
@@ -109,14 +203,18 @@ fn start_prints_the_endpoints_and_the_azure_cli_registration() {
     let resource_manager = endpoint("Resource Manager");
     let authority = endpoint("Sign-in authority");
     let graph = endpoint("Microsoft Graph");
+    let key_vault = port_of(&Value::from(endpoint("Key Vault")));
 
     // The Azure CLI writes the public cloud's sign-in authority without a trailing slash, and
-    // the other endpoints with one.
+    // the other endpoints with one. It reaches a vault at its name followed by the Key Vault DNS
+    // suffix, so the suffix names the Key Vault listener's port. It asks for Resource Manager
+    // tokens for the public cloud's resource ID, the audience Resource Manager accepts, and not
+    // for the listener's address.
     let register = format!(
         "az cloud register --name AzureDouble --endpoint-resource-manager {resource_manager} \
          --endpoint-active-directory {} --endpoint-active-directory-resource-id \
-         {resource_manager} --endpoint-microsoft-graph-resource-id {graph} \
-         --skip-endpoint-discovery",
+         https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id {graph} \
+         --suffix-keyvault-dns .vault.localhost:{key_vault} --skip-endpoint-discovery",
         authority.trim_end_matches('/')
     );
     assert!(
@@ -151,7 +249,8 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
             "--resource-manager-port",
             "0",
         ])
-        .args(["--authority-port", "0", "--graph-port", &port])
+        .args(["--authority-port", "0", "--graph-port", "0"])
+        .args(["--key-vault-port", &port])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -164,8 +263,8 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
     assert_eq!(
         stderr,
         format!(
-            "Port {port} is already in use, so the Microsoft Graph listener can't start. Stop \
-             the program that uses it, or choose another port with --graph-port.\n"
+            "Port {port} is already in use, so the Key Vault listener can't start. Stop the \
+             program that uses it, or choose another port with --key-vault-port.\n"
         )
     );
 }
@@ -215,6 +314,7 @@ impl Server {
                 "0",
             ])
             .args(["--authority-port", "0", "--graph-port", "0"])
+            .args(["--key-vault-port", "0"])
             .args(output)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
