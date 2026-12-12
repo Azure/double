@@ -20,6 +20,8 @@ use ring::{
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+mod application;
+mod assertions;
 mod directory;
 mod protocol;
 mod signing;
@@ -51,7 +53,7 @@ impl Grant {
             && self.expires > now
             && tenant.user(&self.user).is_some_and(|user| {
                 user.graph().get("accountEnabled") == Some(&Value::Bool(true))
-                    && text(user.graph(), "userType") == "Member"
+                    && matches!(text(user.graph(), "userType"), "Member" | "Guest")
             })
             && (value(fields, "grant_type") != "authorization_code"
                 || (value(fields, "redirect_uri") == self.redirect
@@ -143,6 +145,7 @@ impl<D: DirectoryRead> Entra<D> {
                         "end_session_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/logout"),
                         "response_types_supported":["code"],
                         "response_modes_supported":["query","form_post"],
+                        "code_challenge_methods_supported":["S256"],
                         "subject_types_supported":["pairwise"],
                         "id_token_signing_alg_values_supported":["RS256"],
                         "token_endpoint_auth_methods_supported":["client_secret_post"],
@@ -267,8 +270,7 @@ impl<D: DirectoryRead> Entra<D> {
         };
         let fields = form(body);
         let client = value(&fields, "client_id");
-        let date = timestamp(now)?;
-        if !tenant.verify_client_secret(client, value(&fields, "client_secret"), Some(&date)) {
+        if !assertions::authenticate(tenant, &fields, call, now)? {
             return Ok(error(
                 "invalid_client",
                 "The client credential is invalid.",
@@ -281,6 +283,9 @@ impl<D: DirectoryRead> Entra<D> {
                 "The claims parameter is unsupported.",
                 now,
             ));
+        }
+        if value(&fields, "grant_type") == "client_credentials" {
+            return self.application_token(call, tenant, &fields, now);
         }
         let store = match value(&fields, "grant_type") {
             "authorization_code" => &self.codes,
@@ -334,9 +339,10 @@ impl<D: DirectoryRead> Entra<D> {
                 now,
             ));
         }
-        if store
-            .delete(token, Precondition::Matches(entry.version))
-            .is_err()
+        if value(&fields, "grant_type") == "authorization_code"
+            && store
+                .delete(token, Precondition::Matches(entry.version))
+                .is_err()
         {
             return Ok(error(
                 "invalid_grant",
@@ -379,7 +385,6 @@ impl<D: DirectoryRead> Entra<D> {
         });
         let mut body = json!({"token_type":"Bearer","access_token":key.sign(&claims)?,
                              "expires_in":3600,"scope":grant.scopes});
-        // The disputed refresh ID-token contract is deliberately not implemented.
         if initial
             && grant
                 .scopes
@@ -394,6 +399,9 @@ impl<D: DirectoryRead> Entra<D> {
                 .remove("scp");
             if let Some(nonce) = &grant.nonce {
                 identity["nonce"] = json!(nonce);
+            }
+            if let Some(home) = tenant.home_tenant(&grant.user) {
+                identity["idp"] = json!(format!("{origin}{home}/v2.0"));
             }
             body["id_token"] = json!(key.sign(&identity)?);
         }
@@ -489,6 +497,7 @@ impl<D: DirectoryRead> Provider for Entra<D> {
             (Method::POST, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
             (Method::POST, "token", "/{tenant}/oauth2/v2.0/token"),
             (Method::GET, "logout", "/{tenant}/oauth2/v2.0/logout"),
+            (Method::GET, "instance", "/common/discovery/instance"),
         ]
         .into_iter()
         .map(|(method, id, path)| Route {
@@ -501,6 +510,9 @@ impl<D: DirectoryRead> Provider for Entra<D> {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
+        if call.route == "instance" {
+            return application::instance(call, self.now());
+        }
         let id = call.param("tenant").expect("tenant route");
         let Some(tenant) = self
             .directory
@@ -547,8 +559,8 @@ fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> O
     let user = tenant.user_by_principal_name(value(fields, "username"))?;
     (tenant.password(user.id()) == Some(value(fields, "password"))
         && user.graph().get("accountEnabled") == Some(&Value::Bool(true))
-        && text(user.graph(), "userType") == "Member")
-        .then(|| user.id().to_owned())
+        && matches!(text(user.graph(), "userType"), "Member" | "Guest"))
+    .then(|| user.id().to_owned())
 }
 
 fn delegated_scopes(scopes: &str) -> Vec<&str> {
@@ -620,7 +632,7 @@ fn error(code: &str, message: &str, now: u64) -> Response {
         status,
         &json!({
             "error":code,"error_description":message,
-            "error_codes":if code == "invalid_client" { vec![7_000_215] } else { vec![] },
+            "error_codes":match code { "invalid_client" => vec![7_000_215], "invalid_scope" => vec![70_011], _ => vec![] },
             "timestamp":timestamp(now).expect("the service clock is representable"),
             "trace_id":diagnostic_id(),"correlation_id":diagnostic_id()
         }),

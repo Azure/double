@@ -1,71 +1,95 @@
 # Microsoft Entra ID authority
 
-Use the local [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis) authority to test registered callbacks, S256 code bindings, and conditional token fields over HTTP. This is an emulator for development and testing only. Never enter real credentials. The host serves HTTP; the released-client scenarios that require HTTPS remain unimplemented.
+Use the local [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis) authority for authorization-code sign-in, application tokens, refresh, discovery, and sign-out. This emulator is for development and testing only. Never enter real credentials.
 
-## Load the directory
+## Configure the authority
 
-1. Start `azure-double start --output json`. Read the authority and portal addresses from `endpoints.authority` and `endpoints.portal`.
-2. [Import a tenant](management.md#tenants) through the existing tenant management commands or API. Supply Graph-shaped organization, member user, application, service principal, and delegated grant objects with synthetic IDs. Set `passwordProfile.password` on the test user and `passwordCredentials[].secretText` on the confidential application. Generate both test credentials inside your harness.
-3. Register the local callback in the application's `web.redirectUris`, `spa.redirectUris`, or `publicClient.redirectUris`. Import an `oauth2PermissionGrant` whose `clientId` and `resourceId` are the client and API service principal object IDs. Its `scope` contains the API's delegated permission names.
+1. Start `azure-double start --authority-origin https://localhost:18443 --output json`. Read `endpoints.authority` and `endpoints.portal` from its output.
+2. Export the installation root with `azure-double certificate export`. Configure certificate acceptance for the client process as described in [Manage the installation root](cli.md#manage-the-installation-root). Keep certificate, token signature, issuer, audience, lifetime, state, and nonce validation enabled.
+3. [Import a tenant](management.md#tenants) with Graph-shaped organization, user, application, service principal, assignment, and delegated-grant objects. Use synthetic IDs and generate test passwords and secrets inside the harness.
+4. Register the callback under `web.redirectUris` for a confidential client or `publicClient.redirectUris` for a public client. Import delegated consent for the client and API service principal object IDs. For application access, import the resource's `appRoles` and corresponding `appRoleAssignments`.
 
-The authority takes one immutable snapshot of the shared tenant store per request. A later request reads directory changes without restarting the host. It resolves tenant IDs and verified domains through that store. Sign-in supports imported, enabled member accounts; the provider does not implement a consent screen.
+The provider reads one immutable tenant snapshot per request through `DirectoryRead` and `TenantRead`. Directory updates affect subsequent requests without restarting the host. Tenant IDs, verified domains, and principal names use the shared store's case-insensitive lookups. A guest signs in with its explicitly imported resource-tenant principal name. Its `@azureDouble.homeTenantId` annotation supplies the distinct home identity provider.
+
+For certificate authentication, import only the public certificate in the application's `keyCredentials`. The documented [certificate assertion](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials) uses PS256, `x5t#S256` over the registered DER certificate, numeric `nbf` and `exp`, a `jti`, client ID in `iss` and `sub`, and the token endpoint in `aud`. Keep the private key in the test client process. A matching thumbprint without a valid signature does not authenticate the client.
 
 ## Routes and state
 
-The routes implement the subset of Microsoft's [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) exercised by the HTTP tests. The [OpenID Connect documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) describes discovery and sign-out. The [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference) defines the identity fields.
+The [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [client-credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow), and [OpenID Connect documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) define the protocol fields.
 
 | Method and path | Behavior |
 |---|---|
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Advertises the tenant issuer and local authorization, token, key, and sign-out endpoints |
-| `GET /{tenant}/discovery/v2.0/keys` | Returns the tenant's active RSA public key, with `kid`, `n`, and `e` |
-| `GET /{tenant}/oauth2/v2.0/authorize` | Checks the client, registered callback, code response type, and S256 challenge, then displays the sign-in form unless a local session exists |
-| `POST /{tenant}/oauth2/v2.0/authorize` | Authenticates the imported member account, checks imported delegated consent, records a code, and returns it through `query` or `form_post` |
-| `POST /{tenant}/oauth2/v2.0/token` | Authenticates the confidential client against its imported credentials and their dates, then redeems a recorded code or refresh token |
-| `GET /{tenant}/oauth2/v2.0/logout` | Uses the local session to check the registered callback, clears that session, and returns the request's encoded `state` without requiring `client_id` |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Returns the tenant issuer and local endpoints, with code, query, form_post, S256, and RS256 support |
+| `GET /{tenant}/discovery/v2.0/keys` | Returns the tenant's active RSA public key with `kid`, `n`, and `e` |
+| `GET /{tenant}/oauth2/v2.0/authorize` | Checks the application, registered callback, and S256 request; displays sign-in controls unless a local session exists |
+| `POST /{tenant}/oauth2/v2.0/authorize` | Authenticates the imported member or guest, checks delegated consent, and returns a recorded code through query or form_post |
+| `POST /{tenant}/oauth2/v2.0/token` | Authenticates confidential clients on every grant; serves authorization_code, refresh_token, and client_credentials |
+| `GET /{tenant}/oauth2/v2.0/logout` | Ends the local session and returns to a registered callback with the original state, without requiring client_id |
+| `GET /common/discovery/instance` | Returns the configured authority's discovery endpoint and host aliases for api-version 1.1 |
 
-Authorization codes are opaque server-side records bound to tenant, client, callback, user, scopes, nonce, and S256 challenge. A code expires after 600 seconds and redeems once. Refresh records bind to the same tenant, client, user, and scopes; redemption replaces them. Unknown, reused, expired, cross-tenant, and incorrectly bound grants return errors without tokens. Unsupported grant types return an explicit unsupported-operation error.
+Authorization codes bind to tenant, client, callback, user, scopes, nonce, and S256 challenge. A code expires after 600 seconds and redeems once. Refresh records bind to tenant, client, user, and scopes. A refresh response supplies a new refresh token without revoking the previous one. Unknown, expired, cross-tenant, and incorrectly bound grants return errors without tokens.
 
-The browser form uses the stable emulator selectors `#username`, `#password`, and `#submit`. Submit `username` and `password` as form fields to the form's action. The action preserves the authorization query. A `form_post` authorization response contains a callback form with hidden `code` and optional `state` fields, an automatic submit script, and a `#continue` button.
+The browser form exposes stable selectors `#username`, `#password`, and `#submit`. Its action preserves the authorization query. A form_post response has hidden `code` and `state` fields, an automatic submit script, and a `#continue` button. State values survive percent decoding, including literal plus signs and spaces.
 
-Access tokens and initial ID tokens are RS256 compact JWS values. Each token's `kid` selects the tenant key published by discovery. Keys are generated in memory per tenant; restarting the provider discards keys and protocol state. An initial response includes `id_token` only for `openid` and a refresh token only for `offline_access`. The refresh path issues no ID token. The disputed refresh ID-token case below remains unimplemented.
+The following sequence shows confidential sign-in. The application performs its normal callback validation.
 
-The service clock controls credential dates, code and refresh validity, token lifetime fields, and error timestamps. Rust harnesses can supply a stopped `azure_double_ambient::Clock` through `Entra::with_clock`. A new provider follows the host clock by default.
+```mermaid
+sequenceDiagram
+    participant Browser
+    participant Application
+    participant Authority
+    participant Directory
+    Browser->>Application: Request protected page
+    Application-->>Browser: Authorization redirect with state, nonce, S256
+    Browser->>Authority: Request sign-in form
+    Browser->>Authority: Submit synthetic user credentials
+    Authority->>Directory: Read user, application, and consent
+    Authority-->>Browser: Callback form with recorded code and state
+    Browser->>Application: Submit callback form
+    Application->>Authority: Redeem code with client authentication and verifier
+    Authority->>Directory: Verify registered client credential
+    alt Client credential and code bindings are valid
+        Authority-->>Application: Signed tokens
+        Application->>Authority: Fetch metadata and public signing keys
+        Application-->>Browser: Authenticated application session
+    else Credential or code binding is invalid
+        Authority-->>Application: Token error without tokens
+    end
+```
 
-Token errors contain `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`, and `correlation_id`. An invalid client credential returns HTTP 401 and `error_codes` containing `7000215`. Register valid synthetic credentials and check their validity dates before retrying.
+Tokens are compact RS256 JWS values. Each `kid` selects the private key behind the tenant's published public key. An initial delegated response includes an ID token only for `openid` and a refresh token only for `offline_access`. The refresh path issues no ID token. The [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference) defines the identity fields.
 
-## Check the HTTP subset
+Application tokens select a resource from its requested `/.default` scope. Roles come from that resource's direct and transitive-group assignments. A resource allowing ACL-based access can receive a role-less token. A resource application requesting the optional `idtyp` access-token claim receives `idtyp=app`. Application responses have no refresh token. Graph, Azure Monitor, and other resource operations remain separate services. This authority issues their tokens.
 
-Run `cargo test -j 6 -p azure-double --test entra`. The tests start the real executable on allocated loopback ports and import isolated tenants through the management API. They check mismatched PKCE rejection, registered callbacks, token-field omission, code single use, tenant isolation, confidential-client authentication, refresh binding, and sign-out state. Every access or ID token examined by these tests has its signature verified with a key fetched from the served `jwks_uri`; the tests also check issuer, audience, lifetime, tenant, user, and the initial ID token's nonce.
+Signing keys, codes, refresh records, and browser sessions stay in provider memory, isolated by tenant. Restarting discards them. The service clock controls credential dates, grant expiry, token times, and error timestamps. `Entra::with_clock` accepts an explicit clock for embedded hosts; the executable follows host time.
 
-These HTTP checks do not establish released-client compatibility. Keep signature, issuer, audience, nonce, lifetime, and certificate checks enabled in applications. Do not disable HTTPS enforcement to use a released client with this HTTP-only host.
+Token errors contain `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`, and `correlation_id`. An incorrect client secret returns HTTP 401 with `invalid_client` and code `7000215`. An invalid client-credentials scope returns HTTP 400 with `invalid_scope` and code `70011`. Register valid synthetic credentials and request one imported resource's `/.default` scope before retrying.
+
+## Run the behavior tests
+
+The released-client suite is under `tests/acceptance/entra/`. It uses Microsoft.IdentityModel 8.23.0, standalone MSAL.NET 4.90.0, Microsoft.Identity.Web 4.16.1 with MSAL.NET 4.90.1, ASP.NET Core OpenIdConnect 10.0.0, and Azure.Identity 1.17.2 or 1.21.0. It fetches served metadata and keys to validate issued tokens. Browser tests use the documented form selectors.
+
+Build the executable with `cargo build -j 6 --locked -p azure-double`. Build the standalone suite with `dotnet build tests/acceptance/entra/Entra.Acceptance.csproj --artifacts-path target/factory-evaluation/acceptance-dotnet`. Build the web variant with `-p:MsalVersion=4.90.1` and a separate artifacts directory. Select Azure.Identity 1.21.0 with `-p:AzureIdentityVersion=1.21.0`.
+
+Run `tests/acceptance/entra/run.sh` inside a fresh Linux browser container with egress blocked and `login.microsoftonline.com` routed to loopback. Set `PRODUCT` to the built Linux executable and `SUITE` to the compiled acceptance DLL. The container needs .NET 10, OpenSSL, curl, NSS `certutil`, and the installed Playwright Chromium browser and Node runtime at the paths used by the script. It generates isolated certificate and product state, configures only that process and browser profile, and removes that state on exit. With no arguments it runs every test in the selected variant; pass exact `test_` method names to select tests. The code-expiry test waits 601 seconds without changing host time.
+
+The matching-host configuration uses `https://login.microsoftonline.com` on port 443. Also run `test_instance_discovery_pinned_port_routing` with `AUTHORITY_ORIGIN=https://localhost:18443` for MSAL.NET 4.90.0 and `AUTHORITY_ORIGIN=https://localhost` for 4.90.1. The [pinned MSAL source](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs) defines instance discovery's request and response-dependent routing. Keep instance discovery enabled.
+
+The suite uses the existing [fault rules](management.md#fault-rules) for bounded metadata and token failures. It does not replace authority responses in a client transport. Run `cargo test -j 6 --locked -p azure-double --test entra` for the HTTP regression tests.
 
 ## Not implemented
 
-The table records the required scenarios whose locked actions or reference inputs are unavailable. An open expectation remains open; it is not replaced with a guessed response.
+These scenarios retain open validation. Their expected results are not replaced with guessed behavior.
 
-| Scenario | Missing input or contract and recorded gap |
+| Scenario | Open validation and source |
 |---|---|
-| `discover-configuration` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `validate-issued-id-token-with-discovered-keys` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `web-authorization-code-sign-in` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `msal-authorization-code-redemption` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `refresh-delegated-access` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `client-secret-app-only-token` | the host has no HTTPS listener on the target base; target-base listener gap. The provider does not implement client credentials |
-| `reject-incorrect-client-secret` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `browser-end-session` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `retry-transient-token-failure` | the host has no HTTPS listener on the target base, and the base's fault rules answer Graph only; target-base listener gap and operator audit A8 |
-| `retry-transient-metadata-failure` | the host has no HTTPS listener on the target base, and the base's fault rules answer Graph only; target-base listener gap and operator audit A8 |
-| `resource-claims-challenge-retry` | the host has no HTTPS listener on the target base; target-base listener gap |
-| `certificate-client-assertion-acceptance` | The assertion encoding contract is open; investigation `certificate-assertion-encoding-acceptance` |
-| `federated-assertion-trust-validation` | The shared store supplies no federated credentials or issuer verification keys, and the contract is open; investigation `federation-trust-input-contract` |
-| `offline-instance-discovery` | The documented offline routing contract is open; investigation `documented-offline-instance-routing` |
-| `guest-home-and-resource-identity` | The guest identity fixture contract is open; investigation `guest-home-account-fixture` |
-| `resource-audience-and-token-version` | The resource-specific token contract is open; investigation `resource-specific-token-contract` |
-| `refresh-response-id-token-signature` | The refresh ID-token signing contract is disputed; investigation `refresh-id-token-signing-contract` |
-| `conditional-access-device-rejection` | The policy input and error mapping contract is open; investigation `conditional-access-error-mapping` |
-| `signing-key-rollover-client-refresh` | The selected validator's key-refresh contract is open; investigation `selected-validator-key-refresh` |
-| `documented-browser-sign-in-controls` | Browser acceptance remains open pending the selector-contract investigation `emulator-browser-selector-contract`; the emulator selectors are documented above |
+| `common-and-organizations-issuer-validation` | `local-issuer-template-acceptance`: local issuer-template matching remains undetermined in the [pinned AadIssuerValidator source](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.Validators/AadIssuerValidator/AadIssuerValidator.cs). |
+| `native-client-certificate-compatibility` | `certificate-wire-compatibility`: Microsoft's numeric-timestamp PS256 documentation and [MSAL's native assertion representation](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/JsonWebToken.cs) do not establish acceptance of the union. |
+| `refresh-id-token-format` | `refresh-id-token-signing`: the scenario records conflicting [refresh-response](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token) and ID-token documentation, with no matching reference recording. |
+| `unknown-signing-key-refresh` | `unknown-kid-recovery`: recoverability and the rollover control remain open in the [pinned validator analysis](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.JsonWebTokens/JsonWebTokenHandler.ValidateToken.cs). |
+| `client-info-home-account-identifiers` | `client-info-service-issuance`: the [released parser](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/ClientInfo.cs) establishes parsing. Service issuance and identifier selection remain undetermined. |
+| `guest-home-sign-in-name` | `guest-home-name-resolution`: the scenario's open validation identifies the home-name mapping as an inference. The [authorization request builder](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/Requests/Interactive/AuthCodeRequestComponent.cs) supplies no directory mapping. |
 
-The shared store has no sign-in-session revocation timestamp or directory-role source. Revocation through `signInSessionsValidFromDateTime`, `wids`, directory roles, and federated credentials are unsupported. Authorization and token requests with a nonempty `claims` parameter return an explicit unsupported-operation error.
+The shared directory has no `signInSessionsValidFromDateTime`, federated-credential, `wids`, or directory-role source. Refresh revocation through that timestamp and federated client assertions are unsupported. Logout ends a browser session; it does not revoke refresh tokens. Nonempty `claims` requests return an explicit unsupported-operation error.
 
-See [Manage Azure Double](management.md) to change or remove the imported test state.
+See [Manage Azure Double](management.md) to change or remove imported test state.

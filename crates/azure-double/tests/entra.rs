@@ -400,8 +400,13 @@ fn grants_are_tenant_bound_and_refresh_requires_registered_credentials() {
         None,
     );
     let replay = server.token(TENANT, &fields(&server.secret));
-    assert_eq!(replay.status, 400);
-    no_tokens(&replay.json());
+    assert_eq!(replay.status, 200);
+    server.verify(
+        replay.json()["access_token"].as_str().expect("access"),
+        TENANT,
+        RESOURCE,
+        None,
+    );
 }
 
 #[test]

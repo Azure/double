@@ -44,7 +44,7 @@ impl SigningKey {
     }
 
     // Reads RFC 8017's RSAPublicKey emitted by ring, not an imported certificate or private key.
-    fn der_value<'a>(input: &mut &'a [u8], tag: u8) -> Result<&'a [u8], String> {
+    pub(crate) fn der_value<'a>(input: &mut &'a [u8], tag: u8) -> Result<&'a [u8], String> {
         let invalid = || "The generated RSA public key has invalid DER.".to_owned();
         let (&actual, rest) = input.split_first().ok_or_else(invalid)?;
         if actual != tag {
