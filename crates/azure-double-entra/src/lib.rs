@@ -23,9 +23,11 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 mod application;
 mod assertions;
 mod directory;
+pub mod issuance;
 mod protocol;
 mod signing;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
+pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
 use protocol::{encode, form, html};
 use signing::SigningKey;
 
