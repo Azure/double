@@ -1,0 +1,191 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json.Nodes;
+
+sealed class Authority : IDisposable
+{
+  internal const string Tenant = "11111111-1111-4111-8111-111111111111";
+  internal const string Application = "22222222-2222-4222-8222-222222222222";
+  internal const string Principal = "33333333-3333-4333-8333-333333333333";
+  internal const string User = "44444444-4444-4444-8444-444444444444";
+  internal const string Group = "55555555-5555-4555-8555-555555555555";
+  internal const long Time = 1800000000;
+  readonly RSA signing = RSA.Create(2048);
+  readonly RSA tlsKey = RSA.Create(2048);
+  readonly TcpListener listener = new(IPAddress.Loopback, 0);
+  readonly CancellationTokenSource stop = new();
+  readonly X509Certificate2 certificate;
+  readonly bool secure;
+  readonly ConcurrentDictionary<string, int> requests = new();
+  readonly ConcurrentQueue<string> scopes = new();
+  internal string Origin { get; }
+  internal string Root { get; }
+
+  internal Authority(bool secure = true)
+  {
+    this.secure = secure;
+    using var rootKey = RSA.Create(2048);
+    var rootRequest = new CertificateRequest("CN=Synthetic Test Authority", rootKey,
+        HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+    rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+    using var root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1),
+        DateTimeOffset.UtcNow.AddDays(2));
+    var request = new CertificateRequest("CN=localhost", tlsKey,
+        HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+    request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+    var names = new SubjectAlternativeNameBuilder();
+    names.AddDnsName("localhost");
+    names.AddIpAddress(IPAddress.Loopback);
+    request.CertificateExtensions.Add(names.Build());
+    using var leaf = request.Create(root, DateTimeOffset.UtcNow.AddMinutes(-30),
+        DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
+    certificate = leaf.CopyWithPrivateKey(tlsKey);
+    Root = root.ExportCertificatePem();
+    listener.Start();
+    Origin = $"{(secure ? "https" : "http")}://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}/";
+    _ = Listen();
+  }
+
+  internal static string Encode(byte[] bytes) =>
+      Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+  internal string Mint(JsonObject? changes = null)
+  {
+    var claims = new JsonObject
+    {
+      ["ver"] = "2.0",
+      ["tid"] = Tenant,
+      ["oid"] = Principal,
+      ["azp"] = Application,
+      ["iss"] = $"{Origin}{Tenant}/v2.0",
+      ["aud"] = "https://vault.azure.net",
+      ["nbf"] = Time - 600,
+      ["exp"] = Time + 600,
+      ["iat"] = Time - 600
+    };
+    if (changes is not null)
+      foreach (var pair in changes)
+        claims[pair.Key] = pair.Value?.DeepClone();
+    var header = Encode(Encoding.UTF8.GetBytes("""{"alg":"RS256","kid":"test-signing-key","typ":"JWT"}"""));
+    var payload = Encode(Encoding.UTF8.GetBytes(claims.ToJsonString()));
+    var content = $"{header}.{payload}";
+    return $"{content}.{Encode(signing.SignData(Encoding.ASCII.GetBytes(content), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))}";
+  }
+
+  internal JsonObject Statistics() => new()
+  {
+    ["requests"] = new JsonObject(requests.Select(pair =>
+        new KeyValuePair<string, JsonNode?>(pair.Key, JsonValue.Create(pair.Value)))),
+    ["scopes"] = new JsonArray(scopes.Select(scope => (JsonNode?)JsonValue.Create(scope)).ToArray())
+  };
+
+  async Task Listen()
+  {
+    while (!stop.IsCancellationRequested)
+    {
+      TcpClient client;
+      try { client = await listener.AcceptTcpClientAsync(stop.Token); }
+      catch (OperationCanceledException) { break; }
+      _ = ServeReported(client);
+    }
+  }
+
+  async Task ServeReported(TcpClient client)
+  {
+    try { await Serve(client); }
+    catch (Exception error)
+    {
+      Console.Error.WriteLine($"Test authority connection failed ({error.GetType().Name}: {error.Message}).");
+    }
+  }
+
+  async Task Serve(TcpClient client)
+  {
+    using (client)
+    using (var stream = secure ? new SslStream(client.GetStream()) : (Stream)client.GetStream())
+    {
+      if (stream is SslStream tls)
+        await tls.AuthenticateAsServerAsync(certificate, false, false);
+      var bytes = new List<byte>();
+      var buffer = new byte[1];
+      while (bytes.Count < 65536)
+      {
+        if (await stream.ReadAsync(buffer) == 0) return;
+        bytes.Add(buffer[0]);
+        if (bytes.Count >= 4 && bytes.TakeLast(4).SequenceEqual("\r\n\r\n"u8.ToArray())) break;
+      }
+      var head = Encoding.ASCII.GetString(bytes.ToArray());
+      var path = head.Split(' ')[1].Split('?')[0];
+      var length = head.Split("\r\n").FirstOrDefault(line =>
+          line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
+      var body = new byte[length is null ? 0 : int.Parse(length.Split(':')[1])];
+      await stream.ReadExactlyAsync(body);
+      requests.AddOrUpdate(path, 1, (_, count) => count + 1);
+      JsonNode response;
+      int status = 200;
+      if (path.EndsWith("/.well-known/openid-configuration"))
+        response = new JsonObject
+        {
+          ["issuer"] = $"{Origin}{Tenant}/v2.0",
+          ["jwks_uri"] = $"{Origin}{Tenant}/discovery/v2.0/keys",
+          ["authorization_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/authorize",
+          ["token_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/token"
+        };
+      else if (path.EndsWith("/keys"))
+      {
+        var key = signing.ExportParameters(false);
+        response = new JsonObject
+        {
+          ["keys"] = new JsonArray(new JsonObject
+          {
+            ["kty"] = "RSA",
+            ["use"] = "sig",
+            ["alg"] = "RS256",
+            ["kid"] = "test-signing-key",
+            ["n"] = Encode(key.Modulus!),
+            ["e"] = Encode(key.Exponent!)
+          })
+        };
+      }
+      else if (path.EndsWith("/token"))
+      {
+        var form = Encoding.UTF8.GetString(body).Split('&').Select(field =>
+            field.Split('=', 2)).ToDictionary(field => field[0],
+            field => Uri.UnescapeDataString(field[1].Replace('+', ' ')));
+        scopes.Enqueue(form["scope"]);
+        response = new JsonObject
+        {
+          ["access_token"] = Mint(),
+          ["token_type"] = "Bearer",
+          ["expires_in"] = 3600
+        };
+      }
+      else if (path == "/mint")
+        response = new JsonObject { ["token"] = Mint(JsonNode.Parse(body)!.AsObject()) };
+      else if (path == "/stats") response = Statistics();
+      else { status = 404; response = new JsonObject { ["error"] = "unknown_test_dependency" }; }
+      var output = Encoding.UTF8.GetBytes(response.ToJsonString());
+      await stream.WriteAsync(Encoding.ASCII.GetBytes(
+          $"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {output.Length}\r\nConnection: close\r\n\r\n"));
+      await stream.WriteAsync(output);
+      if (stream is SslStream tlsStream) await tlsStream.ShutdownAsync();
+    }
+  }
+
+  public void Dispose()
+  {
+    stop.Cancel();
+    listener.Stop();
+    certificate.Dispose();
+    signing.Dispose();
+    tlsKey.Dispose();
+    stop.Dispose();
+  }
+}

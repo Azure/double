@@ -20,6 +20,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource show` | `GET /api/management/tenants/{tenant}/{collection}/{id}` | no |
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
+| `azure-double key vault configure` | `PUT /api/management/key-vault/configuration` | yes |
+| `azure-double key vault show` | `GET /api/management/key-vault/configuration` | no |
 | `azure-double time show` | `GET /api/management/time` | no |
 | `azure-double time set` | `PUT /api/management/time` | yes |
 | `azure-double time stop` | `POST /api/management/time/stop` | yes |
@@ -193,6 +195,11 @@ Delete a resource that nothing else refers to, at the version you read.
 
 Returns nothing (`204 No Content`).
 
+## `azure-double key vault configure`
+
+Configure the local Key Vault listener.
+
+- Request: `PUT /api/management/key-vault/configuration`
 ## `azure-double time show`
 
 Show the service time and whether it follows the host, runs from a set instant, or is stopped.
@@ -217,6 +224,27 @@ Set the service time, earlier or later, and keep the clock running or stopped.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
+| `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority, grants and optional clock override. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `document` | object | The local vault's tenant, authority, grants and optional clock override. |
+
+## `azure-double key vault show`
+
+Show the local Key Vault configuration.
+
+- Request: `GET /api/management/key-vault/configuration`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `document` | object | The local vault's tenant, authority, grants and optional clock override. |
 | `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 
 Returns one JSON object with these fields, and its `etag` if it has a version:

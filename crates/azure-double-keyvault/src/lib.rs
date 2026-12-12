@@ -1,14 +1,29 @@
 //! The Azure Key Vault secrets data-plane provider.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::SystemTime;
 
+use azure_double_ambient::{Clock, SystemClock};
+use azure_double_directory::Directory;
 use azure_double_provider::{
-    Bytes, Call, Host, Provider, Response, Route,
+    Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
+    Reply, Response, Route,
     http::{Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
+
+mod authentication;
+mod authority;
+
+const DOCUMENT: Field = Field {
+    name: "document",
+    kind: Kind::Document,
+    required: true,
+    summary: "The local vault's tenant, authority, grants and optional clock override.",
+};
 
 #[derive(Debug, Clone)]
 struct SecretVersion {
@@ -40,9 +55,41 @@ struct DeletedSecret {
 pub struct KeyVault {
     secrets: Store<Secret>,
     deleted: Store<DeletedSecret>,
+    directory: Arc<Directory>,
+    configuration: Store<Value>,
+    host_clock: SystemClock,
 }
 
 impl KeyVault {
+    /// Creates a provider that reads the runtime's shared tenant store.
+    #[must_use]
+    pub fn new(directory: Arc<Directory>) -> Self {
+        Self {
+            secrets: Store::new(),
+            deleted: Store::new(),
+            directory,
+            configuration: Store::new(),
+            host_clock: SystemClock::new(),
+        }
+    }
+
+    fn now(&self) -> i64 {
+        let configuration = self.configuration.get("vault");
+        configuration
+            .as_ref()
+            .and_then(|entry| entry.value["time"].as_i64())
+            .unwrap_or_else(|| {
+                let instant = Clock::default().read(self.host_clock.now()).instant;
+                i64::try_from(
+                    instant
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .expect("the host clock is after the Unix epoch")
+                        .as_secs(),
+                )
+                .expect("the host time fits an epoch integer")
+            })
+    }
+
     fn response(status: StatusCode, body: &Value) -> Response {
         azure_double_provider::http::Response::builder()
             .status(status)
@@ -66,10 +113,6 @@ impl KeyVault {
 
     fn uri(call: &Call<'_>, name: &str, version: &str) -> String {
         format!("{}secrets/{name}/{version}", Self::origin(call))
-    }
-
-    fn deleted_uri(call: &Call<'_>, name: &str) -> String {
-        format!("{}deletedsecrets/{name}", Self::origin(call))
     }
 
     fn input(call: &Call<'_>) -> Result<Value, Response> {
@@ -135,9 +178,10 @@ impl KeyVault {
         let mut body = json!({"value": page});
         if has_next {
             body["nextLink"] = Value::String(format!(
-                "{}{}?maxresults={max}&continuation={}",
+                "{}{}?api-version={}&maxresults={max}&continuation={}",
                 Self::origin(call),
                 call.request.uri().path().trim_start_matches('/'),
+                Self::query(call, "api-version").unwrap_or_default(),
                 offset + max
             ));
         }
@@ -197,24 +241,31 @@ impl KeyVault {
     }
 
     fn find<'a>(secret: &'a Secret, version: Option<&str>) -> Option<&'a SecretVersion> {
-        version
-            .and_then(|version| secret.versions.iter().find(|item| item.version == version))
-            .or_else(|| secret.versions.last())
+        match version {
+            Some(version) => secret.versions.iter().find(|item| item.version == version),
+            None => secret.versions.last(),
+        }
     }
 
     fn get(&self, call: &Call<'_>, name: &str, version: Option<&str>) -> Response {
         let Some(secret) = self.secret(name) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":"The requested secret was not found."}}),
             );
         };
         let Some(version) = Self::find(&secret, version) else {
             return Self::response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":"The requested secret version was not found."}}),
             );
         };
+        if !version.enabled {
+            return Self::response(
+                StatusCode::FORBIDDEN,
+                &json!({"error":{"code":"Forbidden","message":"The secret is disabled."}}),
+            );
+        }
         Self::response(StatusCode::OK, &Self::item(call, &secret, version, true))
     }
 
@@ -262,8 +313,16 @@ impl KeyVault {
         {
             item.enabled = enabled;
         }
+        if let Some(not_before) = input["attributes"]["nbf"].as_i64() {
+            item.not_before = Some(not_before);
+        }
+        if let Some(expires) = input["attributes"]["exp"].as_i64() {
+            item.expires = Some(expires);
+        }
         let result = item.clone();
-        let _ = self.secrets.put(name, secret.clone(), Precondition::None);
+        self.secrets
+            .put(name, secret.clone(), Precondition::None)
+            .expect("unconditional update");
         Self::response(StatusCode::OK, &Self::item(call, &secret, &result, true))
     }
 
@@ -305,19 +364,25 @@ impl KeyVault {
         let deleted = DeletedSecret {
             secret,
             recovery_id: format!("{}deletedsecrets/{name}", Self::origin(call)),
-            deleted_date: 1_893_456_000,
-            scheduled_purge_date: 1_894_060_800,
+            deleted_date: self.now(),
+            scheduled_purge_date: self.now() + 90 * 86_400,
         };
         let _ = self.deleted.put(name, deleted.clone(), Precondition::None);
         let _ = self.secrets.delete(name, Precondition::None);
-        Self::response(
-            StatusCode::OK,
-            &json!({
-                "recoveryId": deleted.recovery_id,
-                "deletedDate": deleted.deleted_date,
-                "scheduledPurgeDate": deleted.scheduled_purge_date
-            }),
-        )
+        Self::response(StatusCode::OK, &Self::deleted_item(call, &deleted, true))
+    }
+
+    fn deleted_item(call: &Call<'_>, deleted: &DeletedSecret, include_value: bool) -> Value {
+        let version = deleted
+            .secret
+            .versions
+            .last()
+            .expect("a secret has a version");
+        let mut item = Self::item(call, &deleted.secret, version, include_value);
+        item["recoveryId"] = json!(deleted.recovery_id);
+        item["deletedDate"] = json!(deleted.deleted_date);
+        item["scheduledPurgeDate"] = json!(deleted.scheduled_purge_date);
+        item
     }
 
     fn deleted(&self, call: &Call<'_>, name: Option<&str>) -> Response {
@@ -332,12 +397,7 @@ impl KeyVault {
                 |entry| {
                     Self::response(
                         StatusCode::OK,
-                        &json!({
-                            "id": Self::deleted_uri(call, name),
-                            "recoveryId": entry.value.recovery_id,
-                            "deletedDate": entry.value.deleted_date,
-                            "scheduledPurgeDate": entry.value.scheduled_purge_date
-                        }),
+                        &Self::deleted_item(call, &entry.value, true),
                     )
                 },
             );
@@ -346,14 +406,7 @@ impl KeyVault {
             .deleted
             .snapshot()
             .iter()
-            .map(|(name, entry)| {
-                json!({
-                    "id": Self::deleted_uri(call, name),
-                    "recoveryId": entry.value.recovery_id,
-                    "deletedDate": entry.value.deleted_date,
-                    "scheduledPurgeDate": entry.value.scheduled_purge_date
-                })
-            })
+            .map(|(_, entry)| Self::deleted_item(call, &entry.value, false))
             .collect();
         Self::page(call, items)
     }
@@ -411,8 +464,17 @@ impl KeyVault {
             );
         };
         let name = secret.name.clone();
-        let _ = self.secrets.put(&name, secret, Precondition::None);
-        Self::response(StatusCode::OK, &json!({}))
+        let Some(latest) = secret.versions.last() else {
+            return Self::response(
+                StatusCode::BAD_REQUEST,
+                &json!({"error":{"code":"InvalidRequest","message":"The backup has no secret versions."}}),
+            );
+        };
+        let item = Self::item(call, &secret, latest, true);
+        self.secrets
+            .put(&name, secret, Precondition::None)
+            .expect("unconditional restore");
+        Self::response(StatusCode::OK, &item)
     }
 
     fn read_backup(bytes: &[u8]) -> Option<Secret> {
@@ -456,8 +518,113 @@ impl KeyVault {
 }
 
 impl Provider for KeyVault {
-    fn routes(&self) -> Vec<Route> {
+    fn management(&self) -> Vec<Operation> {
         vec![
+            Operation {
+                id: "key-vault-configure",
+                summary: "Configure the local Key Vault listener.",
+                noun: "key vault",
+                verb: "configure",
+                method: Method::PUT,
+                path: "/key-vault/configuration",
+                input: &[DOCUMENT],
+                output: Output::Item(&[DOCUMENT]),
+            },
+            Operation {
+                id: "key-vault-show",
+                summary: "Show the local Key Vault configuration.",
+                noun: "key vault",
+                verb: "show",
+                method: Method::GET,
+                path: "/key-vault/configuration",
+                input: &[],
+                output: Output::Item(&[DOCUMENT]),
+            },
+        ]
+    }
+
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        if call.operation == "key-vault-configure" {
+            let document = call
+                .document("document")
+                .expect("checked configuration document");
+            let valid = document.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "tenant" | "authority" | "authorityCertificate" | "grants" | "time"
+                )
+            }) && document
+                .get("tenant")
+                .and_then(Value::as_str)
+                .is_some_and(|tenant| self.directory.tenant(tenant).is_some())
+                && document
+                    .get("authority")
+                    .and_then(Value::as_str)
+                    .is_some_and(|url| {
+                        authority::local_uri(url)
+                            .is_some_and(|uri| uri.path() == "/" && uri.query().is_none())
+                    })
+                && document
+                    .get("grants")
+                    .and_then(Value::as_object)
+                    .is_some_and(|grants| {
+                        grants.values().all(|permissions| {
+                            permissions.as_array().is_some_and(|permissions| {
+                                permissions.iter().all(|permission| {
+                                    matches!(
+                                        permission.as_str(),
+                                        Some(
+                                            "set"
+                                                | "get"
+                                                | "list"
+                                                | "delete"
+                                                | "recover"
+                                                | "purge"
+                                                | "backup"
+                                                | "restore"
+                                        )
+                                    )
+                                })
+                            })
+                        })
+                    })
+                && document.get("time").is_none_or(Value::is_i64)
+                && document
+                    .get("authorityCertificate")
+                    .is_none_or(Value::is_string);
+            if !valid {
+                return Err(ManagementError::invalid_input(
+                    "The vault configuration is invalid. Supply an imported tenant, a loopback authority origin and operation grants.",
+                ));
+            }
+            let precondition = call.if_match.map_or(Precondition::Absent, |version| {
+                Precondition::Matches(azure_double_state::Version::new(version))
+            });
+            self.configuration
+                .put("vault", Value::Object(document.clone()), precondition)
+                .map_err(|_failed| {
+                    ManagementError::stale(
+                        "Key Vault configuration",
+                        call.if_match,
+                        self.configuration
+                            .get("vault")
+                            .map(|entry| entry.version.get()),
+                    )
+                })?;
+        }
+        let entry = self.configuration.get("vault").ok_or_else(|| {
+            ManagementError::not_found(
+                "The vault is not configured. Run azure-double key vault configure.",
+            )
+        })?;
+        Ok(Reply::Item(Record {
+            fields: serde_json::Map::from_iter([("document".to_owned(), (*entry.value).clone())]),
+            version: Some(entry.version.get()),
+        }))
+    }
+
+    fn routes(&self) -> Vec<Route> {
+        let mut routes = vec![
             Route {
                 id: "set-secret",
                 host: Host::KeyVault,
@@ -469,6 +636,12 @@ impl Provider for KeyVault {
                 host: Host::KeyVault,
                 method: Method::GET,
                 path: "/secrets/{name}",
+            },
+            Route {
+                id: "get-secret",
+                host: Host::KeyVault,
+                method: Method::GET,
+                path: "/secrets/{name}/",
             },
             Route {
                 id: "get-secret-version",
@@ -536,10 +709,21 @@ impl Provider for KeyVault {
                 method: Method::DELETE,
                 path: "/deletedsecrets/{name}",
             },
-        ]
+        ];
+        routes.sort_by_key(|route| route.path.matches('{').count());
+        routes
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
+        let configuration = self.configuration.get("vault");
+        let configuration = configuration
+            .as_ref()
+            .map_or(&Value::Null, |entry| &*entry.value);
+        if let Err(response) =
+            authentication::authorize(&self.directory, call, configuration, self.now())
+        {
+            return response;
+        }
         let name = call.param("name").unwrap_or_default();
         match call.route {
             "set-secret" => self.set(call, name),

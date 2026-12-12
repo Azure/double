@@ -17,6 +17,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | [Manage Azure Double](management.md) | The management API and the commands it generates: how a person, a script, or an agent reads and changes tenants, fault rules, and the service time and reads the request log, how a provider declares its operations, and who may call them |
 | [Management reference](management-reference.md) | Every management command with its HTTP request, options, and output, generated from the declarations |
 | [Microsoft Graph](graph.md) | Directory reads, membership actions, local token validation, released-client coverage and unresolved cases |
+| [Azure Key Vault](key-vault.md) | Local HTTPS secrets, shared-directory authorization, secret versions, deletion, recovery and backup |
 | [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, each action paired with its matching command |
 | [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [State store design](design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |

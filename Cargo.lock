@@ -123,9 +123,13 @@ dependencies = [
 name = "azure-double-keyvault"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
+ "azure-double-directory",
  "azure-double-provider",
  "azure-double-state",
  "base64",
+ "ring",
+ "rustls",
  "serde_json",
 ]
 

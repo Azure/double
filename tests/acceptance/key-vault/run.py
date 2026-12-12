@@ -1,0 +1,474 @@
+"""Public HTTPS behavior tests with released Azure clients and an in-memory issuer."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from urllib.parse import urlparse
+import uuid
+
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
+from azure.core.pipeline.transport import RequestsTransport
+from azure.identity import ClientSecretCredential
+from azure.keyvault.secrets import SecretClient
+from azure.keyvault.secrets import __version__ as secrets_version
+import requests
+
+TENANT = "11111111-1111-4111-8111-111111111111"
+APPLICATION = "22222222-2222-4222-8222-222222222222"
+PRINCIPAL = "33333333-3333-4333-8333-333333333333"
+USER = "44444444-4444-4444-8444-444444444444"
+GROUP = "55555555-5555-4555-8555-555555555555"
+TIME = 1800000000
+PERMISSIONS = ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]
+
+
+class Observe(RequestsTransport):
+    def __init__(self, trust):
+        session = requests.Session()
+        session.trust_env = False
+        super().__init__(session=session, session_owner=True, connection_verify=trust)
+        self.calls = []
+
+    def send(self, request, **kwargs):
+        call = {
+            "method": request.method, "path": urlparse(request.url).path,
+            "authenticated": "Authorization" in request.headers,
+            "content": bool(request.body),
+        }
+        self.calls.append(call)
+        response = super().send(request, **kwargs)
+        call["status"] = response.status_code
+        call["challenge"] = response.headers.get("WWW-Authenticate")
+        call["empty"] = not response.body()
+        if response.body():
+            document = json.loads(response.text())
+            items = document.get("value")
+            if isinstance(items, list):
+                call["list_values"] = any("value" in item for item in items)
+        return response
+
+
+class Cases(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory(prefix="key-vault-test-")
+        self.addCleanup(self.scratch.cleanup)
+        binary = os.environ.get("AZURE_DOUBLE_BIN", "azure-double")
+        issuer = os.environ.get("KEY_VAULT_ISSUER_DLL", str(
+            Path(__file__).parent / "dotnet" / "bin" / "Debug" / "net10.0" / "KeyVaultAcceptance.dll"))
+        self.authority_process = subprocess.Popen(
+            ["dotnet", issuer, "issuer"], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop, self.authority_process)
+        authority = json.loads(self.authority_process.stdout.readline())
+        self.authority = authority["origin"]
+        env = dict(os.environ, XDG_STATE_HOME=self.scratch.name)
+        self.product = subprocess.Popen([
+            binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
+            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
+            "https://localhost:0", "--output", "json"
+        ], env=env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop, self.product)
+        endpoints = json.loads(self.product.stdout.readline())["endpoints"]
+        self.vault, self.portal = endpoints["keyVault"], endpoints["portal"]
+        root = subprocess.check_output([binary, "certificate", "export"], env=env, text=True)
+        self.trust = str(Path(self.scratch.name) / "public-roots.pem")
+        Path(self.trust).write_text(root + authority["root"], encoding="ascii")
+        self.http = requests.Session()
+        self.http.trust_env = False
+        self.http.verify = self.trust
+        self.addCleanup(self.http.close)
+        document = {
+            "organization": {"id": TENANT, "displayName": "Synthetic Tenant",
+                             "verifiedDomains": [{"name": "synthetic.example", "isDefault": True}]},
+            "users": [{"id": USER, "displayName": "Synthetic User", "accountEnabled": True,
+                       "userPrincipalName": "caller@synthetic.example"}],
+            "groups": [{"id": GROUP, "displayName": "Synthetic Group", "securityEnabled": True,
+                        "mailEnabled": False, "groupTypes": [],
+                        "members@odata.bind": [f"https://graph.microsoft.com/v1.0/users/{USER}"]}],
+            "servicePrincipals": [{"id": PRINCIPAL, "appId": APPLICATION,
+                                   "displayName": "Synthetic Application"}],
+        }
+        response = self.http.post(self.portal + "api/management/tenants", json={"document": document}, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        self.configuration = {
+            "tenant": TENANT, "authority": self.authority, "authorityCertificate": authority["root"],
+            "time": TIME, "grants": {PRINCIPAL: PERMISSIONS, USER: PERMISSIONS},
+        }
+        self.etag = None
+        self.configure()
+        self.credential = ClientSecretCredential(
+            TENANT, APPLICATION, str(uuid.uuid4()), authority=self.authority,
+            disable_instance_discovery=True, connection_verify=self.trust)
+        self.addCleanup(self.credential.close)
+        self.observer = Observe(self.trust)
+        self.client = self.make_client()
+        self.addCleanup(self.client.close)
+
+    @staticmethod
+    def stop(process):
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=10)
+        if process.stdout:
+            process.stdout.close()
+
+    def make_client(self, version=None):
+        kwargs = {"verify_challenge_resource": False, "connection_verify": self.trust,
+                  "transport": self.observer}
+        if version:
+            kwargs["api_version"] = version
+        return SecretClient(self.vault, self.credential, **kwargs)
+
+    def configure(self, grants=None):
+        if grants is not None:
+            self.configuration["grants"] = grants
+        response = self.http.put(
+            self.portal + "api/management/key-vault/configuration",
+            json={"document": self.configuration},
+            headers={} if self.etag is None else {"If-Match": self.etag}, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        self.etag = response.headers["ETag"]
+
+    def mint(self, **changes):
+        response = self.http.post(self.authority + "mint", json=changes, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        return response.json()["token"]
+
+    def call(self, method, path, body=None, token=None):
+        headers = {} if token is None else {"Authorization": "Bearer " + token}
+        return self.http.request(method, self.vault + path.lstrip("/"), json=body,
+                                 params={"api-version": "2026-04-01"},
+                                 headers=headers, timeout=10)
+
+    def seed(self, client=None):
+        client = client or self.client
+        first = client.set_secret("sample-secret", "synthetic-first",
+                                  content_type="text/plain", tags={"purpose": "test"})
+        second = client.set_secret("sample-secret", "synthetic-second",
+                                   content_type="text/plain", tags={"purpose": "test"})
+        self.assertNotEqual(first.properties.version, second.properties.version)
+        return first, second
+
+    def lifecycle(self, version):
+        self.assertEqual(secrets_version, "4.7.0" if version == "7.4" else "4.12.0")
+        with self.make_client(version) as client:
+            first, second = self.seed(client)
+            self.assertEqual(client.get_secret("sample-secret").value, "synthetic-second")
+            client.update_secret_properties("sample-secret", second.properties.version,
+                                            tags={"purpose": "changed"})
+            read = client.get_secret("sample-secret", second.properties.version)
+            self.assertEqual((read.value, read.properties.content_type, read.properties.tags),
+                             ("synthetic-second", "text/plain", {"purpose": "changed"}))
+            original = client.get_secret("sample-secret", first.properties.version)
+            self.assertEqual((original.value, original.properties.tags),
+                             ("synthetic-first", {"purpose": "test"}))
+            client.set_secret("other-secret", "synthetic-other")
+            names = []
+            for page in client.list_properties_of_secrets(max_page_size=1).by_page():
+                items = list(page)
+                self.assertLessEqual(len(items), 1)
+                names.extend(item.name for item in items)
+                self.assertTrue(all(not hasattr(item, "value") for item in items))
+            self.assertCountEqual(names, ["sample-secret", "other-secret"])
+            versions = []
+            for page in client.list_properties_of_secret_versions(
+                    "sample-secret", max_page_size=1).by_page():
+                items = list(page)
+                self.assertLessEqual(len(items), 1)
+                versions.extend(item.version for item in items)
+            self.assertCountEqual(versions, [first.properties.version, second.properties.version])
+            self.assertTrue(all(call["status"] in [200, 401] for call in self.observer.calls))
+            self.assertFalse(any(call.get("list_values") for call in self.observer.calls))
+
+    def test_secret_version_lifecycle_legacy(self):
+        self.lifecycle("7.4")
+
+    def test_secret_version_lifecycle_current(self):
+        self.lifecycle(None)
+
+    def soft_delete(self, version):
+        self.assertEqual(secrets_version, "4.7.0" if version == "7.4" else "4.12.0")
+        with self.make_client(version) as client:
+            originals = self.seed(client)
+            client.set_secret("other-secret", "synthetic-other")
+            deleted = client.begin_delete_secret("sample-secret").result()
+            self.assertIsNotNone(deleted.recovery_id)
+            client.begin_delete_secret("other-secret").wait()
+            self.assertEqual(client.get_deleted_secret("sample-secret").name, "sample-secret")
+            names = []
+            for page in client.list_deleted_secrets(max_page_size=1).by_page():
+                items = list(page)
+                self.assertLessEqual(len(items), 1)
+                names.extend(item.name for item in items)
+            self.assertCountEqual(names, ["sample-secret", "other-secret"])
+            client.begin_recover_deleted_secret("sample-secret").wait()
+            for original in originals:
+                self.assertEqual(client.get_secret(original.name, original.properties.version).value,
+                                 original.value)
+            client.begin_delete_secret("sample-secret").wait()
+            client.purge_deleted_secret("sample-secret")
+            self.assertEqual(list(client.list_properties_of_secrets()), [])
+            self.assertEqual([item.name for item in client.list_deleted_secrets()], ["other-secret"])
+            self.assertTrue(all(call["status"] in [200, 204, 401] for call in self.observer.calls))
+            self.assertTrue(all(call["empty"] for call in self.observer.calls if call["status"] == 204))
+            self.assertFalse(any(call.get("list_values") for call in self.observer.calls))
+
+    def test_soft_delete_lifecycle_legacy(self):
+        self.soft_delete("7.4")
+
+    def test_soft_delete_lifecycle_current(self):
+        self.soft_delete(None)
+
+    def backup(self, version):
+        self.assertEqual(secrets_version, "4.7.0" if version == "7.4" else "4.12.0")
+        with self.make_client(version) as client:
+            originals = self.seed(client)
+            backup = client.backup_secret("sample-secret")
+            self.assertTrue(backup)
+            client.begin_delete_secret("sample-secret").wait()
+            client.purge_deleted_secret("sample-secret")
+            client.restore_secret_backup(backup)
+            for original in originals:
+                read = client.get_secret(original.name, original.properties.version)
+                self.assertEqual((read.value, read.properties.tags, read.properties.content_type),
+                                 (original.value, original.properties.tags, original.properties.content_type))
+            self.assertTrue(all(call["status"] in [200, 204, 401] for call in self.observer.calls))
+            self.assertTrue(all(call["empty"] for call in self.observer.calls if call["status"] == 204))
+
+    def test_backup_restore_legacy(self):
+        self.backup("7.4")
+
+    def test_backup_restore_current(self):
+        self.backup(None)
+
+    def test_missing_secret_client_error(self):
+        with self.assertRaises(ResourceNotFoundError) as error:
+            self.client.get_secret("absent-secret")
+        self.assertEqual(error.exception.status_code, 404)
+        self.assertEqual(error.exception.error.code, "SecretNotFound")
+        self.assertIsInstance(error.exception.error.message, str)
+        self.assertEqual(list(self.client.list_properties_of_secrets()), [])
+
+    def test_disabled_secret_and_property_update(self):
+        secret = self.client.set_secret("sample-secret", "synthetic-disabled")
+        version = secret.properties.version
+        self.client.update_secret_properties("sample-secret", version, enabled=False)
+        with self.assertRaises(HttpResponseError):
+            self.client.get_secret("sample-secret", version)
+        self.client.update_secret_properties("sample-secret", version, enabled=True)
+        self.assertEqual(self.client.get_secret("sample-secret", version).value, secret.value)
+        self.assertEqual([item.version for item in self.client.list_properties_of_secret_versions("sample-secret")],
+                         [version])
+
+    def test_get_outside_secret_validity_window(self):
+        from datetime import datetime, timezone
+        for name, properties in [
+            ("expired-secret", {"expires_on": datetime.fromtimestamp(TIME - 1, timezone.utc)}),
+            ("future-secret", {"not_before": datetime.fromtimestamp(TIME + 1, timezone.utc)}),
+        ]:
+            secret = self.client.set_secret(name, "synthetic-validity", **properties)
+            self.assertEqual(self.client.get_secret(name).value, secret.value)
+            self.assertEqual(self.client.get_secret(name, secret.properties.version).value, secret.value)
+
+    def test_https_challenge_restores_write_content(self):
+        self.client.set_secret("sample-secret", "synthetic-challenge")
+        writes = [call for call in self.observer.calls if call["method"] == "PUT"]
+        self.assertGreaterEqual(len(writes), 2)
+        self.assertEqual((writes[0]["authenticated"], writes[0]["content"], writes[0]["status"]),
+                         (False, False, 401))
+        self.assertIn("authorization=", writes[0]["challenge"])
+        self.assertIn('resource="https://vault.azure.net"', writes[0]["challenge"])
+        self.assertEqual((writes[-1]["authenticated"], writes[-1]["content"], writes[-1]["status"]),
+                         (True, True, 200))
+        self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-challenge")
+        self.assertEqual(len(list(self.client.list_properties_of_secret_versions("sample-secret"))), 1)
+        stats = self.http.get(self.authority + "stats", timeout=10).json()
+        self.assertIn("https://vault.azure.net/.default", stats["scopes"])
+
+    def test_accepted_version_two_token_through_discovery(self):
+        self.client.set_secret("sample-secret", "synthetic-discovery")
+        response = self.call("GET", "/secrets/sample-secret", token=self.mint())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["value"], "synthetic-discovery")
+        stats = self.http.get(self.authority + "stats", timeout=10).json()["requests"]
+        self.assertGreater(stats[f"/{TENANT}/v2.0/.well-known/openid-configuration"], 0)
+        self.assertGreater(stats[f"/{TENANT}/discovery/v2.0/keys"], 0)
+
+    def test_version_one_access_token(self):
+        self.client.set_secret("sample-secret", "synthetic-v1")
+        response = self.call("GET", "/secrets/sample-secret", token=self.mint(
+            ver="1.0", iss=f"https://sts.windows.net/{TENANT}/", appid=APPLICATION, azp=None))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["value"], "synthetic-v1")
+
+    def operation_requests(self):
+        token = self.mint()
+        active = self.call("PUT", "/secrets/sample-secret", {"value": "synthetic-permissions"}, token)
+        self.assertEqual(active.status_code, 200)
+        version = active.json()["id"].rsplit("/", 1)[1]
+        backup = self.call("POST", "/secrets/sample-secret/backup", {}, token).json()
+        self.assertEqual(self.call("PUT", "/secrets/deleted-secret", {"value": "synthetic-deleted"}, token).status_code, 200)
+        self.assertEqual(self.call("DELETE", "/secrets/deleted-secret", token=token).status_code, 200)
+        return [
+            ("PUT", "/secrets/new-secret", {"value": "synthetic-new"}, "set", 200),
+            ("GET", "/secrets/sample-secret", None, "get", 200),
+            ("GET", "/secrets", None, "list", 200),
+            ("GET", "/secrets/sample-secret/versions", None, "list", 200),
+            ("PATCH", f"/secrets/sample-secret/{version}", {"tags": {"purpose": "changed"}}, "set", 200),
+            ("DELETE", "/secrets/sample-secret", None, "delete", 200),
+            ("GET", "/deletedsecrets/deleted-secret", None, "get", 200),
+            ("GET", "/deletedsecrets", None, "list", 200),
+            ("POST", "/deletedsecrets/deleted-secret/recover", {}, "recover", 200),
+            ("DELETE", "/deletedsecrets/deleted-secret", None, "purge", 204),
+            ("POST", "/secrets/sample-secret/backup", {}, "backup", 200),
+            ("POST", "/secrets/restore", backup, "restore", 200),
+        ]
+
+    def snapshot(self):
+        observer = next(principal for principal, permissions in self.configuration["grants"].items()
+                        if all(permission in permissions for permission in PERMISSIONS))
+        token = self.mint(**({"oid": USER} if observer == USER else {}))
+        active = self.call("GET", "/secrets", token=token).json()
+        deleted = self.call("GET", "/deletedsecrets", token=token).json()
+        values = []
+        for item in active["value"]:
+            path = urlparse(item["id"]).path
+            response = self.call("GET", path, token=token)
+            self.assertEqual(response.status_code, 200)
+            values.append(response.json())
+        return active, deleted, values
+
+    def test_rejected_bearer_tokens_do_not_mutate(self):
+        good = self.mint()
+        forged = good.rsplit(".", 1)[0] + "." + base64.urlsafe_b64encode(bytes(256)).decode().rstrip("=")
+        tokens = [None, self.mint(aud="https://invalid.example"), forged,
+                  self.mint(iss="https://invalid.example"), self.mint(tid=str(uuid.uuid4())),
+                  self.mint(exp=TIME - 1), self.mint(nbf=TIME + 1)]
+        for index in range(12):
+            method, path, body, _, status = self.operation_requests()[index]
+            for token in tokens:
+                with self.subTest(method=method, path=path):
+                    before = self.snapshot()
+                    response = self.call(method, path, body, token)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertIn("authorization=", response.headers["WWW-Authenticate"])
+                    self.assertIn('resource="https://vault.azure.net"', response.headers["WWW-Authenticate"])
+                    self.assertIsInstance(response.json()["error"]["message"], str)
+                    self.assertNotIn("synthetic-", response.text)
+                    self.assertEqual(self.snapshot(), before)
+            if index == 11:
+                self.assertEqual(self.call("DELETE", "/secrets/sample-secret", token=good).status_code, 200)
+                self.assertEqual(self.call("DELETE", "/deletedsecrets/sample-secret", token=good).status_code, 204)
+            self.assertEqual(self.call(method, path, body, good).status_code, status)
+
+    def test_operation_permissions_and_principal_grants(self):
+        for principal, grant, claims in [
+            (USER, USER, {"oid": USER}), (PRINCIPAL, PRINCIPAL, {}),
+            (USER, GROUP, {"oid": USER}),
+        ]:
+            for index in range(12):
+                self.configure({PRINCIPAL: PERMISSIONS, USER: PERMISSIONS})
+                operation = self.operation_requests()[index]
+                method, path, body, permission, status = operation
+                self.configure({PRINCIPAL: PERMISSIONS} if principal == USER else {USER: PERMISSIONS})
+                token = self.mint(**claims)
+                before = self.snapshot()
+                response = self.call(method, path, body, token)
+                self.assertEqual(response.status_code, 403)
+                self.assertIsInstance(response.json()["error"]["message"], str)
+                self.assertNotIn("synthetic-", response.text)
+                self.assertEqual(self.snapshot(), before)
+                if principal == PRINCIPAL:
+                    self.configure({USER: PERMISSIONS, APPLICATION: [permission]})
+                    self.assertEqual(self.call(method, path, body, token).status_code, 403)
+                if index == 11:
+                    observer = self.mint(oid=USER) if principal == PRINCIPAL else self.mint()
+                    self.assertEqual(self.call("DELETE", "/secrets/sample-secret", token=observer).status_code, 200)
+                    self.assertEqual(self.call("DELETE", "/deletedsecrets/sample-secret", token=observer).status_code, 204)
+                self.configure({PRINCIPAL: PERMISSIONS, grant: [permission]} if principal == USER
+                               else {USER: PERMISSIONS, grant: [permission]})
+                self.assertEqual(self.call(method, path, body, token).status_code, status)
+        self.configure({PRINCIPAL: ["list"], USER: PERMISSIONS})
+        token = self.mint()
+        self.assertEqual(self.call("GET", "/secrets", token=token).status_code, 200)
+        self.assertEqual(self.call("GET", "/secrets/sample-secret", token=token).status_code, 403)
+
+    def fault(self, status, path):
+        name = "fault-" + uuid.uuid4().hex
+        response = self.http.put(self.portal + "api/management/faults/" + name, json={
+            "host": "keyVault", "path": path, "method": "GET", "status": status,
+            "count": 1000, "retryAfter": 1,
+            "body": {"error": {"code": "SyntheticFault", "message": "Injected test fault."}},
+        }, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        return name, response.headers["ETag"]
+
+    def remove_fault(self, rule):
+        name, _ = rule
+        current = self.http.get(self.portal + "api/management/faults/" + name, timeout=10)
+        self.assertEqual(current.status_code, 200)
+        response = self.http.delete(self.portal + "api/management/faults/" + name,
+                                    headers={"If-Match": current.headers["ETag"]}, json={}, timeout=10)
+        self.assertEqual(response.status_code, 204)
+
+    def test_python_retries_transient_reads(self):
+        self.client.set_secret("sample-secret", "synthetic-retries")
+        self.client.get_secret("sample-secret")
+        for status in [429, 503]:
+            rule = self.fault(status, "/secrets/sample-secret/")
+            self.observer.calls.clear()
+            start = time.monotonic()
+            with self.assertRaises(HttpResponseError) as error:
+                self.client.get_secret("sample-secret")
+            self.assertEqual(error.exception.status_code, status)
+            self.assertEqual(len(self.observer.calls), 4)
+            self.assertGreaterEqual(time.monotonic() - start, 3)
+            self.remove_fault(rule)
+            self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-retries")
+
+    def test_python_delete_recover_polling(self):
+        for status in [404, 403]:
+            self.client.set_secret("sample-secret", "synthetic-polling")
+            for operation, path in [
+                (self.client.begin_delete_secret, "/deletedsecrets/sample-secret"),
+                (self.client.begin_recover_deleted_secret, "/secrets/sample-secret/"),
+            ]:
+                rule = self.fault(status, path)
+                poller = operation("sample-secret")
+                self.assertEqual(poller.result().name, "sample-secret")
+                self.observer.calls.clear()
+                done = threading.Event()
+                failure = []
+
+                def wait():
+                    try:
+                        poller.wait()
+                    except Exception as error:
+                        failure.append(error)
+                    finally:
+                        done.set()
+
+                worker = threading.Thread(target=wait)
+                worker.start()
+                deadline = time.monotonic() + 10
+                while not self.observer.calls and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(self.observer.calls)
+                if status == 404:
+                    self.assertFalse(done.is_set())
+                else:
+                    self.assertTrue(done.wait(10))
+                self.remove_fault(rule)
+                worker.join(timeout=15)
+                self.assertTrue(done.is_set())
+                self.assertEqual(failure, [])
+        self.assertTrue(all("Azure-AsyncOperation" not in call for call in self.observer.calls))
+
+
+if __name__ == "__main__":
+    unittest.main()
