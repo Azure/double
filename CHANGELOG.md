@@ -30,6 +30,7 @@ These changes are waiting for the next release.
 - The `azure-double-ambient` crate supplies test-controlled sources for an environment's time, location, Azure region, and caller network address, and identifiers that a recorded seed reproduces. ([#27](https://github.com/Azure/double/pull/27) by [@nihaue](https://github.com/nihaue))
 - `azure-double directory check <file>` checks a JSON directory configuration of tenants, users, groups, and applications. It reports the counts, or each field to fix, including fields it doesn't recognize, as JSON without echoing the file's values. ([#30](https://github.com/Azure/double/pull/30) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask ci --runtime podman` runs the standard CI suite on the committed `HEAD` in a pinned Azure Linux container with no network and no host mounts. A CI job checks that two of these runs from separate worktrees can overlap without sharing container names, ports, or run records. ([#37](https://github.com/Azure/double/pull/37) by [@nihaue](https://github.com/nihaue))
+- An opt-in pre-commit hook runs rustfmt and Clippy on the staged files before each commit. `cargo xtask lint-map`, a new step in the standard CI suite, checks that the review guide's map from guidelines to lints lists exactly the lints the workspace configures. ([#38](https://github.com/Azure/double/pull/38) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
