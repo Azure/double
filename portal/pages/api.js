@@ -187,12 +187,17 @@ export async function busy(region, work) {
 
 const text = (value) => (value !== null && typeof value === "object" ? JSON.stringify(value) : String(value ?? ""));
 
-// A table captioned `name`. Each cell is content, or a cell element the caller made.
-export function table(name, headings, rows) {
-  return h("table", {}, h("caption", {}, name),
-    h("thead", {}, h("tr", {}, headings.map((heading) => h("th", { scope: "col" }, heading)))),
-    h("tbody", {}, rows.map((cells) => h("tr", {}, cells.map((cell) =>
-      cell instanceof HTMLTableCellElement ? cell : h("td", {}, typeof cell === "object" && !(cell instanceof Node) && !Array.isArray(cell) ? text(cell) : cell))))));
+// A table captioned `name`, in a group named by the caption that scrolls sideways when the table is
+// wider than the page has room for. The group is in the Tab order, so a keyboard user can focus it
+// and scroll with the arrow keys. Each cell is content, or a cell element the caller made. With
+// `hiddenCaption`, only assistive technology reads the caption.
+export function table(name, headings, rows, { hiddenCaption = false } = {}) {
+  const caption = h("caption", { id: uid("caption"), className: hiddenCaption ? "visually-hidden" : undefined }, name);
+  return h("div", { className: "scroll", role: "group", "aria-labelledby": caption.id, tabIndex: 0 },
+    h("table", {}, caption,
+      h("thead", {}, h("tr", {}, headings.map((heading) => h("th", { scope: "col" }, heading)))),
+      h("tbody", {}, rows.map((cells) => h("tr", {}, cells.map((cell) =>
+        cell instanceof HTMLTableCellElement ? cell : h("td", {}, typeof cell === "object" && !(cell instanceof Node) && !Array.isArray(cell) ? text(cell) : cell)))))));
 }
 
 // What an operation answered, as its output kind declares: a list as a table, an item as a

@@ -36,6 +36,13 @@ function control(input, changed, files) {
   return [field(`${input.name}${required}`, box, hint)];
 }
 
+// The operation's method and path as code, with a line break opportunity after each slash, so a
+// narrow window wraps the path between its segments.
+function route(operation) {
+  const segments = operation.path.split(/(?<=\/)/);
+  return h("code", {}, `${operation.method} `, segments.flatMap((segment, index) => (index === 0 ? [segment] : [h("wbr"), segment])));
+}
+
 function form(operation) {
   const heading = uid("operation");
   const files = {};
@@ -44,7 +51,7 @@ function form(operation) {
   const element = h("form", { className: "operation", noValidate: true, "data-command": operation.command, "aria-labelledby": heading },
     h("h3", { id: heading }, h("code", {}, operation.command)),
     h("p", {}, operation.summary),
-    h("p", { className: "request" }, h("code", {}, `${operation.method} ${operation.path}`)));
+    h("p", { className: "request" }, route(operation)));
   const values = () => Object.fromEntries(operation.input.map((input) => [input.name, element.elements[input.name].value]));
   const version = () => element.elements["if-match"]?.value ?? "";
   const changed = () => { line.textContent = commandLine(operation, values(), version(), files); };
@@ -79,7 +86,7 @@ async function load() {
     return;
   }
   const reference = table("Management operations", ["Command", "Request", "Changes state", "Summary"],
-    listed.map((operation) => [h("code", {}, operation.command), h("code", {}, `${operation.method} ${operation.path}`),
+    listed.map((operation) => [h("code", {}, operation.command), route(operation),
       operation.changesState ? "Yes" : "No", operation.summary]));
   const parts = [h("h2", {}, "Operations"), reference];
   let group = "";

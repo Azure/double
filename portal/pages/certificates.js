@@ -40,8 +40,7 @@ export function certificates(initial) {
     const listed = table("Certificates", ["Name", "Key ID", "Thumbprint", "Usage", "Actions"], list.map((credential) => [
       credential.displayName ?? "", credential.keyId ?? "",
       credential.customKeyIdentifier ? thumbprint(credential.customKeyIdentifier) : added.has(credential.keyId) ? "Shown after you save" : "",
-      credential.usage ?? "", removal(credential)]));
-    listed.caption.className = "visually-hidden";
+      credential.usage ?? "", removal(credential)]), { hiddenCaption: true });
     shown.replaceChildren(listed);
   }
 
