@@ -28,6 +28,8 @@ pub trait TenantRead: Send + Sync {
     fn user(&self, id: &str) -> Option<&Resource>;
     /// Finds a user by principal name.
     fn user_by_principal_name(&self, upn: &str) -> Option<&Resource>;
+    /// Lists every user.
+    fn users(&self) -> Vec<&Resource>;
     /// Reads the imported test password.
     fn password(&self, user_id: &str) -> Option<&str>;
     /// Reads the guest's home tenant ID.
@@ -77,6 +79,10 @@ impl TenantRead for Tenant {
     }
     fn user_by_principal_name(&self, upn: &str) -> Option<&Resource> {
         self.user_by_principal_name(upn)
+    }
+    fn users(&self) -> Vec<&Resource> {
+        self.resources(azure_double_directory::Collection::Users)
+            .collect()
     }
     fn password(&self, user_id: &str) -> Option<&str> {
         self.password(user_id)

@@ -14,8 +14,8 @@ mod tenancy;
 use authority::{form, no_tokens, parameter, send};
 use serde_json::json;
 use tenancy::{
-    CALLBACK, CLIENT, HOME, HOME_CLIENT_SP, MEMBER, MEMBER_NAME, REGISTRATION, SINGLE, Server,
-    account, posted, session,
+    CALLBACK, CLIENT, GUEST, GUEST_ACCOUNT, GUEST_HOME, GUEST_NAME, HOME, HOME_CLIENT_SP, MEMBER,
+    MEMBER_NAME, REGISTRATION, SINGLE, Server, account, posted, session,
 };
 
 #[test]
@@ -201,4 +201,22 @@ fn the_aliases_refuse_a_wrong_password_and_an_unknown_domain() {
         assert_eq!(refused.header("location"), None);
         no_tokens(&refused.json());
     }
+}
+
+#[test]
+fn organizations_signs_a_guest_in_at_its_home_tenant_rather_than_the_inviting_one() {
+    let server = Server::start();
+    let callback = server.sign_in_by_name("organizations", &[("client_info", "1")], GUEST_NAME);
+    assert_eq!(callback.status, 302, "{}", callback.body);
+    let location = callback.header("location").expect("callback");
+    assert_eq!(
+        account(&json!(parameter(location, "client_info"))),
+        json!({"uid":GUEST_ACCOUNT,"utid":GUEST_HOME})
+    );
+    let redeemed = server.redeem("organizations", &parameter(location, "code"), &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let identity = server.claims(GUEST_HOME, &redeemed.json()["id_token"]);
+    assert_eq!(identity["tid"], GUEST_HOME);
+    assert_eq!(identity["oid"], GUEST_ACCOUNT);
+    assert_ne!(identity["oid"], GUEST);
 }
