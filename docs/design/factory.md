@@ -35,6 +35,8 @@ flowchart TD
 
 The design makes the factory an installable Copilot plugin that conforms to the [Agent Plugins](https://agent-plugins.org/specification) standard, so a contributor starts a service or client-version run with one command. A person can use Azure Double without installing or running the factory.
 
+The plugin package is built. [`factory/plugin.json`](../../factory/plugin.json) is the plugin manifest, and [`.github/plugin/marketplace.json`](../../.github/plugin/marketplace.json) lets Copilot CLI install the plugin from a checkout. The [factory plugin guide](../../factory/README.md) gives the installation commands. The [installation tests](../../factory/checks/plugin/plugin.rs) check the manifest against the Agent Plugins schema and install the plugin in an offline container with a fresh Copilot profile.
+
 | Component | Purpose |
 |---|---|
 | Workflow | A declarative definition of steps, inputs, checks, transitions, limits, and restart behavior for one kind of work. |

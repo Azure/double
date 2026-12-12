@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "azure-double",
+  "version": "0.1.0",
+  "description": "Contributor plugin for the Azure Double emulator factory.",
+  "license": "MIT"
+}
