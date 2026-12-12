@@ -171,7 +171,7 @@ Each resource reads back in two forms. `resource` is the resource as Microsoft G
 
 ### Subscriptions
 
-The `subscriptions` key holds the tenant's subscriptions, in the `Subscription` shape of the [Microsoft.Resources 2022-12-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json). They live in the same directory as the tenant, so every provider that reads the tenant sees the subscriptions that `tenant import` and the management API manage.
+The `subscriptions` key holds the tenant's subscriptions, in the `Subscription` shape of the [Microsoft.Resources 2022-12-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json). They live in the same directory as the tenant, so every provider that reads the tenant sees the subscriptions that `tenant import` and the management API manage. The portal's [Directory](portal.md#directory) page lists and edits them through the same management API.
 
 ```json
 "subscriptions": [
