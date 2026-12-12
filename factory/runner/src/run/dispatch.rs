@@ -4,7 +4,10 @@
 //! The dispatch program receives the work order's file as its last argument. It writes the
 //! work's result to the order's `output` file, may print `{"spent": N}` as its last line of
 //! standard output, and exits with status 0 when the work finished. The runner then checks the
-//! output itself; the program's own report of success changes nothing.
+//! output itself; the program's own report of success changes nothing. A program that could
+//! not start the work at all, such as when the agent host is missing, prints
+//! `{"started": false, "reason": "..."}` instead and spends nothing; the runner releases the
+//! reservation, counts no attempt, and stops with the reason so the operator can fix it.
 mod tree;
 
 use super::{
@@ -109,6 +112,16 @@ fn dispatch(
         .as_u64()
         .map(|minutes| Duration::from_secs(minutes * 60));
     let status = wait(&mut child, limit).map_err(|error| error.to_string())?;
+    let report = reported(&files.stdout);
+    if matches!(status, Ended::Exited(_)) && report.unstarted() {
+        run.release(&step)?;
+        let stderr = tail(&files.stderr);
+        let reason = report
+            .reason
+            .or_else(|| Some(stderr.trim().to_owned()).filter(|text| !text.is_empty()))
+            .unwrap_or_else(|| "it gave no reason".to_owned());
+        return Err(format!("`{shown}` didn't start the work: {reason}"));
+    }
     let failure = match status {
         Ended::Stopped(tree) => Some(format!(
             "`{shown}` ran past the step's {} minute limit and was stopped{}",
@@ -128,8 +141,7 @@ fn dispatch(
         Ended::Exited(_) => None,
     };
     let bytes = fs::read(&output).ok();
-    let spent = reported(&files.stdout);
-    let passed = run.complete(&step, bytes.as_deref(), spent, failure)?;
+    let passed = run.complete(&step, bytes.as_deref(), report.spent, failure)?;
     let verdict = if passed {
         "passed its check"
     } else {
@@ -193,16 +205,47 @@ fn wait(child: &mut std::process::Child, limit: Option<Duration>) -> std::io::Re
     }
 }
 
-/// The spending the program reported: the last standard output line that is a JSON object
-/// with a whole-number `spent`. `None` when it reported none.
-fn reported(stdout: &Path) -> Option<u64> {
-    let text = fs::read_to_string(stdout).ok()?;
-    text.lines().rev().find_map(|line| {
-        serde_json::from_str::<Value>(line.trim())
-            .ok()?
-            .get("spent")?
-            .as_u64()
-    })
+/// What the dispatch program reported on standard output.
+#[derive(Default)]
+struct Report {
+    /// The last whole-number `spent`; `None` when it reported none.
+    spent: Option<u64>,
+    /// The last `started`.
+    started: Option<bool>,
+    /// The `reason` on the line that reported `started`.
+    reason: Option<String>,
+}
+
+impl Report {
+    /// Whether the program said it never started the work and reported no spending. A program
+    /// that reports spending did start something, so its attempt counts.
+    fn unstarted(&self) -> bool {
+        self.started == Some(false) && self.spent.unwrap_or(0) == 0
+    }
+}
+
+/// The program's report: for each field, the last standard output line that is a JSON object
+/// with that field.
+fn reported(stdout: &Path) -> Report {
+    let Ok(text) = fs::read_to_string(stdout) else {
+        return Report::default();
+    };
+    let lines: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .collect();
+    let started = lines
+        .iter()
+        .rev()
+        .find(|line| line.get("started").is_some());
+    Report {
+        spent: lines
+            .iter()
+            .rev()
+            .find_map(|line| line.get("spent")?.as_u64()),
+        started: started.and_then(|line| line["started"].as_bool()),
+        reason: started.and_then(|line| line["reason"].as_str().map(str::to_owned)),
+    }
 }
 
 /// The end of the program's error output, bounded for a repair task.

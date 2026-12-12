@@ -12,6 +12,7 @@
 )]
 mod evidence;
 mod folder;
+mod interruption;
 mod repair;
 mod run;
 mod stand_in;
@@ -74,6 +75,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "time_limit_stops_the_whole_process_tree",
         timeout::time_limit_stops_the_whole_process_tree,
+    ),
+    (
+        "unstarted_work_uses_no_attempt",
+        interruption::unstarted_work_uses_no_attempt,
     ),
 ];
 

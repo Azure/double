@@ -120,7 +120,8 @@ impl Run {
     }
 
     /// Cancels dispatched work that never started, such as when the dispatch program can't
-    /// be found. Nothing was spent, so the reservation is released and no attempt is counted.
+    /// be found or reports that it couldn't start the work. Nothing was spent, so the
+    /// reservation is released and no attempt is counted.
     pub(crate) fn release(&mut self, id: &str) -> Result<(), String> {
         let pending = self.dispatched(id)?;
         self.record.budget.settle(pending.reserved, 0);
