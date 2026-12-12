@@ -672,6 +672,44 @@ fn reuse_checks_inputs() {
     assert_eq!(status["budget"]["spent"], 3);
 }
 
+#[test]
+fn changed_input_keeps_cited_outputs() {
+    let s = Scratch::new("cited");
+    let any_output = SAMPLE.replace(
+        r#"[git, diff, --no-index, --quiet, expected.json, "{output}"]"#,
+        r#"[git, hash-object, "{output}"]"#,
+    );
+    s.start("r", &any_output, "9", &["scope=scope.txt"]);
+    s.next("r");
+    s.submit("r", "write", "first\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["attempt"], 1);
+    s.submit("r", "write", "second\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    let records = s.results("r", "record");
+    assert_eq!(
+        records.len(),
+        2,
+        "the dependent step was reused with a stale input"
+    );
+    let writes = s.results("r", "write");
+    let cited: Vec<&str> = writes
+        .iter()
+        .map(|r| r["output"].as_str().unwrap())
+        .collect();
+    assert_eq!(writes[1]["attempt"], 1);
+    assert_ne!(cited[0], cited[1], "a new result replaced a cited output");
+    assert_eq!(
+        fs::read_to_string(s.state.join(cited[0])).unwrap(),
+        "first\n"
+    );
+    assert_eq!(records[1]["inputs"]["write"], cited[1]);
+}
+
 /// Acceptance failures go to Ellis for triage, which routes a wrong expectation to Sage.
 const TRIAGE: &str = r#"
 name: triage
