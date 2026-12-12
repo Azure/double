@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Azure.Core;
 using Azure.Identity;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.IdentityModel.Validators;
 
@@ -56,6 +58,58 @@ static partial class Acceptance
       var jwt = (JsonWebToken)result.SecurityToken;
       Check(jwt.GetClaim("ver").Value == version);
       Check(jwt.GetClaim("tid").Value == Tenant);
+    }
+  }
+
+  public static async Task test_tenant_independent_metadata_validates_tenant_tokens()
+  {
+    // Microsoft.Identity.Web validates an organizations or common authority's tokens with the
+    // tenant-independent metadata, AadIssuerValidator and EnableAadSigningKeyIssuerValidation.
+    var tokens = new List<(string Tenant, string Token)>();
+    for (int tenant = 0; tenant < 2; tenant++)
+    {
+      if (tenant > 0) await Seed();
+      var credential = new ClientSecretCredential(Tenant, Client, Secret, new ClientSecretCredentialOptions { AuthorityHost = new Uri(Origin) });
+      tokens.Add((Tenant, (await credential.GetTokenAsync(new TokenRequestContext(new[] { DefaultScope }))).Token));
+    }
+    foreach (var alias in new[] { "organizations", "common" })
+    {
+      var manager = new ConfigurationManager<OpenIdConnectConfiguration>(
+          $"{Origin}/{alias}/v2.0/.well-known/openid-configuration",
+          new OpenIdConnectConfigurationRetriever(),
+          new HttpDocumentRetriever(Http) { RequireHttps = true });
+      var configuration = await manager.GetConfigurationAsync(CancellationToken.None);
+      Check(configuration.Issuer == $"{Origin}/{{tenantid}}/v2.0");
+      Check(configuration.AuthorizationEndpoint == $"{Origin}/{alias}/oauth2/v2.0/authorize");
+      Check(configuration.TokenEndpoint == $"{Origin}/{alias}/oauth2/v2.0/token");
+      var validator = AadIssuerValidator.GetAadIssuerValidator($"{Origin}/{alias}/v2.0", Http);
+      var kids = new HashSet<string>();
+      foreach (var (tenant, token) in tokens)
+      {
+        var parameters = new TokenValidationParameters
+        {
+          ConfigurationManager = manager,
+          RequireSignedTokens = true,
+          ValidateIssuerSigningKey = true,
+          ValidateIssuer = true,
+          IssuerValidator = validator.Validate,
+          ValidAudience = Resource,
+          ValidateAudience = true,
+          ValidateLifetime = true,
+          RequireExpirationTime = true,
+          ClockSkew = TimeSpan.Zero
+        };
+        parameters.EnableAadSigningKeyIssuerValidation();
+        var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, parameters);
+        Check(result.IsValid);
+        var jwt = (JsonWebToken)result.SecurityToken;
+        Check(jwt.GetClaim("tid").Value == tenant);
+        Check(jwt.Issuer == $"{Origin}/{tenant}/v2.0");
+        var key = configuration.JsonWebKeySet.Keys.Single(k => k.Kid == jwt.Kid);
+        Check(key.AdditionalData.TryGetValue("issuer", out var issuer) && (string)issuer == jwt.Issuer);
+        kids.Add(jwt.Kid);
+      }
+      Check(kids.Count == 2);
     }
   }
 }

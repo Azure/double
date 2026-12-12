@@ -24,6 +24,7 @@ mod application;
 mod assertions;
 mod directory;
 pub mod issuance;
+mod metadata;
 mod protocol;
 mod scopes;
 mod signing;
@@ -143,20 +144,7 @@ impl<D: DirectoryRead> Entra<D> {
                     .ok_or("The authority origin is unavailable.")?;
                 Ok(json_response(
                     StatusCode::OK,
-                    &json!({
-                        "issuer":format!("{origin}{tenant_id}/v2.0"),
-                        "authorization_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/authorize"),
-                        "token_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/token"),
-                        "jwks_uri":format!("{origin}{tenant_id}/discovery/v2.0/keys"),
-                        "end_session_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/logout"),
-                        "response_types_supported":["code"],
-                        "response_modes_supported":["query","form_post"],
-                        "code_challenge_methods_supported":["S256"],
-                        "subject_types_supported":["pairwise"],
-                        "id_token_signing_alg_values_supported":["RS256"],
-                        "token_endpoint_auth_methods_supported":["client_secret_post"],
-                        "scopes_supported":["openid","profile","offline_access"]
-                    }),
+                    &metadata::v2(origin, tenant_id, &v2_issuer(origin, tenant_id)),
                 ))
             }
             "discovery-v1" => {
@@ -179,6 +167,43 @@ impl<D: DirectoryRead> Entra<D> {
             _ => Ok(error(
                 "unsupported_operation",
                 "The operation is unsupported.",
+                now,
+            )),
+        }
+    }
+
+    /// Serves the tenant-independent v2.0 metadata of `common` and `organizations`.
+    ///
+    /// Each tenant signs with its own key, so each key's `issuer` is that tenant's exact issuer,
+    /// which the access token page says a validator matches exactly. Sign-in, token and v1.0
+    /// requests under an alias, and every `consumers` request, answer `unsupported_operation`.
+    fn alias(&self, call: &Call<'_>, alias: &str) -> Result<Response, String> {
+        let now = self.now();
+        let versioned = call.request.uri().path().contains("/v2.0/");
+        let origin = call
+            .origins
+            .get(Host::Authority)
+            .ok_or("The authority origin is unavailable.")?;
+        match call.route {
+            "discovery" if metadata::covers_directory(alias) => Ok(json_response(
+                StatusCode::OK,
+                &metadata::v2(origin, alias, &v2_issuer(origin, metadata::TENANT_TEMPLATE)),
+            )),
+            "keys" if versioned && metadata::covers_directory(alias) => {
+                let mut keys = Vec::new();
+                for tenant in self.directory.tenants() {
+                    let id = text(tenant.graph(), "id");
+                    let mut key = self.key(id)?.jwk().clone();
+                    if let Some(fields) = key.as_object_mut() {
+                        fields.insert("issuer".to_owned(), json!(v2_issuer(origin, id)));
+                    }
+                    keys.push(key);
+                }
+                Ok(json_response(StatusCode::OK, &json!({"keys":keys})))
+            }
+            _ => Ok(error(
+                "unsupported_operation",
+                "Only the tenant-independent v2.0 metadata of common and organizations is supported.",
                 now,
             )),
         }
@@ -553,6 +578,13 @@ impl<D: DirectoryRead> Provider for Entra<D> {
             return application::instance(call, self.now());
         }
         let id = call.param("tenant").expect("tenant route");
+        if let Some(alias) = metadata::alias(id) {
+            return self.alias(call, alias).unwrap_or_else(|message| {
+                let mut response = error("server_error", &message, self.now());
+                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                response
+            });
+        }
         let Some(tenant) = self
             .directory
             .tenant(id)

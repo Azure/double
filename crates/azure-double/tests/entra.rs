@@ -146,36 +146,22 @@ impl Server {
         answer.json()
     }
 
-    /// Checks the token's signature with the keys at the document's `jwks_uri` and its issuer
-    /// against the document's `issuer`, then returns the claims.
-    fn signed(&self, token: &str, discovery: &Value) -> Value {
+    /// Reads the key set at the document's `jwks_uri`.
+    fn keys(&self, discovery: &Value) -> Value {
         let uri = discovery["jwks_uri"].as_str().expect("JWKS URI");
         let path = format!(
             "/{}",
             uri.strip_prefix(&self.authority).expect("local JWKS")
         );
-        let keys = send(&self.authority, "GET", &path, "", &[]).json();
-        let parts: Vec<_> = token.split('.').collect();
-        assert_eq!(parts.len(), 3);
-        let header: Value = serde_json::from_slice(&decode(parts[0])).expect("JWS header");
-        assert_eq!(header["alg"], "RS256");
-        let key = keys["keys"]
-            .as_array()
-            .expect("keys")
-            .iter()
-            .find(|key| key["kid"] == header["kid"])
-            .expect("served signing key");
-        signature::RsaPublicKeyComponents {
-            n: decode(key["n"].as_str().expect("modulus")),
-            e: decode(key["e"].as_str().expect("exponent")),
-        }
-        .verify(
-            &signature::RSA_PKCS1_2048_8192_SHA256,
-            format!("{}.{}", parts[0], parts[1]).as_bytes(),
-            &decode(parts[2]),
-        )
-        .expect("signature verifies with discovered key");
-        let claims: Value = serde_json::from_slice(&decode(parts[1])).expect("claims");
+        let answer = send(&self.authority, "GET", &path, "", &[]);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()
+    }
+
+    /// Checks the token's signature with the keys at the document's `jwks_uri` and its issuer
+    /// against the document's `issuer`, then returns the claims.
+    fn signed(&self, token: &str, discovery: &Value) -> Value {
+        let (claims, _) = keyed(token, &self.keys(discovery));
         assert_eq!(claims["iss"], discovery["issuer"]);
         claims
     }
@@ -718,6 +704,66 @@ fn profile_scope_adds_the_user_names_to_the_identity_token() {
     }
 }
 
+/// The access-token page publishes tenant-independent v2.0 metadata whose issuer is the
+/// `{tenantid}` template, and keys whose `issuer` scopes each key to the tokens it may validate.
+/// Microsoft.Identity.Web reads it for an `organizations` or `common` authority.
+#[test]
+fn tenant_independent_metadata_validates_each_tenants_tokens() {
+    let server = Server::start();
+    for alias in ["organizations", "common"] {
+        let discovery =
+            server.discovery(&format!("/{alias}/v2.0/.well-known/openid-configuration"));
+        let template = format!("{}{{tenantid}}/v2.0", server.authority);
+        assert_eq!(discovery["issuer"], template);
+        for (field, path) in [
+            ("authorization_endpoint", "oauth2/v2.0/authorize"),
+            ("token_endpoint", "oauth2/v2.0/token"),
+            ("jwks_uri", "discovery/v2.0/keys"),
+            ("end_session_endpoint", "oauth2/v2.0/logout"),
+        ] {
+            assert_eq!(
+                discovery[field],
+                format!("{}{alias}/{path}", server.authority)
+            );
+        }
+        let keys = server.keys(&discovery);
+        let mut kids = Vec::new();
+        for tenant in [TENANT, OTHER] {
+            let answer = server.token(
+                tenant,
+                &[
+                    ("grant_type", "client_credentials"),
+                    ("client_id", CLIENT),
+                    ("client_secret", &server.secret),
+                    ("scope", "api://synthetic/.default"),
+                ],
+            );
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            let token = answer.json()["access_token"]
+                .as_str()
+                .expect("access")
+                .to_owned();
+            let (claims, key) = keyed(&token, &keys);
+            let issuer = template.replace("{tenantid}", tenant);
+            assert_eq!(claims["tid"], tenant);
+            assert_eq!(claims["iss"], issuer);
+            assert_eq!(key["issuer"], issuer);
+            kids.push(key["kid"].clone());
+        }
+        assert_ne!(kids[0], kids[1]);
+    }
+    for path in [
+        "/consumers/v2.0/.well-known/openid-configuration".to_owned(),
+        "/organizations/.well-known/openid-configuration".to_owned(),
+        "/common/discovery/keys".to_owned(),
+        Server::authorize("organizations", &format!("{SCOPE} openid"), CALLBACK),
+    ] {
+        let answer = send(&server.authority, "GET", &path, "", &[]);
+        assert_eq!(answer.status, 400, "{path}: {}", answer.body);
+        assert_eq!(answer.json()["error"], "unsupported_operation", "{path}");
+    }
+}
+
 /// The certificate-credentials page names the token endpoint as an assertion's `aud`. MSAL.NET
 /// signs the endpoint it called, so a client configured with `localhost` for a listener bound at
 /// `127.0.0.1` names `localhost`.
@@ -938,6 +984,33 @@ fn der(tag: u8, content: &[u8]) -> Vec<u8> {
     }
     encoded.extend_from_slice(content);
     encoded
+}
+
+/// Checks the token's RS256 signature with the key whose `kid` it names, then returns the claims
+/// and that key.
+fn keyed(token: &str, keys: &Value) -> (Value, Value) {
+    let parts: Vec<_> = token.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let header: Value = serde_json::from_slice(&decode(parts[0])).expect("JWS header");
+    assert_eq!(header["alg"], "RS256");
+    let key = keys["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .find(|key| key["kid"] == header["kid"])
+        .expect("served signing key");
+    signature::RsaPublicKeyComponents {
+        n: decode(key["n"].as_str().expect("modulus")),
+        e: decode(key["e"].as_str().expect("exponent")),
+    }
+    .verify(
+        &signature::RSA_PKCS1_2048_8192_SHA256,
+        format!("{}.{}", parts[0], parts[1]).as_bytes(),
+        &decode(parts[2]),
+    )
+    .expect("signature verifies with discovered key");
+    let claims = serde_json::from_slice(&decode(parts[1])).expect("claims");
+    (claims, key.clone())
 }
 
 fn no_tokens(body: &Value) {
