@@ -164,10 +164,11 @@ fn open_sign_in(scenarios: &Value, id: &str, action: &str) -> Value {
 }
 
 /// The scenarios step's output must cover every requirement the scope quotes from the use case,
-/// by a required scenario that names each field or behavior the requirement names, or by an
-/// `unsupported` entry with a source. This is the case where a scenarios step dropped the
-/// request-ID headers, the unsupported api-version error, `$top`, and both `ClientSecretCredential`
-/// sign-ins, and narrowed the metadata scenario to three of the fields the use case names.
+/// by a required scenario whose action or expected result mentions each field or behavior the
+/// requirement names, or by an `unsupported` entry with a source. This is the case where a
+/// scenarios step dropped the request-ID headers, the unsupported api-version error, `$top`, and
+/// both `ClientSecretCredential` sign-ins, and narrowed the metadata scenario to three of the
+/// fields the use case names. A name that only a comparison rule mentions isn't covered.
 pub(crate) fn scenarios_cover_every_use_case_item() {
     let tree = Tree::new("use-case-scenarios");
     let scope = scope();
@@ -255,6 +256,15 @@ pub(crate) fn scenarios_cover_every_use_case_item() {
         }
     ]);
     check(&complete).passes("write-and-validate-scenarios");
+
+    let mut ignored = complete.clone();
+    let metadata = &mut scenario(&mut ignored, "metadata-fields")["case"];
+    metadata["expected_result"] = json!(
+        "Status 200 with a JSON body whose name, authentication.loginEndpoint, authentication.audiences[0], resourceManager, microsoftGraphResourceId, and suffixes the CLI maps into the registered cloud."
+    );
+    metadata["comparison_rules"] = json!("Compare the mapped fields exactly; ignore keyVaultDns.");
+    check(&ignored)
+        .names("write-and-validate-scenarios: requirement-narrowed: metadata-fields: keyVaultDns");
 
     let mut optional = complete;
     scenario(&mut optional, "request-ids")["required"] = json!(false);

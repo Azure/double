@@ -130,7 +130,7 @@ fn plain(text: &str) -> String {
     collapse(&text.to_lowercase().replace(['_', '-'], " "))
 }
 
-/// Collects a case's string leaves, except its id and source, into `into`.
+/// Collects the string leaves of a case field into `into`.
 fn leaves(value: &Value, into: &mut String) {
     match value {
         Value::String(text) => {
@@ -138,20 +138,16 @@ fn leaves(value: &Value, into: &mut String) {
             into.push_str(text);
         }
         Value::Array(entries) => entries.iter().for_each(|entry| leaves(entry, into)),
-        Value::Object(fields) => {
-            for (key, field) in fields {
-                if !matches!(key.as_str(), "id" | "source" | "sources") {
-                    leaves(field, into);
-                }
-            }
-        }
+        Value::Object(fields) => fields.values().for_each(|field| leaves(field, into)),
         _ => {}
     }
 }
 
 /// The scenarios cover every requirement: a required scenario that lists the requirement in
-/// `covers` and whose case names each of its names, or an `unsupported` entry for the
-/// requirement or for the names no scenario can assert.
+/// `covers` and whose action or expected result mentions every name the requirement lists, or
+/// an `unsupported` entry for the requirement or for the names no scenario can assert. A name
+/// that appears only in the initial state, comparison rules, or conditions doesn't count, so a
+/// rule such as "ignore `keyVaultDns`" can't stand in for checking it.
 pub(crate) fn cover(scenarios: &Value, scope: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
     let unsupported = items(scenarios, "unsupported");
@@ -179,7 +175,8 @@ pub(crate) fn cover(scenarios: &Value, scope: &Value) -> Vec<Defect> {
         }
         let mut said = String::new();
         for entry in &covering {
-            leaves(&entry["case"], &mut said);
+            leaves(&entry["case"]["action"], &mut said);
+            leaves(&entry["case"]["expected_result"], &mut said);
         }
         let said = plain(&said);
         for name in strings(requirement, "names") {
