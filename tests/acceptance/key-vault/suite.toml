@@ -18,25 +18,27 @@ required = [
     "missing-secret-error-and-request-id",
     "retry-read-without-mutation",
     "purge-protection-preserves-recovery",
-    "advanced-authorization-evidence",
-    "api-version-rejection-details",
-    "authority-key-selection-and-audience-alias",
-    "cli-portal-shared-secret-state",
 ]
+
+[excluded]
+"advanced-authorization-evidence" = "The input leaves this case open (advanced-authorization); it is not locked."
+"api-version-rejection-details" = "The input leaves this case open (api-version-errors); it is not locked."
+"authority-key-selection-and-audience-alias" = "The input leaves this case open (keyvault-audience-and-jwks); it is not locked."
+"cli-portal-shared-secret-state" = "The input leaves this case open (product-review-surface); it is not locked."
 
 [product]
 ready = 18445
 
 [[client]]
 name = "dotnet-secrets"
-image = "localhost/key-vault-ellis-04798926:clients"
+image = "sha256:68c43f921888286afae57e3b2de82c8f2357e3ae30f5c4f3477be1d5f6dee943"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0" }
 
 [[client]]
 name = "python-secrets"
-image = "localhost/key-vault-ellis-04798926:clients"
+image = "sha256:68c43f921888286afae57e3b2de82c8f2357e3ae30f5c4f3477be1d5f6dee943"
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
 versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1" }
