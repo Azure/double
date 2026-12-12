@@ -10,17 +10,30 @@
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
 //!   [`server_config`] builds the rustls server configuration around it.
 //!
-//! Nothing here adds the root to a trust store.
+//! [`InstallationRoot::load_or_create`] keeps the root in a state directory only when no other
+//! user can read the root file or change the directory. [`InstallationRoot::load`] reads it
+//! without creating anything, and [`InstallationRoot::replace`] replaces it with a new root.
+//! [`InstallationRoot::publish_certificate`] writes the root certificate, without its key, where
+//! programs that read `SSL_CERT_DIR` or `NODE_EXTRA_CA_CERTS` find it. Nothing here adds the root
+//! to a trust store.
 
 mod der;
 mod host_certificate;
 mod key;
 mod local_names;
+#[cfg(unix)]
+mod published;
 mod resolver;
 mod root;
+#[cfg(unix)]
+mod storage;
+#[cfg(unix)]
+mod subject_hash;
 #[cfg(test)]
 mod test_support;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
+#[cfg(unix)]
+pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};

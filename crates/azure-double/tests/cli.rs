@@ -87,6 +87,11 @@ fn help_lists_groups_and_notice() {
     assert!(help.contains("<group> [<subgroup>] <command> [arguments]"));
     assert!(help.contains("Command groups:"));
     assert!(help.contains("portal") && help.contains("Run the Azure Double portal"));
+    assert!(
+        help.lines()
+            .any(|line| line.trim_start().starts_with("certificate")
+                && line.contains("installation root"))
+    );
     assert!(help.contains("--help") && help.contains("--version"));
     assert!(help.lines().any(|line| line.contains("test double")
         && line.contains("never stands in for Azure in production")));

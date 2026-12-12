@@ -37,10 +37,13 @@ dependencies = [
  "azure-double-directory",
  "azure-double-provider",
  "azure-double-state",
+ "azure-double-tls",
  "base64",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rustix",
+ "rustls",
  "serde_json",
  "tokio",
 ]
@@ -96,6 +99,7 @@ dependencies = [
  "pem",
  "rcgen",
  "ring",
+ "rustix",
  "rustls",
  "time",
 ]
