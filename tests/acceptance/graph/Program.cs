@@ -259,17 +259,28 @@ static class Scenarios
 
   public static async Task test_v1_delegated_profile(Fixture f)
   {
-    f.Bearer = f.Token(version: "1.0");
-    var user = await f.Graph.Me.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
-    Check(user?.Id == f.U && user.DisplayName == "Before", "v1 delegated profile differs");
-    Check(f.AuthorityRequests.Contains($"/{f.Tenant}/.well-known/openid-configuration"), "v1 discovery was not requested");
+    foreach (var audience in new[] { "https://graph.microsoft.com", "https://graph.microsoft.com/",
+        "00000003-0000-0000-c000-000000000000" })
+    foreach (var clientClaim in new[] { true, false })
+    {
+      f.Bearer = f.Token(audience, version: "1.0", clientClaim: clientClaim);
+      var user = await f.Graph.Me.GetAsync(c => { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "displayName"]; });
+      Check(user?.Id == f.U && user.DisplayName == "Before", "v1 delegated profile differs");
+    }
+    Check(f.AuthorityRequests.Contains($"/{f.Tenant}/.well-known/openid-configuration")
+        && f.AuthorityRequests.Contains($"/{f.Tenant}/discovery/v2.0/keys"), "v1 discovery or signing keys were not requested");
   }
 
   public static async Task test_v1_application_user_read(Fixture f)
   {
-    f.Bearer = f.Token(version: "1.0", appOnly: true);
-    var user = await f.Graph.Users[f.U].GetAsync(c => f.Auth(c.Headers));
-    Check(user?.Id == f.U, "v1 application read differs");
+    foreach (var audience in new[] { "https://graph.microsoft.com", "https://graph.microsoft.com/",
+        "00000003-0000-0000-c000-000000000000" })
+    foreach (var clientClaim in new[] { true, false })
+    {
+      f.Bearer = f.Token(audience, version: "1.0", appOnly: true, clientClaim: clientClaim);
+      var user = await f.Graph.Users[f.U].GetAsync(c => f.Auth(c.Headers));
+      Check(user?.Id == f.U, "v1 application read differs");
+    }
   }
 
   public static async Task test_v1_wrong_issuer_rejected(Fixture f)
@@ -282,7 +293,9 @@ static class Scenarios
     }
     catch (ODataError error)
     {
-      Check(error.ResponseStatusCode == 401 && error.Error?.Code != null, "v1 issuer rejection differs");
+      Check(error.ResponseStatusCode == 401 && error.Error?.Code != null
+          && error.Error.Message != null && error.Error.InnerError?.RequestId != null
+          && error.Error.InnerError.Date == DateTimeOffset.FromUnixTimeSeconds(Now), "v1 issuer rejection differs");
     }
   }
 

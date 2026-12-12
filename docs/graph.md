@@ -34,6 +34,8 @@ These token rules are **emulator-only**. Do not use them as production guidance 
 
 The selected scenarios provide sufficient consent explicitly. Route-specific permission enforcement and conditional-access challenge selection are not modeled. No token-signature, issuer, audience, lifetime or HTTPS certificate check is disabled.
 
+The [access-token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) documents the v1.0 issuer `https://sts.windows.net/{tenant}/`, the v1.0 `appid` claim and the v2.0 `azp` claim. Graph takes the issuer from the matching discovery document and does not require either client claim for these reads. The test issuer serves both discovery versions with its own generated signing keys; it never contacts Microsoft Entra ID.
+
 | Setting | Meaning |
 | --- | --- |
 | `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override; otherwise Graph uses the runtime's authority listener origin |
@@ -60,8 +62,8 @@ The tests also check the authority request paths, continuation origins, action m
 | All groups and security-only user groups | `test_get_transitive_group_ids` |
 | User, group and membership continuation | `test_follow_collection_continuations` |
 | Delegated profile over HTTPS with both audiences and discovery/key fetches | `test_read_own_profile_over_trusted_https` |
-| v1.0 delegated profile | `test_v1_delegated_profile` |
-| v1.0 application-only user read | `test_v1_application_user_read` |
+| v1.0 delegated profile with all 3 audiences, with and without `appid` | `test_v1_delegated_profile` |
+| v1.0 application-only user read with all 3 audiences, with and without `appid` | `test_v1_application_user_read` |
 | v1.0 token with a v2.0 issuer rejected | `test_v1_wrong_issuer_rejected` |
 | Missing, malformed, tampered, wrong-issuer, wrong-audience, expired and future tokens | `test_reject_invalid_authentication` |
 | Missing user and deserialized error details | `test_read_missing_user_error` |
