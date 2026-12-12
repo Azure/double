@@ -44,15 +44,13 @@ A hosts file can't hold a wildcard, so a provider whose service gives each resou
 
 A provider sometimes needs a document from another host while it answers a request. For example, a service that checks access tokens reads the sign-in authority's signing keys from its `jwks_uri`. `call.origins.fetch(url)` sends `GET url` to a running listener and returns the response, with its status, headers, and body. The provider needs no setting, environment variable, or certificate file of its own to make the call:
 
-- **HTTPS.** `azure-double start` records the installation root in `call.origins`, and `fetch` trusts that root and no other. Every HTTPS listener's own certificate chains to it, so the call succeeds without an entry in the system's trust store.
+- **HTTPS.** `azure-double start` records the installation root in `call.origins`, and `fetch` trusts that root and no other. Every HTTPS listener's own certificate chains to it, so the call succeeds without an entry in the system's trust store. For a name that `start --host-certificate` gives an operator's certificate, `start` records that certificate instead, and `fetch` trusts exactly the certificate the listener presents for the name, whoever issued it.
 - **Plain HTTP.** `fetch` sends the request as it is.
 - **Name resolution.** `fetch` connects to the address that `start` recorded for the listener, so a public host name such as `login.microsoftonline.com` needs no hosts file entry for the call.
 
 `fetch` refuses a URL whose scheme, host, and port aren't the origin of a running listener, without connecting. A wildcard origin, such as `https://*.vault.azure.net/`, covers each name one label under it. Each step of the call times out after 5 seconds (`FETCH_TIMEOUT`), and a body over 1 MiB (`FETCH_LIMIT`) is an error. A response with any status, such as `404`, is `Ok`. The error names the URL and the problem, such as `can't fetch https://example.com/keys: its scheme, host, and port aren't the origin of a running Azure Double listener`.
 
-`fetch` trusts only the installation root. A name served with an operator's certificate, which `start --host-certificate` sets, chains to the operator's own root, so `fetch` refuses that listener's certificate.
-
-The example provider's `GET /example/v1.0/fetch?url=<url>` route, on the Resource Manager host, answers with what `fetch` returned for `url`, or `502` with the error. Its [fetch tests](../crates/azure-double-provider-example/tests/fetch.rs) fetch the sign-in authority's discovery document over HTTPS and over plain HTTP.
+The example provider's `GET /example/v1.0/fetch?url=<url>` route, on the Resource Manager host, answers with what `fetch` returned for `url`, or `502` with the error. Its [fetch tests](../crates/azure-double-provider-example/tests/fetch.rs) fetch the sign-in authority's discovery document over HTTPS and over plain HTTP, and fetch from a name served with an operator's certificate.
 
 ## Routes
 
@@ -109,7 +107,7 @@ The following table lists what a `Call` holds.
 | `request` | The request as an `http::Request<Bytes>`, with its body read in full |
 | `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes. `origins.fetch(url)` calls another host, as [call another host](#call-another-host) describes. |
 
-`handle` is synchronous and runs on a thread of its own, so the server keeps answering other requests while it runs. A provider can therefore wait on another host, even its own listener, with `call.origins.fetch`. Calls can run at the same time, one for each request, so a provider keeps its data in a store that handles concurrent writes, such as the state engine.
+`handle` is synchronous and runs on a thread of its own, so the server keeps answering other requests while it runs. A provider can therefore wait on another host, even its own listener, with `call.origins.fetch`. Calls on separate connections run at the same time, and a management operation can run while they do. `Provider` requires `Send + Sync`, so the compiler refuses a provider whose data two calls could change without synchronization. That rules out data races, not lost updates, so a provider keeps its data in a store that checks each change against the version it read, such as the state engine's `Store`. The example provider's [concurrent test](../crates/azure-double-provider-example/tests/concurrent.rs) sends creates and reads from eight clients at once, with a management list running, and checks that every item is kept and that exactly one client creates an item they all race to create.
 
 ## Command groups
 

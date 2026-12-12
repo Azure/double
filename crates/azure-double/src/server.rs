@@ -92,11 +92,13 @@ pub(crate) enum Transport {
     /// host answers every request with it. A listener with more chooses by the name each request
     /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `root` is
     /// the DER of the installation root that the listener's own certificates chain to, which every
-    /// provider trusts when it calls a host with [`Origins::fetch`].
+    /// provider trusts when it calls a host with [`Origins::fetch`]. `certificates` holds each
+    /// operator's certificate, DER encoded, with its name, which a provider trusts for that name.
     Https {
         hosts: Vec<(Host, String)>,
         tls: TlsAcceptor,
         root: Vec<u8>,
+        certificates: Vec<(String, Vec<u8>)>,
     },
 }
 
@@ -180,6 +182,22 @@ fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
     roots
 }
 
+/// The distinct operator's certificates, each DER encoded with its name, that the HTTPS listeners
+/// present.
+fn certificates(listeners: &[Listener]) -> Vec<(String, Vec<u8>)> {
+    let mut all: Vec<(String, Vec<u8>)> = Vec::new();
+    for listener in listeners {
+        if let Transport::Https { certificates, .. } = &listener.transport {
+            for certificate in certificates {
+                if !all.contains(certificate) {
+                    all.push(certificate.clone());
+                }
+            }
+        }
+    }
+    all
+}
+
 /// A bound socket, the hosts its listener serves, and its TLS acceptor if it serves HTTPS.
 struct Bound {
     socket: TcpListener,
@@ -197,6 +215,7 @@ async fn serve(
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let roots = roots(&listeners);
+    let certificates = certificates(&listeners);
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
     let mut origins = Vec::with_capacity(listeners.len());
@@ -238,7 +257,8 @@ async fn serve(
         catalog,
         Origins::new(origins)
             .with_addresses(reached)
-            .with_roots(roots),
+            .with_roots(roots)
+            .with_certificates(certificates),
         faults,
         requests,
         identity_header,
