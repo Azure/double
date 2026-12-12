@@ -17,8 +17,9 @@ pub(crate) fn build_never_changes_an_expectation() {
         .names("build-the-fake: locked-not-implemented: rg-delete");
 }
 
-/// A scenario the build leaves `not-implemented` says why, with the source that shows it. The
-/// open case is listed so the coverage matrix can report it, and its reason is what it reports.
+/// A scenario the build leaves `not-implemented` says why, and cites sources that discovery read
+/// to show it. The open case is listed so the coverage matrix can report it, and its reason is
+/// what it reports.
 pub(crate) fn unimplemented_scenario_needs_a_reason() {
     let tree = Tree::new("reason");
     let mut explained = fixture("build-the-fake");
@@ -35,10 +36,26 @@ pub(crate) fn unimplemented_scenario_needs_a_reason() {
     tree.check("build-the-fake", &unexplained)
         .names("build-the-fake: reason-missing: rg-created-vs-existing");
 
-    let mut blank = explained;
+    let mut blank = explained.clone();
     scenario(&mut blank, "rg-created-vs-existing")["reason"] = json!(" ");
     tree.check("build-the-fake", &blank)
         .names("build-the-fake: reason-missing: rg-created-vs-existing");
+
+    let mut unsourced = explained.clone();
+    let entry = scenario(&mut unsourced, "rg-created-vs-existing");
+    entry.as_object_mut().unwrap().remove("sources");
+    tree.check("build-the-fake", &unsourced)
+        .names("build-the-fake: evidence-missing: ");
+    tree.check_pinned("build-the-fake", &unsourced, &[])
+        .passes("build-the-fake");
+
+    let mut unread = explained;
+    scenario(&mut unread, "rg-created-vs-existing")["sources"] =
+        json!(["https://example.org/unread.md"]);
+    tree.check("build-the-fake", &unread).names(
+        "build-the-fake: untraced-source: rg-created-vs-existing: none of its sources is a \
+         location discovery read",
+    );
 }
 
 /// The evaluation holds only the fields its schema defines; an evaluation with another field is

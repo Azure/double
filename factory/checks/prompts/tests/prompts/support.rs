@@ -42,7 +42,8 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
     match step {
         "discover-behavior" => &["select-scope"],
         "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
-        "build-the-fake" | "check-and-repair" => &["write-and-validate-scenarios"],
+        "build-the-fake" => &["write-and-validate-scenarios", "discover-behavior"],
+        "check-and-repair" => &["write-and-validate-scenarios"],
         "run-acceptance" => &[
             "check-and-repair",
             "write-and-validate-scenarios",

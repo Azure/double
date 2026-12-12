@@ -181,6 +181,7 @@ fn check_step(
         "build-the-fake" => defects.extend(late::build(
             &output,
             input("write-and-validate-scenarios"),
+            input("discover-behavior"),
             current,
         )),
         "check-and-repair" => {

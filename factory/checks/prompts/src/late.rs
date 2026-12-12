@@ -2,6 +2,7 @@
 use crate::{
     Defect, defect,
     scope::{items, text},
+    sources::{self, normalize},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +30,13 @@ fn named_test(test: &str) -> bool {
 
 /// The build implements every locked scenario as written and nothing that isn't locked, and
 /// every implemented scenario names its own tests under every contract. Under the current
-/// contract, every scenario left unimplemented also says why.
-pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> Vec<Defect> {
+/// contract, every scenario left unimplemented also says why and cites a location discovery read.
+pub(crate) fn build(
+    build: &Value,
+    scenarios: Option<&Value>,
+    discovery: Option<&Value>,
+    current: bool,
+) -> Vec<Defect> {
     let mut defects = Vec::new();
     let Some(scenarios) = scenarios else {
         return defects;
@@ -39,6 +45,7 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> 
     let review = build["scenario_review"].as_bool() == Some(true);
     let reviewed =
         |id: &str| review && items(&build["review"], "scenarios").iter().any(|r| r == id);
+    let read = discovery.filter(|_| current).map(sources::read);
     let mut seen = BTreeSet::new();
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
@@ -56,6 +63,18 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> 
         let implemented = text(entry, "status") == "implemented";
         if current && !implemented && text(entry, "reason").trim().is_empty() {
             defects.push(defect("reason-missing", id));
+        }
+        if let Some(read) = &read
+            && !implemented
+            && !items(entry, "sources")
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|source| read.contains(&normalize(source)))
+        {
+            defects.push(defect(
+                "untraced-source",
+                format!("{id}: none of its sources is a location discovery read"),
+            ));
         }
         if implemented {
             for test in items(entry, "tests").iter().filter_map(Value::as_str) {

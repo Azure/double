@@ -69,9 +69,9 @@ steps:
   - id: build-the-fake
     kind: agent
     agent: Rowan
-    inputs: [write-and-validate-scenarios, target-base]
+    inputs: [write-and-validate-scenarios, discover-behavior, target-base]
     output_schema: schemas/build.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "2", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "2", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}"]
     transitions:
       success: check-and-repair
       failure: build-the-fake

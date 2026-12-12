@@ -14,7 +14,8 @@
       "expected_result": { "status": "undetermined", "investigation": "rg-put-status" },
       "status": "not-implemented",
       "tests": [],
-      "reason": "Open in the locked scenarios (investigation rg-put-status): https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623 describes 200 and 201 identically, and no recording shows which status Azure returns for an existing group."
+      "reason": "Open in the locked scenarios (investigation rg-put-status): https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623 describes 200 and 201 identically, and no recording shows which status Azure returns for an existing group.",
+      "sources": ["https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623"]
     },
     {
       "id": "rg-check-existence-absent",

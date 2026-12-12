@@ -37,12 +37,16 @@
             "$ref": "common.schema.json#/$defs/texts"
           },
           "reason": {
-            "description": "Why the scenario isn't implemented, with the source that shows it: the open validation, the missing reference run, or the contract or client source.",
+            "description": "Why the scenario isn't implemented: the open validation, the missing reference run, or what the contract or client shows.",
             "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The locations that show the reason. At least one is a location the discover-behavior step read.",
+            "$ref": "common.schema.json#/$defs/cited"
           }
         },
         "if": { "properties": { "status": { "const": "not-implemented" } } },
-        "then": { "required": ["reason"], "x-required-from-contract": { "2": ["reason"] } }
+        "then": { "required": ["reason", "sources"], "x-required-from-contract": { "2": ["reason", "sources"] } }
       }
     },
     "tests": { "$ref": "common.schema.json#/$defs/cited" },
