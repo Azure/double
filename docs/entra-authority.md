@@ -4,4 +4,4 @@ The Microsoft Entra ID authority provider serves the v2.0 OpenID Connect discove
 
 Discovery is available at `/{tenant}/v2.0/.well-known/openid-configuration`. The document advertises only local endpoints, including `jwks_uri` at `/{tenant}/discovery/v2.0/keys`.
 
-The authorization page accepts the documented OAuth 2.0 query parameters and redirects to the registered callback with `code` and the caller's `state`. The token endpoint accepts authorization-code and refresh-token form requests. It validates the client, callback, and original PKCE verifier before issuing tokens.
+The authorization endpoint accepts the documented OAuth 2.0 query parameters and redirects to the callback with `code` and the caller's `state`. The token endpoint accepts authorization-code and refresh-token form requests. Authorization codes bind to the client, callback, and RFC 7636 S256 code challenge; redemption rejects a different verifier before issuing tokens.
