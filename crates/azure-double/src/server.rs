@@ -24,6 +24,7 @@ use tokio_rustls::rustls::ServerConfig;
 
 mod assets;
 mod manage;
+mod query;
 mod respond;
 mod routes;
 mod stop;
@@ -35,6 +36,7 @@ use stop::Stop;
 
 use crate::faults::Faults;
 use crate::management::Catalog;
+use crate::requests::Requests;
 
 /// Open connections get this long to finish after a stop request. The server then exits anyway,
 /// so it stops promptly even when a browser holds a connection open.
@@ -94,7 +96,8 @@ impl From<io::Error> for Failure {
 
 /// Serves the providers' routes, and the portal and the management operations in `catalog` on
 /// [`Host::Portal`], on each of `listeners`, all on `127.0.0.1`, until a stop request arrives. The
-/// fault rules in `faults` answer matching requests before any provider route does.
+/// fault rules in `faults` answer matching requests before any provider route does, and each
+/// answered request is recorded in `requests`.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host, once the stop requests are
@@ -105,13 +108,16 @@ pub(crate) fn run(
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     faults: Arc<Faults>,
+    requests: Arc<Requests>,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(listeners, providers, catalog, faults, ready))
+        .block_on(serve(
+            listeners, providers, catalog, faults, requests, ready,
+        ))
 }
 
 /// A bound listener, the host it serves, and its transport.
@@ -126,6 +132,7 @@ async fn serve(
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     faults: Arc<Faults>,
+    requests: Arc<Requests>,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let mut bound = Vec::with_capacity(listeners.len());
@@ -155,6 +162,7 @@ async fn serve(
         catalog,
         Origins::new(origins),
         faults,
+        requests,
     ));
     ready(served.origins())?;
 

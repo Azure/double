@@ -40,6 +40,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_PAD_INDIFFERENT;
 use serde_json::{Map, Value, json};
 
+use crate::utc;
+
 const LIST: &str = "fault-list";
 const SHOW: &str = "fault-show";
 const SET: &str = "fault-set";
@@ -230,23 +232,27 @@ impl Rule {
 impl Faults {
     /// Answers a request that arrived on the listener for `host` when a rule with a remaining
     /// count matches it, and counts the answer against that rule. Rules are tried in name order.
-    /// Returns `None` when no rule answers, so the request goes on to the provider routes.
+    /// Returns the rule's name with its answer, or `None` when no rule answers, so the request
+    /// goes on to the provider routes.
     pub(crate) fn throttle(
         &self,
         host: Host,
         method: &Method,
         path: &str,
         headers: &HeaderMap,
-    ) -> Option<Response> {
+    ) -> Option<(String, Response)> {
         let rules = self.rules.snapshot();
         if rules.is_empty() {
             return None;
         }
         let caller = caller(headers);
-        rules
-            .iter()
-            .find_map(|(name, _)| self.take(name, host, method, path, caller.as_deref()))
-            .map(|rule| rule.answer(self.clock.read(self.host.now()).instant))
+        rules.iter().find_map(|(name, _)| {
+            let rule = self.take(name, host, method, path, caller.as_deref())?;
+            Some((
+                name.to_string(),
+                rule.answer(self.clock.read(self.host.now()).instant),
+            ))
+        })
     }
 
     /// Takes one answer from the rule `name` if it matches, and returns the rule as it was.
@@ -485,7 +491,7 @@ fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
 
 /// The hosts' names, as the error for an unknown host lists them: `portal, resourceManager,
 /// authority, graph, or keyVault`.
-fn host_names() -> String {
+pub(crate) fn host_names() -> String {
     let names: Vec<&str> = Host::ALL.iter().map(|host| host.name()).collect();
     match names.split_last() {
         Some((last, [])) => (*last).to_owned(),
@@ -630,7 +636,7 @@ fn date(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let (year, month, day) = civil(seconds / 86_400);
+    let (year, month, day) = utc::civil(seconds / 86_400);
     let rest = seconds % 86_400;
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
@@ -638,28 +644,6 @@ fn date(time: SystemTime) -> String {
         rest % 3_600 / 60,
         rest % 60
     )
-}
-
-/// The year, month, and day of the day `days` after 1970-01-01, in the proleptic Gregorian
-/// calendar. This is the `civil_from_days` algorithm from Howard Hinnant's "chrono-Compatible
-/// Low-Level Date Algorithms" (<https://howardhinnant.github.io/date_algorithms.html>), for days
-/// on or after 1970-01-01.
-fn civil(days: u64) -> (u64, u64, u64) {
-    let shifted = days + 719_468;
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    (year, month, day)
 }
 
 /// The rule `name` as management operations return it. Each optional field appears only when the
@@ -815,13 +799,13 @@ mod tests {
         let headers = HeaderMap::new();
         let portal = faults.throttle(Host::Portal, &Method::GET, "/v1.0/me", &headers);
         assert!(portal.is_none(), "a rule answers only its own host");
-        let answers: Vec<bool> = std::thread::scope(|scope| {
+        let answers: Vec<Option<String>> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..8)
                 .map(|_| {
                     scope.spawn(|| {
                         faults
                             .throttle(Host::Graph, &Method::GET, "/v1.0/me", &headers)
-                            .is_some()
+                            .map(|(name, _)| name)
                     })
                 })
                 .collect();
@@ -830,7 +814,12 @@ mod tests {
                 .map(|handle| handle.join().expect("no panic"))
                 .collect()
         });
-        assert_eq!(answers.iter().filter(|answered| **answered).count(), 1);
+        let answered: Vec<&String> = answers.iter().flatten().collect();
+        assert_eq!(
+            answered,
+            ["one"],
+            "one request gets the answer, with the rule's name"
+        );
     }
 
     #[test]
