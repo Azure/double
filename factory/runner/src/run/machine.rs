@@ -65,6 +65,18 @@ impl Run {
         Ok(())
     }
 
+    /// Checks that the valid workflow at `definition` has step `id`, so a command that names a
+    /// step can be refused before it creates a run.
+    pub(crate) fn defines(definition: &Path, id: &str) -> Result<(), String> {
+        crate::validate::validate(definition).map_err(|findings| findings.join("\n"))?;
+        let text = fs::read_to_string(definition).map_err(|error| error.to_string())?;
+        if parse(&text)?.steps.iter().any(|step| step.id == id) {
+            Ok(())
+        } else {
+            Err(format!("the workflow has no step `{id}`"))
+        }
+    }
+
     /// Starts a run from a valid workflow. The state directory must be outside every Git
     /// working tree, so the run never writes into the repository.
     pub(crate) fn start(

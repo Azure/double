@@ -196,12 +196,24 @@ pub(crate) fn failed_dispatch_keeps_runner_record() {
 
 /// `--stop-before` pauses a run where a step would begin a new attempt. Nothing is reserved or
 /// dispatched for that step and the run isn't blocked, so a later `runner run` continues from it.
+/// A step the workflow doesn't define is refused before a new run is created.
 pub(crate) fn stop_before_pauses_without_dispatching_the_step() {
     let scratch = Scratch::new("pause");
     scratch.answers(&json!({
         "plan": [{ "output": PLAN, "spent": 2 }],
         "build": [{ "output": BUILD, "spent": 4 }],
     }));
+    let mut misspelled = start_args("20").to_vec();
+    misspelled.extend(["--stop-before", "biuld"]);
+    let out = scratch.launch("misspelled", &misspelled);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(text(&out.stderr).contains("biuld"), "{}", text(&out.stderr));
+    assert!(
+        !scratch.state.join("runs").join("misspelled").exists(),
+        "a refused `--stop-before` created the run"
+    );
+    assert_eq!(scratch.dispatched_steps(), Vec::<String>::new());
+
     let mut rest = start_args("20").to_vec();
     rest.extend(["--stop-before", "build"]);
     let out = scratch.launch("pause", &rest);
