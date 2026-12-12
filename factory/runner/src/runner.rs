@@ -9,6 +9,7 @@ mod run {
     pub(crate) mod dispatch;
     pub(crate) mod machine;
     pub(crate) mod record;
+    pub(crate) mod report;
     pub(crate) mod spending;
 }
 mod validate;

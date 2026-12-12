@@ -478,6 +478,7 @@ impl Run {
             next: next.clone(),
             spent,
             prompt: pending.prompt.clone(),
+            prompt_file: self.prompt_file(),
             interrupted: false,
             revalidated: None,
         });

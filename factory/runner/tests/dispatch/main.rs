@@ -78,6 +78,10 @@ const TESTS: &[(&str, fn())] = &[
         interruption::interrupted_unstarted_work_uses_no_attempt,
     ),
     (
+        "results_cite_the_prompt_file_their_dispatch_reported",
+        interruption::results_cite_the_prompt_file_their_dispatch_reported,
+    ),
+    (
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
         pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
     ),

@@ -177,6 +177,11 @@ pub(crate) struct StepResult {
     pub(crate) output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt: Option<String>,
+    /// The file the attempt's dispatch program reported giving the agent in place of a prompt
+    /// too long for a command line: cited like `prompt` when it lies under the state directory,
+    /// and as the program reported it otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt_file: Option<String>,
     pub(crate) validation: Vec<String>,
     pub(crate) passed: bool,
     pub(crate) next: String,
@@ -383,6 +388,21 @@ impl Store {
     /// The citation, relative to the state directory, of a file under the run's directory.
     pub(crate) fn cite(&self, relative: &str) -> String {
         format!("runs/{}/{relative}", self.run)
+    }
+
+    /// The citation of `path` when it lies under the state directory, in the form `cite`
+    /// gives; `None` when it lies elsewhere.
+    pub(crate) fn citation(&self, path: &Path) -> Option<String> {
+        let parts = path
+            .strip_prefix(&self.state)
+            .ok()?
+            .components()
+            .map(|part| match part {
+                std::path::Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!parts.is_empty()).then(|| parts.join("/"))
     }
 
     /// Writes a file at `runs/<run-id>/<relative>`, replacing any file there, and returns that

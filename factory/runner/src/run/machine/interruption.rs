@@ -88,6 +88,7 @@ impl Run {
             next: pending.step.clone(),
             spent: charge,
             prompt: pending.prompt,
+            prompt_file: self.prompt_file(),
             interrupted: true,
             revalidated: None,
         });

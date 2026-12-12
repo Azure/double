@@ -132,7 +132,15 @@ pub(crate) fn long_prompt_goes_to_a_file() {
     let report = fs::read_to_string(dir.join("stdout.log")).unwrap();
     let report: Value = serde_json::from_str(report.trim()).unwrap();
     assert!(same(Path::new(report["prompt"].as_str().unwrap()), file));
-    assert_eq!(scratch.status("long")["status"], "complete");
+    let status = scratch.status("long");
+    assert_eq!(status["status"], "complete");
+    // The attempt's result cites the file, relative to the state directory like its others.
+    let cited = &status["results"][0]["prompt_file"];
+    assert_eq!(
+        cited, "runs/long/dispatch/plan/1/prompt/prompt.md",
+        "{status}"
+    );
+    assert!(same(&scratch.state.join(cited.as_str().unwrap()), file));
 }
 /// Without a usage file, the dispatch program reports no spending, so the runner charges the
 /// step's whole reservation rather than an invented amount.

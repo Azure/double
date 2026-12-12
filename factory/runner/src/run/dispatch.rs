@@ -8,12 +8,15 @@
 //! output itself; the program's own report of success changes nothing. A program that could
 //! not start the work at all, such as when the agent host is missing, prints
 //! `{"started": false, "reason": "..."}` instead and spends nothing; the runner releases the
-//! reservation, counts no attempt, and stops with the reason so the operator can fix it.
+//! reservation, counts no attempt, and stops with the reason so the operator can fix it. A
+//! program that gave the agent its prompt in a file, because it was too long for a command
+//! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
 mod tree;
 
 use super::{
     machine::{Recovered, Run, Stop},
     record::Block,
+    report::reported,
 };
 use serde_json::Value;
 use std::{
@@ -207,25 +210,6 @@ fn wait(child: &mut std::process::Child, limit: Option<Duration>) -> std::io::Re
     }
 }
 
-/// What the dispatch program reported on standard output.
-#[derive(Default)]
-struct Report {
-    /// The last whole-number `spent`; `None` when it reported none.
-    spent: Option<u64>,
-    /// The last `started`.
-    started: Option<bool>,
-    /// The `reason` on the line that reported `started`.
-    reason: Option<String>,
-}
-
-impl Report {
-    /// Whether the program said it never started the work and reported no spending. A program
-    /// that reports spending did start something, so its attempt counts.
-    fn unstarted(&self) -> bool {
-        self.started == Some(false) && self.spent.unwrap_or(0) == 0
-    }
-}
-
 /// What the dispatch program of the pending attempt reported before the runner process that
 /// started it stopped, read from the standard output it saved beside the work order. With no
 /// saved report, such as when it is still running or was stopped first, the attempt is charged
@@ -239,30 +223,6 @@ pub(crate) fn recovered(run: &Run) -> Recovered {
         return Recovered::Unstarted;
     }
     report.spent.map_or(Recovered::Unknown, Recovered::Spent)
-}
-
-/// The program's report: for each field, the last standard output line that is a JSON object
-/// with that field.
-fn reported(stdout: &Path) -> Report {
-    let Ok(text) = fs::read_to_string(stdout) else {
-        return Report::default();
-    };
-    let lines: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .collect();
-    let started = lines
-        .iter()
-        .rev()
-        .find(|line| line.get("started").is_some());
-    Report {
-        spent: lines
-            .iter()
-            .rev()
-            .find_map(|line| line.get("spent")?.as_u64()),
-        started: started.and_then(|line| line["started"].as_bool()),
-        reason: started.and_then(|line| line["reason"].as_str().map(str::to_owned)),
-    }
 }
 
 /// The end of the program's error output, bounded for a repair task.

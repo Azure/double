@@ -1,7 +1,10 @@
 //! Agent and child-workflow work: its work order and prompt, and how the dispatched work ends.
 use super::{Recovered, Run};
 use crate::{
-    run::record::{Change, Pending},
+    run::{
+        record::{Change, Pending},
+        report::reported,
+    },
     schema::workflow::{Kind, Step},
 };
 use serde_json::{Value, json};
@@ -164,5 +167,13 @@ impl Run {
             return None;
         }
         Some(self.store.path(&self.store.cite(&self.dispatch(&step.id))))
+    }
+
+    /// The file the pending attempt's dispatch program reported giving the agent in place of
+    /// its prompt, cited when it lies under the state directory and as reported otherwise.
+    pub(super) fn prompt_file(&self) -> Option<String> {
+        let folder = self.pending_dispatch()?;
+        let file = reported(&folder.join("stdout.log")).prompt?;
+        Some(self.store.citation(Path::new(&file)).unwrap_or(file))
     }
 }

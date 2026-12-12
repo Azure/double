@@ -181,6 +181,49 @@ pub(crate) fn interrupted_work_is_charged_its_saved_report() {
     assert_eq!(status["budget"]["spent"], 2 + 1 + 4, "{status}");
 }
 
+/// Each attempt's result names the file its dispatch program reported giving the agent in
+/// place of a long prompt, whether the attempt was checked or interrupted. A file under the
+/// state directory is cited relative to it, like the record's other files; one elsewhere
+/// keeps the path the program reported. A step whose program reported no file has none.
+pub(crate) fn results_cite_the_prompt_file_their_dispatch_reported() {
+    let scratch = Scratch::new("kept");
+    let first = "runs/kept/dispatch/build/1/prompt/prompt.md";
+    let inside = json!({ "prompt": scratch.state.join(first) });
+    let outside = scratch.work.join("long.md");
+    let outside = outside.to_str().unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [
+            { "hang": true, "spent": 1, "say": inside },
+            { "output": BUILD, "spent": 4, "say": { "prompt": outside } },
+        ],
+    }));
+    interrupt_build(&scratch, scratch.spawn("kept", "30"));
+
+    let out = scratch.resume("kept");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("kept");
+    let cited: Vec<(&Value, &Value, &Value)> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| {
+            (
+                &result["step"],
+                &result["interrupted"],
+                &result["prompt_file"],
+            )
+        })
+        .collect();
+    let expected = [
+        (&json!("plan"), &Value::Null, &Value::Null),
+        (&json!("build"), &json!(true), &json!(first)),
+        (&json!("build"), &Value::Null, &json!(outside)),
+        (&json!("record"), &Value::Null, &Value::Null),
+    ];
+    assert_eq!(cited, expected, "{status}");
+}
+
 /// `supply` refuses while a stopped runner's work is pending and names `runner settle`.
 /// `settle` ends that work as an interrupted attempt without dispatching anything, charges its
 /// reservation when its program saved no report, and is recorded with what it settled. Then
