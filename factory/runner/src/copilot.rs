@@ -269,6 +269,7 @@ fn call(options: &Options) -> Result<Call, String> {
         plugin.into(),
         "--no-ask-user".into(),
         "-s".into(),
+        "--disable-client-telemetry".into(),
         "--max-ai-credits".into(),
         credits.to_string().into(),
         "--usage-output-file".into(),

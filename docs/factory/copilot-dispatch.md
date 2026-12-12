@@ -28,6 +28,7 @@ The runner gives `copilot-dispatch` a work order: the step, its agent, its promp
 - gives a prompt over 12,000 characters in a file, `prompt/prompt.md` beside the work order, because Windows limits a command line to 32,767 characters. The agent may read that directory, and gets a short prompt that points to the file;
 - lets the agent read the directories of the order's input files, in addition to `--workdir`;
 - limits the call with `--max-ai-credits` to the step's reservation times `CREDITS`;
+- turns off Copilot's client telemetry with `--disable-client-telemetry`, which `copilot --help` documents;
 - keeps Copilot's usage report in `usage.json`, its logs in `copilot-logs/`, and the agent's whole reply in `reply.md`, all beside the work order;
 - writes the JSON object that ends the reply, as the agent wrote it, to the order's output file. That object is the last object in the reply that parses on its own. An example object earlier in the agent's notes, a fenced block around the result, or a `{` that nothing closes, such as a path cut short as `/items/{id`, leaves the result as it is.
 

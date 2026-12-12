@@ -69,7 +69,8 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
         !added.iter().any(|path| same(Path::new(path), dir)),
         "{added:?}"
     );
-    for flag in ["--no-ask-user", "-s"] {
+    // Copilot 1.0.125 documents `--disable-client-telemetry` in `copilot --help`.
+    for flag in ["--no-ask-user", "-s", "--disable-client-telemetry"] {
         assert!(
             args.iter().any(|arg| arg == flag),
             "{flag} isn't in {args:?}"
