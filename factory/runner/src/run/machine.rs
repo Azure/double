@@ -360,8 +360,17 @@ impl Run {
             .is_some_and(|result| result.passed))
     }
 
+    /// Retains an output at the step's next unused location. Locations are numbered per step
+    /// across all inputs, apart from the attempt number, so a new result never replaces an
+    /// output that an earlier result or a dependent step cites.
     fn retain_output(&self, pending: &Pending, bytes: &[u8]) -> Result<String, String> {
-        let relative = format!("steps/{}/{}", pending.step, pending.attempt);
+        let kept = self
+            .record
+            .results
+            .iter()
+            .filter(|result| result.step == pending.step)
+            .count();
+        let relative = format!("steps/{}/{}", pending.step, kept + 1);
         self.store.retain(&relative, bytes)
     }
 
