@@ -1,5 +1,0 @@
-Example Web Font
-
-Copyright (c) The Example Web Font authors
-
-This entry stands for notices that aren't Rust crates. The task keeps it.

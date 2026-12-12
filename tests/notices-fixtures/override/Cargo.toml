@@ -1,5 +1,5 @@
 [package]
-name = "override"
+name = "azure-double"
 version = "0.1.0"
 description = "Depends on a crate that ships no license text, with a reviewed override"
 edition = "2024"
