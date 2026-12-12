@@ -28,7 +28,11 @@
           },
           "plane": { "enum": ["control", "data", "identity"] },
           "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
-          "source": { "$ref": "common.schema.json#/$defs/source" }
+          "source": { "$ref": "common.schema.json#/$defs/source" },
+          "provided_by": {
+            "description": "The other service that answers this operation when a released client calls it there, as the use case records it: for example Microsoft Entra ID for the token endpoint, or Azure Resource Manager for cloud metadata. Discovery records it under external_operations, and that service's run owns its scenarios and its implementation.",
+            "$ref": "common.schema.json#/$defs/text"
+          }
         }
       }
     },

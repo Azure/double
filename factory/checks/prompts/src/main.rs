@@ -14,6 +14,7 @@
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 mod coverage;
+mod external;
 mod late;
 mod proof;
 mod record;

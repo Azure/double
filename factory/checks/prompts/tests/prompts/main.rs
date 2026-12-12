@@ -16,6 +16,7 @@ mod adapter;
 mod contract;
 mod coverage;
 mod early;
+mod external;
 mod late;
 mod proof;
 mod stand_in;
@@ -226,6 +227,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "contract_one_keeps_the_base_fields",
         coverage::contract_one_keeps_the_base_fields,
+    ),
+    (
+        "other_service_operation_is_recorded_as_provided",
+        external::other_service_operation_is_recorded_as_provided,
+    ),
+    (
+        "other_service_operation_needs_no_scenario",
+        external::other_service_operation_needs_no_scenario,
     ),
     (
         "implemented_claim_names_its_test",
