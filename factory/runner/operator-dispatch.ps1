@@ -10,8 +10,9 @@ the order to copilot-dispatch.
 
 The work order's prompt holds only the step's template. This script writes a copy of the
 order beside it, `order.operator.json`, whose prompt, `prompt.operator.md`, is the template
-followed by the operator's rules and by every repair task the run record holds for the step,
-so a repeated attempt learns why the last one failed. It then runs copilot-dispatch on the
+followed by the operator's rules and by the step's repair tasks recorded on the order's current
+input versions, so a repeated attempt learns why the last one failed. A prompt too long for one
+command-line argument goes to `prompt.full.md`, and the prompt passed names that file. It then runs copilot-dispatch on the
 copy, so Copilot's usage report and logs stay beside the work order, and exits with
 copilot-dispatch's status. The runner reads the spending copilot-dispatch reports.
 
@@ -65,7 +66,22 @@ if ($work.prompt -and -not $work.workflow) {
         Select-Object -Last 1
     if ($latest) {
         $record = Get-Content -LiteralPath $latest.FullName -Raw | ConvertFrom-Json
-        $repairs = @($record.repairs | Where-Object { $_.step -eq $work.step -or $_.role -eq $work.agent })
+        # Only repair tasks that read the order's current version of each input they share with it
+        # are this attempt's history; a task recorded on an earlier version of an input was settled
+        # by that version's supply. A task whose dispatch program couldn't start an agent says
+        # nothing about the work, so it isn't shown either.
+        $current = @{}
+        foreach ($name in $work.inputs.PSObject.Properties.Name) {
+            $current[$name] = ("$($work.inputs.$name)" -replace '\\', '/')
+        }
+        $repairs = @($record.repairs | Where-Object {
+                ($_.step -eq $work.step -or $_.role -eq $work.agent) -and
+                "$($_.actual)" -notmatch 'copilot-dispatch: cannot start' -and
+                -not @($_.inputs.PSObject.Properties | Where-Object {
+                        $current.ContainsKey($_.Name) -and
+                        -not $current[$_.Name].EndsWith(("$($_.Value)" -replace '\\', '/'))
+                    })
+            })
         if ($repairs.Count -gt 0) {
             $text += "`n`n## Earlier attempts failed their checks`n`nFix what each repair task names before you return a result. Paths are relative to the factory state directory, two levels above the run directory.`n"
             foreach ($repair in $repairs) {
@@ -75,6 +91,14 @@ if ($work.prompt -and -not $work.workflow) {
     }
 
     $prompt = Join-Path $dir 'prompt.operator.md'
+    # copilot-dispatch passes the prompt as one command-line argument, and a Windows command line
+    # holds at most 32767 characters. A longer prompt goes to prompt.full.md, and the prompt that
+    # is passed names that file.
+    if ($text.Length -gt 28000) {
+        $full = Join-Path $dir 'prompt.full.md'
+        Set-Content -LiteralPath $full -Value $text -NoNewline -Encoding utf8
+        $text = "Your complete instructions for this step are in the file ``$full``. Read that whole file before you do anything else, then follow it exactly; it is the prompt for this step."
+    }
     Set-Content -LiteralPath $prompt -Value $text -NoNewline -Encoding utf8
     $work.prompt = $prompt
     $forward = Join-Path $dir 'order.operator.json'
