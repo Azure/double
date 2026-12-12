@@ -99,6 +99,7 @@ dependencies = [
  "azure-double-ambient",
  "azure-double-provider",
  "azure-double-state",
+ "base64",
  "pem",
  "rcgen",
  "ring",

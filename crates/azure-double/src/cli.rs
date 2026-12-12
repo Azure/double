@@ -4,6 +4,7 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
@@ -11,6 +12,7 @@ use crate::faults::Faults;
 use crate::management::Catalog;
 use crate::names::HostNames;
 use crate::requests::Requests;
+use crate::time::Time;
 
 mod certificate;
 mod directory;
@@ -69,15 +71,16 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 
 const HELP_COMMAND: &str = "azure-double --help";
 
-pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let faults = Arc::new(Faults::default());
+pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
+    let faults = Arc::new(Faults::new(clock.clone()));
     let requests = Arc::new(Requests::default());
-    // Fault rules and the request log are part of every instance, and their operations list after
-    // the providers'.
+    // The service clock, fault rules, and the request log are part of every instance, and their
+    // operations list after the providers'.
     let mut providers: Vec<Arc<dyn Provider>> = providers
         .into_iter()
         .map(Arc::from)
         .chain([
+            Arc::new(Time::new(clock)) as Arc<dyn Provider>,
             Arc::clone(&faults) as Arc<dyn Provider>,
             Arc::clone(&requests) as Arc<dyn Provider>,
         ])
