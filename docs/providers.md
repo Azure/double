@@ -1,19 +1,19 @@
 # Providers
 
-A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes and an optional command group for the `azure-double` command line. The `azure-double` executable lists its providers in one function, and the server and the command line serve every provider in that list the same way. Adding a provider changes neither the server nor the command line.
+A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes, an optional command group for the `azure-double` command line, and the management operations that read or change its data. The `azure-double` executable lists its providers in one function, and the server and the command line serve every provider in that list the same way. Adding a provider changes neither the server nor the command line.
 
 ## Add a provider
 
 The steps for adding a provider to the `azure-double` executable are:
 
 1. Create a crate under `crates/` that depends on `azure-double-provider`, and give it the workspace lints with `[lints] workspace = true`.
-2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one.
+2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one. If people or agents manage the provider's data, `management` declares those operations and `manage` runs them, as [management operations](#management-operations) describes.
 3. In `crates/azure-double/Cargo.toml`, add the new crate as a dependency.
 4. In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), add `Box::new(<provider type>)` to the list that `providers()` returns.
-5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`.
+5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`, and it lists the provider's management commands under `Management commands`.
 6. Run `cargo run --locked -p azure-double -- start` and send a request to one of the provider's routes at the endpoint that the startup banner lists for the route's host. The provider's response comes back.
 
-The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a complete provider with six routes and a command group. Two portal routes carry their version in the path, and [two](../crates/azure-double-provider-example/src/items.rs) carry it in the `api-version` query parameter. The fifth, on the Resource Manager host, answers with the origin of every running host, and the sixth, on the Key Vault host, answers with the request's `Host` header. Its executable, `azure-double-example`, adds it through the same `providers()` function, and its [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) check each behavior on this page over HTTP and on the command line. The `azure-double` executable doesn't include it.
+The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a complete provider with six routes, a command group, and [five management operations](../crates/azure-double-provider-example/src/manage.rs). Two portal routes carry their version in the path, and [two](../crates/azure-double-provider-example/src/items.rs) carry it in the `api-version` query parameter. The fifth, on the Resource Manager host, answers with the origin of every running host, and the sixth, on the Key Vault host, answers with the request's `Host` header. Its executable, `azure-double-example`, adds it through the same `providers()` function, and its [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) check each behavior on this page over HTTP and on the command line. The `azure-double` executable doesn't include it.
 
 ## Hosts
 
@@ -62,6 +62,7 @@ For each request, the server tries the routes of the request's listener in the o
 | A path that matches one or more routes, with a method that none of them answers | `405` with the plain-text body `Method not allowed.` and an `Allow` header that lists the methods of those routes in declaration order, such as `GET, PUT` |
 | A body larger than 16 MiB (16,777,216 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle`. The server reads and discards up to 64 MiB more of the body first, so a client that sends its whole body before it reads the answer gets the `413`. A client that sends `Expect: 100-continue` with a larger `Content-Length` gets the `413` before it sends the body. |
 | A body that the server can't read on a matched route | `400` with the plain-text body `The request body could not be read.` |
+| A path under `/api/management`, on the portal listener | The [management API](management.md), before any provider route. A provider can't declare a portal route there: Azure Double refuses to start and names the route. |
 | A path that matches no route, on the portal listener | The portal's own pages and `/api/status`, as the [CLI guide](cli.md#start-the-portal) describes |
 | A path that matches no route, on any other listener | `404` with the plain-text body `Not found.` |
 
@@ -93,7 +94,7 @@ A provider adds one command group to the `azure-double` command line by returnin
 | `summary` | One line for the list of command groups in `azure-double --help` |
 | `run` | A function that receives the arguments after the group's name and returns the exit status |
 
-`azure-double --help` lists the built-in `directory` and `portal` groups first, then each provider's group in the order of the `providers()` list, with the summaries aligned. The built-in `start` command, the `directory` and `portal` groups, `--help`, and `--version` take precedence: a provider group with one of those names never runs. If two providers use the same name, the first one in the list runs.
+`azure-double --help` lists the built-in `directory`, `management`, and `portal` groups first, then each provider's group in the order of the `providers()` list, with the summaries aligned. The built-in `start` command, the `directory`, `management`, and `portal` groups, `--help`, and `--version` take precedence: a provider group with one of those names never runs. If two providers use the same name, the first one in the list runs. A management command takes precedence over a provider group when the arguments start with the command's noun, so `azure-double-example example item list` runs the example provider's management command and `azure-double-example example greet` runs its group.
 
 The group answers its own `--help`. For an argument it doesn't accept, it calls `usage_error` with the problem, the argument and the group's help command. `usage_error` writes one line to standard error in the format that every `azure-double` command uses, and returns exit status `2`. For example, the example provider reports an unknown command like this:
 
@@ -101,3 +102,9 @@ The group answers its own `--help`. For an argument it doesn't accept, it calls 
 $ azure-double-example example nonesuch
 Unknown example command or option "nonesuch". Run 'azure-double example --help' for usage.
 ```
+
+## Management operations
+
+A provider whose data a person or an agent changes, such as the users in a tenant, declares each change once as a management `Operation` from `management`, and runs it in `manage`. From that one declaration, Azure Double serves an HTTP request under `/api/management` on the portal listener, an `azure-double <noun> <verb>` command, and the request the portal sends, so the command line, the portal, and scripts make the same change and see the same state. A provider writes no command-line or HTTP code for an operation.
+
+[Manage Azure Double](management.md#declare-management-operations-in-a-provider) lists the fields of an operation, the kinds of input, the checks Azure Double runs on every declaration when it starts, and how to regenerate the [management reference](management-reference.md).
