@@ -2,10 +2,12 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
+use crate::management::Catalog;
 
 mod directory;
 mod portal;
@@ -48,6 +50,14 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
+    let providers: Vec<Arc<dyn Provider>> = providers.into_iter().map(Arc::from).collect();
+    let catalog = match Catalog::new(&providers) {
+        Ok(catalog) => catalog,
+        Err(message) => {
+            writeln!(io::stderr().lock(), "{message}")?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let groups: Vec<CommandGroup> = providers
         .iter()
         .filter_map(|provider| provider.command_group())
@@ -58,9 +68,9 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => return start::run(args, providers),
+        Some(command) if command == "start" => return start::run(args, &providers, catalog),
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args, providers),
+        Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
         Some(name) => {
             let Some(group) = groups.iter().find(|group| name == group.name) else {
                 return usage_error("Unknown command or option", name, HELP_COMMAND);
