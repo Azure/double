@@ -322,7 +322,7 @@ mode     systemSynchronized
 etag     "5"
 ```
 
-`--instant` takes a UTC time written `YYYY-MM-DDTHH:MM:SSZ`, with up to three fraction digits, on or after 1970-01-01. Any other text, an offset such as `+00:00`, or a date that doesn't exist answers `400 InvalidInput`. The API takes the same value as `{"instant":"2030-01-02T03:04:05Z"}`; `stop`, `run`, and `synchronize` take an empty object, `{}`.
+`--instant` takes a UTC time written `YYYY-MM-DDTHH:MM:SSZ`, with up to three fraction digits, from `1970-01-01T00:00:00Z` through `9999-12-31T23:59:59.999Z`, and sets the clock to exactly that instant. Any other text, a fourth fraction digit, an offset such as `+00:00`, a date that doesn't exist, or an instant outside that range answers `400 InvalidInput` and leaves the clock unchanged. The API takes the same value as `{"instant":"2030-01-02T03:04:05Z"}`; `stop`, `run`, and `synchronize` take an empty object, `{}`.
 
 The clock is one item that always exists, so its commands don't need `--if-match`, unlike the other changes on this page. A harness that shares an instance with others can still send `--if-match` with the etag of its last read, and the change applies only if no one changed the clock since; otherwise it answers `412 PreconditionFailed`, as [Versions and If-Match](#versions-and-if-match) describes.
 
