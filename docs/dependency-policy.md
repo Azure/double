@@ -6,7 +6,7 @@ Every crate that Azure Double builds on becomes part of what its users run. The 
 
 | Check | A crate fails when |
 |---|---|
-| Licenses | Its license expression can't be satisfied by MIT or Apache-2.0 alone. MIT is the workspace's own license. |
+| Licenses | Its license expression can't be satisfied by MIT, Apache-2.0, and Unicode-3.0. MIT is the workspace's own license. `unicode-ident`, which serde's derive macros use, requires Unicode-3.0 beside MIT or Apache-2.0 for its tables derived from the Unicode Character Database. |
 | Bans | Two versions of one crate appear anywhere in the graph, including development and build dependencies, unless the policy lists the extra version as an [allowed duplicate](#allowed-duplicate-versions). A dependency also fails when it uses the version requirement `*`. Path dependencies between unpublished crates are exempt from the wildcard rule. |
 | Sources | It comes from a registry other than crates.io, or from a Git repository. A published crates.io version never changes. |
 | Advisories | The [RustSec advisory database](https://github.com/rustsec/advisory-db) lists a vulnerability for it, marks it unmaintained or unsound, or its version is yanked. |
@@ -44,6 +44,12 @@ warning[license-not-encountered]: license was not encountered
    │
 27 │     "Apache-2.0",
    │      ━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /tmp/work/deny.toml:30:6
+   │
+30 │     "Unicode-3.0",
+   │      ━━━━━━━━━━━ unmatched license allowance
 
 advisories ok, bans ok, licenses ok, sources ok
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
@@ -92,6 +98,12 @@ warning[license-not-encountered]: license was not encountered
    │
 27 │     "Apache-2.0",
    │      ━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /tmp/work/deny.toml:30:6
+   │
+30 │     "Unicode-3.0",
+   │      ━━━━━━━━━━━ unmatched license allowance
 
 advisories ok, bans ok, licenses FAILED, sources ok
 cargo deny check failed with exit status: 4
