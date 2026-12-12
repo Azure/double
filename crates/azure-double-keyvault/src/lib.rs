@@ -130,11 +130,7 @@ impl KeyVault {
             .unwrap_or(items.len())
             .max(1);
         let total = items.len();
-        let page = items
-            .into_iter()
-            .skip(offset)
-            .take(max)
-            .collect::<Vec<_>>();
+        let page = items.into_iter().skip(offset).take(max).collect::<Vec<_>>();
         let has_next = offset.saturating_add(page.len()) < total;
         let mut body = json!({"value": page});
         if has_next {
@@ -516,9 +512,7 @@ impl Provider for KeyVault {
                         .versions
                         .last()
                         .expect("a deleted secret has a version");
-                    let _ = self
-                        .secrets
-                        .put(name, secret.clone(), Precondition::None);
+                    let _ = self.secrets.put(name, secret.clone(), Precondition::None);
                     let _ = self.deleted.delete(name, Precondition::None);
                     Self::response(StatusCode::OK, Self::item(call, secret, latest, true))
                 },
