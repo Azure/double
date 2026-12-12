@@ -90,6 +90,68 @@ fn apply_writes_each_name_and_keeps_every_existing_byte() {
     );
 }
 
+/// `apply` writes names that it read from whatever answers at the portal address, so it shows
+/// them and asks first. Any answer but `y` or `yes`, or no answer, leaves the file as it was.
+/// After a `yes`, it writes the block and names the command that takes it out again.
+#[test]
+fn apply_asks_before_it_writes() {
+    let server = Server::start();
+    server.set_item("alpha");
+    let file = Scratch::new("asks").file("hosts", LINUX_HOSTS);
+
+    for answer in ["no\n", ""] {
+        let declined = server.hosts_answered(&["apply"], &file, answer);
+        assert_eq!(declined.status.code(), Some(1), "{}", report(&declined));
+        assert_eq!(
+            fs::read(&file).expect("readable"),
+            LINUX_HOSTS,
+            "{answer:?}"
+        );
+        let stdout = String::from_utf8_lossy(&declined.stdout);
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.trim() == "+ 127.0.0.1 alpha.example.test"),
+            "the names are shown before the question: {stdout}"
+        );
+        let stderr = String::from_utf8_lossy(&declined.stderr);
+        assert!(stderr.contains("Nothing changed"), "{stderr}");
+        assert!(stderr.contains("--yes"), "{stderr}");
+    }
+
+    let applied = server.hosts_answered(&["apply"], &file, "yes\n");
+    assert_eq!(applied.status.code(), Some(0), "{}", report(&applied));
+    assert!(
+        entries(&fs::read(&file).expect("readable"))
+            .contains(&("127.0.0.1".to_owned(), "alpha.example.test".to_owned())),
+        "the block is written after yes"
+    );
+    let stdout = String::from_utf8_lossy(&applied.stdout);
+    assert!(
+        stdout.contains("To undo it, run 'azure-double hosts remove'"),
+        "{stdout}"
+    );
+}
+
+/// With `--output json`, a script can't answer a question, so `apply` asks for `--yes` instead
+/// and changes nothing.
+#[test]
+fn apply_for_a_script_needs_yes() {
+    let server = Server::start();
+    server.set_item("alpha");
+    let file = Scratch::new("json-yes").file("hosts", LINUX_HOSTS);
+
+    let refused = server
+        .hosts_command(&["apply", "--output", "json"], &file)
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example starts");
+    assert_eq!(refused.status.code(), Some(2), "{}", report(&refused));
+    assert_eq!(fs::read(&file).expect("readable"), LINUX_HOSTS);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("--yes"), "{stderr}");
+}
+
 /// A second `apply` with the same names finds nothing to change, says so, and doesn't write the
 /// file. `show` never writes it.
 #[test]
@@ -233,7 +295,8 @@ fn remove_restores_every_byte() {
 /// Without permission to write the file, `apply` still shows the change it would make, then
 /// changes nothing and says which command to run with the needed privilege. On Linux the test
 /// runs the command as an unprivileged user when it runs as root, because root can write a
-/// read-only file.
+/// read-only file. On Windows, the read-only attribute refuses the write even to an
+/// administrator, so the command says to clear it first.
 #[test]
 fn a_file_it_cannot_write_is_left_alone() {
     let server = Server::start();
@@ -245,7 +308,7 @@ fn a_file_it_cannot_write_is_left_alone() {
 
     let mut command = Command::new(BIN);
     command
-        .args(["hosts", "apply", "--portal", server.portal()])
+        .args(["hosts", "apply", "--yes", "--portal", server.portal()])
         .arg("--hosts-file")
         .arg(&file)
         .stdin(Stdio::null());
@@ -272,25 +335,40 @@ fn a_file_it_cannot_write_is_left_alone() {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains(&*file.to_string_lossy()), "{stderr}");
     assert!(stderr.contains("hosts apply"), "{stderr}");
-    let privilege = if cfg!(windows) {
-        "Run as administrator"
+    if cfg!(windows) {
+        let clear = format!("attrib -r '{}'; & ", file.display());
+        assert!(stderr.contains(&clear), "{stderr}");
     } else {
-        "sudo "
-    };
-    assert!(stderr.contains(privilege), "{stderr}");
+        assert!(stderr.contains("Run: sudo "), "{stderr}");
+    }
 }
 
 /// The command writes only what a hosts file entry for Azure Double needs: a loopback address and
-/// a DNS host name. A program that answers at the portal address with anything else, such as a
-/// public address for a Microsoft sign-in name, or a name with a line break that would add an
-/// entry of its own, changes nothing.
+/// a DNS host name, for a listener on a real port. A program that answers at the portal address
+/// with anything else, such as a public address for a Microsoft sign-in name, a name with a line
+/// break that would add an entry of its own, or port 0, changes nothing. An address that isn't
+/// a loopback address is what Azure Double lists after `start --bind` with no loopback address,
+/// so that refusal names the `--bind` to add; the others ask for the right portal.
 #[test]
 fn only_loopback_addresses_and_host_names_are_written() {
     let scratch = Scratch::new("checked");
-    for listed in [
-        json!([{ "name": "login.microsoftonline.com", "address": "203.0.113.7", "host": "authority" }]),
-        json!([{ "name": "evil.test\n203.0.113.7 login.microsoftonline.com", "address": "127.0.0.1", "host": "authority" }]),
-        json!([{ "name": "graph.microsoft.com", "address": "localhost", "host": "graph" }]),
+    for (listed, advice) in [
+        (
+            json!([{ "name": "login.microsoftonline.com", "address": "203.0.113.7", "port": 443, "host": "authority" }]),
+            "--bind 127.0.0.1",
+        ),
+        (
+            json!([{ "name": "evil.test\n203.0.113.7 login.microsoftonline.com", "address": "127.0.0.1", "port": 443, "host": "authority" }]),
+            "Pass --portal",
+        ),
+        (
+            json!([{ "name": "graph.microsoft.com", "address": "localhost", "port": 443, "host": "graph" }]),
+            "Pass --portal",
+        ),
+        (
+            json!([{ "name": "graph.microsoft.com", "address": "127.0.0.1", "port": 0, "host": "graph" }]),
+            "Pass --portal",
+        ),
     ] {
         let file = scratch.file("hosts", LINUX_HOSTS);
         let portal = answer_once(&listed);
@@ -317,22 +395,29 @@ fn only_loopback_addresses_and_host_names_are_written() {
             stderr.starts_with("InvalidHostEntry: "),
             "{listed}: {stderr}"
         );
+        assert!(stderr.contains(advice), "{listed}: {stderr}");
     }
 }
 
-/// The generated `host name list` command prints the API's answer, and `hosts show` plans an
-/// entry for each name it lists, with the same address.
+/// The generated `host name list` command prints the API's answer, with the port of the listener
+/// that answers at each name, and `hosts show` plans an entry for each name it lists, with the
+/// same address. The listeners use ports above 1024, so on Linux `show` plans no port permission.
 #[test]
 fn the_command_the_api_and_the_plan_list_the_same_names() {
     let server = Server::start();
     server.set_item("alpha");
     server.set_item("beta");
+    let vaults = server.ready["hosts"]
+        .as_array()
+        .and_then(|hosts| hosts.iter().find(|host| host["service"] == "keyVault"))
+        .map(|host| host["port"].clone())
+        .expect("a Key Vault listener");
     let api = get_json(server.port(), "/api/management/host-names");
     assert_eq!(
         api,
         json!([
-            { "name": "alpha.example.test", "address": "127.0.0.1", "host": "keyVault" },
-            { "name": "beta.example.test", "address": "127.0.0.1", "host": "keyVault" },
+            { "name": "alpha.example.test", "address": "127.0.0.1", "port": vaults, "host": "keyVault" },
+            { "name": "beta.example.test", "address": "127.0.0.1", "port": vaults, "host": "keyVault" },
         ])
     );
     let listed = server.run(&["host", "name", "list", "--output", "json"]);
@@ -354,7 +439,84 @@ fn the_command_the_api_and_the_plan_list_the_same_names() {
     assert_eq!(shown["added"], Value::Array(planned));
     assert_eq!(shown["removed"], json!([]));
     assert_eq!(shown["written"], json!(false));
+    assert_eq!(shown["answered"], json!(true));
+    assert_eq!(
+        shown.get("port_permission"),
+        Some(&port_permission("", "")),
+        "{shown}"
+    );
     assert_eq!(fs::read(&file).expect("readable"), LINUX_HOSTS);
+}
+
+/// Before the first start, no Azure Double answers. On Linux, `show` then plans the one change
+/// that needs no running instance: the permission to listen on ports below 1024, which Linux
+/// gives a program file as the capability `cap_net_bind_service`, and which `apply` gives before
+/// the first start. It leaves the hosts file alone. Other systems need no such permission, so
+/// there `show` says to start Azure Double and exits with status 1.
+#[test]
+fn before_the_first_start_show_plans_only_the_port_permission() {
+    let unused = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+    let portal = format!(
+        "http://127.0.0.1:{}/",
+        unused.local_addr().expect("an address").port()
+    );
+    drop(unused);
+    let file = Scratch::new("first-start").file("hosts", LINUX_HOSTS);
+    let show = |json: bool| {
+        let mut command = Command::new(BIN);
+        command
+            .args(["hosts", "show", "--portal", &portal])
+            .arg("--hosts-file")
+            .arg(&file)
+            .stdin(Stdio::null());
+        if json {
+            command.args(["--output", "json"]);
+        }
+        command.output().expect("azure-double-example starts")
+    };
+
+    let shown = show(true);
+    let text = show(false);
+    assert_eq!(fs::read(&file).expect("readable"), LINUX_HOSTS);
+    if cfg!(target_os = "linux") {
+        assert_eq!(shown.status.code(), Some(0), "{}", report(&shown));
+        let shown: Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+        assert_eq!(shown["answered"], json!(false), "{shown}");
+        assert_eq!(shown["written"], json!(false), "{shown}");
+        assert_eq!(
+            shown["port_permission"],
+            port_permission("", "cap_net_bind_service=ep")
+        );
+
+        assert_eq!(text.status.code(), Some(0), "{}", report(&text));
+        let stdout = String::from_utf8_lossy(&text.stdout);
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with("+ cap_net_bind_service=ep")),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&portal) && stdout.contains("hosts apply"),
+            "{stdout}"
+        );
+    } else {
+        assert_eq!(shown.status.code(), Some(1), "{}", report(&shown));
+        let stderr = String::from_utf8_lossy(&text.stderr);
+        assert!(stderr.starts_with("Unreachable: "), "{stderr}");
+        assert!(stderr.contains("azure-double start"), "{stderr}");
+    }
+}
+
+/// The `port_permission` member of `hosts --output json`: on Linux, this executable's file
+/// capabilities before and after the command, as `getcap` prints them; elsewhere `null`.
+fn port_permission(before: &str, after: &str) -> Value {
+    if cfg!(target_os = "linux") {
+        let program = fs::canonicalize(BIN).expect("the executable exists");
+        json!({ "program": program, "before": before, "after": after })
+    } else {
+        Value::Null
+    }
 }
 
 /// Reads a hosts file the way a resolver does: on each line, the text before any `#` is an
@@ -544,19 +706,46 @@ impl Server {
             .expect("azure-double-example starts")
     }
 
-    /// Runs `azure-double hosts <args>` against this instance and the hosts file `file`.
+    /// Runs `azure-double hosts <args>` against this instance and the hosts file `file`. `apply`
+    /// gets `--yes`, as a script passes it.
     fn hosts(&self, args: &[&str], file: &Path) -> Output {
+        let mut command = self.hosts_command(args, file);
+        if args.first() == Some(&"apply") {
+            command.arg("--yes");
+        }
+        command
+            .stdin(Stdio::null())
+            .output()
+            .expect("azure-double-example starts")
+    }
+
+    /// Runs `azure-double hosts <args>` against this instance and the hosts file `file`, with
+    /// `answer` on standard input, as a person types it.
+    fn hosts_answered(&self, args: &[&str], file: &Path, answer: &str) -> Output {
+        let mut child = self
+            .hosts_command(args, file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("azure-double-example starts");
+        child
+            .stdin
+            .take()
+            .expect("standard input is piped")
+            .write_all(answer.as_bytes())
+            .expect("the answer is written");
+        child.wait_with_output().expect("the command finishes")
+    }
+
+    fn hosts_command(&self, args: &[&str], file: &Path) -> Command {
         let mut command = Command::new(BIN);
         command.arg("hosts").args(args);
         if args.first() != Some(&"remove") {
             command.args(["--portal", self.portal()]);
         }
+        command.arg("--hosts-file").arg(file);
         command
-            .arg("--hosts-file")
-            .arg(file)
-            .stdin(Stdio::null())
-            .output()
-            .expect("azure-double-example starts")
     }
 
     /// Creates the item `name` and returns its version.
