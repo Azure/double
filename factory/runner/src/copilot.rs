@@ -4,10 +4,12 @@
 //! the order's prompt to the plugin agent the step names, limits the call to the step's
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports the AI credits
-//! the call used as the step's spending, which is all it writes to standard output. A prompt too
-//! long for a command line goes to `prompt/prompt.md` beside the order, which the agent may read,
-//! and Copilot gets a short prompt that points to it; the report then names the file as
-//! `prompt`. An order it refuses before Copilot starts reports
+//! the call used as the step's spending, which is all it writes to standard output. A reply
+//! Copilot printed after its logs say it dropped events from the reply's stream gives no
+//! output, and the call fails as `reply-incomplete`. A prompt too long for a command line goes
+//! to `prompt/prompt.md` beside the order, which the agent may read, and Copilot gets a short
+//! prompt that points to it; the report then names the file as `prompt`. An order it refuses
+//! before Copilot starts reports
 //! `{"started": false, "reason": ...}` instead, so the runner counts no attempt. Every option
 //! it doesn't know goes to Copilot unchanged. `--model-for <agent>=<model>` gives one agent its
 //! own model in place of any `--model` among those arguments, and `--repair-model <model>`
@@ -23,6 +25,8 @@
 mod model;
 #[path = "copilot/reply.rs"]
 mod reply;
+#[path = "copilot/stream.rs"]
+mod stream;
 
 use model::{model, without_model};
 use reply::keep;
@@ -78,6 +82,8 @@ struct Options {
 struct Call {
     args: Vec<OsString>,
     usage: PathBuf,
+    /// Where Copilot writes its process logs.
+    logs: PathBuf,
     /// Where the agent's whole reply is kept.
     reply: PathBuf,
     /// Where the agent's result goes.
@@ -97,8 +103,10 @@ fn main() -> ExitCode {
         Ok(call) => call,
         Err(error) => return refuse(&error),
     };
-    // A usage file left from an earlier call would report someone else's spending.
+    // A usage file left from an earlier call would report someone else's spending, and a log
+    // line left from one would describe someone else's stream.
     let _ = fs::remove_file(&call.usage);
+    let logs = stream::Logs::before(&call.logs);
     let called = Command::new(&options.copilot)
         .args(&call.args)
         .stdin(Stdio::null())
@@ -117,8 +125,10 @@ fn main() -> ExitCode {
             call.reply.display()
         ));
     }
+    // A reply printed after Copilot dropped events from its stream can parse without being
+    // whole, so it gives the step nothing.
     let failure = if called.status.success() {
-        keep(&reply, &call.output).err()
+        logs.dropped().or_else(|| keep(&reply, &call.output).err())
     } else {
         None
     };
@@ -258,6 +268,7 @@ fn call(options: &Options) -> Result<Call, String> {
         .ok_or("the plugin manifest has no `name`")?;
     let dir = current.join(options.order.parent().unwrap_or(Path::new(".")));
     let usage = dir.join("usage.json");
+    let logs = dir.join("copilot-logs");
     let (prompt, file) = given(&format!("{}\n\n{REPLY}", prompt.trim_end()), &dir)?;
 
     let mut args: Vec<OsString> = vec![
@@ -275,7 +286,7 @@ fn call(options: &Options) -> Result<Call, String> {
         "--usage-output-file".into(),
         usage.clone().into(),
         "--log-dir".into(),
-        dir.join("copilot-logs").into(),
+        logs.clone().into(),
     ];
     let file_dir = file
         .as_deref()
@@ -296,6 +307,7 @@ fn call(options: &Options) -> Result<Call, String> {
     Ok(Call {
         args,
         usage,
+        logs,
         reply: dir.join("reply.md"),
         output,
         reserved,

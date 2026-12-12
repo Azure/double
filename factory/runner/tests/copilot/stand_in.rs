@@ -7,6 +7,8 @@
 //!   block. Without `output`, the reply is `done.` without a line ending.
 //! - `reply`, when present, is the whole reply, in place of the one `output` makes.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
+//! - `log`, when present, is written to a process log in the `--log-dir` directory, as Copilot
+//!   writes its warnings there.
 //! - `exit` is the exit code, or 0.
 //!
 //! When the prompt names a file between backticks that lies in a directory given with `--add-dir`,
@@ -39,6 +41,11 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     if let Some(nano) = answer["nano"].as_u64() {
         let usage = json!({ "totalNanoAiu": nano, "totalPremiumRequestCost": 1 });
         fs::write(value(&args, "--usage-output-file"), usage.to_string()).unwrap();
+    }
+    if let Some(log) = answer["log"].as_str() {
+        let logs = Path::new(value(&args, "--log-dir"));
+        fs::create_dir_all(logs).unwrap();
+        fs::write(logs.join("process-1-1.log"), log).unwrap();
     }
     let made = answer["output"].as_str().map_or_else(
         || "done.".to_owned(),

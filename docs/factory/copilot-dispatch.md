@@ -55,6 +55,8 @@ Nothing the agent writes reaches standard output, so an agent's reply can't chan
 
 `copilot-dispatch` exits with 1 and writes `reply-not-json` to standard error when Copilot succeeds but the reply has no JSON object, or the JSON that ends the reply doesn't parse. The message gives the parse error, its line and column in `reply.md`, and the start of that line. The step then fails at once, with the reason in its `stderr.log`.
 
+`copilot-dispatch` also exits with 1, and writes `reply-incomplete`, when the lines Copilot logged in `copilot-logs/` during the call say it dropped events from the stream it prints the reply from. Copilot 1.0.125 logs such a drop as a `copilot_sdk::router` warning that says `dropped events` and counts them as `"dropped":N`. The reply it then prints can be missing parts and still end in JSON that parses, so `copilot-dispatch` writes no output, and the message gives the number of events and the log that reports them. The AI credits were spent, so the report still carries them, and the runner charges the failed attempt. Events Copilot drops elsewhere, such as from its analytics, carry none of the reply and change nothing.
+
 `copilot-dispatch` refuses a work order before Copilot starts in these cases:
 
 - the step has no prompt;

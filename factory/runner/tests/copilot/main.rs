@@ -13,6 +13,7 @@ mod dispatch;
 mod models;
 mod replies;
 mod stand_in;
+mod streams;
 mod support;
 
 use std::{env, panic, path::Path, process::ExitCode};
@@ -87,6 +88,22 @@ const TESTS: &[(&str, fn())] = &[
     (
         "repair_attempt_runs_on_the_repair_model",
         models::repair_attempt_runs_on_the_repair_model,
+    ),
+    (
+        "dropped_events_keep_no_output",
+        streams::dropped_events_keep_no_output,
+    ),
+    (
+        "other_dropped_events_keep_the_reply",
+        streams::other_dropped_events_keep_the_reply,
+    ),
+    (
+        "earlier_drops_leave_a_later_reply",
+        streams::earlier_drops_leave_a_later_reply,
+    ),
+    (
+        "dropped_events_fail_the_attempt",
+        streams::dropped_events_fail_the_attempt,
     ),
 ];
 
