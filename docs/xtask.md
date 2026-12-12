@@ -20,6 +20,10 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  lint-map [<file>]
+                 Check that the guideline-to-lint map in the contribution-review
+                 Rust reference, or in <file>, lists exactly the lints in
+                 [workspace.lints] and cites no source the review checklist cites
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
 $ echo "exit $?"
@@ -32,7 +36,7 @@ This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-When every step passes, the last line is `all 7 steps passed` and the task exits with status 0. This run is shortened after the first step:
+When every step passes, the last line is `all 8 steps passed` and the task exits with status 0. This run is shortened after the first step:
 
 ```console
 $ cargo xtask ci
@@ -47,7 +51,7 @@ ok fmt
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-all 7 steps passed
+all 8 steps passed
 $ echo "exit $?"
 exit 0
 ```
@@ -75,14 +79,14 @@ FAILED fmt: exit status: 1
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-1 of 7 steps failed: fmt
+1 of 8 steps failed: fmt
 $ echo "exit $?"
 exit 1
 ```
 
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
-To run the same seven checks inside an isolated container, use `cargo xtask ci --runtime podman`. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
 ## cargo xtask deny
 
 This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it.
@@ -132,6 +136,12 @@ To add a lint to the policy:
 2. Add a fixture file under [tests/lint-fixtures/src](../tests/lint-fixtures/src) with code that triggers the lint, and declare its module in [src/lib.rs](../tests/lint-fixtures/src/lib.rs).
 3. Name the lint on an `// expect-lint:` line in the new file.
 4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0. If you delete the `// expect-lint:` line, the task marks the file `FAILED` and exits with status 1, as in the run above.
+
+## cargo xtask lint-map
+
+The [Rust conventions reference](../.github/skills/contribution-review/references/rust-conventions.md#lints-that-decide-a-convention) maps each review guideline that a lint decides to the lints that decide it. This task checks that map against `[workspace.lints]` in [Cargo.toml](../Cargo.toml). It fails, naming the lint, when the map omits a configured lint or lists one the workspace doesn't configure. It also fails, naming the source, when the reference's review checklist cites a source that the map cites, because the checklist covers only the conventions that no lint decides. To check an edited copy of the reference, pass its path: `cargo xtask lint-map <file>`.
+
+When the map matches, the task prints one `ok:` line with the number of configured lints and exits with status 0. Otherwise it prints one line for each finding and exits with status 1.
 
 ## cargo xtask portal-assets
 

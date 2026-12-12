@@ -178,7 +178,7 @@ if podman volume exists "double-$a-data"; then exit 1; else test "$?" -eq 1; fi
 
 ## Isolated workspace checks
 
-Run the workspace's seven checks inside an isolated acceptance container:
+Run the standard CI suite inside an isolated acceptance container:
 
 ```sh
 cargo xtask ci --runtime podman
