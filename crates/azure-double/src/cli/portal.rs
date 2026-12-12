@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use azure_double_provider::{Host, Provider, usage_error};
 
+use crate::faults::Faults;
 use crate::management::Catalog;
 use crate::server::{self, Failure};
 
@@ -30,9 +31,10 @@ pub(super) fn run(
     mut args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
+    faults: Arc<Faults>,
 ) -> io::Result<ExitCode> {
     match args.next() {
-        Some(command) if command == "start" => return start(args, providers, catalog),
+        Some(command) if command == "start" => return start(args, providers, catalog, faults),
         Some(flag) if flag != "--help" => {
             return usage_error("Unknown portal command or option", &flag, HELP_COMMAND);
         }
@@ -53,6 +55,7 @@ fn start(
     mut args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
+    faults: Arc<Faults>,
 ) -> io::Result<ExitCode> {
     let mut port = 0;
     let mut json = false;
@@ -78,17 +81,23 @@ fn start(
         }
     }
 
-    let reported = server::run(&[(Host::Portal, port)], providers, catalog, |origins| {
-        let url = origins.get(Host::Portal).unwrap_or_default();
-        let line = if json {
-            format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
-        } else {
-            format!("Portal ready at {url} (press Ctrl+C to stop)\n")
-        };
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(line.as_bytes())?;
-        stdout.flush()
-    });
+    let reported = server::run(
+        &[(Host::Portal, port)],
+        providers,
+        catalog,
+        faults,
+        |origins| {
+            let url = origins.get(Host::Portal).unwrap_or_default();
+            let line = if json {
+                format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
+            } else {
+                format!("Portal ready at {url} (press Ctrl+C to stop)\n")
+            };
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(line.as_bytes())?;
+            stdout.flush()
+        },
+    );
     match reported {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(Failure::Bind { source, .. }) if source.kind() == io::ErrorKind::AddrInUse => {

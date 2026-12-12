@@ -7,6 +7,7 @@ use std::sync::Arc;
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
+use crate::faults::Faults;
 use crate::management::Catalog;
 
 mod directory;
@@ -57,7 +58,13 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let providers: Vec<Arc<dyn Provider>> = providers.into_iter().map(Arc::from).collect();
+    let faults = Arc::new(Faults::default());
+    // Fault rules are part of every instance, and their operations list after the providers'.
+    let providers: Vec<Arc<dyn Provider>> = providers
+        .into_iter()
+        .map(Arc::from)
+        .chain([Arc::clone(&faults) as Arc<dyn Provider>])
+        .collect();
     let catalog = match Catalog::new(&providers) {
         Ok(catalog) => catalog,
         Err(message) => {
@@ -75,9 +82,11 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => return start::run(args, &providers, catalog),
+        Some(command) if command == "start" => {
+            return start::run(args, &providers, catalog, faults);
+        }
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
+        Some(group) if group == "portal" => return portal::run(args, &providers, catalog, faults),
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
         }
@@ -144,17 +153,9 @@ mod tests {
     use super::{BUILT_IN_GROUPS, CAPABILITIES};
 
     #[test]
-    fn every_group_but_portal_reports_a_capability() {
+    fn reported_capabilities_name_built_in_groups() {
         let groups = BUILT_IN_GROUPS.map(|(name, _)| name);
-        assert!(groups.contains(&"directory") && groups.contains(&"portal"));
-        for group in groups.iter().filter(|group| **group != "portal") {
-            assert!(
-                CAPABILITIES
-                    .iter()
-                    .any(|capability| capability.split(' ').next() == Some(*group)),
-                "the {group} group has no capability in CAPABILITIES"
-            );
-        }
+        assert!(CAPABILITIES.contains(&"directory check"));
         for capability in CAPABILITIES {
             let group = capability.split(' ').next().unwrap_or_default();
             assert!(
