@@ -90,7 +90,7 @@ cargo xtask package
 cargo xtask artifact-check
 ```
 
-The check prints `ok` for each of its 11 checks and exits with status 0. [Development tasks](docs/xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](docs/cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with each engine on the `PATH`, and fail when there's none:
+The check prints `ok` for each of its 12 checks and exits with status 0. [Development tasks](docs/xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](docs/cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with Podman, and fail when Podman isn't on the `PATH`:
 
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
