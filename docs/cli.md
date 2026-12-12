@@ -220,7 +220,7 @@ The command serves the portal pages and scripts embedded in the executable. It r
 | `azure-double portal start --port <port>` | Bind the selected local port. Use `0` to let the operating system choose one. |
 | `azure-double portal start --output json` | Print one JSON readiness object containing `url` and `ready: true`. |
 
-The Portal navigation uses client-side history for the Overview and About pages, and direct requests to `/` and `/about` open the corresponding page. The live status view reads `GET /api/status`. That JSON response reports the running portal address, Azure Double package version, and available CLI capabilities. It contains no configuration values or credentials.
+Direct requests to `/` and `/about` open the Overview and About pages. The live status view reads `GET /api/status`. That JSON response reports the running portal address, Azure Double package version, and available CLI capabilities. It contains no configuration values or credentials.
 
 `GET` serves pages and built assets, and `HEAD` returns the same status and headers without the body. Unknown paths return `404`; other methods return `405` with `Allow: GET, HEAD`. If a selected port is already in use, the command prints an actionable error to standard error and exits with status `1`. The [Portal guide](portal.md) describes the pages and status view.
 
