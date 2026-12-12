@@ -3,6 +3,7 @@
 use super::Run;
 use crate::run::record::{Cause, Ending, Followup, Invocation, Record, Status};
 use std::{
+    env,
     fmt::Write as _,
     path::Path,
     process::{Command, Stdio},
@@ -169,9 +170,12 @@ fn starts(command: &[String]) -> bool {
     })
 }
 
-/// Each command on a line of its own. A pull request description is public, so the arguments
-/// after the dispatch program, which can hold a token, are counted and not shown.
+/// Each command as a reviewer reads it. A pull request description is public, so the program is
+/// shown by its name, a path under the home directory starts with `~`, and the arguments after
+/// the dispatch program, which can hold a token, are counted and not shown.
 fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
+    let home = env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+    let home = home.filter(|home| home.trim_end_matches(['/', '\\']).len() > 1);
     let _ = writeln!(text, "{title}\n\n```text");
     for invocation in invocations {
         let command = &invocation.command;
@@ -179,7 +183,15 @@ fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
             .iter()
             .position(|arg| arg == "--")
             .map_or(command.len(), |split| (split + 2).min(command.len()));
-        let mut line: Vec<String> = command[..end].iter().map(|arg| quoted(arg)).collect();
+        let mut line: Vec<String> = command[..end]
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| match (index, &home) {
+                (0, _) => quoted(&program(arg)),
+                (_, Some(home)) => quoted(&homed(arg, home)),
+                (_, None) => quoted(arg),
+            })
+            .collect();
         match command.len() - end {
             0 => {}
             1 => line.push("(1 argument not shown)".to_owned()),
@@ -188,6 +200,32 @@ fn commands(text: &mut String, title: &str, invocations: &[Invocation]) {
         let _ = writeln!(text, "{}", line.join(" "));
     }
     text.push_str("```\n\n");
+}
+
+/// The program's name without its directory or extension, such as `runner`.
+fn program(arg: &str) -> String {
+    Path::new(arg)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(arg)
+        .to_owned()
+}
+
+/// `arg` with each `home` that begins a path replaced by `~`. A longer name that only starts
+/// the same way, such as a sibling directory, stays as written.
+fn homed(arg: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    let mut shown = String::new();
+    let mut rest = arg;
+    while let Some(at) = rest.find(home) {
+        let after = &rest[at + home.len()..];
+        let whole = after.is_empty() || after.starts_with(['/', '\\']);
+        shown.push_str(&rest[..at]);
+        shown.push_str(if whole { "~" } else { home });
+        rest = after;
+    }
+    shown.push_str(rest);
+    shown
 }
 
 /// An argument for one line of code: in double quotes when it is empty or has whitespace, a

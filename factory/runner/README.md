@@ -199,6 +199,6 @@ Actions after the run ended:
    - Commit: FULL-COMMIT-ID
 ````
 
-The summary prints each command as given, including any absolute paths, so start runs with the paths you're willing to publish. It shows the dispatch program that follows `--` but not the arguments forwarded to it, which can hold a token; it counts them instead, as `(2 arguments not shown)`. A run whose runner is still working also reads as interrupted or not finished, so print the summary after the runner exits.
+The record keeps each command exactly as given. The summary is meant for a public description, so it shows the program by its name and writes your home directory as `~`. Other absolute paths, such as a temporary directory, appear as given, so check the summary before you paste it. It shows the dispatch program that follows `--` but not the arguments forwarded to it, which can hold a token; it counts them instead, as `(2 arguments not shown)`. A run whose runner is still working also reads as interrupted or not finished, so print the summary after the runner exits.
 
 Run `cargo test --locked -p factory-runner --test run --test dispatch` to check the record, the transitions, `run`, and the summary. The `dispatch` tests use their own binary as a scripted dispatch program.
