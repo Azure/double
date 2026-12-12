@@ -28,6 +28,17 @@ const LIST: &str = "host-name-list";
 /// The path of the `host name list` operation, under the management prefix.
 pub(crate) const PATH: &str = "/host-names";
 
+/// The host names that released clients have built in for the services with one public name each,
+/// in the order [`list`] gives them: Azure Resource Manager, the sign-in authority, and Microsoft
+/// Graph, as the Azure public cloud names them (`az cloud show --name AzureCloud`). Key Vault has a
+/// name for each vault, which only a running instance can list. `azure-double hosts apply` points
+/// these names at this machine before the first start, when no instance answers to list its names.
+pub(crate) const BUILT_IN: [&str; 3] = [
+    "management.azure.com",
+    "login.microsoftonline.com",
+    "graph.microsoft.com",
+];
+
 const NAME: Field = Field {
     name: "name",
     kind: Kind::Text,

@@ -13,19 +13,32 @@ use std::process::{self, Command, Output};
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 const TARGET: &str = "x86_64-unknown-linux-gnu";
 const LABEL: &str = "org.azure.double.run";
-const CHECKS: [&str; 12] = [
+const CHECKS: [&str; 25] = [
     "environment",
     "archive",
     "install-refused",
+    "install-usage",
     "install",
+    "install-declined",
+    "install-yes-refused",
     "install-damaged",
     "install-root",
+    "install-root-unpermitted",
+    "install-root-accepted",
+    "install-root-yes",
+    "install-root-again",
+    "install-root-set-up",
+    "install-root-unused-names",
     "version",
     "help",
     "unknown-command",
     "headless",
     "portal",
     "start",
+    "uninstall-refused",
+    "uninstall-root",
+    "install-root-no-names",
+    "uninstall",
 ];
 
 fn workspace() -> PathBuf {

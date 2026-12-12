@@ -35,9 +35,37 @@ const ENDPOINTS: [(&str, u16); 5] = [
     ("graph", 7403),
     ("keyVault", 7404),
 ];
-const CHECKS: usize = 12;
+const CHECKS: usize = 25;
 /// A path that no Azure service API uses, so no provider route serves it.
 const UNROUTED: &str = "azure-double-artifact-check/unrouted";
+/// The first port Linux lets every program listen on, as it is on a host. The check sets it, since
+/// an engine's settings can lower it in the container, as Docker's defaults do to 0, which would
+/// hide the port permission the installer gives.
+const UNPRIVILEGED_PORT_START: &str = "1024";
+/// The hosts file as the container started, which the checks compare `/etc/hosts` with.
+const ORIGINAL_HOSTS: &str = "/var/tmp/hosts.original";
+/// The block `azure-double hosts apply` writes before the first start: the host names released
+/// clients have built in for Azure Resource Manager, the sign-in authority, and Microsoft Graph.
+const BLOCK: &str = "# BEGIN azure-double hosts\n\
+    # Written by azure-double hosts apply. Run azure-double hosts remove to take it out.\n\
+    127.0.0.1 management.azure.com\n\
+    127.0.0.1 login.microsoftonline.com\n\
+    127.0.0.1 graph.microsoft.com\n\
+    # END azure-double hosts\n";
+/// What `azure-double hosts show` says after the change when a person runs it. Before the
+/// question, the installer is about to make the change itself, so it doesn't say this.
+const SHOW_ONLY: &str = "This only shows the change.";
+/// The file capabilities that let a program listen on ports below 1024, as `getcap` prints them.
+const PORT_PERMISSION: &str = "cap_net_bind_service=ep";
+/// What the installer says, in place of the question, when `azure-double hosts apply` would
+/// change nothing because the change is already in place.
+const SET_UP: &str = "Name resolution is already set up: /etc/hosts has the entries Azure Double needs, and 'azure-double hosts apply' would change nothing.";
+/// What `azure-double hosts show` says while an instance runs whose listeners name no host, and
+/// the hosts file has no block.
+const NO_NAMES: &str = "Azure Double lists no host names, because every listener uses localhost or an IP address, and the hosts file has no Azure Double block. Nothing to change.";
+/// What the installer says, in place of the question, when `azure-double hosts apply` would add
+/// nothing and only take out entries that the running instance doesn't use. The entries follow.
+const UNUSED: &str = "Name resolution needs nothing added for the Azure Double running now, so the installer leaves /etc/hosts as it is. That Azure Double doesn't use these entries, and 'azure-double hosts apply' would take them out while it runs:";
 
 type Check = Result<(), String>;
 
@@ -223,13 +251,10 @@ impl Run {
     }
 }
 
-/// Starts the container and runs each check. Returns the number of checks that failed.
-fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
-    // The base image is pulled by digest only when it is missing. A run never removes it.
-    if !run.engine(&["image", "inspect", IMAGE])?.status.success() {
-        run.engine_ok(&["pull", IMAGE])?;
-    }
-    let container = format!("double-{}-artifact", run.id);
+/// Starts a container of the base image named `double-<run>-<role>`, with no network, where Linux
+/// lets every program listen on ports from `port_start` up, and adds the `dev` account to it.
+fn container(run: &mut Run, role: &str, port_start: &str) -> Result<String, Box<dyn Error>> {
+    let container = format!("double-{}-{role}", run.id);
     run.record(&container)?;
     let label = format!("{LABEL}={}", run.id);
     run.engine_ok(&[
@@ -241,30 +266,76 @@ fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
         &label,
         "--network",
         "none",
+        "--sysctl",
+        &format!("net.ipv4.ip_unprivileged_port_start={port_start}"),
         "--pull=never",
         IMAGE,
         "sleep",
         "infinity",
     ])?;
-    let target = Target {
+    Target {
         engine: run.engine,
         container: &container,
+    }
+    .add_dev()?;
+    Ok(container)
+}
+
+/// Starts the containers and runs each check. Returns the number of checks that failed.
+fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
+    // The base image is pulled by digest only when it is missing. A run never removes it.
+    if !run.engine(&["image", "inspect", IMAGE])?.status.success() {
+        run.engine_ok(&["pull", IMAGE])?;
+    }
+    let main = container(run, "artifact", UNPRIVILEGED_PORT_START)?;
+    // A second machine where every program may listen on port 443, as in a container that
+    // Docker starts with its defaults, so the program needs no port permission.
+    let open = container(run, "open-ports", "0")?;
+    let target = Target {
+        engine: run.engine,
+        container: &main,
     };
-    target.add_dev()?;
+    let open = Target {
+        engine: run.engine,
+        container: &open,
+    };
 
     let checks: [(&str, &dyn Fn() -> Check); CHECKS] = [
         ("environment", &|| target.environment()),
         ("archive", &|| target.archive(release)),
         ("install-refused", &|| target.install_refused(release)),
+        ("install-usage", &|| target.install_usage(release)),
         ("install", &|| target.install(release)),
+        ("install-declined", &|| target.install_declined(release)),
+        ("install-yes-refused", &|| {
+            target.install_yes_refused(release)
+        }),
         ("install-damaged", &|| target.install_damaged(release)),
         ("install-root", &|| target.install_root(release)),
+        ("install-root-unpermitted", &|| {
+            target.install_root_unpermitted(release)
+        }),
+        ("install-root-accepted", &|| {
+            target.install_root_accepted(release)
+        }),
+        ("install-root-yes", &|| target.install_root_yes(release)),
+        ("install-root-again", &|| target.install_root_again(release)),
+        ("install-root-set-up", &|| open.install_root_set_up(release)),
+        ("install-root-unused-names", &|| {
+            open.install_root_unused_names(release)
+        }),
         ("version", &|| target.version(&release.version)),
         ("help", &|| target.help()),
         ("unknown-command", &|| target.unknown_command()),
         ("headless", &|| target.headless()),
         ("portal", &|| target.portal()),
         ("start", &|| target.start(&release.version)),
+        ("uninstall-refused", &|| target.uninstall_refused(release)),
+        ("uninstall-root", &|| target.uninstall_root(release)),
+        ("install-root-no-names", &|| {
+            target.install_root_no_names(release)
+        }),
+        ("uninstall", &|| target.uninstall(release)),
     ];
     let mut failed = 0;
     let mut stdout = io::stdout().lock();
@@ -283,6 +354,46 @@ fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// The program the installer installs as root.
+const ROOT_PROGRAM: &str = "/usr/local/bin/azure-double";
+
+/// The program the installer installs as `dev`.
+fn dev_program() -> String {
+    format!("{HOME}/.local/bin/{PACKAGE}")
+}
+
+/// [`dev_program`] quoted for a shell, as the installer and `azure-double hosts` print it.
+fn dev_program_quoted() -> String {
+    format!("'{}'", dev_program())
+}
+
+/// The line the installer ends with when it doesn't point the host names at Azure Double, where
+/// `program` runs the CLI: `azure-double` as root. As another user, `program` is the quoted path,
+/// and the image has no sudo, so the installer says to run it as the root user.
+fn later(program: &str) -> String {
+    let how = if program == PACKAGE {
+        "run:"
+    } else {
+        "run as the root user:"
+    };
+    format!("To point Azure's host names at Azure Double later, {how} {program} hosts apply")
+}
+
+/// The line the installer ends with as root when it pointed the host names at Azure Double.
+fn undo() -> String {
+    format!("To undo this, run: {PACKAGE} hosts remove")
+}
+
+/// The line after [`SET_UP`] as root.
+fn undo_set_up() -> String {
+    format!("To undo it, run: {PACKAGE} hosts remove")
+}
+
+/// The line after [`UNUSED`] and its entries as root.
+fn undo_unused() -> String {
+    format!("To undo the setup, run: {PACKAGE} hosts remove")
 }
 
 fn describe(output: &Output) -> String {
@@ -316,14 +427,18 @@ struct Response {
 }
 
 impl Target<'_> {
+    /// The working directory and the `HOME` setting for `user`.
+    fn account(user: &str) -> (&'static str, &'static str) {
+        if user == "root" {
+            ("/", "HOME=/root")
+        } else {
+            (HOME, "HOME=/home/dev")
+        }
+    }
+
     /// Runs `args` in the container as `user`, with the engine's default `PATH`.
     fn exec_as(&self, user: &str, args: &[&str]) -> Result<Output, String> {
-        let workdir = if user == "root" { "/" } else { HOME };
-        let home = if user == "root" {
-            "HOME=/root"
-        } else {
-            "HOME=/home/dev"
-        };
+        let (workdir, home) = Self::account(user);
         Command::new(self.engine)
             .args(["exec", "--user", user, "--workdir", workdir, "--env", home])
             .arg(self.container)
@@ -340,8 +455,124 @@ impl Target<'_> {
         self.exec_as("dev", &all)
     }
 
-    /// Adds the `dev` account, with a home directory copied from `/etc/skel`. The image has no
-    /// `useradd`, so the check writes the account entries directly.
+    /// Runs `script` as root in a login shell.
+    fn root(&self, script: &str, args: &[&str]) -> Result<Output, String> {
+        let mut all = vec!["bash", "-l", "-c", script, "bash"];
+        all.extend_from_slice(args);
+        self.exec_as("root", &all)
+    }
+
+    /// Runs `script` as `user` in a login shell on a terminal, as a person at the machine would,
+    /// and types `input` into it. The terminal merges standard error into standard output, which
+    /// this returns with `\n` line endings, and echoes `input` where the terminal receives it,
+    /// which can be before the script asks for it.
+    fn terminal(
+        &self,
+        user: &str,
+        script: &str,
+        args: &[&str],
+        input: &str,
+    ) -> Result<Output, String> {
+        let (workdir, home) = Self::account(user);
+        let mut child = Command::new(self.engine)
+            .args(["exec", "--interactive", "--tty", "--user", user])
+            .args(["--workdir", workdir, "--env", home])
+            .args([self.container, "bash", "-l", "-c", script, "bash"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("could not start {}: {error}", self.engine))?;
+        let mut stdin = child.stdin.take().ok_or("no standard input")?;
+        stdin
+            .write_all(input.as_bytes())
+            .map_err(|error| error.to_string())?;
+        drop(stdin);
+        let mut output = child
+            .wait_with_output()
+            .map_err(|error| error.to_string())?;
+        output.stdout = text(&output.stdout).replace("\r\n", "\n").into_bytes();
+        Ok(output)
+    }
+
+    /// The system's hosts file, and the hosts file as the container started.
+    fn hosts(&self) -> Result<(String, String), String> {
+        let output = self.root(
+            "cat /etc/hosts && printf '\\0' && cat \"$1\"",
+            &[ORIGINAL_HOSTS],
+        )?;
+        expect(
+            output.status.success(),
+            "reading /etc/hosts failed",
+            &output,
+        )?;
+        let both = text(&output.stdout);
+        let (now, original) = both
+            .split_once('\0')
+            .ok_or_else(|| format!("unexpected output reading /etc/hosts: {both:?}"))?;
+        Ok((now.to_owned(), original.to_owned()))
+    }
+
+    /// Checks that `/etc/hosts` is byte for byte as the container started.
+    fn hosts_unchanged(&self, after: &str) -> Check {
+        let (now, original) = self.hosts()?;
+        if now == original {
+            Ok(())
+        } else {
+            Err(format!(
+                "{after}, /etc/hosts is {now:?}, not as it was: {original:?}"
+            ))
+        }
+    }
+
+    /// Checks that `/etc/hosts` is as the container started, followed by [`BLOCK`].
+    fn hosts_have_the_block(&self, after: &str) -> Check {
+        let (now, original) = self.hosts()?;
+        if now == format!("{original}{BLOCK}") {
+            Ok(())
+        } else {
+            Err(format!(
+                "{after}, /etc/hosts is {now:?}, not {original:?} followed by {BLOCK:?}"
+            ))
+        }
+    }
+
+    /// The file capabilities of `program`, as `getcap` prints them, or an empty string when it
+    /// has none.
+    fn capabilities(&self, program: &str) -> Result<String, String> {
+        let output = self.root(
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin getcap \"$1\"",
+            &[program],
+        )?;
+        expect(
+            output.status.success(),
+            &format!("getcap {program} failed"),
+            &output,
+        )?;
+        Ok(text(&output.stdout)
+            .trim()
+            .strip_prefix(program)
+            .unwrap_or_default()
+            .trim()
+            .to_owned())
+    }
+
+    /// Checks that `program` has the file capabilities `expected`.
+    fn capabilities_are(&self, program: &str, expected: &str, after: &str) -> Check {
+        let held = self.capabilities(program)?;
+        if held == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "{after}, {program} has the file capabilities {held:?}, not {expected:?}"
+            ))
+        }
+    }
+
+    /// Adds the `dev` account, with a home directory copied from `/etc/skel`, and keeps a copy of
+    /// the hosts file as it is. The image has no `useradd`, so the check writes the account
+    /// entries directly.
     fn add_dev(&self) -> Result<(), String> {
         let output = self.exec_as(
             "root",
@@ -350,7 +581,10 @@ impl Target<'_> {
                 "-c",
                 "echo 'dev:x:1000:1000::/home/dev:/bin/bash' >> /etc/passwd && \
                  echo 'dev:x:1000:' >> /etc/group && \
-                 cp -R /etc/skel /home/dev && chown -R 1000:1000 /home/dev",
+                 cp -R /etc/skel /home/dev && chown -R 1000:1000 /home/dev && \
+                 cp /etc/hosts \"$1\"",
+                "sh",
+                ORIGINAL_HOSTS,
             ],
         )?;
         expect(output.status.success(), "adding dev failed", &output)
@@ -396,6 +630,15 @@ impl Target<'_> {
             tools.stdout.is_empty(),
             "a compiler or an archive tool is installed",
             &tools,
+        )?;
+        // The refusal checks need an image without sudo, as the pinned image is.
+        let sudo = self.login("command -v sudo || true", &[])?;
+        expect(sudo.stdout.is_empty(), "sudo is installed", &sudo)?;
+        let ports = self.login("cat /proc/sys/net/ipv4/ip_unprivileged_port_start", &[])?;
+        expect(
+            text(&ports.stdout) == format!("{UNPRIVILEGED_PORT_START}\n"),
+            &format!("ports below {UNPRIVILEGED_PORT_START} are not reserved, as on a host"),
+            &ports,
         )?;
         // Any Unix socket under /run could be an engine API, so none may exist.
         let sockets = self.login(
@@ -445,7 +688,9 @@ impl Target<'_> {
         )
     }
 
-    /// The documented command, then the CLI in the same shell with no other step.
+    /// The documented command, then the CLI in the same shell with no other step. Without a
+    /// terminal, the installer asks nothing, changes nothing else, and prints the command that
+    /// points the host names at Azure Double later.
     fn install(&self, release: &Release) -> Check {
         let output = self.login(
             "sh \"$1\" && azure-double --version && command -v azure-double && \
@@ -453,16 +698,146 @@ impl Target<'_> {
             &[release.installer()],
         )?;
         let version = &release.version;
+        let later = later(&dev_program_quoted());
         expect(
             output.status.success()
                 && text(&output.stdout)
                     == format!(
                         "Installed {PACKAGE} {version} in {HOME}/.local/bin/{PACKAGE}.\n\
+                         {later}\n\
                          {PACKAGE} {version}\n{HOME}/.local/bin/{PACKAGE}\n\
                          LICENSE\nTHIRD-PARTY-NOTICES.txt\n"
                     ),
             "sh <installer> did not install azure-double on dev's PATH",
             &output,
+        )?;
+        self.hosts_unchanged("after an install without a terminal")?;
+        self.capabilities_are(&dev_program(), "", "after an install without a terminal")
+    }
+
+    /// A wrong option, or `--uninstall` with another option, changes nothing and shows the
+    /// usage on standard error with exit status 2. `--help` shows the options.
+    fn install_usage(&self, release: &Release) -> Check {
+        let installer = release.installer();
+        let usage = format!("Usage: sh {installer} [--name-resolution yes|no] [--uninstall]");
+        for args in [
+            &["--name-resolution", "maybe"][..],
+            &["--name-resolution"],
+            &["--bogus"],
+            &["--name-resolution", "yes", "--name-resolution", "no"],
+            &["--uninstall", "--name-resolution", "no"],
+        ] {
+            let output = self.login("sh \"$@\"", &[&[installer][..], args].concat())?;
+            let stderr = text(&output.stderr);
+            expect(
+                output.status.code() == Some(2)
+                    && output.stdout.is_empty()
+                    && stderr.contains("so nothing changed.")
+                    && stderr.ends_with(&format!("{usage}\n")),
+                &format!("sh <installer> {args:?} did not refuse with the usage and exit 2"),
+                &output,
+            )?;
+        }
+        let help = self.login("sh \"$1\" --help", &[installer])?;
+        let stdout = text(&help.stdout);
+        expect(
+            help.status.success()
+                && help.stderr.is_empty()
+                && stdout.starts_with(&format!("{usage}\n"))
+                && stdout.contains("--name-resolution yes")
+                && stdout.contains("--name-resolution no")
+                && stdout.contains("--uninstall"),
+            "sh <installer> --help did not show the options with exit 0",
+            &help,
+        )?;
+        let left = self.login("ls -A \"$HOME/.local\" 2>/dev/null || true", &[])?;
+        expect(
+            left.stdout.is_empty(),
+            "a refused option or --help installed files",
+            &left,
+        )?;
+        self.hosts_unchanged("after a refused option")
+    }
+
+    /// On a terminal, a user who can't make the change, without the root user or sudo, isn't
+    /// asked and gets the command to run as root. As root, the installer shows the change, says
+    /// that Azure becomes unreachable at the names, and asks. Answering no changes nothing else,
+    /// and the installer prints only the command for later.
+    fn install_declined(&self, release: &Release) -> Check {
+        let version = &release.version;
+        let unasked = self.terminal("dev", "sh \"$1\"", &[release.installer()], "")?;
+        expect(
+            unasked.status.success()
+                && text(&unasked.stdout)
+                    == format!(
+                        "Installed {PACKAGE} {version} in {HOME}/.local/bin/{PACKAGE}.\n{}\n",
+                        later(&dev_program_quoted())
+                    ),
+            "a user without the root user or sudo was asked, or not told what to run as root",
+            &unasked,
+        )?;
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.terminal("root", "sh \"$1\"", &[&installer], "n\n")?;
+        let stdout = text(&output.stdout);
+        let later = later(PACKAGE);
+        // After the question comes the echoed answer, unless the terminal echoed it before the
+        // question, and then only the command for later.
+        let after = stdout
+            .rsplit_once("[y/N] ")
+            .map(|(_, after)| after.strip_prefix("n\n").unwrap_or(after));
+        expect(
+            output.status.success()
+                && stdout.contains(&format!(
+                    "Installed {PACKAGE} {version} in /usr/local/bin/{PACKAGE}.\n"
+                ))
+                && stdout.contains(
+                    "+ 127.0.0.1 management.azure.com\n\
+                     + 127.0.0.1 login.microsoftonline.com\n\
+                     + 127.0.0.1 graph.microsoft.com\n",
+                )
+                && stdout.contains(&format!("+ {PORT_PERMISSION}"))
+                && stdout.contains(
+                    "the real Azure endpoints at these names are unreachable from this machine until",
+                )
+                && stdout.contains("Make this change now? [y/N] ")
+                && !stdout.contains(SHOW_ONLY)
+                && after == Some(format!("{later}\n").as_str()),
+            "answering n did not end with only the command for later",
+            &output,
+        )?;
+        self.hosts_unchanged("after answering n")?;
+        self.capabilities_are(ROOT_PROGRAM, "", "after answering n")
+    }
+
+    /// `--name-resolution yes` without the root user and without sudo installs the CLI, changes
+    /// nothing else, and says what to run as root.
+    fn install_yes_refused(&self, release: &Release) -> Check {
+        let output = self.login(
+            "sh \"$1\" --name-resolution yes; status=$?; azure-double --version; exit $status",
+            &[release.installer()],
+        )?;
+        let version = &release.version;
+        let stdout = text(&output.stdout);
+        let stderr = text(&output.stderr);
+        expect(
+            output.status.code() == Some(1)
+                && stdout.starts_with(&format!(
+                    "Installed {PACKAGE} {version} in {HOME}/.local/bin/{PACKAGE}.\n"
+                ))
+                && stdout.ends_with(&format!("{PACKAGE} {version}\n"))
+                && stderr.contains("sudo isn't installed")
+                && stderr.contains(&format!(
+                    "As the root user, run: {} hosts apply",
+                    dev_program_quoted()
+                )),
+            "--name-resolution yes without sudo did not refuse with the root command and a working CLI",
+            &output,
+        )?;
+        self.hosts_unchanged("after --name-resolution yes without sudo")?;
+        self.capabilities_are(
+            &dev_program(),
+            "",
+            "after --name-resolution yes without sudo",
         )
     }
 
@@ -508,17 +883,364 @@ impl Target<'_> {
             ],
         )?;
         let version = &release.version;
+        let later = later(PACKAGE);
         expect(
             output.status.success()
                 && text(&output.stdout)
                     == format!(
                         "Installed {PACKAGE} {version} in /usr/local/bin/{PACKAGE}.\n\
+                         {later}\n\
                          /usr/local/bin/{PACKAGE}\n{PACKAGE} {version}\n\
                          LICENSE\nTHIRD-PARTY-NOTICES.txt\n"
                     ),
             "sh <installer> as root did not install into /usr/local",
             &output,
+        )?;
+        self.hosts_unchanged("after an install as root without a terminal")?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            "",
+            "after an install as root without a terminal",
         )
+    }
+
+    /// As root without `CAP_SETFCAP`, the capability that changes a file's capabilities, which a
+    /// container can drop, `--name-resolution yes` can't give the program the port permission.
+    /// Before the first start, Azure Double can't listen on port 443 without it, so the change
+    /// leaves `/etc/hosts` and the program as they were. The installer says the CLI works and
+    /// names the commands that undo any part of the change and that make it later.
+    fn install_root_unpermitted(&self, release: &Release) -> Check {
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.root(
+            "/usr/sbin/capsh --drop=cap_setfcap -- -c 'sh \"$0\" --name-resolution yes' \"$1\"",
+            &[&installer],
+        )?;
+        let stderr = text(&output.stderr);
+        expect(
+            output.status.code() == Some(1)
+                && stderr.starts_with("AccessDenied: ")
+                && stderr.contains(&format!(
+                    "{PACKAGE} is installed and works, but the installer couldn't make the whole change, for the reason above.\n\
+                     If any part of the change was made, undo it with: {PACKAGE} hosts remove\n"
+                ))
+                && stderr.ends_with(&format!("{}\n", later(PACKAGE))),
+            "--name-resolution yes as root without CAP_SETFCAP did not refuse and name the commands that undo and retry",
+            &output,
+        )?;
+        self.hosts_unchanged("after --name-resolution yes without CAP_SETFCAP")?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            "",
+            "after --name-resolution yes without CAP_SETFCAP",
+        )
+    }
+
+    /// As root on a terminal, answering yes writes the block and gives the installed program the
+    /// port permission, as `azure-double hosts apply` does.
+    fn install_root_accepted(&self, release: &Release) -> Check {
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.terminal("root", "sh \"$1\"", &[&installer], "y\n")?;
+        let stdout = text(&output.stdout);
+        expect(
+            output.status.success()
+                && stdout.contains("+ 127.0.0.1 graph.microsoft.com\n")
+                && stdout.contains("Make this change now? [y/N] ")
+                && !stdout.contains(SHOW_ONLY)
+                && stdout.contains(&format!(
+                    "Gave {ROOT_PROGRAM} the permission to listen on ports below 1024."
+                ))
+                && stdout.contains("Wrote the Azure Double block in /etc/hosts.")
+                && stdout.ends_with(&format!("{}\n", undo())),
+            "answering y as root did not make the change and say how to undo it",
+            &output,
+        )?;
+        self.hosts_have_the_block("after answering y")?;
+        self.capabilities_are(ROOT_PROGRAM, PORT_PERMISSION, "after answering y")
+    }
+
+    /// As root, `--name-resolution yes` makes the change without asking. Installing again
+    /// replaces the program, which loses its port permission, and the change gives it back and
+    /// leaves one block.
+    fn install_root_yes(&self, release: &Release) -> Check {
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.root("sh \"$1\" --name-resolution yes", &[&installer])?;
+        let stdout = text(&output.stdout);
+        expect(
+            output.status.success()
+                && stdout.contains(&format!(
+                    "Gave {ROOT_PROGRAM} the permission to listen on ports below 1024."
+                ))
+                && stdout.ends_with(&format!("{}\n", undo())),
+            "--name-resolution yes as root did not give the permission back",
+            &output,
+        )?;
+        self.hosts_have_the_block("after --name-resolution yes")?;
+        self.capabilities_are(ROOT_PROGRAM, PORT_PERMISSION, "after --name-resolution yes")
+    }
+
+    /// Installing again on a terminal after the change replaces the program, which loses its port
+    /// permission, while `/etc/hosts` keeps the entries. Half the change is in place, so the
+    /// installer shows the half that's missing and asks, as on a first install, and answering yes
+    /// gives the permission back without writing `/etc/hosts`.
+    fn install_root_again(&self, release: &Release) -> Check {
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.terminal("root", "sh \"$1\"", &[&installer], "y\n")?;
+        let stdout = text(&output.stdout);
+        expect(
+            output.status.success()
+                && stdout.contains(
+                    "  127.0.0.1 management.azure.com\n\
+                     \x20 127.0.0.1 login.microsoftonline.com\n\
+                     \x20 127.0.0.1 graph.microsoft.com\n",
+                )
+                && stdout.contains(&format!("+ {PORT_PERMISSION}"))
+                && stdout.contains("Make this change now? [y/N] ")
+                && !stdout.contains(SET_UP)
+                && stdout.contains(&format!(
+                    "Gave {ROOT_PROGRAM} the permission to listen on ports below 1024."
+                ))
+                && !stdout.contains("Wrote the Azure Double block")
+                && stdout.ends_with(&format!("{}\n", undo())),
+            "installing again with the entries in place but no port permission did not ask and give the permission back",
+            &output,
+        )?;
+        self.hosts_have_the_block("after installing again and answering y")?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            PORT_PERMISSION,
+            "after installing again and answering y",
+        )
+    }
+
+    /// Where every program may listen on port 443, the program needs no port permission, so
+    /// `--name-resolution yes` makes the whole change by writing the block. Installing again on a
+    /// terminal then finds nothing to change: the installer doesn't ask, says that name
+    /// resolution is already set up, and names the command that undoes it.
+    fn install_root_set_up(&self, release: &Release) -> Check {
+        self.archive(release)?;
+        let installer = format!("{HOME}/{}", release.installer());
+        let first = self.root("sh \"$1\" --name-resolution yes", &[&installer])?;
+        let stdout = text(&first.stdout);
+        expect(
+            first.status.success()
+                && stdout.contains("Wrote the Azure Double block in /etc/hosts.")
+                && !stdout.contains("permission to listen")
+                && stdout.ends_with(&format!("{}\n", undo())),
+            "--name-resolution yes with port 443 open to every program did not write only the block",
+            &first,
+        )?;
+        self.hosts_have_the_block("after --name-resolution yes with port 443 open")?;
+        let version = &release.version;
+        // A wrong question would read this answer, and the terminal may echo it anywhere.
+        let again = self.terminal("root", "sh \"$1\"", &[&installer], "n\n")?;
+        let stdout = text(&again.stdout);
+        expect(
+            again.status.success()
+                && stdout.contains(&format!(
+                    "Installed {PACKAGE} {version} in /usr/local/bin/{PACKAGE}.\n"
+                ))
+                && stdout.contains(&format!("{SET_UP}\n{}\n", undo_set_up()))
+                && !stdout.contains("[y/N]")
+                && !stdout.contains("Hosts file:")
+                && !stdout.contains(&later(PACKAGE)),
+            "installing again with the change in place asked, or did not say that name resolution is set up",
+            &again,
+        )?;
+        self.hosts_have_the_block("after installing again with the change in place")?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            "",
+            "after installing again with the change in place",
+        )?;
+        // A line outside the block that maps a name elsewhere may win, so the installer still
+        // shows the warning that `hosts show` gives for it.
+        let added = self.root(
+            "printf '10.1.2.3 graph.microsoft.com\\n' >> /etc/hosts",
+            &[],
+        )?;
+        expect(
+            added.status.success(),
+            "could not add a line to /etc/hosts",
+            &added,
+        )?;
+        let conflict = self.terminal("root", "sh \"$1\"", &[&installer], "n\n")?;
+        let stdout = text(&conflict.stdout);
+        expect(
+            conflict.status.success()
+                && stdout.contains("Warning: line ")
+                && stdout.contains(
+                    " of /etc/hosts maps graph.microsoft.com to 10.1.2.3, outside the Azure Double block.",
+                )
+                && stdout.contains(&format!("{SET_UP}\n{}\n", undo_set_up()))
+                && !stdout.contains("[y/N]"),
+            "installing again with a conflicting line outside the block did not warn",
+            &conflict,
+        )
+    }
+
+    /// With the block in place, while an instance runs whose listeners name no host,
+    /// `hosts apply` would add nothing and only take the block's entries out, which isn't the
+    /// change the question offers. Installing again on a terminal doesn't ask, lists the entries
+    /// that instance doesn't use, names the command that undoes the setup, and leaves
+    /// `/etc/hosts` as it was.
+    fn install_root_unused_names(&self, release: &Release) -> Check {
+        let before = self.root("cat /etc/hosts", &[])?;
+        expect(
+            before.status.success(),
+            "could not read /etc/hosts",
+            &before,
+        )?;
+        if !text(&before.stdout).contains(BLOCK) {
+            return Err(format!(
+                "/etc/hosts lacks the block before installing again; {}",
+                describe(&before)
+            ));
+        }
+        let (pid, _, ready) = self.launch("unused-names", &["start", "--output", "json"])?;
+        let result = (|| {
+            if ready["ready"] != true {
+                return Err(format!("readiness line {ready} lacks ready: true"));
+            }
+            let installer = format!("{HOME}/{}", release.installer());
+            let output = self.terminal("root", "sh \"$1\"", &[&installer], "n\n")?;
+            let stdout = text(&output.stdout);
+            expect(
+                output.status.success()
+                    && stdout.contains(&format!(
+                        "{UNUSED}\n\
+                         - 127.0.0.1 management.azure.com\n\
+                         - 127.0.0.1 login.microsoftonline.com\n\
+                         - 127.0.0.1 graph.microsoft.com\n\
+                         {}\n",
+                        undo_unused()
+                    ))
+                    && !stdout.contains("[y/N]")
+                    && !stdout.contains("Hosts file:")
+                    && !stdout.contains(&later(PACKAGE)),
+                "installing again with the block in place, while an instance without host names runs, asked, or did not list the entries that instance doesn't use",
+                &output,
+            )?;
+            let after = self.root("cat /etc/hosts", &[])?;
+            expect(
+                after.status.success() && after.stdout == before.stdout,
+                "installing again while an instance without host names runs changed /etc/hosts",
+                &after,
+            )
+        })();
+        self.stopping("unused-names", &pid, result)
+    }
+
+    /// While an instance runs whose listeners name no host, `hosts apply` has no entry to write
+    /// and no port to give, so installing again on a terminal doesn't ask. Nothing is set up
+    /// either, so the installer says what `hosts show` says and prints the command for later.
+    fn install_root_no_names(&self, release: &Release) -> Check {
+        let (pid, _, ready) = self.launch("no-names", &["start", "--output", "json"])?;
+        let result = (|| {
+            if ready["ready"] != true {
+                return Err(format!("readiness line {ready} lacks ready: true"));
+            }
+            let installer = format!("{HOME}/{}", release.installer());
+            let output = self.terminal("root", "sh \"$1\"", &[&installer], "n\n")?;
+            let stdout = text(&output.stdout);
+            expect(
+                output.status.success()
+                    && stdout.contains(&format!(
+                        "Installed {PACKAGE} {} in /usr/local/bin/{PACKAGE}.\n",
+                        release.version
+                    ))
+                    && stdout.contains(&format!("{NO_NAMES}\n{}\n", later(PACKAGE)))
+                    && !stdout.contains("[y/N]")
+                    && !stdout.contains(SET_UP),
+                "installing again while an instance without host names runs asked, or did not say why nothing changes",
+                &output,
+            )?;
+            self.hosts_unchanged("after installing again with no host names to point")?;
+            self.capabilities_are(
+                ROOT_PROGRAM,
+                "",
+                "after installing again with no host names to point",
+            )?;
+            let removed = self.root("sh \"$1\" --uninstall", &[&installer])?;
+            expect(
+                removed.status.success(),
+                "--uninstall as root after installing again failed",
+                &removed,
+            )
+        })();
+        self.stopping("no-names", &pid, result)
+    }
+
+    /// `--uninstall` without the root user, while the block is in place and sudo isn't installed,
+    /// removes nothing and says what to run as root.
+    fn uninstall_refused(&self, release: &Release) -> Check {
+        let output = self.login(
+            "sh \"$1\" --uninstall; status=$?; azure-double --version; exit $status",
+            &[release.installer()],
+        )?;
+        let stderr = text(&output.stderr);
+        expect(
+            output.status.code() == Some(1)
+                && text(&output.stdout).ends_with(&format!("{PACKAGE} {}\n", release.version))
+                && stderr.contains("sudo isn't installed")
+                && stderr.contains("nothing was removed")
+                && stderr.contains(&format!(
+                    "As the root user, run: {} hosts remove",
+                    dev_program_quoted()
+                )),
+            "--uninstall without sudo did not refuse with the root command and keep the CLI",
+            &output,
+        )?;
+        self.hosts_have_the_block("after --uninstall without sudo")?;
+        self.capabilities_are(
+            ROOT_PROGRAM,
+            PORT_PERMISSION,
+            "after --uninstall without sudo",
+        )
+    }
+
+    /// As root, `--uninstall` takes the block out, which restores `/etc/hosts` byte for byte, and
+    /// removes the installed files.
+    fn uninstall_root(&self, release: &Release) -> Check {
+        let installer = format!("{HOME}/{}", release.installer());
+        let output = self.root(
+            "sh \"$1\" --uninstall && test ! -e /usr/local/bin/azure-double && \
+             test ! -e /usr/local/share/doc/azure-double && echo gone",
+            &[&installer],
+        )?;
+        let stdout = text(&output.stdout);
+        expect(
+            output.status.success()
+                && stdout.contains(&format!(
+                    "Took away the permission to listen on ports below 1024 from {ROOT_PROGRAM}."
+                ))
+                && stdout.contains("Removed the Azure Double block from /etc/hosts.")
+                && stdout.ends_with(&format!("Removed {PACKAGE} from /usr/local.\ngone\n")),
+            "--uninstall as root did not take the block out and remove the files",
+            &output,
+        )?;
+        self.hosts_unchanged("after --uninstall as root")
+    }
+
+    /// Without the block, `--uninstall` needs no privilege, and a second run finds nothing to
+    /// remove.
+    fn uninstall(&self, release: &Release) -> Check {
+        let output = self.login(
+            "sh \"$1\" --uninstall && sh \"$1\" --uninstall && \
+             test ! -e \"$HOME/.local/bin/azure-double\" && \
+             test ! -e \"$HOME/.local/share/doc/azure-double\" && echo gone",
+            &[release.installer()],
+        )?;
+        let stdout = text(&output.stdout);
+        expect(
+            output.status.success()
+                && stdout.contains(&format!("Removed {PACKAGE} from {HOME}/.local.\n"))
+                && stdout.ends_with(&format!(
+                    "{PACKAGE} is not installed in {HOME}/.local, so there is nothing to remove.\ngone\n"
+                )),
+            "--uninstall did not remove dev's files, or a second run did not find nothing to remove",
+            &output,
+        )?;
+        self.hosts_unchanged("after --uninstall")
     }
 
     fn version(&self, version: &str) -> Check {
