@@ -50,6 +50,7 @@ These changes are waiting for the next release.
 - The `prompts` check holds each service-build step's output to its schema and to the rules its prompt states. Select-scope records, for each experience users test, whether Azure Double emulates it, a local runtime or an official emulator serves it, or it's left out. ([#80](https://github.com/Azure/double/pull/80) by [@nihaue](https://github.com/nihaue))
 - `factory/checks/acceptance` runs a suite's released clients, unchanged and with no external network, against a packaged service, and passes only when every required scenario passes. ([#81](https://github.com/Azure/double/pull/81) by [@nihaue](https://github.com/nihaue))
 - Under step contract 2, each implemented scenario names its own tests, which must pass against the service and fail against a control product that closes every connection. Every in-scope operation and experience needs a scenario or an exclusion with its source. ([#82](https://github.com/Azure/double/pull/82) by [@nihaue](https://github.com/nihaue))
+- A service-build run records an operation or a request that another emulated service provides, instead of implementing it. The service registry, `docs/services/services.yaml`, names the services a run can point to. ([#83](https://github.com/Azure/double/pull/83) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
