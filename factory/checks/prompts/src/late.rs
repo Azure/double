@@ -45,6 +45,9 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
             ));
         }
         let implemented = text(entry, "status") == "implemented";
+        if !implemented && text(entry, "reason").trim().is_empty() {
+            defects.push(defect("reason-missing", id));
+        }
         if locked(case) && !implemented && !reviewed(id) {
             defects.push(defect("locked-not-implemented", id));
         }
