@@ -25,6 +25,9 @@ allow = [
     # Offered with MIT by serde, serde_json, toml, and most other dependencies.
     # It is permissive and includes a patent grant.
     "Apache-2.0",
+    # Required by unicode-ident, beside MIT or Apache-2.0, for its tables derived
+    # from the Unicode Character Database. serde's derive macros depend on it.
+    "Unicode-3.0",
 ]
 
 [bans]
