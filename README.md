@@ -22,7 +22,7 @@ The [documentation overview](docs/overview.md) explains the emulators and the fa
 
 ## Project status
 
-The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output. A running Azure Double has a management API on its portal listener. Each management operation is one HTTP request, which an `azure-double <noun> <verb>` command, a script, or a portal page sends the same way, such as `azure-double tenant import` to load a Microsoft Entra tenant. [Manage Azure Double](docs/management.md) describes how a person or an agent uses it.
+The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output. A running Azure Double has a management API on its portal listener. Each management operation is one HTTP request, which an `azure-double <noun> <verb>` command, a script, or a portal page sends the same way, such as `azure-double tenant import` to load a Microsoft Entra tenant and `azure-double fault set` to make Microsoft Graph answer `429 Too Many Requests`. [Manage Azure Double](docs/management.md) describes how a person or an agent uses it.
 
 ## Releases and coverage
 
@@ -50,7 +50,7 @@ The planned implementation uses this stack:
 - [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
 - A [Dev Container](https://containers.dev/) based on Azure Linux 4 is the planned development environment for building Azure Double and running the complete local end-to-end experience.
 - [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](docs/design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
-- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider and the shared Microsoft Entra tenant store in `azure-double-directory` keep their data in it. The [state store experiment](docs/design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
+- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state store experiment](docs/design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
 - [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](docs/design/certificates.md) describes them.
 
 ## Contributing
