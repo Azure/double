@@ -65,13 +65,15 @@ steps:
     after_interruption: { mode: rerun }
 
   # 4. Build the fake against the locked scenarios. A wrong expectation holds for scenario
-  # review; the build never edits an expectation.
+  # review; the build never edits an expectation. The build changes only its service's paths in
+  # docs/services/services.yaml and the shared files each `--shared` gives: files every service
+  # build may change. Add a shared file here as another `--shared, <path>` pair.
   - id: build-the-fake
     kind: agent
     agent: Rowan
     inputs: [write-and-validate-scenarios, discover-behavior, target-base]
     output_schema: schemas/build.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "2", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "4", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock]
     transitions:
       success: check-and-repair
       failure: build-the-fake

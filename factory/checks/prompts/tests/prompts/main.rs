@@ -18,6 +18,7 @@ mod coverage;
 mod early;
 mod external;
 mod late;
+mod owned;
 mod proof;
 mod providers;
 mod stand_in;
@@ -248,6 +249,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "provider_must_be_registered",
         providers::provider_must_be_registered,
+    ),
+    (
+        "build_changes_only_its_service_files",
+        owned::build_changes_only_its_service_files,
+    ),
+    (
+        "build_within_its_service_files_passes",
+        owned::build_within_its_service_files_passes,
+    ),
+    (
+        "earlier_contract_skips_the_path_check",
+        owned::earlier_contract_skips_the_path_check,
     ),
     (
         "implemented_claim_names_its_test",

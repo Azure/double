@@ -1,19 +1,51 @@
 //! The service registry, `docs/services/services.yaml`: each service a step output can give as
 //! a provider, by its short name, its name, and the other names step outputs use for it. A
 //! `provided_by` must resolve to a registered service, so every run refers to the provider the
-//! same way.
+//! same way. Each service also lists the paths its own code, documentation, and tests occupy:
+//! the paths a build of that service may change.
 use std::{fs, path::Path};
 use yaml_rust2::YamlLoader;
 
-/// One registered service: its short name and every form that refers to it, trimmed and lower case.
+/// One registered service: its short name, every form that refers to it, trimmed and lower
+/// case, and the path patterns its files occupy.
 struct Service {
     short: String,
     forms: Vec<String>,
+    paths: Vec<String>,
 }
 
 /// The services the registry lists.
 pub(crate) struct Registry {
     services: Vec<Service>,
+}
+
+/// Whether `pattern` is a repository-relative path pattern: an exact file path, or a directory
+/// followed by `/**` for every file under it. No other wildcard is accepted.
+pub(crate) fn pattern(pattern: &str) -> Result<(), String> {
+    let exact = pattern.strip_suffix("/**").unwrap_or(pattern);
+    let valid = !exact.is_empty()
+        && !exact.contains(['*', '\\', '?', '['])
+        && !exact.starts_with('/')
+        && exact
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..");
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{pattern}` isn't a repository-relative file path or `<directory>/**`"
+        ))
+    }
+}
+
+/// Whether `path`, relative to the repository and separated by `/`, matches `pattern`.
+pub(crate) fn matches(pattern: &str, path: &str) -> bool {
+    match pattern.strip_suffix("/**") {
+        Some(directory) => path
+            .strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/')),
+        None => path == pattern,
+    }
 }
 
 /// `name` in the form registry entries are compared in.
@@ -50,9 +82,18 @@ impl Registry {
                 .chain(aliases.iter().filter_map(|alias| alias.as_str()))
                 .map(folded)
                 .collect();
+            let mut paths = Vec::new();
+            for path in entry["paths"].as_vec().map_or(&[][..], Vec::as_slice) {
+                let path = path
+                    .as_str()
+                    .ok_or_else(|| format!("{}: {short}: a path is text", file.display()))?;
+                pattern(path).map_err(|error| format!("{}: {short}: {error}", file.display()))?;
+                paths.push(path.to_owned());
+            }
             services.push(Service {
                 short: short.trim().to_owned(),
                 forms,
+                paths,
             });
         }
         Ok(Self { services })
@@ -90,6 +131,14 @@ impl Registry {
             })
             .max_by_key(|(length, _)| *length)
             .map(|(_, short)| short)
+    }
+
+    /// The path patterns the service with short name `short` occupies.
+    pub(crate) fn paths(&self, short: &str) -> &[String] {
+        self.services
+            .iter()
+            .find(|service| service.short == short)
+            .map_or(&[], |service| service.paths.as_slice())
     }
 
     /// Whether `provider` refers to the service a run's `service` text describes.

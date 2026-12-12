@@ -4,25 +4,61 @@
 # check accepts `short`, `name`, or an alias, trimmed and compared without regard to case, and
 # nothing else: a name that isn't listed here is unregistered. `aliases` lists, explicitly,
 # other names that step outputs already use for the service. `source` is Microsoft's public page
-# for the service.
+# for the service. `paths` lists where the service's own code, documentation, and tests live:
+# the files a build of the service may change, beside the shared files the service-build
+# workflow passes to the build-the-fake check as `--shared`. Each path is relative to the
+# repository: a file, or a directory followed by `/**` for every file under it.
 services:
   - short: entra
     name: Microsoft Entra ID
     source: https://learn.microsoft.com/en-us/entra/fundamentals/what-is-entra
     aliases: [Microsoft Entra ID authority emulator]
+    paths:
+      - crates/azure-double/src/entra.rs
+      - crates/azure-double/src/entra/**
+      - docs/services/entra.md
+      - docs/services/images/entra/**
+      - tests/acceptance/entra/**
   - short: graph
     name: Microsoft Graph
     source: https://learn.microsoft.com/en-us/graph/overview
     aliases: [Microsoft Graph emulator]
+    paths:
+      - crates/azure-double/src/graph.rs
+      - crates/azure-double/src/graph/**
+      - docs/graph.md
+      - docs/services/graph.md
+      - docs/services/images/graph/**
+      - tests/acceptance/graph/**
   - short: arm
     name: Azure Resource Manager
     source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview
     aliases: []
+    paths:
+      - crates/azure-double/src/arm.rs
+      - crates/azure-double/src/arm/**
+      - docs/services/arm.md
+      - docs/services/images/arm/**
+      - tests/acceptance/arm/**
   - short: key-vault
     name: Azure Key Vault
     source: https://learn.microsoft.com/en-us/azure/key-vault/general/overview
     aliases: [Azure Key Vault emulator]
+    paths:
+      - crates/azure-double/src/key_vault.rs
+      - crates/azure-double/src/key_vault/**
+      - docs/services/key-vault.md
+      - docs/services/images/key-vault/**
+      - tests/acceptance/key-vault/**
   - short: managed-identity
     name: Managed identities for Azure resources
     source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview
     aliases: []
+    paths:
+      - crates/azure-double/src/managed_identity.rs
+      - crates/azure-double/src/managed_identity/**
+      - crates/azure-double/src/cli/start/managed_identity.rs
+      - crates/azure-double/tests/managed_identity.rs
+      - docs/services/managed-identity.md
+      - docs/services/images/managed-identity/**
+      - tests/acceptance/managed-identity/**
