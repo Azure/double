@@ -19,6 +19,7 @@ mod early;
 mod external;
 mod late;
 mod proof;
+mod providers;
 mod stand_in;
 mod support;
 mod walk;
@@ -147,6 +148,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "other_service_operation_needs_no_scenario",
         external::other_service_operation_needs_no_scenario,
+    ),
+    (
+        "own_request_to_another_service_is_a_dependency",
+        providers::own_request_to_another_service_is_a_dependency,
+    ),
+    (
+        "dependency_is_left_to_its_provider",
+        providers::dependency_is_left_to_its_provider,
+    ),
+    (
+        "provider_must_be_registered",
+        providers::provider_must_be_registered,
     ),
     (
         "implemented_claim_names_its_test",

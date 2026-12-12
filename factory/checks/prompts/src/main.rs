@@ -20,6 +20,7 @@ mod external;
 mod late;
 mod proof;
 mod record;
+mod registry;
 mod run;
 mod scenarios;
 mod schema;
@@ -27,6 +28,7 @@ mod scope;
 mod sources;
 mod workflow;
 
+use registry::Registry;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -180,10 +182,14 @@ fn check_step(
             .map(|(_, value)| value)
     };
     match step {
-        "select-scope" => defects.extend(scope::select(&output)),
+        "select-scope" => {
+            defects.extend(scope::select(&output, &Registry::load(workflow)?));
+        }
         "discover-behavior" => {
             let conditions = workflow::ambient_conditions(workflow)?;
-            defects.extend(scope::discover(&output, input("select-scope"), &conditions));
+            let registry = Registry::load(workflow)?;
+            let scope = input("select-scope");
+            defects.extend(scope::discover(&output, scope, &conditions, &registry));
         }
         "write-and-validate-scenarios" => {
             defects.extend(scenarios::check(
@@ -206,45 +212,7 @@ fn check_step(
                 input("write-and-validate-scenarios"),
             ));
         }
-        "run-acceptance" => {
-            // Every contract proves implemented claims. A pinned run passes no inputs here, so
-            // the check reads what the run accepted from its record, and fails without it.
-            let needed = [
-                "check-and-repair",
-                "write-and-validate-scenarios",
-                "build-the-fake",
-            ];
-            let given: Vec<&str> = needed.into_iter().filter(|n| input(n).is_none()).collect();
-            let recorded = record::accepted(retained, &given);
-            let find = |name: &str| {
-                input(name).or_else(|| {
-                    recorded
-                        .iter()
-                        .find(|(step, _)| step == name)
-                        .map(|(_, value)| value)
-                })
-            };
-            let absent: Vec<&str> = needed.into_iter().filter(|n| find(n).is_none()).collect();
-            if !absent.is_empty() {
-                defects.push(defect(
-                    "proof-inputs-missing",
-                    format!(
-                        "{}: pass each with `--input`, or validate the output where its run's \
-                         record retains it",
-                        absent.join(", ")
-                    ),
-                ));
-            }
-            let found = late::accept(
-                &output,
-                find("check-and-repair"),
-                find("write-and-validate-scenarios"),
-            );
-            if found.is_empty() && absent.is_empty() {
-                defects.extend(proof::check(&output, find("build-the-fake")));
-            }
-            defects.extend(found);
-        }
+        "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
@@ -253,6 +221,52 @@ fn check_step(
         _ => {}
     }
     Ok(defects)
+}
+
+/// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
+/// inputs here, so the check reads what the run accepted from its record, and fails without it.
+fn run_acceptance<'v>(
+    output: &Value,
+    retained: &Path,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let needed = [
+        "check-and-repair",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+    ];
+    let given: Vec<&str> = needed.into_iter().filter(|n| input(n).is_none()).collect();
+    let recorded = record::accepted(retained, &given);
+    let find = |name: &str| {
+        input(name).or_else(|| {
+            recorded
+                .iter()
+                .find(|(step, _)| step == name)
+                .map(|(_, value)| value)
+        })
+    };
+    let absent: Vec<&str> = needed.into_iter().filter(|n| find(n).is_none()).collect();
+    if !absent.is_empty() {
+        defects.push(defect(
+            "proof-inputs-missing",
+            format!(
+                "{}: pass each with `--input`, or validate the output where its run's \
+                 record retains it",
+                absent.join(", ")
+            ),
+        ));
+    }
+    let found = late::accept(
+        output,
+        find("check-and-repair"),
+        find("write-and-validate-scenarios"),
+    );
+    if found.is_empty() && absent.is_empty() {
+        defects.extend(proof::check(output, find("build-the-fake")));
+    }
+    defects.extend(found);
+    defects
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status.

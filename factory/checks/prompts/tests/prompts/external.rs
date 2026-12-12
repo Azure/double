@@ -5,13 +5,13 @@ use crate::support::{Tree, fixture, scenario};
 use serde_json::{Value, json};
 
 /// The scope's name for the other service's operation.
-const TOKEN: &str = "Acquire a token with a client secret";
+pub(crate) const TOKEN: &str = "Acquire a token with a client secret";
 
 /// The file in the released client's repository, at its pinned commit, that sends the request.
-const CALLER: &str = "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/identity/azure-identity/azure/identity/_internal/aad_client_base.py";
+pub(crate) const CALLER: &str = "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/identity/azure-identity/azure/identity/_internal/aad_client_base.py";
 
 /// The scope fixture with the token request in scope, provided by `provider` when one is named.
-fn scope_with_token(provider: Option<&str>) -> Value {
+pub(crate) fn scope_with_token(provider: Option<&str>) -> Value {
     let mut scope = fixture("select-scope");
     let mut token = json!({
         "name": TOKEN,
@@ -29,7 +29,7 @@ fn scope_with_token(provider: Option<&str>) -> Value {
 }
 
 /// The discovery fixture with the token request recorded as another service's operation.
-fn discovery_with_token() -> Value {
+pub(crate) fn discovery_with_token() -> Value {
     let mut discovery = fixture("discover-behavior");
     discovery["external_operations"] = json!([{
         "name": TOKEN,

@@ -26,7 +26,7 @@ pub(crate) fn output_schema(workflow: &Path, step: &str) -> Result<PathBuf, Stri
 }
 
 /// The repository root: the workflow sits in `factory/workflows`.
-fn root(workflow: &Path) -> PathBuf {
+pub(crate) fn root(workflow: &Path) -> PathBuf {
     workflow.parent().unwrap_or(Path::new(".")).join("../..")
 }
 
