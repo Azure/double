@@ -23,6 +23,11 @@ Options:
   --version  Print the package name and version.
 ";
 
+/// The commands the portal's `/api/status` reports as available. The portal itself is
+/// running when anyone reads that list, so it isn't one of them. Keep this list next to the
+/// dispatch below, and add a command to both.
+pub(crate) const CAPABILITIES: &[&str] = &["directory check"];
+
 pub(super) fn run() -> io::Result<ExitCode> {
     let mut args = env::args_os().skip(1);
     let option = args.next();
@@ -74,4 +79,40 @@ pub(super) fn usage_error_with_help(
         argument.escape_debug()
     )?;
     Ok(ExitCode::from(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CAPABILITIES, HELP};
+
+    /// The command groups that the help lists, which are the groups `run` dispatches.
+    fn groups() -> Vec<&'static str> {
+        HELP.lines()
+            .skip_while(|line| *line != "Command groups:")
+            .skip(1)
+            .take_while(|line| !line.trim_start().starts_with("Group syntax"))
+            .filter_map(|line| line.split_whitespace().next())
+            .collect()
+    }
+
+    #[test]
+    fn every_group_but_portal_reports_a_capability() {
+        let groups = groups();
+        assert!(groups.contains(&"directory") && groups.contains(&"portal"));
+        for group in groups.iter().filter(|group| **group != "portal") {
+            assert!(
+                CAPABILITIES
+                    .iter()
+                    .any(|capability| capability.split(' ').next() == Some(*group)),
+                "the {group} group has no capability in CAPABILITIES"
+            );
+        }
+        for capability in CAPABILITIES {
+            let group = capability.split(' ').next().unwrap_or_default();
+            assert!(
+                groups.contains(&group),
+                "{capability} names no command group"
+            );
+        }
+    }
 }
