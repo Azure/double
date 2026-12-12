@@ -53,8 +53,16 @@ impl Server {
     /// Starts a server, or returns what it wrote to standard error when it stopped before it
     /// printed its first line.
     pub fn try_start(state: &Scratch, args: &[&str]) -> Result<Self, String> {
-        let mut child = Command::new(BIN)
-            .args(args)
+        let mut command = Command::new(BIN);
+        command.args(args);
+        Self::try_spawn(state, command)
+    }
+
+    /// Runs `command`, a `start` command line, with its state directory in `state`, and waits for
+    /// its first line, or returns what it wrote to standard error when it stopped before it
+    /// printed its first line.
+    pub fn try_spawn(state: &Scratch, mut command: Command) -> Result<Self, String> {
+        let mut child = command
             .env("XDG_STATE_HOME", state.path())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

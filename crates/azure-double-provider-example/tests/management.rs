@@ -43,7 +43,7 @@ struct Step {
 
 /// Uses every management operation the example binary declares at least once: the example
 /// provider's and the built-in fault rules'. Leaves one item and no fault rule behind.
-const STEPS: [Step; 12] = [
+const STEPS: [Step; 13] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -165,6 +165,14 @@ const STEPS: [Step; 12] = [
         if_match: None,
         body: None,
     },
+    // Each instance lists the ports of its own listeners, which `own_ports` checks.
+    Step {
+        args: &["host", "name", "list"],
+        method: "GET",
+        path: "/api/management/host-names",
+        if_match: None,
+        body: None,
+    },
 ];
 /// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
 /// the JSON the API returns.
@@ -193,7 +201,12 @@ fn api_without_portal_or_cli() {
         } else {
             let printed: Value = serde_json::from_str(&printed)
                 .unwrap_or_else(|error| panic!("{:?} printed {printed:?}: {error}", step.args));
-            assert_eq!(printed, answer.json(), "{:?}", step.args);
+            let (printed, answered) = if step.path == "/api/management/host-names" {
+                (own_ports(&cli, printed), own_ports(&api, answer.json()))
+            } else {
+                (printed, answer.json())
+            };
+            assert_eq!(printed, answered, "{:?}", step.args);
         }
         exercised.insert(command_of(step.args));
     }
@@ -203,6 +216,18 @@ fn api_without_portal_or_cli() {
         listed.json(),
         json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
     );
+}
+
+/// Checks that each entry of a `host name list` answer names `server`'s port for the entry's
+/// listener, then puts the listener's name in place of the port, so that the answers of two
+/// instances, which listen on different ports, compare equal.
+fn own_ports(server: &Server, mut listed: Value) -> Value {
+    for entry in listed.as_array_mut().expect("a list") {
+        let host = entry["host"].as_str().expect("a listener").to_owned();
+        assert_eq!(entry["port"], server.port(&host), "{entry}");
+        entry["port"] = Value::String(format!("<{host} port>"));
+    }
+    listed
 }
 
 /// One way an operation fails, sent once over HTTP and once as a command line.
@@ -986,9 +1011,9 @@ fn loopback_only() {
     }
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The example provider's five operations, the four built-in fault rule operations and the
-    // request log's one.
-    assert_eq!(operations(&server).len(), 10);
+    // The example provider's five operations, the four built-in fault rule operations, the
+    // request log's one, and the built-in host name list.
+    assert_eq!(operations(&server).len(), 11);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
