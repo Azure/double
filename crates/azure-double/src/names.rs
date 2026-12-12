@@ -39,7 +39,14 @@ const ADDRESS: Field = Field {
     name: "address",
     kind: Kind::Text,
     required: true,
-    summary: "The address at which a client on this machine reaches the listener that answers at the name: the first address it listens on, with 127.0.0.1 or ::1 in place of every IPv4 or IPv6 address.",
+    summary: "The address at which a client on this machine reaches the listener that answers at the name: the first loopback address it listens on, or its first address when it has no loopback address. 127.0.0.1 stands for every IPv4 address, 0.0.0.0, and ::1 for every IPv6 address, ::.",
+};
+
+const PORT: Field = Field {
+    name: "port",
+    kind: Kind::Integer,
+    required: true,
+    summary: "The port of the listener that answers at the name, such as 443. On Linux, azure-double hosts apply gives the program the permission to listen on the port when Linux keeps it for privileged programs, as it keeps ports below 1024 by default.",
 };
 
 const HOST: Field = Field {
@@ -49,13 +56,14 @@ const HOST: Field = Field {
     summary: "The listener that answers at the name, as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault.",
 };
 
-const ENTRY: &[Field] = &[NAME, ADDRESS, HOST];
+const ENTRY: &[Field] = &[NAME, ADDRESS, PORT, HOST];
 
 /// One host name and the listener that answers at it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HostName {
     pub(crate) name: String,
     pub(crate) address: IpAddr,
+    pub(crate) port: u16,
     pub(crate) host: Host,
 }
 
@@ -107,6 +115,7 @@ impl Provider for HostNames {
                     ADDRESS.name.to_owned(),
                     Value::String(entry.address.to_string()),
                 );
+                fields.insert(PORT.name.to_owned(), Value::from(entry.port));
                 fields.insert(
                     HOST.name.to_owned(),
                     Value::String(entry.host.name().to_owned()),
@@ -124,7 +133,7 @@ impl Provider for HostNames {
 /// Lists the name in each running listener's origin, in [`Host::ALL`] order, and then each name
 /// the providers give for a running host, in provider order. A name that appears twice is listed
 /// once, with its first host. `localhost`, IP addresses, and names that aren't valid DNS names are
-/// left out.
+/// left out. Each name has the port in its listener's origin.
 fn list(providers: &[Arc<dyn Provider>], origins: &Origins) -> Vec<HostName> {
     let in_origins = Host::ALL.iter().filter_map(|&host| {
         let name = origin_host(origins.get(host)?)?;
@@ -140,6 +149,10 @@ fn list(providers: &[Arc<dyn Provider>], origins: &Origins) -> Vec<HostName> {
             continue;
         };
         let name = name.to_ascii_lowercase();
+        let port = origins.get(host).and_then(origin_port);
+        let Some(port) = port else {
+            continue;
+        };
         if name == "localhost"
             || !is_host_name(&name)
             || listed.iter().any(|entry| entry.name == name)
@@ -149,6 +162,7 @@ fn list(providers: &[Arc<dyn Provider>], origins: &Origins) -> Vec<HostName> {
         listed.push(HostName {
             name,
             address,
+            port,
             host,
         });
     }
@@ -168,6 +182,24 @@ fn origin_host(origin: &str) -> Option<&str> {
             .rsplit_once(':')
             .map_or(authority, |(host, _port)| host),
     )
+}
+
+/// The port in `origin`, or its scheme's default port when it names none, as an origin leaves
+/// out: 443 for `https` and 80 for `http`. `None` for port 0, a port that isn't a number from 1 to
+/// 65535, or another scheme.
+fn origin_port(origin: &str) -> Option<u16> {
+    let (scheme, rest) = origin.split_once("://")?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    let port = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split_once(']')?.1.strip_prefix(':'),
+        None => authority.rsplit_once(':').map(|(_host, port)| port),
+    };
+    match (port, scheme) {
+        (Some(port), _) => port.parse().ok().filter(|&port| port != 0),
+        (None, "https") => Some(443),
+        (None, "http") => Some(80),
+        (None, _) => None,
+    }
 }
 
 /// Whether `name` is a DNS host name a hosts file can map: letters, digits, and hyphens in labels
@@ -312,6 +344,21 @@ mod tests {
     }
 
     #[test]
+    fn the_port_is_the_origins_or_its_schemes_default() {
+        assert_eq!(origin_port("https://graph.microsoft.com/"), Some(443));
+        assert_eq!(origin_port("http://127.0.0.1/"), Some(80));
+        assert_eq!(
+            origin_port("https://login.microsoftonline.com:18443/"),
+            Some(18443)
+        );
+        assert_eq!(origin_port("http://127.0.0.1:7400"), Some(7400));
+        assert_eq!(origin_port("https://[::1]:8443/"), Some(8443));
+        assert_eq!(origin_port("https://localhost:0/"), None);
+        assert_eq!(origin_port("https://localhost:99999/"), None);
+        assert_eq!(origin_port("ftp://localhost/"), None);
+    }
+
+    #[test]
     fn the_operation_lists_each_name_with_its_address_and_listener() {
         let names = HostNames::new(vec![Arc::new(Gives(vec![(
             Host::KeyVault,
@@ -339,9 +386,9 @@ mod tests {
         assert_eq!(
             fields,
             [
-                serde_json::json!({ "name": "login.microsoftonline.com", "address": "127.0.0.1", "host": "authority" }),
-                serde_json::json!({ "name": "graph.microsoft.com", "address": "::1", "host": "graph" }),
-                serde_json::json!({ "name": "contoso.vault.azure.net", "address": "127.0.0.2", "host": "keyVault" }),
+                serde_json::json!({ "name": "login.microsoftonline.com", "address": "127.0.0.1", "port": 18443, "host": "authority" }),
+                serde_json::json!({ "name": "graph.microsoft.com", "address": "::1", "port": 443, "host": "graph" }),
+                serde_json::json!({ "name": "contoso.vault.azure.net", "address": "127.0.0.2", "port": 18444, "host": "keyVault" }),
             ]
         );
     }
