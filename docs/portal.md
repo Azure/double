@@ -49,9 +49,24 @@ The **Management** page lists every management operation the running instance de
 - **Command** shows the command line that sends the same request, and updates as you type.
 - **Run** sends the request and shows the answer: a table for a list, and names and values for one item. An operation that only reads sends the fields you fill in as query parameters, in the order the operation declares them, as its command does. For example, **Run** on `azure-double request list` with **status** `404` and **limit** `5` sends `GET /api/management/requests?status=404&limit=5`.
 
+The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. **Command** shows each header as its own `--header name=value`, which is what `azure-double fault set` takes, and **Run** refuses text that isn't such an object before sending anything.
+
 A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count.
 
-The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. **Command** shows each header as its own `--header name=value`, which is what `azure-double fault set` takes, and **Run** refuses text that isn't such an object before sending anything.
+To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**.
+
+![The Request section of the Management page in the light theme: the azure-double request list form after Run with status 404 and limit 5, with callouts on the form's command, its request, the status field, the Command line, the Run button, and the result table, which holds the request for /missing.html.](images/portal-management-light-1280.png)
+
+1. The form's heading is the command it runs.
+2. The request the form sends, `GET /api/management/requests`.
+3. Each input has a field named after it. **status** holds `404`.
+4. **Command** shows `azure-double request list --status 404 --limit 5`, which sends the same request.
+5. **Run** sends the request.
+6. **Result** lists the answer, one row per matching request, here the request for `/missing.html`.
+
+The dark theme keeps the same layout.
+
+![The same Request section of the Management page in the dark theme, with the same form, command, and result.](images/portal-management-dark-1280.png)
 
 ### Directory
 
@@ -147,6 +162,8 @@ The skip link spares keyboard users the top bar and navigation on every page.
 1. **Skip to content** appears only while it has keyboard focus.
 
 Every focus outline has at least 3:1 contrast with the color behind it.
+
+A table wider than the window, such as a request list result in a narrow window, scrolls sideways within the page. Tab reaches the table, and the arrow keys scroll it.
 
 ## Appearance
 
