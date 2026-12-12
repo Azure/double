@@ -119,7 +119,7 @@ In each case the installer still prints the warning from `hosts show` for a line
 
 #### Upgrade a program that has the port permission
 
-The port permission belongs to the program file, so installing a new copy takes it away, and the installer gives it back only by making the change. When the installed `azure-double` has the permission that `hosts apply` gave it, the installer doesn't take the permission away without giving it back. It reads the permission with `getcap` from the same directories as `hosts apply`, and where `getcap` isn't installed, it treats the program as having none:
+The port permission belongs to the program file, so installing a new copy takes it away, and the installer gives it back only by making the change. When the installed `azure-double` has the permission that `hosts apply` gave it, the installer doesn't take the permission away without giving it back. It reads the permission with `getcap` from the same directories as `hosts apply`, and where `getcap` isn't installed, it treats the program as having none. Where the installed `azure-double` is a symbolic link, a file that points to another file, it reads the permission of the file the link leads to, as `hosts apply` does:
 
 - With `--name-resolution no`, without a terminal, or without `sudo` as an account other than root, it installs nothing.
 - On a terminal, it shows the change with the permission as added, and says that declining keeps the program that's installed. When the answer isn't `y` or `yes`, it puts that program back.
