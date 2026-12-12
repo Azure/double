@@ -9,7 +9,7 @@ COPY portal/dist portal/dist
 ARG CARGO_REGISTRY
 RUN test -n "$CARGO_REGISTRY" && \
     printf '[source.mirror]\nregistry = "%s"\n[source.crates-io]\nreplace-with = "mirror"\n' "$CARGO_REGISTRY" > "$CARGO_HOME/config.toml" && \
-    cargo build --locked --release -p azure-double
+    cargo build --locked --release -p azure-double -p azure-double-provider-example
 
 FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
 
@@ -25,8 +25,8 @@ RUN rpm -qa | sort > /opt/base-rpms.txt && \
     rm /opt/edge.rpm /opt/microsoft.asc /opt/base-rpms.txt /opt/all-rpms.txt && tdnf clean all && \
     useradd --create-home dev && mkdir -p /home/dev/portal && chown dev:dev /home/dev/portal
 
-ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double
-COPY --from=portal /src/target/release/azure-double /usr/local/bin/azure-double
+ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double AZURE_DOUBLE_EXAMPLE=/usr/local/bin/azure-double-example
+COPY --from=portal /src/target/release/azure-double /src/target/release/azure-double-example /usr/local/bin/
 USER dev
 WORKDIR /home/dev/portal
 COPY --chown=dev:dev portal/package*.json ./
@@ -35,5 +35,6 @@ RUN test -n "$NPM_REGISTRY" && npm ci --registry="$NPM_REGISTRY" --ignore-script
 COPY --chown=dev:dev THIRD-PARTY-NOTICES.txt ../
 COPY --chown=dev:dev portal/dist ./dist
 COPY --chown=dev:dev portal/*.mjs portal/portal.js portal/shell.css portal/shell.html ./
+COPY --chown=dev:dev portal/pages ./pages
 COPY --chown=dev:dev portal/tests ./tests
-CMD ["sh", "-ec", "npm run build && npm test"]
+CMD ["sh", "-ec", "npm run build && npm test && npm run test:management"]
