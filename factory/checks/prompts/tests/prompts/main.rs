@@ -92,6 +92,10 @@ const TESTS: &[(&str, fn())] = &[
         late::failed_scenario_fails_the_evaluation,
     ),
     (
+        "open_scenario_result_is_not_a_failure",
+        late::open_scenario_result_is_not_a_failure,
+    ),
+    (
         "generated_value_in_scenarios_fails",
         late::generated_value_in_scenarios_fails,
     ),

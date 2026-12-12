@@ -126,7 +126,9 @@ pub(crate) fn build(
     defects
 }
 
-/// The evaluation passed every locked required scenario with fresh values.
+/// The evaluation passed every locked scenario it ran and every locked required scenario with
+/// fresh values. The suite excludes an open scenario, so a result for one isn't a failure.
+/// Without the scenarios to say which are locked, every result counts.
 pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
     let mut defects = Vec::new();
     if text(&evaluation["package"], "result") != "passed" {
@@ -136,13 +138,14 @@ pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Def
         ));
     }
     let cases = by_id(scenarios);
+    let judged = |id: &str| scenarios.is_none() || cases.get(id).is_none_or(|case| locked(case));
     let results = items(evaluation, "scenarios");
     for entry in results {
         let id = text(entry, "id");
         if scenarios.is_some() && !cases.contains_key(id) {
             defects.push(defect("unknown-scenario", id));
         }
-        if text(entry, "result") != "passed" {
+        if judged(id) && text(entry, "result") != "passed" {
             defects.push(defect(
                 "scenario-failed",
                 format!("{id}: {}", text(entry, "result")),

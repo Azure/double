@@ -84,6 +84,24 @@ pub(crate) fn failed_scenario_fails_the_evaluation() {
         .names("check-and-repair: scenario-failed: rg-create-or-update");
 }
 
+/// The evaluation runs the locked scenarios, and the suite excludes an open one, so a result
+/// for an open scenario is reported without failing the evaluation.
+pub(crate) fn open_scenario_result_is_not_a_failure() {
+    let tree = Tree::new("open-result");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["scenarios"].as_array_mut().unwrap().push(json!({
+        "id": "rg-created-vs-existing",
+        "result": "skipped",
+        "artifact": "runs/check/evaluation/rg-created-vs-existing.json"
+    }));
+    tree.check("check-and-repair", &evaluation)
+        .passes("check-and-repair");
+
+    evaluation["scenarios"][0]["result"] = json!("skipped");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: scenario-failed: rg-create-or-update: skipped");
+}
+
 /// A value generated at execution time that already appears in the locked scenarios could have
 /// been written into the fake, so it proves nothing.
 pub(crate) fn generated_value_in_scenarios_fails() {
