@@ -2,7 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use super::{FETCH_LIMIT, Problem, covers, dechunk, parse, split};
+use super::{FETCH_LIMIT, Problem, dechunk, parse, split};
 use crate::{Host, Origins};
 
 fn origins() -> Origins {
@@ -79,8 +79,13 @@ fn a_url_that_isnt_a_running_listener_is_refused_without_a_connection() {
     );
     let error = origins
         .fetch("https://localhost:7402/keys")
-        .expect_err("HTTPS needs a root");
-    assert!(matches!(error.problem, Problem::NoRoots), "{error}");
+        .expect_err("HTTPS needs something to trust");
+    assert!(matches!(error.problem, Problem::Trust(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "can't fetch https://localhost:7402/keys: Azure Double recorded no root or certificate to \
+         trust"
+    );
     let error = origins
         .fetch("http://127.0.0.1:7403/keys")
         .expect_err("Graph has no address");
@@ -112,14 +117,4 @@ fn a_response_is_read_by_length_by_chunks_or_to_the_end() {
         dechunk(oversized.as_bytes()),
         Err(Problem::TooLarge)
     ));
-}
-
-#[test]
-fn an_operators_certificate_name_covers_its_own_name_or_one_label_under_its_wildcard() {
-    assert!(covers("graph.microsoft.com", "Graph.Microsoft.com"));
-    assert!(!covers("graph.microsoft.com", "login.microsoft.com"));
-    assert!(covers("*.vault.azure.net", "contoso.VAULT.azure.net"));
-    assert!(!covers("*.vault.azure.net", "vault.azure.net"));
-    assert!(!covers("*.vault.azure.net", "a.b.vault.azure.net"));
-    assert!(!covers("*.vault.azure.net", ".vault.azure.net"));
 }

@@ -295,29 +295,51 @@ impl OperatorAuthority {
     /// Issues a server certificate for `name`, writes it and its key to PEM files in `scratch`,
     /// and returns the `--host-certificate` value that names them.
     pub fn issue_files(&self, scratch: &Scratch, name: &str) -> String {
+        let (certificate_file, key_file) = self.issue(scratch, &[name], false);
+        format!(
+            "{name}={},{}",
+            certificate_file.display(),
+            key_file.display()
+        )
+    }
+
+    /// Issues a server certificate for `names`, and writes it to a PEM file in `scratch`,
+    /// followed by this authority's own certificate when `with_root` is set, and its key to
+    /// another. Returns the certificate file and the key file.
+    pub fn issue(&self, scratch: &Scratch, names: &[&str], with_root: bool) -> (PathBuf, PathBuf) {
         let key = EcdsaKey::generate();
-        let mut params = CertificateParams::new(vec![name.to_owned()]).expect("a valid name");
+        let listed: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        let mut params = CertificateParams::new(listed).expect("valid names");
         params.is_ca = IsCa::ExplicitNoCa;
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.serial_number = Some(key.serial_number());
         let issuer = Issuer::from_params(&self.params, &self.key);
         let certificate = params.signed_by(&key, &issuer).expect("a leaf");
-        // `*` can't be part of a file name on Windows.
-        let stem = name.replace('*', "wildcard");
-        let certificate_file = scratch.write(
-            &format!("{stem}.pem"),
-            &pem::encode(&pem::Pem::new("CERTIFICATE", certificate.der().to_vec())),
-        );
+        let mut chain = pem::encode(&pem::Pem::new("CERTIFICATE", certificate.der().to_vec()));
+        if with_root {
+            chain.push_str(&pem::encode(&pem::Pem::new(
+                "CERTIFICATE",
+                self.certificate.to_vec(),
+            )));
+        }
+        // `*` can't be part of a file name on Windows. The serial number keeps apart the files of
+        // two certificates for one name.
+        let serial = params
+            .serial_number
+            .as_ref()
+            .map(SerialNumber::to_bytes)
+            .unwrap_or_default()
+            .iter()
+            .take(4)
+            .fold(0_u32, |number, &byte| number << 8 | u32::from(byte));
+        let stem = format!("{}-{serial:08x}", names[0].replace('*', "wildcard"));
+        let certificate_file = scratch.write(&format!("{stem}.pem"), &chain);
         let key_file = scratch.write(
             &format!("{stem}-key.pem"),
             &pem::encode(&pem::Pem::new("PRIVATE KEY", key.pkcs8.clone())),
         );
-        format!(
-            "{name}={},{}",
-            certificate_file.display(),
-            key_file.display()
-        )
+        (certificate_file, key_file)
     }
 }
 
