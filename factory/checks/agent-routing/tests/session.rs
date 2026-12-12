@@ -21,18 +21,29 @@ fn normalize(text: &str) -> String {
 #[test]
 fn fresh_session_finds_agents() {
     let profile = Profile::install("fresh");
-    let events = profile.session(
-        &mut profile.copilot(),
-        "fresh",
-        "List every custom agent you can hand a task to, by its exact agent type, one per line. \
-         Don't run any tools.",
-    );
     let table = fs::read_to_string(
         profile
             .checkout
             .join("factory/com.github.copilot/hooks/routing.md"),
     )
     .expect("missing the routing table");
+    let guide = fs::read_to_string(profile.checkout.join("factory/runner/README.md"))
+        .expect("missing the runner guide");
+    let launch = guide
+        .lines()
+        .find(|line| line.starts_with("runner start "))
+        .expect("no runner start usage line in factory/runner/README.md");
+    assert!(
+        table.lines().any(|line| line == launch),
+        "the routing table does not give the runner guide's usage line: {launch}"
+    );
+    let events = profile.session(
+        &mut profile.copilot(),
+        "fresh",
+        "List every custom agent you can hand a task to, by its exact agent type, one per line. \
+         Then print the command that starts a factory run, exactly as your session context \
+         gives it, on a line that starts with LAUNCH:. Don't run any tools.",
+    );
     let context: Vec<&Value> = events
         .iter()
         .filter(|event| event["type"] == "hook.end" && event["data"]["hookType"] == "sessionStart")
@@ -55,6 +66,11 @@ fn fresh_session_finds_agents() {
             "the session did not list azure-double:{agent}: {reply}"
         );
     }
+    let answer = reply
+        .lines()
+        .find(|line| line.trim_start().starts_with("LAUNCH:"))
+        .unwrap_or_default();
+    assert!(answer.contains(launch), "no launch command in: {reply}");
 }
 
 #[test]
