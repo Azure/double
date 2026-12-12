@@ -219,7 +219,7 @@ The record keeps the command in `invocations` with `changed.revalidate`. Its `st
 The `copilot-dispatch` executable is a dispatch program that runs each agent step as one call to the [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli), with the step's agent loaded from the factory's plugin. The design dispatches through [Microsoft Conductor](https://github.com/microsoft/conductor) ([Workflow execution](../../docs/design/factory.md#workflow-execution)); this program is a smaller adapter for machines without Conductor, and it doesn't replace Conductor's own dispatch features.
 
 ```text
-runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--credits-per-unit CREDITS] [COPILOT-ARG]...
+runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--credits-per-unit CREDITS] [--model-for AGENT=MODEL]... [COPILOT-ARG]...
 ```
 
 For each work order, `copilot-dispatch`:
@@ -229,7 +229,16 @@ For each work order, `copilot-dispatch`:
 - lets the agent read the directories of the order's input files, in addition to `--workdir`;
 - limits the call with `--max-ai-credits` to the step's reservation times `CREDITS`, which defaults to 1;
 - keeps Copilot's usage report in `usage.json` and its logs in `copilot-logs/` beside the work order;
-- passes every argument after its own options to Copilot unchanged, such as `--model MODEL` and the permission options a run without a person needs, such as `--allow-all`.
+- passes every argument after its own options to Copilot unchanged, such as `--model MODEL` and the permission options a run without a person needs, such as `--allow-all`;
+- for an agent named in `--model-for AGENT=MODEL`, in any letter case, passes `--model MODEL` in place of every `--model` among those arguments.
+
+`--model-for` lets agents that produce work use a cheaper model while agents that judge work keep a stronger one. Agents that judge work include those that check results, diagnose failed repairs, and review designs; in the factory plugin those are Ellis, Noor, Dana, Quinn, Avery, and Iris. Agents that produce work include Rowan, which builds and fixes the fake, Sage, which writes scenarios, and Linden and Marin, which read contracts and released clients. Give the stronger model as the shared `--model`, and name only the producers in `--model-for`:
+
+```text
+runner run ... -- copilot-dispatch --credits-per-unit 6 --model-for rowan=CHEAPER-MODEL --model STRONGER-MODEL --allow-all
+```
+
+That way an agent without its own entry, including a reviewer added later, gets the stronger model. `copilot-dispatch` doesn't know what models cost; which model is cheaper is the operator's choice.
 
 After the call, it prints the AI credits the call used, divided by `CREDITS` and rounded up, as `{"spent": UNITS}`, and exits with Copilot's exit status. Copilot reports AI credits in billionths, in the usage report's `totalNanoAiu`. Without a usage report it reports the step's whole reservation. The spending line always comes last, after the agent's reply, so a line in the reply can't change what the step spent. When Copilot succeeds but the reply has no JSON object, it exits 1, and the step fails. It refuses a step without a prompt, a child workflow step, which needs a dispatch program that runs workflows, and a step whose limit is under 30 AI credits, which Copilot refuses without doing any work. A refusal exits 2 and prints `{"spent": 0}` without calling Copilot.
 

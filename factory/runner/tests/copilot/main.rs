@@ -10,6 +10,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod dispatch;
+mod models;
 mod stand_in;
 mod support;
 
@@ -52,6 +53,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "limit_under_copilot_minimum_is_refused",
         dispatch::limit_under_copilot_minimum_is_refused,
+    ),
+    (
+        "model_for_agent_replaces_the_shared_model",
+        models::model_for_agent_replaces_the_shared_model,
+    ),
+    (
+        "malformed_model_for_is_refused",
+        models::malformed_model_for_is_refused,
     ),
 ];
 
