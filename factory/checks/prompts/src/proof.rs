@@ -17,8 +17,8 @@ fn result<'r>(list: &'r Value, id: &str) -> Option<&'r Value> {
         .find(|entry| text(entry, "id") == id)
 }
 
-/// Each implemented scenario in the build ran its named tests and passed, and didn't pass
-/// against the control.
+/// Each implemented scenario in the build names at least one test, ran those tests and passed,
+/// and didn't pass against the control.
 fn claims(report: &Value, build: &Value, defects: &mut Vec<Defect>) {
     let control = &report["control"];
     if control.is_null() {
@@ -35,10 +35,11 @@ fn claims(report: &Value, build: &Value, defects: &mut Vec<Defect>) {
         let ran = result(&report["scenarios"], id)
             .filter(|found| found.get("excluded").is_none() && text(found, "outcome") == "passed");
         let named: Vec<&Value> = items(entry, "tests").iter().collect();
-        let backed = ran.is_some_and(|found| {
-            let tests = items(found, "tests");
-            !tests.is_empty() && named.iter().all(|test| tests.contains(test))
-        });
+        let backed = !named.is_empty()
+            && ran.is_some_and(|found| {
+                let tests = items(found, "tests");
+                !tests.is_empty() && named.iter().all(|test| tests.contains(test))
+            });
         if !backed {
             defects.push(defect(
                 "implemented-untested",

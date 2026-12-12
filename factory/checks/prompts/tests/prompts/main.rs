@@ -228,6 +228,10 @@ const TESTS: &[(&str, fn())] = &[
         proof::implemented_claim_names_its_test,
     ),
     (
+        "implemented_claim_with_no_tests_is_unproven",
+        proof::implemented_claim_with_no_tests_is_unproven,
+    ),
+    (
         "implemented_claim_needs_its_tests_run",
         proof::implemented_claim_needs_its_tests_run,
     ),

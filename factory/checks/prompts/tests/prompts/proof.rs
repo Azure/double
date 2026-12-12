@@ -18,6 +18,18 @@ pub(crate) fn implemented_claim_names_its_test() {
     );
 }
 
+/// An implemented scenario that names no test has nothing to prove it: the build is refused,
+/// and acceptance doesn't count a passed result as backing it.
+pub(crate) fn implemented_claim_with_no_tests_is_unproven() {
+    let tree = Tree::new("no-tests");
+    let mut build = fixture("build-the-fake");
+    scenario(&mut build, "rg-delete")["tests"] = json!([]);
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: untested: rg-delete");
+    tree.check_with("run-acceptance", &fixture("run-acceptance"), &[("build-the-fake", &build)])
+        .names("run-acceptance: implemented-untested: rg-delete");
+}
+
 /// The entry for `id` in a report's list of scenario results.
 fn entry<'a>(list: &'a mut Value, id: &str) -> &'a mut Value {
     list.as_array_mut()
