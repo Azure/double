@@ -2,7 +2,7 @@
 
 `evidence` checks that a pull request description shows how a factory workflow run produced the change. The description includes the output of `runner summary` for the run, as [Show what happened in a pull request](../../runner/README.md#show-what-happened-in-a-pull-request) describes. The check reads the run's record and fails unless the description shows, under the run's heading:
 
-- each runner command the record keeps, in the order it ran, as `runner summary` prints it: `start`, `run`, `supply`, `authorize`, and `settle`, each with what it did, when, and every argument;
+- each runner command the record keeps, in the order it ran, as `runner summary` prints it: `start`, `run`, `supply`, `authorize`, `settle`, `revalidate`, and `pin`, each with what it did, when, and every argument, and under `revalidate`, each step it checked again and the steps it sent back to pending;
 - the state the run ended in;
 - each action taken after the run ended, in the order it was taken, with the commit it produced.
 

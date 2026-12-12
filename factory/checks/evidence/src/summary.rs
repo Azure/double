@@ -1,8 +1,12 @@
 //! The pieces of the evidence `runner summary` prints for a record, rendered exactly as the
 //! runner renders them, so the check can look for each piece in a pull request description.
 
-use crate::record::{Cause, Change, Ending, Followup, Invocation, Record, Status};
-use std::{env, path::Path};
+use crate::record::{Cause, Change, Ending, Followup, Invocation, Recheck, Record, Status};
+use std::{env, fmt::Write, path::Path};
+
+/// The step a failed check sends the run to when it blocks the run instead of returning it to an
+/// earlier step.
+const BLOCKED: &str = "blocked";
 
 /// The heading the run's evidence starts with.
 pub(crate) fn heading(record: &Record) -> String {
@@ -91,12 +95,46 @@ fn command(number: usize, invocation: &Invocation, home: Option<&str>) -> String
         .as_ref()
         .map(|at| format!(" at {at}"))
         .unwrap_or_default();
-    format!(
+    let mut item = format!(
         "{}. {}{at}:\n   {}",
         number + 1,
         did(number, invocation.changed.as_ref()),
         code(&line.join(" ")),
-    )
+    );
+    if let Some(Change::Revalidate { steps, reset }) = &invocation.changed {
+        rechecks(&mut item, steps, reset, home);
+    }
+    item
+}
+
+/// One line for each step `revalidate` checked, naming the check program's file and its
+/// SHA-256, then the steps that went back to pending.
+fn rechecks(item: &mut String, steps: &[Recheck], reset: &[String], home: Option<&str>) {
+    for recheck in steps {
+        let path = home.map_or_else(
+            || recheck.check.path.clone(),
+            |home| homed(&recheck.check.path, home),
+        );
+        let verdict = if recheck.passed { "passed" } else { "failed" };
+        let sent = match recheck.next.as_deref() {
+            None => String::new(),
+            Some(BLOCKED) => ", and blocked the run".to_owned(),
+            Some(next) => format!(", and went back to `{next}`"),
+        };
+        let _ = write!(
+            item,
+            "\n   - `{}`, attempt {}: {verdict} with {} at {}, SHA-256 `{}`{sent}",
+            recheck.step,
+            recheck.attempt,
+            code(&recheck.check.program),
+            code(&path),
+            recheck.check.sha256,
+        );
+    }
+    if !reset.is_empty() {
+        let names: Vec<String> = reset.iter().map(|step| code(step)).collect();
+        let _ = write!(item, "\n   - Back to pending: {}", names.join(", "));
+    }
 }
 
 /// Each action as its numbered list item, with the commit it produced.
@@ -149,6 +187,22 @@ fn did(number: usize, changed: Option<&Change>) -> String {
             attempt,
             spent,
         }) => format!("Settled attempt {attempt} of step `{step}`, charging {spent} units"),
+        Some(Change::Revalidate { steps, .. }) if steps.len() == 1 => {
+            "Checked 1 passing step again".to_owned()
+        }
+        Some(Change::Revalidate { steps, .. }) => {
+            format!("Checked {} passing steps again", steps.len())
+        }
+        Some(Change::Pin { checks }) if checks.is_empty() => {
+            "Kept every check program's pin".to_owned()
+        }
+        Some(Change::Pin { checks }) => {
+            let pinned: Vec<String> = checks
+                .iter()
+                .map(|repin| format!("`{}` to SHA-256 `{}`", repin.to.program, repin.to.sha256))
+                .collect();
+            format!("Pinned {}", pinned.join(", "))
+        }
     }
 }
 

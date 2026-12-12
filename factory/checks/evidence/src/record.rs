@@ -55,6 +55,8 @@ pub(crate) enum Cause {
     UnknownOutcome,
     FailureTransition,
     MissingChecks,
+    /// A check program is now a different file from the one the run pinned.
+    CheckBinaryChanged,
 }
 
 impl Cause {
@@ -67,6 +69,7 @@ impl Cause {
             Self::UnknownOutcome => "unknown-outcome",
             Self::FailureTransition => "failure-transition",
             Self::MissingChecks => "missing-checks",
+            Self::CheckBinaryChanged => "check-binary-changed",
         }
     }
 }
@@ -81,7 +84,7 @@ pub(crate) struct Invocation {
     pub(crate) changed: Option<Change>,
 }
 
-/// What a `supply`, `authorize`, or `settle` command changed.
+/// What a `supply`, `authorize`, `settle`, `revalidate`, or `pin` command changed.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Change {
@@ -101,6 +104,42 @@ pub(crate) enum Change {
         attempt: u32,
         spent: u64,
     },
+    /// Each passing step checked again, and the steps a failed check sent back to pending.
+    Revalidate {
+        steps: Vec<Recheck>,
+        #[serde(default)]
+        reset: Vec<String>,
+    },
+    /// Each check program pinned to the file found now.
+    Pin { checks: Vec<Repin> },
+}
+
+/// A passing step checked again: the attempt, the check program it ran, whether it still
+/// passed, and where a failed check sent the run.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Recheck {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    pub(crate) check: Check,
+    pub(crate) passed: bool,
+    /// The step's failure transition, or `blocked`.
+    #[serde(default)]
+    pub(crate) next: Option<String>,
+}
+
+/// A check program's pin after `runner pin`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Repin {
+    pub(crate) to: Check,
+}
+
+/// A check program: its name in the workflow, the file the runner found for it, and that
+/// file's SHA-256.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Check {
+    pub(crate) program: String,
+    pub(crate) path: String,
+    pub(crate) sha256: String,
 }
 
 /// An action taken after the run ended, with the commit it produced.
