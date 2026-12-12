@@ -48,6 +48,11 @@ const TESTS: &[(&str, fn())] = &[
         replies::malformed_reply_keeps_no_nested_object,
     ),
     (
+        "unmatched_brace_in_notes_keeps_the_result",
+        replies::unmatched_brace_in_notes_keeps_the_result,
+    ),
+    ("array_reply_is_not_json", replies::array_reply_is_not_json),
+    (
         "agent_reply_stays_out_of_the_report",
         dispatch::agent_reply_stays_out_of_the_report,
     ),

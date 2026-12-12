@@ -15,74 +15,104 @@ pub(super) fn keep(reply: &str, output: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot write `{}`: {error}", output.display()))
 }
 
-/// The JSON object that ends the reply: the value that starts at its last top-level `{`, such
-/// as the result after an agent's working notes, or inside a fenced block. When that value
-/// doesn't parse, or the object found is followed by the rest of a larger value, the error says
-/// where, rather than letting an object nested inside it stand in for the result.
+/// The JSON object that ends the reply, such as the result after an agent's working notes, or
+/// inside a fenced block. The search tries each `{` in turn. An object that parses is kept as
+/// the latest result found, and the search goes on after it, so an object nested in it never
+/// stands in for it. A `{` whose value doesn't parse is skipped with everything [`skip`] counts
+/// as part of it. When the last such `{` comes after the last object, or the object found is
+/// followed by the rest of a larger value, the reply ends in JSON that doesn't parse, and the
+/// error says where.
 fn result(reply: &str) -> Result<&str, String> {
-    let start = outermost(reply).ok_or("the agent's reply has no JSON object")?;
-    let text = &reply[start..];
-    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    match values.next() {
-        Some(Ok(Value::Object(_))) => {
-            let end = values.byte_offset();
-            let after = text[end..].trim_start();
-            if after.starts_with([',', ']', '}']) {
-                let (line, column) = place(reply, reply.len() - after.len());
-                return Err(format!(
-                    "the JSON object that starts at line {} is followed by `{}` at line {line}, \
-                     column {column}, so it is part of a larger value that doesn't parse",
-                    place(reply, start).0,
-                    &after[..1]
-                ));
+    let mut found = None;
+    let mut broken = None;
+    let mut at = 0;
+    while let Some(offset) = reply[at..].find('{') {
+        let start = at + offset;
+        let text = &reply[start..];
+        let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+        match values.next() {
+            Some(Ok(_)) => {
+                at = start + values.byte_offset();
+                found = Some((start, at));
+                broken = None;
             }
-            Ok(&text[..end])
+            Some(Err(error)) => {
+                at = start + skip(text, &error);
+                broken.get_or_insert((start, error));
+            }
+            None => break,
         }
-        Some(Err(error)) => {
-            let (line, column) = place(reply, start);
-            let (line, column) = match error.line() {
-                1 => (line, column + error.column() - 1),
-                more => (line + more - 1, error.column()),
-            };
-            let error = error.to_string();
-            let message = error
-                .rsplit_once(" at line ")
-                .map_or(&*error, |(message, _)| message);
-            let quoted = reply.lines().nth(line - 1).map_or(String::new(), |text| {
-                format!(
-                    ": `{}`",
-                    brief(text.trim()).chars().take(120).collect::<String>()
-                )
-            });
-            Err(format!(
-                "the JSON at the end of the reply doesn't parse: {message} at line {line}, \
-                 column {column}{quoted}"
-            ))
-        }
-        _ => Err("the agent's reply has no JSON object".to_owned()),
     }
+    if let Some((start, error)) = broken {
+        return Err(unparsed(reply, start, &error));
+    }
+    let (start, end) = found.ok_or("the agent's reply has no JSON object")?;
+    let after = reply[end..].trim_start();
+    if after.starts_with([',', ']', '}']) {
+        let (line, column) = place(reply, reply.len() - after.len());
+        return Err(format!(
+            "the JSON object that starts at line {} is followed by `{}` at line {line}, column \
+             {column}, so it is part of a larger value that doesn't parse",
+            place(reply, start).0,
+            &after[..1]
+        ));
+    }
+    Ok(&reply[start..end])
 }
 
-/// The byte where the reply's last top-level `{` starts: the last `{` met when every `{` and `}`
-/// before it is matched. Braces are counted inside strings too, so a string that a malformed
-/// value leaves open doesn't hide the result's own braces; the paired braces of a path such as
-/// `/items/{id}` don't change the count.
-fn outermost(reply: &str) -> Option<usize> {
+/// How many bytes of `text`, which starts with a `{` whose value doesn't parse, belong to that
+/// value: up to the `}` that closes it, or, when no `}` closes it, up to where parsing failed.
+/// Braces are counted inside strings too, so a string that a malformed value leaves open
+/// doesn't hide the value's own closing brace. A `{` that no `}` closes, such as in a path
+/// written as `/items/{id`, gives up at once, so the result after it is still found.
+fn skip(text: &str, error: &serde_json::Error) -> usize {
     let mut depth = 0_usize;
-    let mut found = None;
-    for (at, character) in reply.char_indices() {
+    for (at, character) in text.char_indices() {
         match character {
-            '{' => {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
                 if depth == 0 {
-                    found = Some(at);
+                    return at + 1;
                 }
-                depth += 1;
             }
-            '}' => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
-    found
+    let line_start: usize = text
+        .split_inclusive('\n')
+        .take(error.line().saturating_sub(1))
+        .map(str::len)
+        .sum();
+    let mut failed = (line_start + error.column().saturating_sub(1)).clamp(1, text.len());
+    while !text.is_char_boundary(failed) {
+        failed += 1;
+    }
+    failed
+}
+
+/// The `reply-not-json` reason for the value at `start` that doesn't parse: the parse error, its
+/// line and column in the reply, and the start of that line.
+fn unparsed(reply: &str, start: usize, error: &serde_json::Error) -> String {
+    let (line, column) = place(reply, start);
+    let (line, column) = match error.line() {
+        1 => (line, column + error.column() - 1),
+        more => (line + more - 1, error.column()),
+    };
+    let error = error.to_string();
+    let message = error
+        .rsplit_once(" at line ")
+        .map_or(&*error, |(message, _)| message);
+    let quoted = reply.lines().nth(line - 1).map_or(String::new(), |text| {
+        format!(
+            ": `{}`",
+            brief(text.trim()).chars().take(120).collect::<String>()
+        )
+    });
+    format!(
+        "the JSON at the end of the reply doesn't parse: {message} at line {line}, column \
+         {column}{quoted}"
+    )
 }
 
 /// The line and column, both counted from 1, of the byte at `at` in `text`.

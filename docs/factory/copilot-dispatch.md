@@ -29,7 +29,7 @@ The runner gives `copilot-dispatch` a work order: the step, its agent, its promp
 - lets the agent read the directories of the order's input files, in addition to `--workdir`;
 - limits the call with `--max-ai-credits` to the step's reservation times `CREDITS`;
 - keeps Copilot's usage report in `usage.json`, its logs in `copilot-logs/`, and the agent's whole reply in `reply.md`, all beside the work order;
-- writes the JSON object that ends the reply, as the agent wrote it, to the order's output file. That object starts at the reply's last `{` outside every other pair of braces, so an example object in the agent's notes, or a fenced block around the result, leaves the result as it is.
+- writes the JSON object that ends the reply, as the agent wrote it, to the order's output file. That object is the last object in the reply that parses on its own. An example object earlier in the agent's notes, a fenced block around the result, or a `{` that nothing closes, such as a path cut short as `/items/{id`, leaves the result as it is.
 
 ## Choose a model for each agent
 

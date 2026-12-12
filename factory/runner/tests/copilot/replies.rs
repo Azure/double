@@ -48,3 +48,26 @@ pub(crate) fn malformed_reply_keeps_no_nested_object() {
     assert!(stderr.contains("line 3, column 13"), "{stderr}");
     assert!(stderr.contains("\"version\":ccefdee\","), "{stderr}");
 }
+
+/// A reply whose notes hold a `{` that no `}` closes, such as a path cut short, still keeps the
+/// object that ends it.
+pub(crate) fn unmatched_brace_in_notes_keeps_the_result() {
+    let reply = "I will call `/items/{id` next.\n\n```json\n{\"plan\": {\"steps\": [1]}}\n```\n";
+    let answer = json!({ "reply": reply, "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched("unmatched", &answer);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let kept = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    assert_eq!(kept, "{\"plan\": {\"steps\": [1]}}\n");
+}
+
+/// A reply that ends in an array of objects has no object of its own to keep: the last object is
+/// an element of the array.
+pub(crate) fn array_reply_is_not_json() {
+    let answer = json!({ "reply": "[{\"a\": 1}, {\"b\": 2}]\n", "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched("array", &answer);
+    let stderr = not_json(&order, &out);
+    assert!(
+        stderr.contains("followed by `]` at line 1, column 20"),
+        "{stderr}"
+    );
+}
