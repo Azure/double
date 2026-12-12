@@ -106,7 +106,7 @@ Management commands:
   tenant resource delete  Delete a resource that nothing else refers to, at the version you read.
   fault list              List the fault rules.
   fault show              Show one fault rule and how many more requests it answers.
-  fault set               Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.
+  fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
@@ -539,7 +539,7 @@ Management commands:
   tenant resource delete  Delete a resource that nothing else refers to, at the version you read.
   fault list              List the fault rules.
   fault show              Show one fault rule and how many more requests it answers.
-  fault set               Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.
+  fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
