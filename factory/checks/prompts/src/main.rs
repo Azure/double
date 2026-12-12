@@ -248,7 +248,7 @@ fn check_step(
                 input("write-and-validate-scenarios"),
             ));
         }
-        "run-acceptance" => defects.extend(accepted(&output, retained, &input)),
+        "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
@@ -259,11 +259,9 @@ fn check_step(
     Ok(defects)
 }
 
-/// Checks the run-acceptance output: its claims against the evaluation and the scenarios, then
-/// each implemented claim's proof. Every contract proves implemented claims. A pinned run passes
-/// no inputs here, so the check reads what the run accepted from its record, and fails without
-/// it.
-fn accepted<'v>(
+/// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
+/// inputs here, so the check reads what the run accepted from its record, and fails without it.
+fn run_acceptance<'v>(
     output: &Value,
     retained: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,
