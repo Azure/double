@@ -1,6 +1,6 @@
 # Acceptance check
 
-The acceptance check runs a suite's released clients, unchanged, against the packaged product with no external network. It exits 0 only when every required scenario passes. The factory's service-build workflow runs it as the last check, and a nonzero exit sends the run back to check-and-repair.
+The acceptance check runs a suite's released clients, unchanged, against the packaged product with no external network. It exits 0 only when every required scenario passes, and, when asked, when the same suite fails against a product that can't answer. The factory's service-build workflow runs it as the last check, and a nonzero exit sends the run back to check-and-repair.
 
 Before it starts anything, the check confirms that each required scenario traces to its specification: a public source for the expected behavior, and the client release the scenario targets. A scenario that doesn't trace is never run, so an acceptance can't rest on behavior that nobody can point to in documentation, an API contract, or released client source.
 
@@ -9,15 +9,26 @@ Before it starts anything, the check confirms that each required scenario traces
 From the root of an Azure Double checkout, run:
 
 ```console
-cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>]
+cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>] [--control]
 ```
 
 | Option | Required | Description |
 |---|---|---|
 | `--image` | Yes | The packaged product image, as a digest, ID, or local name. The check never pulls an image, so it must already be in the local Podman store. |
 | `--suite` | Yes | The suite file, described in [Suite file](#suite-file). |
-| `--report` | Yes | Where to write the JSON report. The check overwrites an existing file. |
+| `--report` | Yes | Where to write the JSON report. The check overwrites an existing file. `-` writes the report to standard output only. |
 | `--timeout` | No | Seconds each runner may take before Podman stops it. Default `600`. |
+| `--control` | No | After the product passes, run the suite against a control product. See [Control run](#control-run). |
+
+### Evaluation form
+
+The first service-build workflow passes the check-and-repair evaluation file instead of an image:
+
+```console
+acceptance --image <evaluation file> --suite required --report -
+```
+
+When `--image` names an existing file, the check reads it as an evaluation. `--suite` must then be `required`. The check runs the product image in `package.image` with the suite in `package.suite`, read relative to the current directory, and turns on `--control`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose current prompt writes the suite and its specification pack.
 
 ## Output and exit codes
 
@@ -32,7 +43,7 @@ accepted
 | Exit code | Meaning |
 |---|---|
 | 0 | Every required scenario traced to its specification and passed, and the environment showed no problem. |
-| 1 | Not accepted. The report's `reasons` list each scenario that doesn't trace, each failed, skipped, missing, or errored scenario, and each environment problem. |
+| 1 | Not accepted. The report's `reasons` list each scenario that doesn't trace, each failed, skipped, missing, or errored scenario, each environment problem, and each required scenario that passed under control. |
 | 2 | The check couldn't run. The arguments, the suite file, or the specification pack are invalid, the harness couldn't start a run, or the report couldn't be written. Standard error names the problem. |
 
 When a required scenario doesn't trace, the check writes the report and stops before it starts a run, so there's no `Run ID` line:
@@ -57,6 +68,12 @@ The check starts every container through the [stage 1 run harness](../../../xtas
 8. The check inspects every container, reads the recorder's log, and removes everything the run created.
 
 Every container joins the product's namespace. The check gives no container a mount, an `/etc/hosts` entry from the host (`--no-hosts`), or the host's proxy settings (`--http-proxy=false`).
+
+## Control run
+
+A test can pass without ever reaching the product: it might check a constant, catch its own connection error, or read a value it wrote itself. A runner's `passed` doesn't show that the product did anything. The control run checks the suite as well as the product. It starts only after the product's own run has no reasons, so a failing product isn't charged for it.
+
+The check starts the suite's `tools` image as the product, running a listener that accepts and immediately closes every connection on the product's `ready` port, on 127.0.0.1 and `::1`. Readiness succeeds, but no request gets an answer. Each required scenario that passes anyway adds the reason `required scenario <id> passed against a control product that closes every connection, so its test never reaches the product`. A control run in which no runner ran adds a reason too, because it shows nothing about the tests. The control runs as its own harness run with its own run ID.
 
 ## Suite file
 
@@ -100,11 +117,13 @@ Excluded scenarios don't need a case.
 
 ## Results file
 
-A runner writes a JSON object with a `cases` array. Each case has an `id`, an `outcome` of `passed`, `failed`, `skipped`, or `error`, and an optional `detail`.
+A runner writes a JSON object with a `cases` array. Each case has an `id`, an `outcome` of `passed`, `failed`, `skipped`, or `error`, an optional `detail`, and an optional `tests` list naming the tests that ran the scenario, as `<file>::<test>`.
 
 ```json
-{"cases": [{"id": "product-answers", "outcome": "passed"}, {"id": "out-of-scope", "outcome": "skipped"}]}
+{"cases": [{"id": "product-answers", "outcome": "passed", "tests": ["run.py::test_product_answers"]}, {"id": "out-of-scope", "outcome": "skipped"}]}
 ```
+
+The report copies each case's `tests` into its scenario entry. The service-build workflow's `prompts` check uses them to confirm that the tests the build named for each implemented scenario ran and passed.
 
 A required scenario passes only when the runners report it once, as `passed`. The check adds a reason when a required scenario fails, is skipped, has an error, has no result, has more than one result, or has an unknown outcome. It also adds a reason for a result whose ID the suite doesn't declare. Results for excluded scenarios appear in the report with their reason and don't count.
 
@@ -124,7 +143,8 @@ The report is one JSON object with these fields:
 | `inventory` | Each container's mount destinations and environment variable names. Values aren't recorded. |
 | `destinations` | Each name the clients looked up, with its record type and the recorder's answer. Lookups the boundary probe made are left out. |
 | `required`, `passed`, `failed`, `skipped`, `errors`, `missing`, `excluded` | The scenario counts. Every report has them. When a required scenario doesn't trace, no client runs, so every required scenario counts as missing and the reasons name the trace failures. |
-| `scenarios` | Each required scenario with its outcome and detail, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. |
+| `scenarios` | Each required scenario with its outcome, detail, and the `tests` its runner reported, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. |
+| `control` | With `--control`, the control run's ID and each required scenario's outcome under control. Absent when the control didn't start, or when the product's run already had reasons. |
 | `accepted`, `reasons` | The verdict and the reasons for it. |
 
 The service-build workflow's run-acceptance step checks this report against `factory/workflows/schemas/acceptance.schema.json`, which requires `product`, `clients`, the counts, `scenarios`, `accepted`, and `reasons`, and allows the other fields.
@@ -134,6 +154,7 @@ The inventory adds a reason for any mount, for a variable that gives a client th
 ## Limits
 
 - A client's `versions` are what the suite declares. The check doesn't inspect the image to confirm them.
+- The control shows that a test reaches the product, not that it checks every part of the answer. A test that reaches the product but ignores a token's signature passes the control, so a scenario that uses a token checks its signature against the served keys itself, as the [build-the-fake prompt](../../prompts/service-build/build-the-fake.md) requires.
 - A scenario's client release can match any client in the suite, including a client other than the runner that reports the scenario.
 - The recorder answers UDP only. A client that looks up names over TCP gets no answer.
 - The destinations list names, but not which container looked each one up.
@@ -157,4 +178,4 @@ podman pull mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 
-The container tests check the network boundary, the inventory, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. They take several minutes.
+The container tests check the network boundary, the inventory, the scenario counts, the trace recorded for a passing run, that two concurrent runs leave each other and a third run's resources alone, and that the control run rejects a test that never reaches the product. They take several minutes.

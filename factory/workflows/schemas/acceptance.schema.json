@@ -46,7 +46,30 @@
             "$ref": "common.schema.json#/$defs/text"
           },
           "detail": { "type": "string" },
-          "excluded": { "$ref": "common.schema.json#/$defs/text" }
+          "excluded": { "$ref": "common.schema.json#/$defs/text" },
+          "tests": {
+            "description": "The behavior tests the suite case ran for this scenario, as the build names them.",
+            "$ref": "common.schema.json#/$defs/texts"
+          }
+        }
+      }
+    },
+    "control": {
+      "description": "The same suite run against a control product that accepts and closes every connection. A required scenario that passes here never reached the product.",
+      "type": "object",
+      "required": ["run", "scenarios"],
+      "properties": {
+        "run": { "$ref": "common.schema.json#/$defs/text" },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "outcome"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/text" },
+              "outcome": { "$ref": "common.schema.json#/$defs/text" }
+            }
+          }
         }
       }
     },

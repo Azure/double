@@ -15,6 +15,9 @@ pub struct Case {
     /// The runner's explanation, if any.
     #[serde(default)]
     pub detail: String,
+    /// The behavior tests the runner ran for this scenario, as the build names them.
+    #[serde(default)]
+    pub tests: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,10 +39,10 @@ pub fn score(suite: &Suite, cases: &[Case], reasons: &mut Vec<String>) -> Value 
     let mut scenarios = Vec::new();
     for id in &suite.required {
         let found: Vec<&Case> = cases.iter().filter(|c| &c.id == id).collect();
-        let (outcome, detail) = match found[..] {
-            [] => ("missing", String::new()),
-            [case] => (case.outcome.as_str(), case.detail.clone()),
-            _ => ("error", format!("{} results", found.len())),
+        let (outcome, detail, tests) = match found[..] {
+            [] => ("missing", String::new(), &[][..]),
+            [case] => (case.outcome.as_str(), case.detail.clone(), &*case.tests),
+            _ => ("error", format!("{} results", found.len()), &[][..]),
         };
         let (count, problem, detail) = match outcome {
             "passed" => ("passed", "", detail),
@@ -55,7 +58,11 @@ pub fn score(suite: &Suite, cases: &[Case], reasons: &mut Vec<String>) -> Value 
             (_, "") => reasons.push(format!("required scenario {id} {problem}")),
             _ => reasons.push(format!("required scenario {id} {problem}: {detail}")),
         }
-        scenarios.push(json!({"id": id, "outcome": outcome, "detail": detail}));
+        let mut entry = json!({"id": id, "outcome": outcome, "detail": detail});
+        if !tests.is_empty() {
+            entry["tests"] = json!(tests);
+        }
+        scenarios.push(entry);
     }
     for case in cases {
         if let Some(reason) = suite.excluded.get(&case.id) {

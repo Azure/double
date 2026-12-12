@@ -14,8 +14,10 @@
 )]
 mod adapter;
 mod contract;
+mod coverage;
 mod early;
 mod late;
+mod proof;
 mod stand_in;
 mod support;
 mod walk;
@@ -112,6 +114,46 @@ const TESTS: &[(&str, fn())] = &[
     (
         "unknown_runner_outcome_is_a_rejection",
         contract::unknown_runner_outcome_is_a_rejection,
+    ),
+    (
+        "operations_join_on_method_and_path",
+        coverage::operations_join_on_method_and_path,
+    ),
+    (
+        "route_in_the_name_joins_a_pinned_scope",
+        coverage::route_in_the_name_joins_a_pinned_scope,
+    ),
+    (
+        "composed_client_source_traces",
+        coverage::composed_client_source_traces,
+    ),
+    (
+        "encoded_recording_name_traces",
+        coverage::encoded_recording_name_traces,
+    ),
+    (
+        "every_scope_item_has_a_scenario",
+        coverage::every_scope_item_has_a_scenario,
+    ),
+    (
+        "pinned_runs_keep_their_contract",
+        coverage::pinned_runs_keep_their_contract,
+    ),
+    (
+        "implemented_claim_names_its_test",
+        proof::implemented_claim_names_its_test,
+    ),
+    (
+        "implemented_claim_needs_its_tests_run",
+        proof::implemented_claim_needs_its_tests_run,
+    ),
+    (
+        "acceptance_reports_no_faulty_results",
+        proof::acceptance_reports_no_faulty_results,
+    ),
+    (
+        "adapter_runs_the_product_and_the_control",
+        proof::adapter_runs_the_product_and_the_control,
     ),
     (
         "production_run_completes_without_a_reference",

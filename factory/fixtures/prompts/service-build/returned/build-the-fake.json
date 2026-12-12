@@ -7,7 +7,7 @@
       "id": "rg-create-or-update",
       "expected_result": "Status 200 or 201 with a ResourceGroup body: id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}, name {resourceGroupName}, location eastus, and properties.provisioningState Succeeded. The client accepts either status and returns the resource group.",
       "status": "implemented",
-      "tests": ["services/resource-groups/tests/scenarios.rs::create_or_update_returns_the_resource_group"]
+      "tests": ["tests/acceptance/resource-groups/run.py::test_create_or_update_returns_the_resource_group"]
     },
     {
       "id": "rg-created-vs-existing",
@@ -20,33 +20,33 @@
       "id": "rg-check-existence-absent",
       "expected_result": "Status 404, and check_existence returns False.",
       "status": "implemented",
-      "tests": ["services/resource-groups/tests/scenarios.rs::check_existence_of_an_absent_group_is_404"]
+      "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_of_an_absent_group_is_404"]
     },
     {
       "id": "rg-check-existence-present",
       "expected_result": "Status 204, and check_existence returns True.",
       "status": "implemented",
-      "tests": ["services/resource-groups/tests/scenarios.rs::check_existence_after_create_is_204"]
+      "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_after_create_is_204"]
     },
     {
       "id": "rg-list-follows-next-link",
       "expected_result": "Every resource group appears once across the pages. The client sends GET to the first page's nextLink with api-version=2022-09-01 and stops at the page without nextLink.",
       "status": "implemented",
-      "tests": ["services/resource-groups/tests/scenarios.rs::list_pages_through_next_link"]
+      "tests": ["tests/acceptance/resource-groups/run.py::test_list_pages_through_next_link"]
     },
     {
       "id": "rg-delete",
       "expected_result": "DELETE returns 200 or 202, and the poller reaches a terminal state. check_existence then returns False.",
       "status": "implemented",
-      "tests": ["services/resource-groups/tests/scenarios.rs::delete_then_check_existence_is_absent"]
+      "tests": ["tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent"]
     }
   ],
   "tests": [
-    "services/resource-groups/tests/scenarios.rs::create_or_update_returns_the_resource_group",
-    "services/resource-groups/tests/scenarios.rs::check_existence_of_an_absent_group_is_404",
-    "services/resource-groups/tests/scenarios.rs::check_existence_after_create_is_204",
-    "services/resource-groups/tests/scenarios.rs::list_pages_through_next_link",
-    "services/resource-groups/tests/scenarios.rs::delete_then_check_existence_is_absent"
+    "tests/acceptance/resource-groups/run.py::test_create_or_update_returns_the_resource_group",
+    "tests/acceptance/resource-groups/run.py::test_check_existence_of_an_absent_group_is_404",
+    "tests/acceptance/resource-groups/run.py::test_check_existence_after_create_is_204",
+    "tests/acceptance/resource-groups/run.py::test_list_pages_through_next_link",
+    "tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent"
   ],
   "documentation": ["services/resource-groups/README.md"],
   "package": { "command": "cargo test --locked -p resource-groups", "result": "passed" }

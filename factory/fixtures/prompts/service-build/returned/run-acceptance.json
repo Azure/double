@@ -15,12 +15,22 @@
   "missing": 0,
   "excluded": 0,
   "scenarios": [
-    { "id": "rg-create-or-update", "outcome": "passed", "detail": "" },
-    { "id": "rg-check-existence-absent", "outcome": "passed", "detail": "" },
-    { "id": "rg-check-existence-present", "outcome": "passed", "detail": "" },
-    { "id": "rg-list-follows-next-link", "outcome": "passed", "detail": "" },
-    { "id": "rg-delete", "outcome": "passed", "detail": "" }
+    { "id": "rg-create-or-update", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_create_or_update_returns_the_resource_group"] },
+    { "id": "rg-check-existence-absent", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_of_an_absent_group_is_404"] },
+    { "id": "rg-check-existence-present", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_after_create_is_204"] },
+    { "id": "rg-list-follows-next-link", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_list_pages_through_next_link"] },
+    { "id": "rg-delete", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent"] }
   ],
+  "control": {
+    "run": "control-4f1e",
+    "scenarios": [
+      { "id": "rg-create-or-update", "outcome": "error" },
+      { "id": "rg-check-existence-absent", "outcome": "error" },
+      { "id": "rg-check-existence-present", "outcome": "error" },
+      { "id": "rg-list-follows-next-link", "outcome": "error" },
+      { "id": "rg-delete", "outcome": "error" }
+    ]
+  },
   "accepted": true,
   "reasons": []
 }
