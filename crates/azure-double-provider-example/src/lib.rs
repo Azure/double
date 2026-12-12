@@ -69,11 +69,6 @@ const DISCOVERY: &str = "/{tenant}/discovery/instance";
 /// [`Origins::fetch`] and answers with what it got, as a provider fetches the sign-in authority's
 /// signing keys.
 const FETCH: &str = "fetch";
-/// Resource Manager routes that create and read items in the store the management operations
-/// keep, so a test can send calls that change and read the provider's data at the same time.
-const STORED_CREATE: &str = "stored-create";
-const STORED_READ: &str = "stored-read";
-const STORED: &str = "/example/v1.0/stored/{name}";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -92,7 +87,7 @@ pub struct Example {
 
 impl Provider for Example {
     fn routes(&self) -> Vec<Route> {
-        vec![
+        [
             Route {
                 id: ECHO_WORD,
                 host: Host::Portal,
@@ -183,19 +178,10 @@ impl Provider for Example {
                 method: Method::GET,
                 path: "/example/v1.0/fetch",
             },
-            Route {
-                id: STORED_CREATE,
-                host: Host::ResourceManager,
-                method: Method::PUT,
-                path: STORED,
-            },
-            Route {
-                id: STORED_READ,
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: STORED,
-            },
         ]
+        .into_iter()
+        .chain(stored::routes())
+        .collect()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -225,8 +211,8 @@ impl Provider for Example {
             AUTHORITY_DISCOVERY => return discovery("authority", call),
             GRAPH_DISCOVERY => return discovery("graph", call),
             FETCH => return fetch(call),
-            STORED_CREATE => return stored::create(&self.items, call),
-            STORED_READ => return stored::read(&self.items, call),
+            stored::CREATE => return stored::create(&self.items, call),
+            stored::READ => return stored::read(&self.items, call),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
