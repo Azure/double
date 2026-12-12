@@ -144,6 +144,37 @@ fn validate_accepts_valid_workflow() {
 }
 
 #[test]
+fn validate_rejects_undefined_options_and_other_invalid_usage() {
+    let cases: &[&[&str]] = &[
+        &["--workflow"],
+        &["--workflow", "service-build.yaml", "--state", "state"],
+        &[
+            "--workflow",
+            "service-build.yaml",
+            "--workflow",
+            "service-build.yaml",
+        ],
+        &["--workflow", "service-build.yaml", "extra"],
+    ];
+    for args in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_runner"))
+            .arg("validate")
+            .args(*args)
+            .current_dir(FIXTURES)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.starts_with("usage: runner validate --workflow <file>\n"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn validate_rejects_missing_transition() {
     let mut workflow = service_build();
     step(&mut workflow, "build-the-fake")["transitions"]
