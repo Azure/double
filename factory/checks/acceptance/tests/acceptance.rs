@@ -212,8 +212,8 @@ fn no_credentials_or_socket() {
 
 #[test]
 fn client_versions_come_from_the_image() {
-    // The pinned image holds Python 3.12.16. The app declares another version, and the runner
-    // still declares 3.12.16, so every required scenario traces and only the image disagrees.
+    // The pinned image holds Python 3.12.16. The app declares another version, so no client runs
+    // and each required scenario has no result.
     let declared = check(
         &edited(
             "pass.toml",
@@ -228,7 +228,12 @@ fn client_versions_come_from_the_image() {
     assert_eq!(declared.status.code(), Some(1), "{}", declared.stderr);
     assert_eq!(
         reasons(&declared.report),
-        ["client app has python 3.12.16 installed, but the suite declares 3.12.9"]
+        [
+            "client app has python 3.12.16 installed, but the suite declares 3.12.9",
+            "required scenario product-answers has no result",
+            "required scenario app-answers has no result",
+            "required scenario name-resolves-locally has no result",
+        ]
     );
     assert_eq!(declared.report["missing"], 3);
     assert!(declared.report["runners"].is_null(), "no client ran");
