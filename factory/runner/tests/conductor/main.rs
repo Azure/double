@@ -10,6 +10,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod evidence;
+mod folder;
 mod repair;
 mod run;
 mod stand_in;
@@ -55,6 +56,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "failure_transition_redispatches_with_repair_task",
         repair::failure_transition_redispatches_with_repair_task,
+    ),
+    (
+        "start_accepts_a_prepared_run_folder",
+        folder::start_accepts_a_prepared_run_folder,
     ),
 ];
 

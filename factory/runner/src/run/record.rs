@@ -150,13 +150,26 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// Creates the run's directory; an existing run is an error.
+    /// Creates the run's record. The run's folder may already exist, such as with an
+    /// operator's notes, as long as it holds none of the names the runner writes. Creating
+    /// `record` is the step that claims the run, so only one start succeeds.
     pub(crate) fn create(state: &Path, run: &str) -> Result<Self, String> {
         let store = Self::at(state, run)?;
-        let created = fs::create_dir_all(store.state.join("runs"))
-            .and_then(|()| fs::create_dir(store.dir()))
-            .and_then(|()| fs::create_dir(store.dir().join("record")));
-        match created {
+        let dir = store.dir();
+        fs::create_dir_all(&dir)
+            .map_err(|error| format!("cannot create the run directory: {error}"))?;
+        if dir.join("record").exists() {
+            return Err(format!("run `{run}` already exists"));
+        }
+        if let Some(name) = ["steps", "inputs", "dispatch"]
+            .into_iter()
+            .find(|name| dir.join(name).exists())
+        {
+            return Err(format!(
+                "the folder of run `{run}` already holds `{name}`, which the runner writes; move it before starting the run"
+            ));
+        }
+        match fs::create_dir(dir.join("record")) {
             Ok(()) => Ok(store),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Err(format!("run `{run}` already exists"))
