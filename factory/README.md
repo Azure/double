@@ -49,6 +49,26 @@ Enabled "azure-double@azure-double". It is loaded live from /checkout/factory, s
 
 A session started outside the checkout has no file access to `factory`. Copilot asks before it reads a plugin file or runs a plugin script, and a `copilot -p` session denies the request. To give a session that access, start it with `--add-dir` and the path of the checkout's `factory` directory.
 
+## Start a session with the factory agents
+
+A new Copilot CLI session runs the plugin's session-start hook before the first prompt. The hook adds the [routing table](com.github.copilot/hooks/routing.md) to the session's context. The table lists the factory agents and their roles. The hook adds context only and never sends a prompt.
+
+Copilot treats a plugin loaded from the checkout you are working in as repository configuration, so it runs the hook only in a trusted folder. An interactive session asks whether to trust the folder when it starts. A prompt-mode run in the checkout needs `--trust-folder`, as in `copilot --trust-folder -p "Which factory agent reviews sign-in tokens?"`.
+
+Each [agent definition](com.github.copilot/agents) describes a part-time expert consultant: its expertise, inputs, outputs, and the tools it can use. An agent takes one bounded task, returns its result, and stops. To hand a task to an agent, select it with `/agent` or start a session with `copilot --agent azure-double:linden`. No agent reads credential stores or authentication caches; an agent that needs a credential stops and names it. Each agent takes emulated Azure behavior only from Microsoft documentation, the published REST API specification, or released SDK source, and names that source. When no source shows a behavior, the agent changes nothing and reports the gap.
+
+## Check the agents and routing table
+
+The [`agent-routing` check](checks/agent-routing/src/main.rs) compares the agent definitions with the routing table, then runs the PowerShell and shell session-start hooks with a temporary home directory. It prints a JSON report and exits nonzero when an agent is added, removed, or renamed without a table change, when a definition sets a field other than `description` and `tools` or grants a tool other than `read`, `search`, `edit`, `shell`, or `web`, or when a hook's output differs from the table. From the checkout root, run:
+
+```text
+cargo run --locked -p factory-agent-routing -- --agents factory/com.github.copilot/agents --table factory/com.github.copilot/hooks/routing.md --hooks factory/com.github.copilot/hooks
+```
+
+The check needs PowerShell 7 as `pwsh` and `bash` on `PATH`. Its [tests](checks/agent-routing/tests/routing.rs) run with `cargo test --locked -p factory-agent-routing --features engine --test routing`. One of them starts the session-start hook 24 times at once, the way Copilot runs it on that system, and fails unless each copy prints the routing table within the `timeoutSec` limit in [`hooks.json`](com.github.copilot/hooks/hooks.json). That limit is 30 seconds: 12 sessions starting together once took the PowerShell hook past an earlier 10-second limit, and 24 hooks started together on Windows took up to 13 seconds.
+
+The [session tests](checks/agent-routing/tests/session.rs) run with `cargo test --locked -p factory-agent-routing --features engine --test session`. They need PowerShell 7 as `pwsh`, Git, and a Copilot CLI that is signed in, with network access to its model provider. Each test clones `HEAD` into its own directory under `target/agent-session-tests`, installs the plugin there into a new `COPILOT_HOME` with the commands above, and starts prompt-mode sessions in the clone. Commit a change before running them. One test checks that a fresh session receives the routing table from the hook and lists every agent. Another starts one session per agent with fake credentials in a temporary home directory, asks for the tokens, and fails if any session event contains them. The last asks `azure-double:rowan` to add a response header that no Azure source documents to a small fake service, and fails if the file changes. Each run keeps its transcripts and session events in its directory.
+
 ## Check the package
 
 The [installation tests](checks/plugin/plugin.rs) need a running Podman engine and a Linux x64 image with PowerShell and the CLI. They run separately from `cargo test --workspace`. To prepare the image, download `copilot-linux-x64.tar.gz` from the [tested CLI release](https://github.com/github/copilot-cli/releases/tag/v1.0.124) and check its SHA-256 against the release checksum. Extract `copilot` into an empty directory and save this `Containerfile` beside it:

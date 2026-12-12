@@ -48,3 +48,20 @@ Read the instructions for your task before you start it. When a task spans rows,
 | Write or change documentation | [Documentation instructions](.github/instructions/documentation.instructions.md) |
 | Prepare or open a pull request | [Pull request instructions](.github/instructions/pull-requests.instructions.md) |
 | Review a contribution or triage a feature request | [Contribution review](.github/skills/contribution-review/SKILL.md) |
+
+## Agent routing
+
+With the [factory plugin](factory/README.md) installed, hand a bounded task to the agent that fits it. Select the agent with `/agent`, or start a session with `copilot --agent azure-double:<name>`. The [routing table](factory/com.github.copilot/hooks/routing.md) gives each agent's full role.
+
+| Agent | Use for |
+|---|---|
+| [Avery](factory/com.github.copilot/agents/avery.agent.md) | Sign-in protocols, tokens, and Microsoft Entra ID behavior |
+| [Dana](factory/com.github.copilot/agents/dana.agent.md) | Reference models, the runner model, and generated state-machine tests |
+| [Ellis](factory/com.github.copilot/agents/ellis.agent.md) | Judging scenarios, artifacts, or check results that a different agent produced |
+| [Iris](factory/com.github.copilot/agents/iris.agent.md) | Portal and CLI behavior, help and error text, and accessibility |
+| [Linden](factory/com.github.copilot/agents/linden.agent.md) | What an Azure service promises: its REST contract, documented behavior, limits, and errors |
+| [Marin](factory/com.github.copilot/agents/marin.agent.md) | Which responses an Azure SDK, CLI, or tool reads, and how it reacts to them |
+| [Noor](factory/com.github.copilot/agents/noor.agent.md) | Repairs that keep failing, and steps that ended without a known result |
+| [Quinn](factory/com.github.copilot/agents/quinn.agent.md) | Rust code review and state-engine design |
+| [Rowan](factory/com.github.copilot/agents/rowan.agent.md) | Building the fake, and fixing a defect that a failing check reports |
+| [Sage](factory/com.github.copilot/agents/sage.agent.md) | Acceptance scenarios and missing reference evidence |
