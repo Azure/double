@@ -28,6 +28,7 @@ mod metadata;
 mod protocol;
 mod scopes;
 mod signing;
+mod tenancy;
 mod versions;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
@@ -213,7 +214,11 @@ impl<D: DirectoryRead> Entra<D> {
         let query = form(call.request.uri().query().unwrap_or_default());
         let client = value(&query, "client_id");
         let callback = value(&query, "redirect_uri");
-        let Some(app) = tenant.application_by_app_id(client) else {
+        let registration = tenancy::registration(&*self.directory, tenant, client);
+        let Some(app) = registration
+            .as_ref()
+            .and_then(|registration| registration.holder(tenant).application_by_app_id(client))
+        else {
             return Ok(error(
                 "invalid_request",
                 "The application is not registered.",
@@ -311,7 +316,13 @@ impl<D: DirectoryRead> Entra<D> {
         };
         let fields = form(body);
         let client = value(&fields, "client_id");
-        if !assertions::authenticate(tenant, &fields, call, now)? {
+        let authenticated = match tenancy::registration(&*self.directory, tenant, client) {
+            Some(registration) => {
+                assertions::authenticate(registration.holder(tenant), &fields, call, now)?
+            }
+            None => false,
+        };
+        if !authenticated {
             return Ok(error(
                 "invalid_client",
                 "The client credential is invalid.",
@@ -508,7 +519,12 @@ impl<D: DirectoryRead> Entra<D> {
             ));
         };
         let callback = value(&fields, "post_logout_redirect_uri");
-        let Some(app) = tenant.application_by_app_id(&session.client) else {
+        let registration = tenancy::registration(&*self.directory, tenant, &session.client);
+        let Some(app) = registration.as_ref().and_then(|registration| {
+            registration
+                .holder(tenant)
+                .application_by_app_id(&session.client)
+        }) else {
             return Ok(error(
                 "invalid_request",
                 "The session's application is unavailable.",
