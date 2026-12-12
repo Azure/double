@@ -57,7 +57,7 @@ For each request, the server tries the routes of the request's listener in the o
 |---|---|
 | A path and method that match a route | The provider's response from `handle` |
 | A path that matches one or more routes, with a method that none of them answers | `405` with the plain-text body `Method not allowed.` and an `Allow` header that lists the methods of those routes in declaration order, such as `GET, PUT` |
-| A body larger than 1 MiB (1,048,576 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle` |
+| A body larger than 1 MiB (1,048,576 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle`. The server reads and discards up to 64 MiB more of the body first, so a client that sends its whole body before it reads the answer gets the `413`. A client that sends `Expect: 100-continue` with a larger `Content-Length` gets the `413` before it sends the body. |
 | A body that the server can't read on a matched route | `400` with the plain-text body `The request body could not be read.` |
 | A path that matches no route, on the portal listener | The portal's own pages and `/api/status`, as the [CLI guide](cli.md#start-the-portal) describes |
 
