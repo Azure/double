@@ -227,6 +227,27 @@ fn notices_list_shipped_crates_with_their_license_texts() {
     assert!(!notices.contains('\r'), "has a carriage return");
 }
 
+/// A crate's `license-file` can name a path that no license prefix matches,
+/// so the task reads it from the manifest and heads its text with that path.
+#[test]
+fn declared_license_file_ships_under_its_path() {
+    let run = Run::new("license-file");
+
+    assert_success(&run.notices("complete", &[]));
+
+    let notices = run.read_notices("complete");
+    let Some((_, entry)) = notices.split_once("transitive-dependency 0.1.0\n") else {
+        panic!("transitive-dependency isn't listed:\n{notices}");
+    };
+    assert!(
+        entry.contains(
+            "\n--- legal/terms.txt ---\n\n\
+             Terms for the transitive-dependency fixture, read from its declared license-file.\n"
+        ),
+        "the declared license file is missing:\n{notices}"
+    );
+}
+
 #[test]
 fn only_normal_dependencies_of_the_release_package_ship() {
     let run = Run::new("shipped");
