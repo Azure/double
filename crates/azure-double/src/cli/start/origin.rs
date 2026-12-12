@@ -1,0 +1,137 @@
+//! The values `start` reads for its origin and host-certificate options.
+
+use std::path::PathBuf;
+
+use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
+
+/// An HTTPS origin given on the command line.
+pub(super) struct HttpsOrigin {
+    /// The value as given, for messages.
+    pub(super) given: String,
+    /// The host, in lowercase.
+    pub(super) host: String,
+    pub(super) port: u16,
+}
+
+impl HttpsOrigin {
+    /// Parses `https://<host>` or `https://<host>:<port>`, with an optional trailing `/`. The
+    /// host is a DNS name or an IPv4 address, since every listener listens on `127.0.0.1`.
+    pub(super) fn parse(given: &str) -> Option<Self> {
+        let scheme = given.get(..8)?;
+        if !scheme.eq_ignore_ascii_case("https://") {
+            return None;
+        }
+        let rest = &given[8..];
+        let authority = rest.strip_suffix('/').unwrap_or(rest);
+        if authority.contains(['/', '?', '#', '@', '[', ']']) {
+            return None;
+        }
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                (host, port.parse().ok()?)
+            }
+            Some(_) => return None,
+            None => (authority, 443),
+        };
+        match ServerName::try_from(host).ok()? {
+            ServerName::DnsName(_) if !host.ends_with('.') => {}
+            ServerName::IpAddress(IpAddr::V4(_)) => {}
+            _ => return None,
+        }
+        Some(Self {
+            given: given.to_owned(),
+            host: host.to_ascii_lowercase(),
+            port,
+        })
+    }
+}
+
+/// A `--host-certificate <name>=<certificate>,<key>` value.
+pub(super) struct HostCertificateFiles {
+    pub(super) name: String,
+    pub(super) certificate: PathBuf,
+    pub(super) key: PathBuf,
+}
+
+impl HostCertificateFiles {
+    /// Splits the value at its first `=` and then at the first `,` after it.
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        let (name, files) = value.split_once('=')?;
+        let (certificate, key) = files.split_once(',')?;
+        if name.is_empty() || certificate.is_empty() || key.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: name.to_ascii_lowercase(),
+            certificate: PathBuf::from(certificate),
+            key: PathBuf::from(key),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostCertificateFiles, HttpsOrigin};
+
+    fn parsed(origin: &str) -> Option<(String, u16)> {
+        HttpsOrigin::parse(origin).map(|origin| (origin.host, origin.port))
+    }
+
+    #[test]
+    fn an_origin_without_a_port_uses_443() {
+        assert_eq!(
+            parsed("https://graph.microsoft.com"),
+            Some(("graph.microsoft.com".to_owned(), 443))
+        );
+        assert_eq!(
+            parsed("https://graph.microsoft.com/"),
+            Some(("graph.microsoft.com".to_owned(), 443))
+        );
+    }
+
+    #[test]
+    fn an_origin_keeps_its_port_and_lowercases_its_host() {
+        assert_eq!(
+            parsed("HTTPS://LocalHost:18443"),
+            Some(("localhost".to_owned(), 18443))
+        );
+        assert_eq!(
+            parsed("https://127.0.0.1:0/"),
+            Some(("127.0.0.1".to_owned(), 0))
+        );
+    }
+
+    #[test]
+    fn an_origin_with_a_malformed_port_or_host_is_refused() {
+        for origin in [
+            "https://localhost:",
+            "https://localhost:+1",
+            "https://localhost:65536",
+            "https://:443",
+            "https://",
+            "https://localhost.:443",
+            "https://::1",
+            "https://local host",
+        ] {
+            assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_host_certificate_splits_at_the_first_equals_sign_and_comma() {
+        let files =
+            HostCertificateFiles::parse("Graph.Microsoft.com=/certs/a=b.pem,/certs/key,1.pem")
+                .expect("a valid value");
+        assert_eq!(files.name, "graph.microsoft.com");
+        assert_eq!(files.certificate.to_str(), Some("/certs/a=b.pem"));
+        assert_eq!(files.key.to_str(), Some("/certs/key,1.pem"));
+        for value in [
+            "graph.microsoft.com",
+            "graph.microsoft.com=cert",
+            "=cert,key",
+            "name=,key",
+        ] {
+            assert!(HostCertificateFiles::parse(value).is_none(), "{value}");
+        }
+    }
+}
