@@ -156,8 +156,34 @@ pub(crate) fn scenario_source_traces_to_discovery() {
         .names("write-and-validate-scenarios: untraced-source: rg-delete");
 }
 
+/// A case runs through a client discovery analyzed. A raw-protocol case names the tool that
+/// sends the request, at its exact version, and only a case whose source is a Learn page, which
+/// documents raw HTTP use, can name one.
+pub(crate) fn scenario_client_was_analyzed() {
+    let tree = Tree::new("analyzed");
+    let mut other = fixture("write-and-validate-scenarios");
+    scenario(&mut other, "rg-delete")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
+    tree.check("write-and-validate-scenarios", &other)
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-delete");
+
+    let mut raw = fixture("write-and-validate-scenarios");
+    scenario(&mut raw, "rg-delete")["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    tree.check("write-and-validate-scenarios", &raw)
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-delete");
+
+    let mut documented = fixture("write-and-validate-scenarios");
+    let case = &mut scenario(&mut documented, "rg-create-or-update")["case"];
+    case["client"] = json!({"name": "curl", "version": "8.5.0"});
+    case["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    tree.check("write-and-validate-scenarios", &documented)
+        .passes("write-and-validate-scenarios");
+}
+
 /// Acceptance runs a locked or required scenario through the client release its case names,
-/// so a case without one fails here, at the step that wrote it, under any contract. An open
+/// so a case without one fails here, whether it is locked, required, or both, at the step that wrote it, under any contract. An open
 /// case that acceptance doesn't run can leave the client out.
 pub(crate) fn locked_scenario_names_its_client() {
     let tree = Tree::new("client");
@@ -168,16 +194,16 @@ pub(crate) fn locked_scenario_names_its_client() {
     tree.check_pinned("write-and-validate-scenarios", &missing, &[])
         .names("write-and-validate-scenarios: client-missing: rg-delete");
 
+    let mut required = fixture("write-and-validate-scenarios");
+    let entry = scenario(&mut required, "rg-created-vs-existing");
+    entry["required"] = json!(true);
+    entry["case"]["client"] = json!(null);
+    tree.check("write-and-validate-scenarios", &required)
+        .names("write-and-validate-scenarios: client-missing: rg-created-vs-existing: the case is required");
+
     let mut open = fixture("write-and-validate-scenarios");
     scenario(&mut open, "rg-created-vs-existing")["case"]["client"] = json!(null);
     tree.check("write-and-validate-scenarios", &open)
-        .passes("write-and-validate-scenarios");
-
-    // A raw-protocol case names the tool that sends the request, at its exact version.
-    let mut curl = fixture("write-and-validate-scenarios");
-    scenario(&mut curl, "rg-delete")["case"]["client"] =
-        json!({"name": "curl", "version": "8.5.0"});
-    tree.check("write-and-validate-scenarios", &curl)
         .passes("write-and-validate-scenarios");
 }
 

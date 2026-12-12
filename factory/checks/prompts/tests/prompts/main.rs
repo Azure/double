@@ -68,6 +68,10 @@ const TESTS: &[(&str, fn())] = &[
         early::scenario_source_traces_to_discovery,
     ),
     (
+        "scenario_client_was_analyzed",
+        early::scenario_client_was_analyzed,
+    ),
+    (
         "locked_scenario_names_its_client",
         early::locked_scenario_names_its_client,
     ),
