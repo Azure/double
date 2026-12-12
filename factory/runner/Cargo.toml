@@ -13,8 +13,8 @@ name = "runner"
 path = "src/runner.rs"
 
 [[test]]
-name = "conductor"
-path = "tests/conductor/main.rs"
+name = "dispatch"
+path = "tests/dispatch/main.rs"
 # The test binary is also the stand-in dispatch program, so it has its own entry point.
 harness = false
 
