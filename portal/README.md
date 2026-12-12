@@ -94,12 +94,12 @@ After the built pages' tests, the same command runs the [management pages' tests
 
 ```console
 ...
-ℹ tests 31
+ℹ tests 44
 ℹ suites 0
-ℹ pass 31
+ℹ pass 44
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 374366.242177
+ℹ duration_ms 600335.801592
 ```
