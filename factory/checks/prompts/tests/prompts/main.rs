@@ -75,6 +75,10 @@ const TESTS: &[(&str, fn())] = &[
         late::unimplemented_scenario_needs_a_reason,
     ),
     (
+        "implemented_scenarios_cite_their_own_tests",
+        late::implemented_scenarios_cite_their_own_tests,
+    ),
+    (
         "evaluation_refuses_an_unlisted_field",
         late::evaluation_refuses_an_unlisted_field,
     ),

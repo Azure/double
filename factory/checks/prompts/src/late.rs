@@ -28,7 +28,8 @@ fn named_test(test: &str) -> bool {
 }
 
 /// The build implements every locked scenario as written and nothing that isn't locked, and
-/// every implemented scenario names its own tests under every contract. Under the current
+/// every implemented scenario names its own tests under every contract: a test another
+/// implemented scenario also cites is evidence for at most one of them. Under the current
 /// contract, every scenario left unimplemented also says why.
 pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
@@ -40,6 +41,7 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> 
     let reviewed =
         |id: &str| review && items(&build["review"], "scenarios").iter().any(|r| r == id);
     let mut seen = BTreeSet::new();
+    let mut citing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
         seen.insert(id);
@@ -62,6 +64,7 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> 
                 if !named_test(test) {
                     defects.push(defect("test-unnamed", format!("{id}: {test}")));
                 }
+                citing.entry(test).or_default().insert(id);
             }
         }
         if locked(case) && !implemented && !reviewed(id) {
@@ -76,6 +79,13 @@ pub(crate) fn build(build: &Value, scenarios: Option<&Value>, current: bool) -> 
     }
     for id in cases.keys().filter(|id| !seen.contains(*id)) {
         defects.push(defect("scenario-missing", *id));
+    }
+    for (test, ids) in citing.iter().filter(|(_, ids)| ids.len() > 1) {
+        let ids: Vec<&str> = ids.iter().copied().collect();
+        defects.push(defect(
+            "implemented-shared-test",
+            format!("{test}: {}", ids.join(", ")),
+        ));
     }
     if text(&build["package"], "result") != "passed" && !review {
         defects.push(defect("package-failed", text(&build["package"], "command")));
