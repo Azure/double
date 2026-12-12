@@ -792,6 +792,22 @@ fn validate_reports_each_broken_contract() {
     }
 }
 
+/// On Windows, `C:x` resolves against drive C's current directory, not the workflow.
+#[cfg(windows)]
+#[test]
+fn validate_rejects_drive_relative_output_schema() {
+    let scratch = Scratch::new("drive-relative");
+    let mut workflow = service_build();
+    step(&mut workflow, "build-the-fake")["output_schema"] = "C:schemas/result.schema.json".into();
+    let error = rejected(&scratch.validate(&workflow));
+    assert!(
+        error.contains(
+            "output schema `C:schemas/result.schema.json` must be relative to the workflow"
+        ),
+        "{error}"
+    );
+}
+
 const SCHEMA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/schema/workflow.schema.json"
