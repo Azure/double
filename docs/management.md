@@ -236,9 +236,9 @@ x-ms-ratelimit-remaining-subscription-reads: 0
 {"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}
 ```
 
-Azure Resource Manager's [resource provider contract](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content) requires an error's `code` and `message` under `error`, and describes the [`x-ms-failurecause` header](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#x-ms-failurecause-header) that Microsoft.Storage sends with a `503` when it limits a client's rate. The code and message in this example are made up, because Microsoft publishes no `503` body for it.
+Azure Resource Manager's [resource provider contract](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content) requires an error's `code` and `message` under `error`, and Resource Manager's [throttling guidance](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling#remaining-requests) lists the `x-ms-ratelimit-remaining-subscription-reads` response header, which it returns on read operations with the number of reads the subscription has left. The code, message, and header value in this example are made up, because Azure Double knows no `503` body that Microsoft documents for it.
 
-Microsoft publishes few complete error bodies, and Azure Double never makes one up. So it answers without `--body` only where it knows a documented one: today, Microsoft Graph's `429`. For any other status or listener, a rule must name its body, and `fault set` refuses one that doesn't:
+Azure Double never makes up an error body. So it answers without `--body` only for Microsoft Graph's `429`, whose body Microsoft documents. For any other status or listener, a rule must name its body, and `fault set` refuses one that doesn't:
 
 ```console
 $ azure-double fault set --name vault --host keyVault --path '/secrets/*' --status 503 --count 1
