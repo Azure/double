@@ -196,7 +196,7 @@ A subscription takes the properties the specification publishes: `id`, `subscrip
 
 Azure Double fills no other property.
 
-Each subscription reads back with the same `resource` and `document`. Two imports into different tenants that run at the same moment can both add the same `subscriptionId`; `Directory::subscription(id)` then returns the one in the tenant with the lowest ID.
+Each subscription reads back with the same `resource` and `document`. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
 
 ## Fault rules
 

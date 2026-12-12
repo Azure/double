@@ -32,7 +32,7 @@ use std::sync::atomic::AtomicU64;
 
 use azure_double_provider::ManagementError;
 use azure_double_provider::http::StatusCode;
-use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
+use azure_double_state::{Precondition, PreconditionFailed, PutRefused, Snapshot, Store, Version};
 use serde_json::{Map, Value};
 
 pub use certificate::KeyCredential;
@@ -299,6 +299,19 @@ impl Directory {
         Self::default()
     }
 
+    /// Creates a directory with no tenants whose store calls `yield_point` wherever two changes
+    /// can interleave.
+    ///
+    /// This constructor is a scheduling hook for concurrency tests, like
+    /// [`Store::with_yield_point`]. Production code uses [`Directory::new`].
+    #[must_use]
+    pub fn with_yield_point(yield_point: fn()) -> Self {
+        Self {
+            tenants: Store::with_yield_point(yield_point),
+            versions: AtomicU64::new(0),
+        }
+    }
+
     /// The tenant with this id, ignoring case, or `None`.
     #[must_use]
     pub fn tenant(&self, id: &str) -> Option<Arc<Tenant>> {
@@ -510,46 +523,6 @@ impl Directory {
         }
     }
 
-    /// Refuses `next` when another tenant already has one of its subscriptions. `document` is
-    /// the document `next` was built from, which gives the index a message names.
-    ///
-    /// The check reads the other tenants before the change publishes `next`, and the directory
-    /// takes no lock, so two changes to two tenants that race may both add the same subscription.
-    fn check_subscriptions(
-        &self,
-        next: &Tenant,
-        document: &Map<String, Value>,
-    ) -> Result<(), ManagementError> {
-        if next.resources(Collection::Subscriptions).next().is_none() {
-            return Ok(());
-        }
-        let others = self.versioned();
-        let items = document
-            .get(Collection::Subscriptions.name())
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        for (index, item) in items.iter().enumerate() {
-            let Some(id) = item
-                .get(Collection::Subscriptions.key())
-                .and_then(Value::as_str)
-                .map(str::to_ascii_lowercase)
-            else {
-                continue;
-            };
-            if let Some((other, _)) = others.iter().find(|(other, _)| {
-                other.id() != next.id() && other.resource(Collection::Subscriptions, &id).is_some()
-            }) {
-                return Err(ManagementError::invalid_input(format!(
-                    "{}[{index}].{} is {id}, which tenant {} already has. A subscription belongs to one tenant: remove it from that tenant first, or give this one another subscriptionId.",
-                    Collection::Subscriptions.name(),
-                    Collection::Subscriptions.key(),
-                    other.id()
-                )));
-            }
-        }
-        Ok(())
-    }
-
     /// Every tenant with its version, in id order.
     fn versioned(&self) -> Vec<(Arc<Tenant>, u64)> {
         self.tenants
@@ -579,13 +552,18 @@ impl Directory {
                 build::build(document, previous, &self.versions)
                     .map_err(|problem| ManagementError::invalid_input(problem.message))?,
             );
-            self.check_subscriptions(&tenant, document)?;
             let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
                 Precondition::Matches(entry.version)
             });
-            // A failed put means another change won the race: check the version again.
-            if let Ok(version) = self.tenants.put(&id, Arc::clone(&tenant), precondition) {
-                return Ok((tenant, version.get()));
+            match self
+                .tenants
+                .put_checked(&id, Arc::clone(&tenant), precondition, |others| {
+                    check_subscriptions(others, &tenant, document)
+                }) {
+                Ok(version) => return Ok((tenant, version.get())),
+                Err(PutRefused::Check(error)) => return Err(error),
+                // Another change to this tenant won the race: check the version again.
+                Err(PutRefused::Precondition(_)) => {}
             }
         }
     }
@@ -606,23 +584,60 @@ impl Directory {
                 build::build(&document, Some(&**current.value), &self.versions)
                     .map_err(|problem| ManagementError::invalid_input(problem.message))?,
             );
-            self.check_subscriptions(&next, &document)?;
-            // A failed put means another change won the race: edit the newer tenant.
-            if self
-                .tenants
-                .put(
-                    &id,
-                    Arc::clone(&next),
-                    Precondition::Matches(current.version),
-                )
-                .is_ok()
-            {
-                return Ok(next);
+            match self.tenants.put_checked(
+                &id,
+                Arc::clone(&next),
+                Precondition::Matches(current.version),
+                |others| check_subscriptions(others, &next, &document),
+            ) {
+                Ok(_) => return Ok(next),
+                Err(PutRefused::Check(error)) => return Err(error),
+                // Another change to this tenant won the race: edit the newer tenant.
+                Err(PutRefused::Precondition(_)) => {}
             }
         }
     }
 }
 
+/// Refuses `next` when another tenant in `others` already has one of its subscriptions.
+/// `document` is the document `next` was built from, which gives the index a message names.
+///
+/// A change runs this check on the very tenants its compare-and-swap replaces, and again on the
+/// newer tenants whenever another change publishes first, so two changes that race can't both
+/// add the same subscription.
+fn check_subscriptions(
+    others: &Snapshot<Arc<Tenant>>,
+    next: &Tenant,
+    document: &Map<String, Value>,
+) -> Result<(), ManagementError> {
+    if next.resources(Collection::Subscriptions).next().is_none() {
+        return Ok(());
+    }
+    let items = document
+        .get(Collection::Subscriptions.name())
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for (index, item) in items.iter().enumerate() {
+        let Some(id) = item
+            .get(Collection::Subscriptions.key())
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+        else {
+            continue;
+        };
+        if let Some(other) = others.iter().map(|(_, entry)| &*entry.value).find(|other| {
+            other.id() != next.id() && other.resource(Collection::Subscriptions, &id).is_some()
+        }) {
+            return Err(ManagementError::invalid_input(format!(
+                "{}[{index}].{} is {id}, which tenant {} already has. A subscription belongs to one tenant: remove it from that tenant first, or give this one another subscriptionId.",
+                Collection::Subscriptions.name(),
+                Collection::Subscriptions.key(),
+                other.id()
+            )));
+        }
+    }
+    Ok(())
+}
 /// Checks a change's `If-Match` against the current version of its target.
 fn check_version(
     target: &str,
