@@ -138,5 +138,5 @@ fn built_cli_serves_portal_routes_and_live_status() {
     let (status, headers, body) = request(port, "HEAD", "/");
     assert_eq!(status, 405);
     assert!(headers.to_ascii_lowercase().contains("\r\nallow: get"));
-    assert_eq!(body, b"Method not allowed.\n");
+    assert_eq!(body, [] as [u8; 0]);
 }
