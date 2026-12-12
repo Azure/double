@@ -12,8 +12,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{
     STANDARD, STANDARD_PAD_INDIFFERENT, URL_SAFE_PAD_INDIFFERENT,
 };
+use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use serde_json::{Map, Value};
-use sha1::{Digest as _, Sha1};
 
 /// One certificate key credential of an application, as a sign-in authority needs it to check a
 /// client assertion.
@@ -78,9 +78,13 @@ pub(crate) fn normalize(entry: &Value, at: &str) -> Result<Map<String, Value>, S
     Ok(entry)
 }
 
-/// The SHA-1 thumbprint of a certificate's DER bytes.
+/// The SHA-1 thumbprint of a certificate's DER bytes. `ring` offers SHA-1 for legacy use only,
+/// because it no longer resists collisions. Here it only names a certificate, as Microsoft Graph
+/// and the `x5t` header do; a signed assertion is checked with the certificate's public key.
 pub(crate) fn thumbprint(der: &[u8]) -> [u8; 20] {
-    Sha1::digest(der).into()
+    let mut thumbprint = [0; 20];
+    thumbprint.copy_from_slice(digest(&SHA1_FOR_LEGACY_USE_ONLY, der).as_ref());
+    thumbprint
 }
 
 /// Decodes a certificate given as PEM text or as base64, or says what is wrong with it.
