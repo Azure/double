@@ -4,9 +4,11 @@
 //! discovery to `login.microsoftonline.com` on the authority's port or on port 443, so they have to
 //! share it. The tests check that the one listener presents each host's certificate, sends each
 //! request to the provider of the host it names, and refuses requests for names it doesn't serve.
+//! They also check that no listener presents a certificate for a name only another listener has.
 //!
 //! The operator's own root certifies the Microsoft names, as the acceptance harness's does.
 
+use std::io;
 use std::net::TcpListener;
 use std::sync::Arc;
 
@@ -21,6 +23,10 @@ use support::{OperatorAuthority, Scratch, Server, client, export_root, https_por
 const GRAPH: &str = "graph.microsoft.com";
 const VAULTS: &str = "*.vault.azure.net";
 const LOGIN: &str = "login.microsoftonline.com";
+/// The query of the instance discovery request that MSAL.NET 4.90.1 sent for an authority at
+/// `https://localhost:18443`, with a made-up tenant.
+const DISCOVERY_QUERY: &str = "api-version=1.1&authorization_endpoint=https%3A%2F%2Flocalhost%3A18443%2F\
+                               aaaabbbb-0000-cccc-1111-dddd2222eeee%2Foauth2%2Fv2.0%2Fauthorize";
 
 /// A server with the sign-in authority, Microsoft Graph, and Key Vault sharing one port, a client
 /// that trusts the operator's root and the installation root, and a client that trusts only the
@@ -33,13 +39,11 @@ struct Shared {
     _state: Scratch,
 }
 
-/// A port no listener uses right now. Port 0 can't be shared, since the operating system picks a
-/// different port for each listener given it.
-fn free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-        .port()
+/// Ports no listener uses right now, each a different one. Port 0 can't be shared, since the
+/// operating system picks a different port for each listener given it.
+fn free_ports<const N: usize>() -> [u16; N] {
+    let listeners = [(); N].map(|()| TcpListener::bind(("127.0.0.1", 0)).expect("a free port"));
+    listeners.map(|listener| listener.local_addr().expect("an address").port())
 }
 
 fn start_shared(test: &str) -> Shared {
@@ -48,7 +52,7 @@ fn start_shared(test: &str) -> Shared {
     let graph = operator.issue_files(&state, GRAPH);
     let vaults = operator.issue_files(&state, VAULTS);
     let login = operator.issue_files(&state, LOGIN);
-    let port = free_port();
+    let [port] = free_ports();
     let authority_origin = format!("https://{LOGIN}:{port}");
     let graph_origin = format!("https://{GRAPH}:{port}");
     let vault_origin = format!("https://{VAULTS}:{port}");
@@ -188,9 +192,7 @@ fn msal_instance_discovery_reaches_the_authority_not_graph() {
         _state,
         ..
     } = start_shared("shared-port-discovery");
-    let query = "api-version=1.1&authorization_endpoint=https%3A%2F%2Flocalhost%3A18443%2F\
-                 aaaabbbb-0000-cccc-1111-dddd2222eeee%2Foauth2%2Fv2.0%2Fauthorize";
-    let path = format!("/common/discovery/instance?{query}");
+    let path = discovery_path();
 
     // The client trusts only the operator's root, which certifies `login.microsoftonline.com`.
     let (status, head, body) =
@@ -199,7 +201,7 @@ fn msal_instance_discovery_reaches_the_authority_not_graph() {
     let received: Value = serde_json::from_slice(&body).expect("a JSON body");
     assert_eq!(
         received,
-        json!({"service": "authority", "host": LOGIN, "tenant": "common", "query": query})
+        json!({"service": "authority", "host": LOGIN, "tenant": "common", "query": DISCOVERY_QUERY})
     );
 
     // Microsoft Graph serves the same path, and gets the request only when it names Graph.
@@ -245,5 +247,163 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
     for name in ["a.b.vault.azure.net", "vault.azure.net"] {
         let refused = https_request(&client, port, name, name, "/example/v1.0/host");
         assert!(refused.is_err(), "{name}: {refused:?}");
+    }
+}
+
+/// The path and query of MSAL.NET's instance discovery request.
+fn discovery_path() -> String {
+    format!("/common/discovery/instance?{DISCOVERY_QUERY}")
+}
+
+/// Starts a server with `args` after `start`, certificates from an operator's root for the sign-in
+/// authority, Microsoft Graph, and every vault, and the other listeners on ports the operating
+/// system picks. Returns it with a client that trusts the operator's root and the installation
+/// root.
+fn start_with(test: &str, args: &[&str]) -> (Server, Arc<ClientConfig>, Scratch) {
+    let state = Scratch::new(test);
+    let operator = OperatorAuthority::new();
+    let files = [GRAPH, VAULTS, LOGIN].map(|name| operator.issue_files(&state, name));
+    let mut all = vec![
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+    ];
+    all.extend_from_slice(args);
+    for file in &files {
+        all.extend(["--host-certificate", file.as_str()]);
+    }
+    all.extend(["--output", "json"]);
+    let server = Server::start(&state, &all);
+    let client = client(&[operator.certificate(), &export_root(&state)]);
+    (server, client, state)
+}
+
+/// Checks that the client refused the handshake because the certificate the listener presented
+/// doesn't cover the name the client asked for.
+fn assert_wrong_name(result: io::Result<(u16, String, Vec<u8>)>, case: &str) {
+    match result {
+        Err(error) => assert!(
+            error.to_string().contains("not valid for name"),
+            "{case}: {error}"
+        ),
+        Ok((status, head, body)) => panic!(
+            "{case}: the handshake succeeded and the listener answered {status}: {head}\n{}",
+            String::from_utf8_lossy(&body)
+        ),
+    }
+}
+
+/// A listener presents an operator's certificate only for a name that one of its services has.
+/// Otherwise a Microsoft Graph client that reaches the port that only Key Vault has would complete
+/// the handshake with Graph's certificate, and Key Vault would answer its request.
+#[test]
+fn a_listener_presents_no_certificate_for_another_listeners_host() {
+    let [vaults, graph] = free_ports();
+    let graph_origin = format!("https://{GRAPH}:{graph}");
+    let vault_origin = format!("https://{VAULTS}:{vaults}");
+    let (_server, client, _state) = start_with(
+        "foreign-name",
+        &[
+            "--authority-port",
+            "0",
+            "--graph-origin",
+            &graph_origin,
+            "--key-vault-origin",
+            &vault_origin,
+        ],
+    );
+
+    let refused = https_request(&client, vaults, GRAPH, GRAPH, "/v1.0/me");
+    assert_wrong_name(refused, "graph.microsoft.com on the Key Vault port");
+    let refused = https_request(
+        &client,
+        graph,
+        "contoso.vault.azure.net",
+        "contoso.vault.azure.net",
+        "/",
+    );
+    assert_wrong_name(refused, "a vault on the Microsoft Graph port");
+
+    // Each service still answers its own name on its own port.
+    let host = format!("{GRAPH}:{graph}");
+    let (status, head, _) = https_request(&client, graph, GRAPH, &host, "/example/v1.0/graph/host")
+        .expect("Microsoft Graph answers");
+    assert_eq!(status, 200, "{head}");
+    let vault = "contoso.vault.azure.net";
+    let host = format!("{vault}:{vaults}");
+    let (status, head, _) = https_request(&client, vaults, vault, &host, "/example/v1.0/host")
+        .expect("Key Vault answers");
+    assert_eq!(status, 200, "{head}");
+}
+
+/// MSAL.NET 4.90.1 sends instance discovery for an authority at `localhost` to
+/// `login.microsoftonline.com` on port 443, the port of Microsoft Graph and the vaults. When the
+/// authority isn't on that port, no listener there has that name, so the client refuses the
+/// handshake, whether Microsoft Graph has the port alone or shares it with Key Vault. MSAL.NET
+/// 4.90.0 sends the request to the authority's own port, where the authority answers it.
+#[test]
+fn discovery_for_a_localhost_authority_reaches_only_the_authority() {
+    for (case, shared) in [("graph-alone", false), ("graph-and-vaults", true)] {
+        let [port] = free_ports();
+        let graph_origin = format!("https://{GRAPH}:{port}");
+        let vault_origin = format!("https://{VAULTS}:{port}");
+        let key_vault = if shared {
+            ["--key-vault-origin", vault_origin.as_str()]
+        } else {
+            ["--key-vault-port", "0"]
+        };
+        let mut args = vec![
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-origin",
+        ];
+        args.push(&graph_origin);
+        args.extend(key_vault);
+        let (server, client, _state) = start_with(case, &args);
+
+        let refused = https_request(&client, port, LOGIN, LOGIN, &discovery_path());
+        assert_wrong_name(refused, case);
+
+        let authority = https_port(&server.ready["endpoints"]["authority"], "localhost");
+        let host = format!("{LOGIN}:{authority}");
+        let (status, head, body) =
+            https_request(&client, authority, LOGIN, &host, &discovery_path())
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_eq!(status, 200, "{case}: {head}");
+        let received: Value = serde_json::from_slice(&body).expect("a JSON body");
+        assert_eq!(received["service"], "authority", "{case}: {received}");
+    }
+}
+
+/// The sign-in authority has `login.microsoftonline.com` whatever its origin, so on a port that it
+/// shares with Microsoft Graph it answers that name even at `https://localhost`.
+#[test]
+fn the_authority_has_login_microsoftonline_com_on_a_shared_port() {
+    let [port] = free_ports();
+    let authority_origin = format!("https://localhost:{port}");
+    let graph_origin = format!("https://{GRAPH}:{port}");
+    let (_server, client, _state) = start_with(
+        "login-alias",
+        &[
+            "--authority-origin",
+            &authority_origin,
+            "--graph-origin",
+            &graph_origin,
+            "--key-vault-port",
+            "0",
+        ],
+    );
+    for (name, service) in [
+        (LOGIN, "authority"),
+        ("localhost", "authority"),
+        (GRAPH, "graph"),
+    ] {
+        let (status, head, body) = https_request(&client, port, name, name, &discovery_path())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(status, 200, "{name}: {head}");
+        let received: Value = serde_json::from_slice(&body).expect("a JSON body");
+        assert_eq!(received["service"], service, "{name}: {received}");
     }
 }

@@ -73,10 +73,11 @@ pub(crate) enum Transport {
     /// Plain HTTP for one host, whose origin is `http://127.0.0.1:<port>/`.
     Http(Host),
     /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
-    /// to `127.0.0.1`. Each host's origin is `https://<name>:<port>/`. A name may be a wildcard,
-    /// such as `*.vault.azure.net`, for every name one label under it. A listener with one host
-    /// answers every request with it. A listener with more chooses by the name each request
-    /// targets.
+    /// to `127.0.0.1`. A host can be listed with more than one name; its origin is
+    /// `https://<name>:<port>/` for the first. A name may be a wildcard, such as
+    /// `*.vault.azure.net`, for every name one label under it. A listener whose hosts are all one
+    /// host answers every request with it. A listener with more chooses by the name each request
+    /// targets. `tls` presents an operator's certificate only for the names in `hosts`.
     Https {
         hosts: Vec<(Host, String)>,
         tls: TlsAcceptor,
@@ -180,7 +181,9 @@ async fn serve(
             "http"
         };
         for (host, name) in listener.hosts.iter() {
-            origins.push((*host, origin(scheme, name, port)));
+            if !origins.iter().any(|(running, _)| running == host) {
+                origins.push((*host, origin(scheme, name, port)));
+            }
         }
         ports.push(port);
     }

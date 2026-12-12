@@ -13,15 +13,21 @@ use crate::host_name::host_matches;
 
 /// Picks the certificate for each TLS handshake from the client's server name indication (SNI).
 ///
-/// An exact match on a named host's name, ignoring case, picks that host's certificate. Otherwise
-/// a wildcard host such as `*.vault.azure.net` picks its certificate for a name one label under
-/// it. Every other handshake, including one for `localhost`, one for an IP address, and one
-/// without a server name, gets the authority leaf. A client that asked for another name then
-/// rejects the authority leaf through its own name check.
+/// A resolver presents a named host's certificate only for a server name it serves: any name a
+/// certificate covers, for a resolver from [`HostResolver::new`], or the names given to
+/// [`HostResolver::for_names`]. For such a name, an exact match on a named host's name, ignoring
+/// case, picks that host's certificate. Otherwise a wildcard host such as `*.vault.azure.net`
+/// picks its certificate for a name one label under it. Every other handshake, including one for
+/// `localhost`, one for an IP address, one without a server name, and one for a name the resolver
+/// doesn't serve, gets the authority leaf. A client that asked for another name then rejects the
+/// authority leaf through its own name check.
 #[derive(Debug)]
 pub struct HostResolver {
     authority: Arc<CertifiedKey>,
-    hosts: Vec<HostCertificate>,
+    hosts: Arc<[HostCertificate]>,
+    /// The names, each possibly a wildcard, that the resolver presents a named host's certificate
+    /// for.
+    served: Vec<String>,
 }
 
 impl HostResolver {
@@ -44,10 +50,30 @@ impl HostResolver {
                 });
             }
         }
+        let served = hosts.iter().map(|host| host.name().to_owned()).collect();
         Ok(Self {
             authority: Arc::new(authority),
-            hosts,
+            hosts: hosts.into(),
+            served,
         })
+    }
+
+    /// A resolver with the same certificates that serves only `names`, each a host name or a
+    /// wildcard that [`host_matches`] compares with the server name. A listener that uses one for
+    /// the names of its own hosts presents no other host's certificate, so a client that reaches
+    /// it by another listener's host name rejects the handshake instead of reaching the wrong
+    /// service.
+    #[must_use]
+    pub fn for_names<I>(&self, names: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<String>,
+    {
+        Self {
+            authority: Arc::clone(&self.authority),
+            hosts: Arc::clone(&self.hosts),
+            served: names.into_iter().map(Into::into).collect(),
+        }
     }
 
     /// The names of the hosts that have a certificate.
@@ -55,10 +81,16 @@ impl HostResolver {
         self.hosts.iter().map(HostCertificate::name)
     }
 
-    /// The certificate for a server name: the named host's certificate for an exact match, else
-    /// the first wildcard host's certificate that matches, else the authority leaf.
+    /// The certificate for a server name the resolver serves: the named host's certificate for an
+    /// exact match, else the first wildcard host's certificate that matches. The authority leaf
+    /// for any other server name.
     fn select(&self, server_name: Option<&str>) -> &Arc<CertifiedKey> {
         server_name
+            .filter(|server_name| {
+                self.served
+                    .iter()
+                    .any(|served| host_matches(served, server_name))
+            })
             .and_then(|server_name| {
                 self.hosts
                     .iter()
@@ -258,6 +290,43 @@ mod tests {
             resolver.select(Some("other.vault.azure.net")),
             resolver.hosts[0].certified_key()
         ));
+    }
+
+    /// A listener presents only its own hosts' certificates, so a client that reaches it by
+    /// another listener's host name rejects the authority leaf instead of reaching the wrong
+    /// service.
+    #[test]
+    fn a_resolver_for_some_names_presents_only_their_certificates() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let every = resolver_for("resolver-for-names", &root, &[VAULTS, GRAPH]);
+        let (vaults, graph) = (
+            every.hosts[0].certified_key(),
+            every.hosts[1].certified_key(),
+        );
+        let picks = |resolver: &HostResolver, name: &str, expected: &Arc<_>| {
+            assert!(
+                Arc::ptr_eq(resolver.select(Some(name)), expected),
+                "{:?} for {name}",
+                resolver.served
+            );
+        };
+
+        let resolver = every.for_names([VAULTS]);
+        picks(&resolver, "contoso.vault.azure.net", vaults);
+        picks(&resolver, GRAPH, &every.authority);
+
+        let resolver = every.for_names(["contoso.vault.azure.net"]);
+        picks(&resolver, "Contoso.Vault.Azure.Net", vaults);
+        picks(&resolver, "fabrikam.vault.azure.net", &every.authority);
+
+        let resolver = every.for_names(["localhost", GRAPH]);
+        picks(&resolver, GRAPH, graph);
+        picks(&resolver, "localhost", &every.authority);
+        picks(&resolver, "contoso.vault.azure.net", &every.authority);
+
+        // A resolver from `new` serves every certificate's names.
+        picks(&every, GRAPH, graph);
+        picks(&every, "contoso.vault.azure.net", vaults);
     }
 
     #[test]
