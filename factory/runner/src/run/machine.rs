@@ -3,6 +3,7 @@
 mod changes;
 mod evidence;
 mod interruption;
+mod pins;
 mod process;
 mod recheck;
 mod repairs;
@@ -12,7 +13,9 @@ pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
+use super::record::{
+    Block, Cause, Checking, Pending, Record, Repair, Status, StepResult, Store, Transition,
+};
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
     yaml,
@@ -162,6 +165,7 @@ impl Run {
                 repairs: Vec::new(),
                 invocations: vec![evidence::invocation(command.to_vec(), None)?],
                 actions: Vec::new(),
+                checks: BTreeMap::new(),
             },
             workflow,
             stop_before: None,
@@ -170,6 +174,7 @@ impl Run {
         for (name, bytes) in supplied {
             run.retain_input(name, &bytes)?;
         }
+        run.pin_new();
         run.save()?;
         Ok(run)
     }
@@ -204,6 +209,10 @@ impl Run {
                 Status::Running => {}
             }
             if let Some(pending) = self.record.pending.clone() {
+                if let Some(kept) = pending.checking.clone() {
+                    self.finish(&pending, Some(kept.output), kept.spent, None)?;
+                    continue;
+                }
                 let step = self.step(&pending.step)?;
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
@@ -235,8 +244,12 @@ impl Run {
         }
     }
 
-    /// Checks the attempt and spending limits, then records the reservation before acting.
+    /// Checks the step's check program against its pin and the attempt and spending limits,
+    /// then records the reservation before acting.
     fn begin(&mut self, id: &str, inputs: BTreeMap<String, String>) -> Result<(), String> {
+        if let Some(changed) = self.changed(id)? {
+            return self.block_changed(id, changed);
+        }
         let step = self.step(id)?;
         let (limit, needed) = (
             step.limits.attempts.unwrap_or(1),
@@ -261,6 +274,7 @@ impl Run {
                 resume_when: when,
                 role: None,
                 decision: Some(decision),
+                check: None,
             });
             return self.save();
         }
@@ -275,6 +289,7 @@ impl Run {
             inputs,
             reserved: needed,
             prompt,
+            checking: None,
         };
         self.record.pending = Some(pending.clone());
         self.save()?;
@@ -314,6 +329,7 @@ impl Run {
             resume_when: when,
             role,
             decision: None,
+            check: None,
         });
         self.save()
     }
@@ -408,7 +424,9 @@ impl Run {
 
     /// Settles spending, runs the validation command on the retained output, and takes the
     /// success or failure transition. A failure also records a repair task. `failure` names the
-    /// step's own command and what went wrong when that command failed.
+    /// step's own command and what went wrong when that command failed. When the check program
+    /// is no longer the pinned file, the result is kept unchecked with the reservation still
+    /// held, and the run blocks until `runner pin`.
     fn finish(
         &mut self,
         pending: &Pending,
@@ -416,6 +434,18 @@ impl Run {
         spent: u64,
         failure: Option<(Vec<String>, String)>,
     ) -> Result<(), String> {
+        if failure.is_none()
+            && let Some(cited) = &output
+            && let Some(changed) = self.changed(&pending.step)?
+        {
+            let mut kept = pending.clone();
+            kept.checking = Some(Checking {
+                output: cited.clone(),
+                spent,
+            });
+            self.record.pending = Some(kept);
+            return self.block_changed(&pending.step, changed);
+        }
         let step = self.step(&pending.step)?;
         let validation = self.expand(
             step.validation.as_deref().unwrap_or_default(),

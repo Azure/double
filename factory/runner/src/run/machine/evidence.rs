@@ -312,6 +312,16 @@ fn did(command: &[String], changed: Option<&Change>) -> String {
         Some(Change::Revalidate { steps, .. }) => {
             format!("Checked {} passing steps again", steps.len())
         }
+        Some(Change::Pin { checks }) if checks.is_empty() => {
+            "Kept every check program's pin".to_owned()
+        }
+        Some(Change::Pin { checks }) => {
+            let pinned: Vec<String> = checks
+                .iter()
+                .map(|repin| format!("`{}` to SHA-256 `{}`", repin.to.program, repin.to.sha256))
+                .collect();
+            format!("Pinned {}", pinned.join(", "))
+        }
     }
 }
 

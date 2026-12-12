@@ -56,7 +56,9 @@ pub(crate) fn drive(
     program: &[String],
     log: &mut impl Write,
 ) -> Result<Outcome, String> {
-    if let Some(pending) = &run.record.pending {
+    if let Some(pending) = &run.record.pending
+        && pending.checking.is_none()
+    {
         let step = pending.step.clone();
         say(log, &format!("step `{step}` was interrupted"));
     }
@@ -167,7 +169,9 @@ fn dispatch(
     let bytes = fs::read(&output).ok();
     let failure = failure.map(|detail| (program.to_vec(), detail));
     let passed = run.complete(&step, bytes.as_deref(), report.spent, failure)?;
-    let verdict = if passed {
+    let verdict = if run.record.pending.is_some() {
+        "finished, and its check waits for `runner pin`"
+    } else if passed {
         "passed its check"
     } else {
         "failed its check"

@@ -33,6 +33,10 @@ pub(crate) struct Record {
     /// What people did after the run ended, in order. Entries are only ever added.
     #[serde(default)]
     pub(crate) actions: Vec<Followup>,
+    /// The file and SHA-256 each check program is pinned to, by the name the workflow gives it.
+    /// A check runs only the file it is pinned to; `runner pin` changes a pin.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) checks: BTreeMap<String, Check>,
 }
 
 /// A runner command that started, resumed, or changed the run, with every argument as it was
@@ -84,6 +88,24 @@ pub(crate) enum Change {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         reset: Vec<String>,
     },
+    /// `pin`: each check program pinned to the file found now, with its earlier pin.
+    Pin { checks: Vec<Repin> },
+}
+
+/// A check program's pin before and after `runner pin`. `from` is absent for a program that
+/// had no pin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Repin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from: Option<Check>,
+    pub(crate) to: Check,
+}
+
+/// A check program whose file found now differs from the one the run pinned.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Changed {
+    pub(crate) pinned: Check,
+    pub(crate) found: Check,
 }
 
 /// One passing result checked again by `revalidate`.
@@ -166,6 +188,16 @@ pub(crate) struct Pending {
     /// The expanded prompt an agent step was dispatched with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt: Option<String>,
+    /// A finished attempt's result, kept unchecked because its check program changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) checking: Option<Checking>,
+}
+
+/// The retained output and reported spending of an attempt whose check waits for `runner pin`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Checking {
+    pub(crate) output: String,
+    pub(crate) spent: u64,
 }
 
 /// One checked attempt. `inputs` maps each input to the retained file the attempt read.
@@ -211,6 +243,9 @@ pub(crate) struct Block {
     pub(crate) resume_when: String,
     pub(crate) role: Option<String>,
     pub(crate) decision: Option<Decision>,
+    /// For `check-binary-changed`, the pinned file and the file found now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) check: Option<Box<Changed>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +257,8 @@ pub(crate) enum Cause {
     UnknownOutcome,
     FailureTransition,
     MissingChecks,
+    /// A check program is now a different file from the one the run pinned.
+    CheckBinaryChanged,
 }
 
 /// Work for the role that can fix a failed check.

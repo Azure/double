@@ -17,6 +17,7 @@ mod interruption;
 mod lookup;
 mod older_records;
 mod pinned;
+mod pins;
 mod repair;
 mod revalidate;
 mod run;
@@ -244,6 +245,34 @@ const TESTS: &[(&str, fn())] = &[
     (
         "system_folders_come_before_path",
         lookup::system_folders_come_before_path,
+    ),
+    (
+        "changed_check_blocks_before_its_step_runs",
+        pins::changed_check_blocks_before_its_step_runs,
+    ),
+    (
+        "changed_check_does_not_judge_finished_work",
+        pins::changed_check_does_not_judge_finished_work,
+    ),
+    (
+        "revalidate_refuses_a_changed_check",
+        pins::revalidate_refuses_a_changed_check,
+    ),
+    (
+        "revalidate_refuses_a_check_replaced_before_it_starts",
+        pins::revalidate_refuses_a_check_replaced_before_it_starts,
+    ),
+    (
+        "revalidate_runs_the_check_file_it_records",
+        pins::revalidate_runs_the_check_file_it_records,
+    ),
+    (
+        "run_keeps_work_that_finished_while_its_check_changed",
+        pins::run_keeps_work_that_finished_while_its_check_changed,
+    ),
+    (
+        "check_found_after_start_is_pinned_when_needed",
+        pins::check_found_after_start_is_pinned_when_needed,
     ),
 ];
 

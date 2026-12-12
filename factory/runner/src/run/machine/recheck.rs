@@ -131,6 +131,7 @@ impl Run {
                 path,
                 sha256,
             };
+            self.refuse_changed(&result.step, &check)?;
             planned.push((index, argv, output, check));
         }
         Ok(planned)

@@ -61,6 +61,13 @@ impl Run {
         let Some(pending) = self.record.pending.clone() else {
             return Err("no work is pending, so there is nothing to settle".into());
         };
+        if pending.checking.is_some() {
+            return Err(format!(
+                "step `{}`'s work finished and its result waits for its check; confirm the \
+                 changed check program and run `runner pin` instead",
+                pending.step
+            ));
+        }
         let change = Change::Settled {
             step: pending.step.clone(),
             attempt: pending.attempt,
