@@ -12,9 +12,14 @@ use azure_double_provider::http::Method;
 use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
 use serde_json::{Value, json};
 
-/// The first command words that belong to the command line itself. A management noun can't start
-/// with one, so a provider can't take over a built-in command.
-const BUILT_IN_WORDS: [&str; 4] = ["start", "directory", "portal", "management"];
+/// Whether `word` is the first word of a built-in command: `start` or a built-in command group. A
+/// management noun can't start with one, so a provider can't take over a built-in command.
+fn is_built_in(word: &str) -> bool {
+    word == "start"
+        || crate::cli::BUILT_IN_GROUPS
+            .iter()
+            .any(|(group, _)| *group == word)
+}
 
 /// The options every management command has. No input field can take one of their names.
 const RESERVED_OPTIONS: [&str; 4] = ["--if-match", "--portal", "--output", "--help"];
@@ -194,7 +199,10 @@ fn section(operation: &Operation) -> String {
         }
     }
     let (returns, fields) = match operation.output {
-        Output::Item(fields) => ("one JSON object with these fields, and its `etag`", fields),
+        Output::Item(fields) => (
+            "one JSON object with these fields, and its `etag` if it has a version",
+            fields,
+        ),
         Output::List(fields) => (
             "a JSON array of objects with these fields, each with its `etag` if it has a version",
             fields,
@@ -310,7 +318,7 @@ fn check(operation: &Operation) -> Result<(), String> {
             operation.noun
         ));
     }
-    if BUILT_IN_WORDS.contains(&words[0]) {
+    if is_built_in(words[0]) {
         return Err(format!(
             "its noun starts with '{}', which is a built-in command. Choose a noun that starts with the service's name.",
             words[0]
@@ -615,6 +623,26 @@ mod tests {
             catalog.find(&Method::GET, "/sample"),
             Lookup::Nothing
         ));
+    }
+
+    /// A noun can't start with `start` or the name of a built-in command group, which the
+    /// command line runs before it looks for a management command.
+    #[test]
+    fn nouns_cant_take_a_built_in_command() {
+        let built_in = ["start"]
+            .into_iter()
+            .chain(crate::cli::BUILT_IN_GROUPS.map(|(name, _)| name));
+        for word in built_in {
+            let noun: &'static str = Box::leak(format!("{word} thing").into_boxed_str());
+            refuses(
+                Operation {
+                    id: "z",
+                    noun,
+                    ..set()
+                },
+                "built-in command",
+            );
+        }
     }
 
     #[test]

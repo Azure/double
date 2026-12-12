@@ -19,6 +19,8 @@ use std::fmt;
 use http::{Method, StatusCode};
 use serde_json::{Map, Value};
 
+use crate::Origins;
+
 /// The path under which the portal listener serves every management operation. Emulated Azure
 /// routes never start with it.
 pub const MANAGEMENT_PREFIX: &str = "/api/management";
@@ -192,6 +194,9 @@ pub struct Manage<'a> {
     /// The version in the request's `If-Match` header, or `None` when it sent none. A change to an
     /// existing item without it fails with [`ManagementError::stale`].
     pub if_match: Option<u64>,
+    /// The origin of every running host, as a provider route's [`Call`](crate::Call) receives
+    /// them.
+    pub origins: &'a Origins,
 }
 
 impl Manage<'_> {

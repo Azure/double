@@ -176,6 +176,7 @@ async fn serve(
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
     let mut origins = Vec::with_capacity(listeners.len());
+    let mut reached = Vec::with_capacity(listeners.len());
     for (index, listener) in listeners.into_iter().enumerate() {
         let sockets = bind(index, &listener)?;
         let local = sockets
@@ -194,6 +195,7 @@ async fn serve(
         for (host, name) in &hosts {
             if !origins.iter().any(|(running, _)| running == host) {
                 origins.push((*host, origin(scheme, name, first.port())));
+                reached.push((*host, reached_at(first.ip())));
             }
         }
         let hosts: Hosts = hosts.into();
@@ -210,7 +212,7 @@ async fn serve(
     let served = Arc::new(Served::new(
         Routes::new(providers),
         catalog,
-        Origins::new(origins),
+        Origins::new(origins).with_addresses(reached),
         faults,
         requests,
         identity_header,
@@ -346,14 +348,22 @@ fn has_ipv6_loopback() -> bool {
     std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
 }
 
-/// The name in the origin of a plain-HTTP listener bound to `address`. An unspecified address,
-/// such as `0.0.0.0`, includes its family's loopback address, which every client on this machine
-/// reaches, so the origin names that. An IPv6 address is in brackets, as a URL writes it.
-pub(crate) fn http_name(address: IpAddr) -> String {
+/// The address at which a client on this machine reaches a listener bound to `address`. An
+/// unspecified address, such as `0.0.0.0`, includes its family's loopback address, which every
+/// client on this machine reaches, so it's reached there.
+fn reached_at(address: IpAddr) -> IpAddr {
     match address {
-        IpAddr::V4(address) if address.is_unspecified() => Ipv4Addr::LOCALHOST.to_string(),
+        IpAddr::V4(address) if address.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(address) if address.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        address => address,
+    }
+}
+
+/// The name in the origin of a plain-HTTP listener bound to `address`: the address it's
+/// [reached at](reached_at). An IPv6 address is in brackets, as a URL writes it.
+pub(crate) fn http_name(address: IpAddr) -> String {
+    match reached_at(address) {
         IpAddr::V4(address) => address.to_string(),
-        IpAddr::V6(address) if address.is_unspecified() => format!("[{}]", Ipv6Addr::LOCALHOST),
         IpAddr::V6(address) => format!("[{address}]"),
     }
 }

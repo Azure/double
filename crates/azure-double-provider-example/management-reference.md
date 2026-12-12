@@ -22,6 +22,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double fault set` | `PUT /api/management/faults/{name}` | yes |
 | `azure-double fault delete` | `DELETE /api/management/faults/{name}` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
+| `azure-double host name list` | `GET /api/management/host-names` | no |
 
 ## `azure-double example item list`
 
@@ -49,7 +50,7 @@ Show one example item.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -68,7 +69,7 @@ Create an example item, or change one at the version you read.
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `--value <text>` | `value` | body | string | yes | The item's value. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -141,7 +142,7 @@ Show one fault rule and how many more requests it answers.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -177,7 +178,7 @@ Answer the next requests on a path with an error, or change such a rule at the v
 | `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers. |
 | `--retry-after <integer>` | `retryAfter` | body | integer | no | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -232,3 +233,19 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+
+## `azure-double host name list`
+
+List the host names that clients on this machine resolve to Azure Double's listeners with azure-double hosts apply.
+
+- Request: `GET /api/management/host-names`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The host name, in lowercase, such as graph.microsoft.com. |
+| `address` | string | The address at which a client on this machine reaches the listener that answers at the name: the first address it listens on, with 127.0.0.1 or ::1 in place of every IPv4 or IPv6 address. |
+| `host` | string | The listener that answers at the name, as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. |

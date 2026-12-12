@@ -9,22 +9,28 @@ use azure_double_provider::{CommandGroup, Provider, usage_error};
 use crate::banner;
 use crate::faults::Faults;
 use crate::management::Catalog;
+use crate::names::HostNames;
 use crate::requests::Requests;
 
 mod certificate;
 mod directory;
+mod hosts;
 mod management;
 mod portal;
 mod start;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
-/// group with the same name is never run.
-const BUILT_IN_GROUPS: [(&str, &str); 4] = [
+/// group with the same name is never run, and no management noun can start with one.
+pub(crate) const BUILT_IN_GROUPS: [(&str, &str); 5] = [
     (
         "certificate",
         "Manage the installation root for HTTPS certificates.",
     ),
     ("directory", "Check a tenant document."),
+    (
+        "hosts",
+        "Point public host names at this machine's listeners in the hosts file.",
+    ),
     (
         "management",
         "Print the reference for the management commands and API.",
@@ -63,7 +69,7 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
     let requests = Arc::new(Requests::default());
     // Fault rules and the request log are part of every instance, and their operations list after
     // the providers'.
-    let providers: Vec<Arc<dyn Provider>> = providers
+    let mut providers: Vec<Arc<dyn Provider>> = providers
         .into_iter()
         .map(Arc::from)
         .chain([
@@ -71,6 +77,9 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
             Arc::clone(&requests) as Arc<dyn Provider>,
         ])
         .collect();
+    // So are host names, which ask every other provider for its names, and list last.
+    let names = HostNames::new(providers.clone());
+    providers.push(Arc::new(names));
     let catalog = match Catalog::new(&providers) {
         Ok(catalog) => catalog,
         Err(message) => {
@@ -93,6 +102,7 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
+        Some(group) if group == "hosts" => return hosts::run(args),
         Some(group) if group == "portal" => {
             return portal::run(args, &providers, catalog, faults, requests);
         }
