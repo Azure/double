@@ -31,6 +31,7 @@ These changes are waiting for the next release.
 - `azure-double directory check <file>` checks tenant configurations using the published Microsoft Graph v1.0 organization, user, group, and application resource field names and shapes. It reports counts or field errors as JSON without echoing file values. ([#30](https://github.com/Azure/double/pull/30) by [@nihaue](https://github.com/nihaue))
 - `azure-double portal start` serves the portal from the executable on `127.0.0.1` and reports live status at `/api/status`; Ctrl+C stops it on Windows and Unix. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
 - The `azure-double-tls` crate creates a certificate authority for each installation that can certify only `localhost` and loopback addresses, issues the server certificate for `localhost`, and selects operator-supplied certificates for other host names. ([#36](https://github.com/Azure/double/pull/36) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask notices` writes the license texts of the third-party Rust crates in the release executable to `THIRD-PARTY-NOTICES.txt` and to the copy the portal serves, and `cargo xtask ci` fails when either is out of date. ([#42](https://github.com/Azure/double/pull/42) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
