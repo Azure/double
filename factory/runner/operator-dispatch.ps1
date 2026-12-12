@@ -22,7 +22,8 @@ The configuration file is JSON:
       "dispatch": ["copilot-dispatch arguments, such as --credits-per-unit 10 or --allow-all"],
       "models": { "default": "optional model for every agent", "Rowan": "optional model for one agent" },
       "repair": { "default": "optional model for repair attempts", "Rowan": "optional model for one agent" },
-      "status": "optional path of a file that receives one line per dispatch"
+      "status": "optional path of a file that receives one line per dispatch",
+      "program": "optional path of copilot-dispatch when it is not on PATH"
     }
 
 When `models` names a model for the order's agent, or a `default`, this script drops any
@@ -161,8 +162,16 @@ if (Test-Path -LiteralPath $hold) {
     Add-Status $settings.status "released hold on step $($work.step), attempt $($work.attempt)"
 }
 
+$program = if ($settings.program) { $settings.program } else { 'copilot-dispatch' }
+if (-not (Get-Command -Name $program -CommandType Application -ErrorAction SilentlyContinue)) {
+    $why = "operator could not start step $($work.step), attempt $($work.attempt): the dispatch program '$program' is not a file or on PATH; set ""program"" in $Config to its path"
+    Add-Status $settings.status $why
+    [Console]::Error.WriteLine($why)
+    Write-Output '{"spent": 0}'
+    exit 5
+}
 $arguments = $dispatch + @($forward)
-& copilot-dispatch @arguments
+& $program @arguments
 $code = $LASTEXITCODE
 Add-Status $settings.status "step $($work.step), attempt $($work.attempt), agent $($work.agent), model ${model}: the agent finished with exit status $code; the runner checks its output next"
 exit $code
