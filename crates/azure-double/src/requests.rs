@@ -115,7 +115,7 @@ const ENTRY: &[Field] = &[
         name: "answeredBy",
         kind: Kind::Text,
         required: true,
-        summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, management for the management API, portal for the portal itself, or unrouted when nothing serves the path.",
+        summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, management for the management API, portal for the portal itself, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request.",
     },
 ];
 
@@ -132,6 +132,9 @@ pub(crate) enum Answerer {
     Portal,
     /// Nothing serves the path, or not with the request's method.
     Unrouted,
+    /// The listener has no host by the name the request names, or the name differs from the TLS
+    /// handshake's, so it answered 421 (Misdirected Request).
+    Misdirected,
 }
 
 impl fmt::Display for Answerer {
@@ -142,6 +145,7 @@ impl fmt::Display for Answerer {
             Self::Management => f.write_str("management"),
             Self::Portal => f.write_str("portal"),
             Self::Unrouted => f.write_str("unrouted"),
+            Self::Misdirected => f.write_str("misdirected"),
         }
     }
 }

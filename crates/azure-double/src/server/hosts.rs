@@ -48,6 +48,25 @@ pub(super) fn choose(
         .map(|(host, _)| *host)
 }
 
+/// The host a request that [`choose`] refuses is recorded under: the host whose name the client
+/// sent in the TLS handshake, which is the host whose certificate it accepted, or else the first
+/// host the listener serves.
+pub(super) fn refused_by(hosts: &[(Host, String)], server_name: Option<&str>) -> Host {
+    let named = server_name.and_then(|server_name| {
+        hosts
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(server_name))
+            .or_else(|| {
+                hosts
+                    .iter()
+                    .find(|(_, name)| host_matches(name, server_name))
+            })
+    });
+    named
+        .or_else(|| hosts.first())
+        .map_or(Host::Portal, |(host, _)| *host)
+}
+
 /// The host name a request targets, in lowercase and without its port or a trailing dot. An
 /// absolute-form target names it in its authority, and the `Host` header is ignored (RFC 9112,
 /// section 3.2.2). Otherwise the `Host` header names it.
