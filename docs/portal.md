@@ -6,7 +6,7 @@ The [portal README](../portal/README.md) explains how to build the embedded asse
 
 ## Pages, navigation, and status
 
-The portal has two pages, **Overview** and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page updates the URL and page content without reloading the document; direct requests to `/` and `/about` open the matching page.
+The portal has two pages, **Overview** and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page opens it, and direct requests to `/` and `/about` open the matching page.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -51,4 +51,4 @@ The portal has one light theme. A browser set to prefer a dark theme shows the s
 
 In a forced-colors mode, such as a Windows contrast theme, the browser draws the portal in the theme's colors. The top bar, the navigation, the current page, and the notice lose their background tints. The current page keeps the bar on its left edge and the notice keeps its left border, so both still stand out, and focus outlines stay 3 pixels wide in a color the theme sets.
 
-The Workspace links use the [Fluent UI](https://github.com/microsoft/fluentui) link component, which `navigation.js` defines before the page draws. The local `portal.js` handles same-origin page navigation and status display. If `navigation.js` is missing, rebuild the portal as the [portal README](../portal/README.md) describes and check that `dist/navigation.js` exists.
+The Workspace links use the [Fluent UI](https://github.com/microsoft/fluentui) link component, which `navigation.js` defines before the page draws. The local `portal.js` shows the runtime status. If `navigation.js` is missing, rebuild the portal as the [portal README](../portal/README.md) describes and check that `dist/navigation.js` exists.
