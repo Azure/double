@@ -217,7 +217,8 @@ pub(crate) fn discover(
     for operation in items(scope, "operations") {
         let name = text(operation, "name");
         let provider = text(operation, "provided_by").trim();
-        if external::found(operation, discovery) {
+        if let Some(entry) = external::entry(operation, discovery) {
+            defects.extend(external::mismatch(operation, entry, registry));
             continue;
         }
         if !provider.is_empty() {

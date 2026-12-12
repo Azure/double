@@ -41,8 +41,9 @@ pub(crate) fn discovery_with_token() -> Value {
     discovery
 }
 
-/// An operation another service provides is discovered when discovery records it with that
-/// service and a released client's source that calls it, under every contract.
+/// An operation another service provides is discovered when discovery records it with a
+/// released client's source that calls it and the provider select-scope gives, by any of its
+/// registered names, under every contract. Discovery fails when the two providers differ.
 pub(crate) fn other_service_operation_is_recorded_as_provided() {
     let tree = Tree::new("external-discover");
     let scope = scope_with_token(Some("Microsoft Entra ID"));
@@ -52,13 +53,26 @@ pub(crate) fn other_service_operation_is_recorded_as_provided() {
     tree.check_pinned("discover-behavior", &discovery, &[("select-scope", &scope)])
         .passes("discover-behavior");
 
+    let aliased = scope_with_token(Some("entra"));
+    let mut alias = discovery.clone();
+    alias["external_operations"][0]["provided_by"] = json!("Microsoft Entra ID authority emulator");
+    tree.check_with("discover-behavior", &alias, &[("select-scope", &aliased)])
+        .passes("discover-behavior");
+
     let unprovided = scope_with_token(None);
     tree.check_pinned(
         "discover-behavior",
         &discovery,
         &[("select-scope", &unprovided)],
     )
-    .passes("discover-behavior");
+    .names(&format!("discover-behavior: provider-mismatch: {TOKEN}"));
+    let elsewhere = scope_with_token(Some("graph"));
+    tree.check_with(
+        "discover-behavior",
+        &discovery,
+        &[("select-scope", &elsewhere)],
+    )
+    .names(&format!("discover-behavior: provider-mismatch: {TOKEN}"));
 
     let mut missing = discovery.clone();
     missing
@@ -88,9 +102,9 @@ pub(crate) fn other_service_operation_is_recorded_as_provided() {
         .names(&format!("discover-behavior: external-self: {TOKEN}"));
 }
 
-/// The scenarios need no scenario for another service's operation and may name it among what a
-/// scenario's flow calls, but a scenario that tests only such operations belongs to that
-/// service's run.
+/// The scenarios need no scenario for another service's operation and may list it among what a
+/// scenario's flow calls, but a scenario that tests only such operations fails. When
+/// select-scope and discovery give different providers, the operation needs a scenario.
 pub(crate) fn other_service_operation_needs_no_scenario() {
     let tree = Tree::new("external-scenarios");
     let scope = scope_with_token(Some("Microsoft Entra ID"));
@@ -100,16 +114,20 @@ pub(crate) fn other_service_operation_needs_no_scenario() {
     tree.check_with("write-and-validate-scenarios", &scenarios, &inputs)
         .passes("write-and-validate-scenarios");
 
-    let unprovided = scope_with_token(None);
-    tree.check_with(
-        "write-and-validate-scenarios",
-        &scenarios,
-        &[
-            ("select-scope", &unprovided),
-            ("discover-behavior", &discovery),
-        ],
-    )
-    .passes("write-and-validate-scenarios");
+    for provider in [None, Some("graph")] {
+        let unagreed = scope_with_token(provider);
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[
+                ("select-scope", &unagreed),
+                ("discover-behavior", &discovery),
+            ],
+        )
+        .names(&format!(
+            "write-and-validate-scenarios: scope-uncovered: {TOKEN}"
+        ));
+    }
 
     let mut calls = scenarios.clone();
     scenario(&mut calls, "rg-create-or-update")["covers"]

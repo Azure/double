@@ -182,7 +182,12 @@ fn check_step(
                 input("discover-behavior"),
             ));
             if current && let Some(scope) = input("select-scope") {
-                defects.extend(coverage::check(&output, scope, input("discover-behavior")));
+                defects.extend(coverage::check(
+                    &output,
+                    scope,
+                    input("discover-behavior"),
+                    &Registry::load(workflow)?,
+                ));
             }
         }
         "build-the-fake" => defects.extend(late::build(

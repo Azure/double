@@ -106,6 +106,18 @@ pub(crate) fn own_request_to_another_service_is_a_dependency() {
     tree.check_with("discover-behavior", &client_cited, &inputs)
         .names(&format!("discover-behavior: dependency-unsourced: {KEYS}"));
 
+    let mut claimed = discovery.clone();
+    claimed["dependencies"].as_array_mut().unwrap().push(json!({
+        "name": "GetSecret",
+        "method": "GET",
+        "path": "/secrets/{secret-name}/{secret-version}",
+        "provided_by": "graph",
+        "purpose": "Reads a secret",
+        "sources": ["https://learn.microsoft.com/rest/api/keyvault/secrets/get-secret/get-secret"]
+    }));
+    tree.check_with("discover-behavior", &claimed, &inputs)
+        .names("discover-behavior: provider-mismatch: GetSecret");
+
     let mut own = discovery;
     own["dependencies"][0]["provided_by"] = json!("key-vault");
     tree.check_with("discover-behavior", &own, &inputs)
@@ -113,12 +125,16 @@ pub(crate) fn own_request_to_another_service_is_a_dependency() {
 }
 
 /// A dependency is the providing service's to implement: this run's scenarios need none for it,
-/// may name it beside this service's operations, and can't cover it alone. Without the
-/// dependency or a `provided_by`, it is this service's own operation and needs a scenario.
+/// may list it beside this service's operations, and can't cover it alone. Without the
+/// dependency, or without select-scope's `provided_by` for the same service, it is this
+/// service's own operation and needs a scenario.
 pub(crate) fn dependency_is_left_to_its_provider() {
     let tree = Tree::new("dependency-scenarios");
     let mut scope = fixture("select-scope");
-    scope["operations"].as_array_mut().unwrap().push(keys(None));
+    scope["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(keys(Some("entra")));
     let mut discovery = fixture("discover-behavior");
     discovery["dependencies"] = json!([dependency()]);
     let inputs = [("select-scope", &scope), ("discover-behavior", &discovery)];
@@ -144,6 +160,23 @@ pub(crate) fn dependency_is_left_to_its_provider() {
         "write-and-validate-scenarios",
         &scenarios,
         &[("select-scope", &scope), ("discover-behavior", &plain)],
+    )
+    .names(&format!(
+        "write-and-validate-scenarios: scope-uncovered: {KEYS}"
+    ));
+
+    let mut unprovided = fixture("select-scope");
+    unprovided["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(keys(None));
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &scenarios,
+        &[
+            ("select-scope", &unprovided),
+            ("discover-behavior", &discovery),
+        ],
     )
     .names(&format!(
         "write-and-validate-scenarios: scope-uncovered: {KEYS}"

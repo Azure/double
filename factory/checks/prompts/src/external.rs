@@ -21,30 +21,57 @@ const LEARN: &str = "https://learn.microsoft.com/";
 const SPECS: &str = "https://github.com/azure/azure-rest-api-specs/blob/";
 
 /// Every entry discovery records as another service's operation.
-fn entries(discovery: Option<&Value>) -> impl Iterator<Item = &Value> {
+pub(crate) fn entries(discovery: Option<&Value>) -> impl Iterator<Item = &Value> {
     RECORDS
         .into_iter()
         .flat_map(move |key| discovery.map_or(&[][..], |discovery| items(discovery, key)))
 }
 
-/// The service that answers a scope operation on another service's behalf: the operation's own
-/// `provided_by`, or the provider discovery records for it.
-pub(crate) fn provider<'v>(operation: &'v Value, discovery: Option<&'v Value>) -> Option<&'v str> {
-    let named = text(operation, "provided_by").trim();
-    if !named.is_empty() {
-        return Some(named);
-    }
-    let discovery = discovery?;
-    let entry = matching(operation, items(discovery, "external_operations"), "name")
-        .or_else(|| matching(operation, items(discovery, "dependencies"), "name"))?;
-    Some(text(entry, "provided_by").trim())
-}
-
-/// Whether discovery records a scope operation as another service's.
-pub(crate) fn found(operation: &Value, discovery: &Value) -> bool {
+/// The entry in which discovery records a scope operation as another service's.
+pub(crate) fn entry<'v>(operation: &Value, discovery: &'v Value) -> Option<&'v Value> {
     RECORDS
         .iter()
-        .any(|key| matching(operation, items(discovery, key), "name").is_some())
+        .find_map(|key| matching(operation, items(discovery, key), "name"))
+}
+
+/// The registered service that answers a scope operation on another service's behalf. Both
+/// steps must agree: select-scope's `provided_by` and the provider of discovery's entry for the
+/// operation resolve to the same registered service. Otherwise the operation is this service's.
+pub(crate) fn provider<'r>(
+    operation: &Value,
+    discovery: Option<&Value>,
+    registry: &'r Registry,
+) -> Option<&'r str> {
+    let scoped = registry.resolve(text(operation, "provided_by"))?;
+    let recorded = registry.resolve(text(entry(operation, discovery?)?, "provided_by"))?;
+    (scoped == recorded).then_some(scoped)
+}
+
+/// `provider-mismatch` when discovery records a scope operation as another service's and
+/// select-scope gives no provider for it, or a provider that resolves to a different registered
+/// service. An unregistered provider is reported as `provider-unregistered` instead.
+pub(crate) fn mismatch(operation: &Value, entry: &Value, registry: &Registry) -> Option<Defect> {
+    let name = text(operation, "name");
+    let given = text(operation, "provided_by").trim();
+    let recorded = text(entry, "provided_by").trim();
+    let resolved = registry.resolve(recorded)?;
+    let detail = if given.is_empty() {
+        format!(
+            "{name}: discovery records it as provided by {recorded}, and select-scope gives no \
+             provided_by; record it under contract.operations when this service answers it"
+        )
+    } else if registry
+        .resolve(given)
+        .is_some_and(|scoped| scoped != resolved)
+    {
+        format!(
+            "{name}: select-scope gives provided_by {given}, and discovery records {recorded}; \
+             both must be the same registered service"
+        )
+    } else {
+        return None;
+    };
+    Some(defect("provider-mismatch", detail))
 }
 
 /// Every operation discovery records as another service's, by name.

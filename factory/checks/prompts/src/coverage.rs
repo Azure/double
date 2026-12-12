@@ -2,7 +2,8 @@
 //! entry that says why with sources discovery read.
 use crate::{
     Defect, defect, external,
-    scope::{DISCOVERED, items, text},
+    registry::Registry,
+    scope::{DISCOVERED, items, matching, text},
     sources::{self, normalize},
 };
 use serde_json::Value;
@@ -10,10 +11,14 @@ use std::collections::BTreeSet;
 
 /// The scope items a build must cover: every operation this service provides, and every
 /// experience whose choice needs the service's own behavior.
-fn in_scope<'v>(scope: &'v Value, discovery: Option<&'v Value>) -> Vec<&'v str> {
+fn in_scope<'v>(
+    scope: &'v Value,
+    discovery: Option<&'v Value>,
+    registry: &Registry,
+) -> Vec<&'v str> {
     let operations = items(scope, "operations")
         .iter()
-        .filter(|operation| external::provider(operation, discovery).is_none())
+        .filter(|operation| external::provider(operation, discovery, registry).is_none())
         .map(|operation| text(operation, "name"));
     let experiences = items(scope, "experiences")
         .iter()
@@ -22,15 +27,27 @@ fn in_scope<'v>(scope: &'v Value, discovery: Option<&'v Value>) -> Vec<&'v str> 
     operations.chain(experiences).collect()
 }
 
-/// The operations, by name, that another service provides: those the scope or discovery
-/// records that way.
-fn provided<'v>(scope: &'v Value, discovery: Option<&'v Value>) -> BTreeSet<&'v str> {
-    items(scope, "operations")
+/// The operations, by name, that another service provides: scope operations both steps give
+/// the same provider, and operations discovery records as another service's that the scope
+/// doesn't list.
+fn provided<'v>(
+    scope: &'v Value,
+    discovery: Option<&'v Value>,
+    registry: &Registry,
+) -> BTreeSet<&'v str> {
+    let operations = items(scope, "operations");
+    let agreed = operations
         .iter()
-        .filter(|operation| external::provider(operation, discovery).is_some())
-        .map(|operation| text(operation, "name"))
-        .chain(external::recorded(discovery))
-        .collect()
+        .filter(|operation| external::provider(operation, discovery, registry).is_some())
+        .map(|operation| text(operation, "name"));
+    let unscoped = external::entries(discovery)
+        .filter(|entry| {
+            !operations.iter().any(|operation| {
+                matching(operation, std::slice::from_ref(*entry), "name").is_some()
+            })
+        })
+        .map(|entry| text(entry, "name"));
+    agreed.chain(unscoped).collect()
 }
 
 /// Every name the scope gives an operation or experience, whatever its choice.
@@ -47,11 +64,16 @@ fn named(scope: &Value) -> BTreeSet<&str> {
 /// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`
 /// entry, each `covers` entry names something the scope or discovery has, and no scenario tests
 /// only operations another service provides.
-pub(crate) fn check(scenarios: &Value, scope: &Value, discovery: Option<&Value>) -> Vec<Defect> {
+pub(crate) fn check(
+    scenarios: &Value,
+    scope: &Value,
+    discovery: Option<&Value>,
+    registry: &Registry,
+) -> Vec<Defect> {
     let mut defects = Vec::new();
-    let others = provided(scope, discovery);
+    let others = provided(scope, discovery, registry);
     let mut known = named(scope);
-    known.extend(others.iter().copied());
+    known.extend(external::recorded(discovery));
     let mut covered = BTreeSet::new();
     for entry in items(scenarios, "scenarios") {
         let id = text(&entry["case"], "id");
@@ -98,7 +120,7 @@ pub(crate) fn check(scenarios: &Value, scope: &Value, discovery: Option<&Value>)
             }
         }
     }
-    for item in in_scope(scope, discovery) {
+    for item in in_scope(scope, discovery, registry) {
         if !covered.contains(item) && !declared.contains(item) {
             defects.push(defect(
                 "scope-uncovered",
