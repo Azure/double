@@ -1,22 +1,37 @@
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
+
+use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
 
 mod directory;
 mod portal;
+mod start;
 
-const HELP: &str = "\
+/// The command groups that are part of the command line itself, as name and summary. A provider's
+/// group with the same name is never run.
+const BUILT_IN_GROUPS: [(&str, &str); 2] = [
+    ("directory", "Check directory configuration."),
+    ("portal", "Run the Azure Double portal on this machine."),
+];
+
+const HELP_HEAD: &str = "\
 Azure Double is a test double. It never stands in for Azure in production.
 
 Usage: azure-double [--help | --version]
 
+Commands:
+  start  Run Azure Double on this machine.
+  Run 'azure-double start --help' for its options.
+
 Command groups:
-  directory  Check directory configuration.
-  portal     Run the Azure Double portal on this machine.
-  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
+";
+
+/// Follows the group list. It starts without a line continuation, which would drop the indent.
+const HELP_TAIL: &str = "  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
   --help     Show this help.
@@ -28,28 +43,63 @@ Options:
 /// dispatch below, and add a command to both.
 pub(crate) const CAPABILITIES: &[&str] = &["directory check"];
 
-pub(super) fn run() -> io::Result<ExitCode> {
+const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n");
+
+const HELP_COMMAND: &str = "azure-double --help";
+
+pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
+    let groups: Vec<CommandGroup> = providers
+        .iter()
+        .filter_map(|provider| provider.command_group())
+        .collect();
     let mut args = env::args_os().skip(1);
     let option = args.next();
-    let text = match option.as_deref() {
-        None => HELP,
-        Some(flag) if flag == "--help" => HELP,
-        Some(flag) if flag == "--version" => {
-            concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n")
-        }
+    let help = match option.as_deref() {
+        None => true,
+        Some(flag) if flag == "--help" => true,
+        Some(flag) if flag == "--version" => false,
+        Some(command) if command == "start" => return start::run(args, providers),
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args),
-        Some(other) => return usage_error("Unknown command or option", other),
+        Some(group) if group == "portal" => return portal::run(args, providers),
+        Some(name) => {
+            let Some(group) = groups.iter().find(|group| name == group.name) else {
+                return usage_error("Unknown command or option", name, HELP_COMMAND);
+            };
+            return (group.run)(&args.collect::<Vec<OsString>>());
+        }
     };
     if let Some(extra) = args.next() {
-        return usage_error("Unexpected argument", &extra);
+        return usage_error("Unexpected argument", &extra, HELP_COMMAND);
     }
 
-    if text == HELP {
+    let text = if help {
         show_banner()?;
-    }
+        help_text(&groups)
+    } else {
+        VERSION.to_owned()
+    };
     io::stdout().lock().write_all(text.as_bytes())?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Lists the built-in command groups, then each provider's group, with the summaries aligned.
+fn help_text(groups: &[CommandGroup]) -> String {
+    let entries: Vec<(&str, &str)> = BUILT_IN_GROUPS
+        .into_iter()
+        .chain(groups.iter().map(|group| (group.name, group.summary)))
+        .collect();
+    let width = entries
+        .iter()
+        .map(|(name, _)| name.len())
+        .max()
+        .unwrap_or_default();
+    let mut text = String::from(HELP_HEAD);
+    for (name, summary) in entries {
+        let padding = " ".repeat(width - name.len());
+        text.extend(["  ", name, &padding, "  ", summary, "\n"]);
+    }
+    text.push_str(HELP_TAIL);
+    text
 }
 
 /// Decorates help for a person at a terminal. Redirected standard error stays empty, so
@@ -62,42 +112,13 @@ fn show_banner() -> io::Result<()> {
         None => Ok(()),
     }
 }
-
-fn usage_error(problem: &str, argument: &OsStr) -> io::Result<ExitCode> {
-    usage_error_with_help(problem, argument, "azure-double --help")
-}
-
-pub(super) fn usage_error_with_help(
-    problem: &str,
-    argument: &OsStr,
-    help: &str,
-) -> io::Result<ExitCode> {
-    let argument = argument.to_string_lossy();
-    writeln!(
-        io::stderr().lock(),
-        "{problem} \"{}\". Run '{help}' for usage.",
-        argument.escape_debug()
-    )?;
-    Ok(ExitCode::from(2))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{CAPABILITIES, HELP};
-
-    /// The command groups that the help lists, which are the groups `run` dispatches.
-    fn groups() -> Vec<&'static str> {
-        HELP.lines()
-            .skip_while(|line| *line != "Command groups:")
-            .skip(1)
-            .take_while(|line| !line.trim_start().starts_with("Group syntax"))
-            .filter_map(|line| line.split_whitespace().next())
-            .collect()
-    }
+    use super::{BUILT_IN_GROUPS, CAPABILITIES};
 
     #[test]
     fn every_group_but_portal_reports_a_capability() {
-        let groups = groups();
+        let groups = BUILT_IN_GROUPS.map(|(name, _)| name);
         assert!(groups.contains(&"directory") && groups.contains(&"portal"));
         for group in groups.iter().filter(|group| **group != "portal") {
             assert!(
