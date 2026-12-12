@@ -41,6 +41,10 @@ const TESTS: &[(&str, fn())] = &[
         "missing_copilot_spends_nothing",
         dispatch::missing_copilot_spends_nothing,
     ),
+    (
+        "limit_under_copilot_minimum_is_refused",
+        dispatch::limit_under_copilot_minimum_is_refused,
+    ),
 ];
 
 fn main() -> ExitCode {

@@ -231,9 +231,9 @@ For each work order, `copilot-dispatch`:
 - keeps Copilot's usage report in `usage.json` and its logs in `copilot-logs/` beside the work order;
 - passes every argument after its own options to Copilot unchanged, such as `--model MODEL` and the permission options a run without a person needs, such as `--allow-all`.
 
-After the call, it prints the AI credits the call used, divided by `CREDITS` and rounded up, as `{"spent": UNITS}`, and exits with Copilot's exit status. Copilot reports AI credits in billionths, in the usage report's `totalNanoAiu`. Without a usage report it prints nothing, so the runner charges the whole reservation. It refuses a step without a prompt, and a child workflow step, which the runner starts itself: it exits 2 and prints `{"spent": 0}` without calling Copilot.
+After the call, it prints the AI credits the call used, divided by `CREDITS` and rounded up, as `{"spent": UNITS}`, and exits with Copilot's exit status. Copilot reports AI credits in billionths, in the usage report's `totalNanoAiu`. Without a usage report it prints nothing, so the runner charges the whole reservation. It refuses a step without a prompt, a child workflow step, which the runner starts itself, and a step whose limit is under 30 AI credits, which Copilot refuses without doing any work. A refusal exits 2 and prints `{"spent": 0}` without calling Copilot.
 
-Set each step's `spending` limit and the run's `--budget` in the same units as `--credits-per-unit`. With the default, one unit is one AI credit.
+Set each step's `spending` limit and the run's `--budget` in the same units as `--credits-per-unit`. With the default, one unit is one AI credit, so each step's limit must be at least 30. Raise `--credits-per-unit` until the smallest step limit times `CREDITS` reaches 30; the refusal names the value needed.
 
 ### Show what happened in a pull request
 

@@ -149,7 +149,7 @@ impl Scratch {
             "prompt": prompt,
             "output": dir.join("output.json"),
             "minutes": 5,
-            "reserved": 4,
+            "reserved": 30,
         })
     }
 
