@@ -28,7 +28,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 
 ## After the run ends
 
-These commands belong to the operator, not to this step. The operator records each action taken after the run ended, appends the summary to the pull request description, and checks the description with the [evidence check](../../checks/evidence/README.md):
+The operator runs these commands after the run ends. The operator records each action taken after the run ended, appends the summary to the pull request description, and checks the description with the [evidence check](../../checks/evidence/README.md):
 
 ```console
 runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <sha>
