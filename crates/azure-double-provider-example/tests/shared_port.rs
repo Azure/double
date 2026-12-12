@@ -1,9 +1,9 @@
 //! Runs `start` with the sign-in authority, Microsoft Graph, and every vault under
 //! `vault.azure.net` on one HTTPS port, in an executable that adds the example provider.
-//! Released clients reach Microsoft Graph and every vault on port 443, and MSAL.NET reaches
-//! `login.microsoftonline.com` on the authority's port, so they have to share it. The tests check
-//! that the one listener presents each host's certificate, sends each request to the provider of
-//! the host it names, and refuses requests for names it doesn't serve.
+//! Released clients reach Microsoft Graph and every vault on port 443, and MSAL.NET sends instance
+//! discovery to `login.microsoftonline.com` on the authority's port or on port 443, so they have to
+//! share it. The tests check that the one listener presents each host's certificate, sends each
+//! request to the provider of the host it names, and refuses requests for names it doesn't serve.
 //!
 //! The operator's own root certifies the Microsoft names, as the acceptance harness's does.
 
@@ -22,12 +22,14 @@ const GRAPH: &str = "graph.microsoft.com";
 const VAULTS: &str = "*.vault.azure.net";
 const LOGIN: &str = "login.microsoftonline.com";
 
-/// A server with the sign-in authority, Microsoft Graph, and Key Vault sharing one port, and a
-/// client that trusts the operator's root and the installation root.
+/// A server with the sign-in authority, Microsoft Graph, and Key Vault sharing one port, a client
+/// that trusts the operator's root and the installation root, and a client that trusts only the
+/// operator's root.
 struct Shared {
     server: Server,
     port: u16,
     client: Arc<ClientConfig>,
+    operator: Arc<ClientConfig>,
     _state: Scratch,
 }
 
@@ -75,10 +77,12 @@ fn start_shared(test: &str) -> Shared {
         ],
     );
     let client = client(&[operator.certificate(), &export_root(&state)]);
+    let operator = support::client(&[operator.certificate()]);
     Shared {
         server,
         port,
         client,
+        operator,
         _state: state,
     }
 }
@@ -126,6 +130,7 @@ fn each_name_on_the_shared_port_reaches_its_own_provider() {
         port,
         client,
         _state,
+        ..
     } = start_shared("shared-port-routes");
 
     let host = format!("{LOGIN}:{port}");
@@ -170,6 +175,41 @@ fn each_name_on_the_shared_port_reaches_its_own_provider() {
     }
 }
 
+/// MSAL.NET 4.90.1 sends instance discovery for an authority whose host isn't a Microsoft cloud's,
+/// such as `localhost:18443`, to `login.microsoftonline.com` on port 443, with no port in `Host`
+/// (`NetworkMetadataProvider.ComputeHttpEndpoint`). Microsoft Graph serves port 443 too, so the
+/// shared listener has to send that request to the authority, not to Graph.
+#[test]
+fn msal_instance_discovery_reaches_the_authority_not_graph() {
+    let Shared {
+        server: _server,
+        port,
+        operator,
+        _state,
+        ..
+    } = start_shared("shared-port-discovery");
+    let query = "api-version=1.1&authorization_endpoint=https%3A%2F%2Flocalhost%3A18443%2F\
+                 aaaabbbb-0000-cccc-1111-dddd2222eeee%2Foauth2%2Fv2.0%2Fauthorize";
+    let path = format!("/common/discovery/instance?{query}");
+
+    // The client trusts only the operator's root, which certifies `login.microsoftonline.com`.
+    let (status, head, body) =
+        https_request(&operator, port, LOGIN, LOGIN, &path).expect("the authority answers");
+    assert_eq!(status, 200, "{head}");
+    let received: Value = serde_json::from_slice(&body).expect("a JSON body");
+    assert_eq!(
+        received,
+        json!({"service": "authority", "host": LOGIN, "tenant": "common", "query": query})
+    );
+
+    // Microsoft Graph serves the same path, and gets the request only when it names Graph.
+    let (status, head, body) =
+        https_request(&operator, port, GRAPH, GRAPH, &path).expect("Microsoft Graph answers");
+    assert_eq!(status, 200, "{head}");
+    let received: Value = serde_json::from_slice(&body).expect("a JSON body");
+    assert_eq!(received["service"], "graph", "{received}");
+}
+
 /// RFC 9110, section 7.4: a server rejects a request for an origin the connection can't serve,
 /// and 421 (Misdirected Request) tells the client to retry on a new connection.
 #[test]
@@ -179,6 +219,7 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
         port,
         client,
         _state,
+        ..
     } = start_shared("shared-port-misdirected");
 
     // The connection's certificate covers Microsoft Graph, not the vault the request names.
