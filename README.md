@@ -50,7 +50,7 @@ The planned implementation uses this stack:
 - [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
 - A [Dev Container](https://containers.dev/) based on Azure Linux 4 is the planned development environment for building Azure Double and running the complete local end-to-end experience.
 - [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](docs/design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
-- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). No other crate depends on it. The [state store experiment](docs/design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
+- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). Only the example provider depends on it, to keep the items its management operations change. The [state store experiment](docs/design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
 - [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](docs/design/certificates.md) describes them.
 
 ## Contributing

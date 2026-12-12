@@ -6,7 +6,8 @@
 //! with the origin of every running host, so a test can see that a route reaches only its own
 //! host and that a provider learns where every host is. On the Key Vault listener it serves
 //! `/example/v1.0/host`, which answers with the request's `Host` header, so a test can see that a
-//! provider receives the host name a client used. It also adds the `example` command group.
+//! provider receives the host name a client used. It also adds the `example` command group, and
+//! four management operations that list, show, set, and delete items in its own store.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -15,11 +16,14 @@ use std::process::ExitCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
-    Bytes, Call, CommandGroup, Host, Provider, Response, Route, usage_error,
+    Bytes, Call, CommandGroup, Host, Manage, ManagementError, Operation, Provider, Reply, Response,
+    Route, usage_error,
 };
+use azure_double_state::Store;
 use serde_json::json;
 
 mod items;
+mod manage;
 
 const ECHO_WORD: &str = "echo-word";
 const ECHO_BODY: &str = "echo-body";
@@ -40,9 +44,12 @@ Prints a greeting. The command exists to test the provider contract.
 
 const HELP_COMMAND: &str = "azure-double example --help";
 
-/// The example provider.
-#[derive(Debug)]
-pub struct Example;
+/// The example provider. Its management operations keep their items in its own store, which
+/// starts empty.
+#[derive(Debug, Default)]
+pub struct Example {
+    items: Store<String>,
+}
 
 impl Provider for Example {
     fn routes(&self) -> Vec<Route> {
@@ -130,6 +137,14 @@ impl Provider for Example {
             summary: "Exercise the provider contract.",
             run,
         })
+    }
+
+    fn management(&self) -> Vec<Operation> {
+        manage::operations()
+    }
+
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        manage::run(&self.items, call)
     }
 }
 

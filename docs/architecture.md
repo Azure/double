@@ -31,6 +31,7 @@ graph LR
     cli -- "lists providers for" --> contract
     server -- "dispatches routes through" --> contract
     example -- "implements" --> contract
+    example -- "keeps its items in" --> state
     server --> embedded
     portal -- "build output embedded in" --> embedded
     xtask -- "reads workspace lints from" --> policy
@@ -60,7 +61,7 @@ The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml
 
 ## State engine
 
-The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). No other crate depends on it. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
+The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). Only the example provider depends on it, to keep the items its management operations change. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
 
 This section is the starting point for the state engine. The [state store design](design/state-store.md) covers the rest:
 
