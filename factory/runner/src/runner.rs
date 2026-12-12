@@ -13,7 +13,7 @@ mod validate;
 
 use run::{
     dispatch::{self, Outcome},
-    machine::{Run, Stop},
+    machine::{Run, Start, Stop},
 };
 use std::{
     env, fmt,
@@ -271,7 +271,14 @@ fn begin(flags: &Flags<'_>) -> Result<Run, String> {
     let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
     let budget = units(flags.one(BUDGET))?;
-    Run::start(state, flags.one(RUN), workflow, budget, workdir, &inputs)
+    Run::start(&Start {
+        state,
+        id: flags.one(RUN),
+        definition: workflow,
+        budget,
+        workdir,
+        inputs: &inputs,
+    })
 }
 
 fn start(flags: &Flags<'_>) -> Result<String, String> {

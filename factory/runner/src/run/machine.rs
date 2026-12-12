@@ -35,6 +35,23 @@ pub(crate) enum Stop {
     Paused(String),
 }
 
+/// What a new run starts from: the flags `runner start` and `runner run` share.
+#[derive(Debug)]
+pub(crate) struct Start<'a> {
+    /// The state directory, outside every Git working tree.
+    pub(crate) state: &'a Path,
+    /// The run's ID.
+    pub(crate) id: &'a str,
+    /// The workflow file.
+    pub(crate) definition: &'a Path,
+    /// The budget, in spending units.
+    pub(crate) budget: u64,
+    /// The directory step programs run in.
+    pub(crate) workdir: &'a Path,
+    /// Each named input and the file that supplies it.
+    pub(crate) inputs: &'a [(String, PathBuf)],
+}
+
 /// A loaded run: the store, the record's version, and the workflow it was started with.
 #[derive(Debug)]
 pub(crate) struct Run {
@@ -81,14 +98,15 @@ impl Run {
 
     /// Starts a run from a valid workflow. The state directory must be outside every Git
     /// working tree, so the run never writes into the repository.
-    pub(crate) fn start(
-        state: &Path,
-        id: &str,
-        definition: &Path,
-        budget: u64,
-        workdir: &Path,
-        inputs: &[(String, PathBuf)],
-    ) -> Result<Self, String> {
+    pub(crate) fn start(options: &Start<'_>) -> Result<Self, String> {
+        let Start {
+            state,
+            id,
+            definition,
+            budget,
+            workdir,
+            inputs,
+        } = *options;
         crate::validate::validate(definition).map_err(|findings| findings.join("\n"))?;
         if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || id.is_empty() {
             return Err(format!(
