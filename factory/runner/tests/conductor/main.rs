@@ -37,6 +37,10 @@ const TESTS: &[(&str, fn())] = &[
         run::failed_dispatch_keeps_runner_record,
     ),
     (
+        "stop_before_pauses_without_dispatching_the_step",
+        run::stop_before_pauses_without_dispatching_the_step,
+    ),
+    (
         "time_limit_stops_the_whole_process_tree",
         timeout::time_limit_stops_the_whole_process_tree,
     ),

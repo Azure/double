@@ -1,5 +1,5 @@
 //! `runner run` behavior through the CLI, with the stand-in as the dispatch program.
-use crate::support::{BUILD, PLAN, Scratch, text};
+use crate::support::{BUILD, PLAN, Scratch, start_args, text};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -192,4 +192,54 @@ pub(crate) fn failed_dispatch_keeps_runner_record() {
         ["plan", "plan", "plan", "build"]
     );
     assert_eq!(scratch.status("failing")["status"], "complete");
+}
+
+/// `--stop-before` pauses a run where a step would begin a new attempt. Nothing is reserved or
+/// dispatched for that step and the run isn't blocked, so a later `runner run` continues from it.
+pub(crate) fn stop_before_pauses_without_dispatching_the_step() {
+    let scratch = Scratch::new("pause");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let mut rest = start_args("20").to_vec();
+    rest.extend(["--stop-before", "build"]);
+    let out = scratch.launch("pause", &rest);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.ends_with(r#"{"stopped":{"before":"build"}}"#),
+        "{stdout}"
+    );
+    assert_eq!(scratch.dispatched_steps(), ["plan"]);
+    let status = scratch.status("pause");
+    assert_eq!(
+        (&status["status"], &status["current"], &status["pending"]),
+        (&json!("running"), &json!("build"), &Value::Null)
+    );
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 20, "spent": 2, "reserved": 0 })
+    );
+
+    let again = scratch.launch("pause", &["--stop-before", "build"]);
+    assert_eq!(again.status.code(), Some(4), "{}", text(&again.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["plan"],
+        "stopping again dispatches nothing"
+    );
+
+    let unknown = scratch.launch("pause", &["--stop-before", "deploy"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(
+        text(&unknown.stderr).contains("deploy"),
+        "{}",
+        text(&unknown.stderr)
+    );
+
+    let out = scratch.resume("pause");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build"]);
+    assert_eq!(scratch.status("pause")["status"], "complete");
 }
