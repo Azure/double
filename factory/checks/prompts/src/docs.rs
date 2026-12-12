@@ -430,27 +430,64 @@ fn coverage(
     defects
 }
 
-/// The page links Microsoft's documentation beside each operation and names each pinned client
-/// with its version.
+/// Whether `target` is Microsoft Learn or a file of the REST specifications pinned to a commit.
+fn operation_source(target: &str) -> bool {
+    if target.starts_with("https://learn.microsoft.com/") {
+        return true;
+    }
+    target
+        .strip_prefix("https://github.com/Azure/azure-rest-api-specs/blob/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(commit, path)| {
+            commit.len() == 40
+                && commit
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && !path.is_empty()
+        })
+}
+
+/// The page links each operation to Microsoft Learn or to the REST specification pinned to a
+/// commit, and names each pinned client with its version beside a link to the client's
+/// documentation for the setting that reaches the emulator.
 fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
+    let external_links = |line: &str| -> Vec<String> {
+        links(line)
+            .into_iter()
+            .map(|link| link.target)
+            .filter(|target| target.starts_with("https://"))
+            .collect()
+    };
     for operation in items(scope, "operations") {
         let name = text(operation, "name");
-        if !page
+        let lines: Vec<Vec<String>> = page
             .lines()
-            .any(|line| line.contains(name) && line.contains("](https://"))
-        {
+            .filter(|line| line.contains(name))
+            .map(external_links)
+            .filter(|targets| !targets.is_empty())
+            .collect();
+        if lines.is_empty() {
             defects.push(defect("operation-undocumented", name));
+        } else if !lines
+            .iter()
+            .flatten()
+            .any(|target| operation_source(target))
+        {
+            defects.push(defect("operation-link-unaccepted", name));
         }
     }
     for client in items(scope, "clients") {
         let package = text(client, "package");
         let version = text(client, "version");
-        if !page
+        let named: Vec<&str> = page
             .lines()
-            .any(|line| line.contains(package) && line.contains(version))
-        {
+            .filter(|line| line.contains(package) && line.contains(version))
+            .collect();
+        if named.is_empty() {
             defects.push(defect("client-undocumented", package));
+        } else if named.iter().all(|line| external_links(line).is_empty()) {
+            defects.push(defect("client-setting-unsourced", package));
         }
     }
     defects

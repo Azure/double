@@ -639,6 +639,50 @@ pub(crate) fn page_covers_scope() {
         .names("write-service-docs: client-undocumented: azure-mgmt-resource-groups");
 }
 
+/// Each operation links Microsoft Learn or the REST specification pinned to a commit, and each
+/// client's endpoint setting links the client's documentation.
+pub(crate) fn operation_and_client_links_have_sources() {
+    const LIST: &str = "https://learn.microsoft.com/rest/api/resources/resource-groups/list";
+    const SPEC: &str = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
+    let relinked = |name: &str, target: &str| {
+        let tree = Tree::new(name);
+        tree.edit(DOC, &format!("({LIST})"), &format!("({target})"));
+        let mut docs = fixture(STEP);
+        for link in docs["links"].as_array_mut().unwrap() {
+            if link["target"] == LIST {
+                link["target"] = json!(target);
+            }
+        }
+        tree.check(STEP, &docs)
+    };
+    relinked("docs-op-spec", SPEC).passes(STEP);
+    relinked(
+        "docs-op-host",
+        "https://example.com/rest/resource-groups/list",
+    )
+    .names("write-service-docs: operation-link-unaccepted: ResourceGroups_List");
+    relinked(
+        "docs-op-branch",
+        &SPEC.replace("2e5d83cb6120f521e833f7dfc56f6397592581dd", "main"),
+    )
+    .names("write-service-docs: operation-link-unaccepted: ResourceGroups_List");
+
+    let tree = Tree::new("docs-client-setting");
+    let client = "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient";
+    tree.edit(
+        DOC,
+        &format!("[documented `base_url` argument]({client})"),
+        "documented `base_url` argument",
+    );
+    let mut docs = fixture(STEP);
+    docs["links"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|link| link["target"] != client);
+    tree.check(STEP, &docs)
+        .names("write-service-docs: client-setting-unsourced: azure-mgmt-resource");
+}
+
 /// The matrix command needs every input it reads.
 pub(crate) fn coverage_matrix_needs_its_inputs() {
     let tree = Tree::new("docs-usage");
