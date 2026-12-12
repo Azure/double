@@ -254,12 +254,14 @@ impl Host {
 /// one such an entry names.
 ///
 /// The origins also carry the root certificates that the HTTPS listeners' certificates chain to,
-/// so that a provider can call another host with [`Origins::fetch`] and no setting of its own.
+/// and the certificates an operator gave for host names, so that a provider can call another host
+/// with [`Origins::fetch`] and no setting of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
     addresses: Vec<(Host, IpAddr)>,
     roots: Vec<Vec<u8>>,
+    certificates: Vec<(String, Vec<u8>)>,
 }
 
 impl Origins {
@@ -271,6 +273,7 @@ impl Origins {
             entries,
             addresses: Vec::new(),
             roots: Vec::new(),
+            certificates: Vec::new(),
         }
     }
 
@@ -287,6 +290,16 @@ impl Origins {
     #[must_use]
     pub fn with_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
         self.roots = roots;
+        self
+    }
+
+    /// Records the certificates, each DER encoded, that an operator gave the HTTPS listeners for
+    /// host names, each with its name, such as `graph.microsoft.com` or `*.vault.azure.net`.
+    /// [`Origins::fetch`] trusts exactly the certificate recorded for a name it calls, in place of
+    /// the roots.
+    #[must_use]
+    pub fn with_certificates(mut self, certificates: Vec<(String, Vec<u8>)>) -> Self {
+        self.certificates = certificates;
         self
     }
 
