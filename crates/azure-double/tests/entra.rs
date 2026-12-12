@@ -10,7 +10,11 @@ use std::{
     time::Duration,
 };
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use ring::{
     digest,
     rand::{SecureRandom as _, SystemRandom},
@@ -679,6 +683,228 @@ fn delegated_version_one_access_tokens_keep_a_version_two_identity_token() {
     assert_eq!(identity.get("appid"), None);
 }
 
+/// The certificate-credentials page names the token endpoint as an assertion's `aud`. MSAL.NET
+/// signs the endpoint it called, so a client configured with `localhost` for a listener bound at
+/// `127.0.0.1` names `localhost`.
+#[test]
+fn client_assertions_name_the_token_endpoint_the_client_called() {
+    let server = Server::start();
+    let key = CertificateKey::generate();
+    let path = format!("/api/management/tenants/{TENANT}/applications/{CLIENT}");
+    let read = send(&server.portal, "GET", &path, "", &[]);
+    assert_eq!(read.status, 200);
+    let mut application = read.json()["document"].clone();
+    application["keyCredentials"] = json!([{"keyId":"12121212-1212-4212-8212-121212121212",
+        "type":"AsymmetricX509Cert","usage":"Verify","key":STANDARD.encode(&key.certificate)}]);
+    let update = send(
+        &server.portal,
+        "PUT",
+        &path,
+        &json!({"resource":application}).to_string(),
+        &[(
+            "If-Match",
+            read.header("etag").expect("application version"),
+        )],
+    );
+    assert_eq!(update.status, 200, "{}", update.body);
+
+    let bound = server
+        .authority
+        .strip_prefix("http://")
+        .expect("HTTP authority")
+        .trim_end_matches('/');
+    let port: u16 = bound
+        .rsplit_once(':')
+        .expect("port")
+        .1
+        .parse()
+        .expect("port number");
+    let named = format!("localhost:{port}");
+    let elsewhere = format!("localhost:{}", port.wrapping_add(1));
+    let token = |host: &str, origin: &str| {
+        let assertion = key.assertion(&format!("{origin}{TENANT}/oauth2/v2.0/token"));
+        send_as(
+            bound,
+            host,
+            "POST",
+            &format!("/{TENANT}/oauth2/v2.0/token"),
+            &form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("scope", "api://synthetic/.default"),
+                (
+                    "client_assertion_type",
+                    "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                ),
+                ("client_assertion", &assertion),
+            ]),
+            &[],
+        )
+    };
+    let discovery = server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration"));
+    for (host, origin) in [
+        (bound, server.authority.clone()),
+        (named.as_str(), server.authority.clone()),
+        (named.as_str(), format!("http://{named}/")),
+    ] {
+        let answer = token(host, &origin);
+        assert_eq!(answer.status, 200, "{host} {origin}: {}", answer.body);
+        let claims = server.signed(
+            answer.json()["access_token"].as_str().expect("access"),
+            &discovery,
+        );
+        assert_eq!(claims["aud"], RESOURCE);
+        assert_eq!(claims["azp"], CLIENT);
+    }
+    for (host, origin) in [
+        (named.as_str(), format!("http://{elsewhere}/")),
+        (named.as_str(), format!("http://example.invalid:{port}/")),
+        (elsewhere.as_str(), format!("http://{elsewhere}/")),
+    ] {
+        let answer = token(host, &origin);
+        assert_eq!(answer.status, 401, "{host} {origin}: {}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "invalid_client");
+        no_tokens(&body);
+    }
+}
+
+/// A synthetic RSA key and the self-signed certificate that carries it.
+struct CertificateKey {
+    pair: signature::RsaKeyPair,
+    certificate: Vec<u8>,
+}
+
+impl CertificateKey {
+    fn generate() -> Self {
+        let private =
+            aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("RSA key");
+        let pkcs8 = AsDer::<Pkcs8V1Der<'_>>::as_der(&private).expect("PKCS #8");
+        let pair = signature::RsaKeyPair::from_pkcs8(pkcs8.as_ref()).expect("key pair");
+        // RFC 5280 section 4.1, with sha256WithRSAEncryption and rsaEncryption from RFC 4055.
+        let sha256_rsa = der(
+            0x30,
+            &[
+                der(
+                    0x06,
+                    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b],
+                ),
+                der(0x05, &[]),
+            ]
+            .concat(),
+        );
+        let name = der(
+            0x30,
+            &der(
+                0x31,
+                &der(
+                    0x30,
+                    &[
+                        der(0x06, &[0x55, 0x04, 0x03]),
+                        der(0x0c, b"synthetic-client"),
+                    ]
+                    .concat(),
+                ),
+            ),
+        );
+        let validity = der(
+            0x30,
+            &[der(0x17, b"200101000000Z"), der(0x17, b"491231000000Z")].concat(),
+        );
+        let public = der(
+            0x30,
+            &[
+                der(
+                    0x30,
+                    &[
+                        der(
+                            0x06,
+                            &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01],
+                        ),
+                        der(0x05, &[]),
+                    ]
+                    .concat(),
+                ),
+                der(0x03, &[&[0][..], pair.public().as_ref()].concat()),
+            ]
+            .concat(),
+        );
+        let tbs = der(
+            0x30,
+            &[
+                der(0xa0, &der(0x02, &[2])),
+                der(0x02, &[1]),
+                sha256_rsa.clone(),
+                name.clone(),
+                validity,
+                name,
+                public,
+            ]
+            .concat(),
+        );
+        let mut signed = vec![0; pair.public().modulus_len()];
+        pair.sign(
+            &signature::RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            &tbs,
+            &mut signed,
+        )
+        .expect("certificate signature");
+        let certificate = der(
+            0x30,
+            &[tbs, sha256_rsa, der(0x03, &[&[0][..], &signed].concat())].concat(),
+        );
+        Self { pair, certificate }
+    }
+
+    /// A PS256 client assertion with the `x5t#S256` header that MSAL.NET sends to Microsoft Entra
+    /// authorities, for the token endpoint `audience`.
+    fn assertion(&self, audience: &str) -> String {
+        let now = azure_double_ambient::SystemClock::new()
+            .now()
+            .system
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("epoch")
+            .as_secs();
+        let header = json!({"alg":"PS256","typ":"JWT",
+            "x5t#S256":URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, &self.certificate))});
+        let claims = json!({"aud":audience,"iss":CLIENT,"sub":CLIENT,"jti":random(),
+            "nbf":now - 5,"exp":now + 300});
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let mut signed = vec![0; self.pair.public().modulus_len()];
+        self.pair
+            .sign(
+                &signature::RSA_PSS_SHA256,
+                &SystemRandom::new(),
+                input.as_bytes(),
+                &mut signed,
+            )
+            .expect("assertion signature");
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(signed))
+    }
+}
+
+/// A DER tag, length and content.
+fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut encoded = vec![tag];
+    let length = content.len().to_be_bytes();
+    let significant: Vec<u8> = length.into_iter().skip_while(|byte| *byte == 0).collect();
+    match significant.as_slice() {
+        [] => encoded.push(0),
+        [short] if *short < 0x80 => encoded.push(*short),
+        long => {
+            encoded.push(0x80 | u8::try_from(long.len()).expect("length octets"));
+            encoded.extend_from_slice(long);
+        }
+    }
+    encoded.extend_from_slice(content);
+    encoded
+}
+
 fn no_tokens(body: &Value) {
     for field in ["access_token", "id_token", "refresh_token"] {
         assert_eq!(body.get(field), None);
@@ -763,13 +989,25 @@ fn send(origin: &str, method: &str, path: &str, body: &str, headers: &[(&str, &s
         .strip_prefix("http://")
         .expect("HTTP base")
         .trim_end_matches('/');
+    send_as(address, address, method, path, body, headers)
+}
+
+/// Sends a request to the listener at `address` that names `host` in its `Host` header.
+fn send_as(
+    address: &str,
+    host: &str,
+    method: &str,
+    path: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+) -> Answer {
     let mut stream = TcpStream::connect(address).expect("host accepts");
     stream.set_read_timeout(Some(LIMIT)).expect("read timeout");
     stream
         .set_write_timeout(Some(LIMIT))
         .expect("write timeout");
     let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: application/x-www-form-urlencoded\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: application/x-www-form-urlencoded\r\n",
         body.len()
     );
     if path.starts_with("/api/management/") {

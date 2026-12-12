@@ -63,6 +63,7 @@ name = "azure-double"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "aws-lc-rs",
  "azure-double-ambient",
  "azure-double-directory",
  "azure-double-entra",
