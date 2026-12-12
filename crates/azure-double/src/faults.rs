@@ -720,6 +720,7 @@ fn stale(name: &str, sent: Option<u64>, failed: PreconditionFailed) -> Managemen
 mod tests {
     use std::time::Duration;
 
+    use azure_double_provider::Origins;
     use base64::engine::general_purpose;
 
     use super::*;
@@ -794,6 +795,7 @@ mod tests {
                 operation: SET,
                 input: &input,
                 if_match: None,
+                origins: &Origins::default(),
             })
             .expect("the rule is created");
         let headers = HeaderMap::new();
