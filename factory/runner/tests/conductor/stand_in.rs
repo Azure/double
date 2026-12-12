@@ -1,0 +1,63 @@
+//! A dispatch program that answers from a script, so tests control every agent result.
+//!
+//! The script maps each step to a list of answers. The Nth dispatch of a step gets the Nth
+//! answer, or the last one. Every dispatch appends its work order to `<script>.log`.
+//! - `{"output": "...", "spent": N}` writes the output and reports N spent.
+//! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
+//! - `{"hang": true}` creates `<script>.started`, waits for `<script>.release`, then exits 1
+//!   after creating `<script>.done`. It stands for agent work still running when the runner
+//!   process is killed.
+use serde_json::Value;
+use std::{env, fs, io::Write, path::Path, process::ExitCode, thread, time::Duration};
+
+pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
+    // Leave the runner's working directory so a test can remove it while this process waits.
+    env::set_current_dir(env::temp_dir()).unwrap();
+    let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
+    let step = order["step"].as_str().unwrap().to_owned();
+    let log = format!("{script}.log");
+    let earlier = fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| serde_json::from_str::<Value>(line).unwrap()["step"] == step.as_str())
+        .count();
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .unwrap();
+    writeln!(file, "{order}").unwrap();
+    drop(file);
+    let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
+    let answers = script[&step].as_array().unwrap();
+    let answer = &answers[earlier.min(answers.len() - 1)];
+    if answer["hang"] == true {
+        return hang(script_path(&log));
+    }
+    if let Some(output) = answer["output"].as_str() {
+        fs::write(order["output"].as_str().unwrap(), output).unwrap();
+    }
+    if let Some(spent) = answer["spent"].as_u64() {
+        println!("{}", serde_json::json!({ "spent": spent }));
+    }
+    let code = answer["exit"].as_u64().unwrap_or(0);
+    ExitCode::from(u8::try_from(code).unwrap())
+}
+
+fn script_path(log: &str) -> &str {
+    log.strip_suffix(".log").unwrap()
+}
+
+fn hang(script: &str) -> ExitCode {
+    fs::write(format!("{script}.started"), "").unwrap();
+    let release = format!("{script}.release");
+    // About sixty seconds of polls, counted rather than read from a clock.
+    for _ in 0..1200 {
+        if Path::new(&release).exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = fs::write(format!("{script}.done"), "");
+    ExitCode::FAILURE
+}
