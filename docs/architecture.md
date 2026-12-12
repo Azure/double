@@ -15,6 +15,7 @@ graph LR
         server["HTTP server<br/>one loopback listener per host"]
         contract["azure-double-provider<br/>provider contract"]
         example["azure-double-provider-example<br/>contract test provider"]
+        directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -32,6 +33,9 @@ graph LR
     server -- "serves management operations through" --> contract
     example -- "implements" --> contract
     example -- "keeps its items in" --> state
+    directory -- "implements" --> contract
+    directory -- "keeps tenants in" --> state
+    cli -- "shares one directory with providers" --> directory
     server --> embedded
     portal -- "build output embedded in" --> embedded
     xtask -- "reads workspace lints from" --> policy
@@ -39,6 +43,7 @@ graph LR
     policy -- "applies to" --> contract
     policy -- "applies to" --> xtask
     policy -- "applies to" --> state
+    policy -- "applies to" --> directory
     policy -- "applies to" --> ambient
     experiment -- "chose the design of" --> state
 ```
@@ -47,6 +52,7 @@ graph LR
 |---|---|---|
 | `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program and the server. [src/main.rs](../crates/azure-double/src/main.rs) lists the providers the executable serves. [src/cli.rs](../crates/azure-double/src/cli.rs) parses arguments and dispatches the `start` command, the `directory`, `portal`, and `management` groups, each provider's group, and the management commands. [src/management.rs](../crates/azure-double/src/management.rs) reads and checks every provider's management declarations when the program starts; [src/cli/management.rs](../crates/azure-double/src/cli/management.rs) turns each declaration into an `azure-double <noun> <verb>` command; and [src/server/manage.rs](../crates/azure-double/src/server/manage.rs) answers the [management API](management.md) on the Portal listener. [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs) checks a directory configuration file; [src/cli/start.rs](../crates/azure-double/src/cli/start.rs) runs every listener and prints their endpoints; [src/cli/portal.rs](../crates/azure-double/src/cli/portal.rs) runs only the Portal listener; and [src/server.rs](../crates/azure-double/src/server.rs) serves the providers' routes, the Portal's embedded assets, and its live status over loopback HTTP. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
 | `azure-double-provider` | [crates/azure-double-provider](../crates/azure-double-provider) | The contract between the server and the providers that emulate Azure services: the `Provider` trait, routes, hosts, command groups, and management operations. [Providers](providers.md) describes it. |
+| `azure-double-directory` | [crates/azure-double-directory](../crates/azure-double-directory) | The Microsoft Entra tenant store that every provider which reads the directory shares: tenants made of Microsoft Graph resources, imported as one document and changed through the `tenant` management commands. [Manage Azure Double](management.md#tenants) describes it. |
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
@@ -59,7 +65,7 @@ The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml
 
 ## State engine
 
-The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). Only the example provider depends on it, to keep the items its management operations change. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
+The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). The example provider keeps its items in it, and the tenant store keeps its tenants in it. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
 
 This section is the starting point for the state engine. The [state store design](design/state-store.md) covers the rest:
 
