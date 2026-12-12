@@ -114,8 +114,9 @@ pub(crate) fn changed_check_blocks_before_its_step_runs() {
 
 /// When `judge` changes while plan's work is out, the submitted result isn't judged by the new
 /// file: the run blocks with the result kept and its reservation held. `settle` can't discard
-/// it. After `runner pin`, the next command checks the kept result without dispatching plan
-/// again, charges what the work reported, and moves on to build.
+/// it, and `supply` can't change an input under it; both name `runner pin`. After `runner pin`,
+/// the next command checks the kept result without dispatching plan again, charges what the
+/// work reported, and moves on to build.
 pub(crate) fn changed_check_does_not_judge_finished_work() {
     let (scratch, old, new) = judged("pin-finish");
     let flow = ["--workflow", "flow.yaml", "--budget", "20", "--input"];
@@ -147,13 +148,23 @@ pub(crate) fn changed_check_does_not_judge_finished_work() {
     assert_eq!(status["pending"]["checking"]["spent"], 2, "{status}");
     assert_eq!(status["budget"]["reserved"], 3, "{status}");
 
-    let out = scratch.invoke("pin-finish", "settle", &[]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
-    assert!(
-        text(&out.stderr).contains("runner pin"),
-        "{}",
-        text(&out.stderr)
-    );
+    let versions = scratch.versions("pin-finish");
+    for (command, args) in [
+        ("settle", &[][..]),
+        ("supply", &["--input", "scope=scope.txt"]),
+    ] {
+        let out = scratch.invoke("pin-finish", command, args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{command}: {}",
+            text(&out.stdout)
+        );
+        let stderr = text(&out.stderr);
+        assert!(stderr.contains("runner pin"), "{command}: {stderr}");
+        assert!(!stderr.contains("runner settle"), "{command}: {stderr}");
+    }
+    assert_eq!(scratch.versions("pin-finish"), versions);
 
     scratch.ok("pin-finish", "pin", &[]);
     let order = printed(scratch.ok("pin-finish", "next", &[]).as_bytes());
