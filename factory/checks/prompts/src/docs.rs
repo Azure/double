@@ -345,7 +345,7 @@ pub(crate) fn check<'v>(
                 &generated,
                 &recorded([scope, discovery]),
             ));
-            defects.extend(commands(docs, &page, scope));
+            defects.extend(commands(docs, &page, scope, root));
         }
         _ => {
             for (name, given) in INPUTS.iter().zip(inputs) {
@@ -790,31 +790,52 @@ fn matches_template(path: &str, template: &str) -> bool {
         })
 }
 
+/// The page the platform's management routes are documented in, from the repository root.
+const MANAGEMENT: &str = "docs/management.md";
+
+/// The method and path of `name` when it is a platform management route,
+/// `METHOD /api/management/...`, that `management` documents in a code span with that method.
+fn management_route<'n>(name: &'n str, management: Option<&str>) -> Option<(String, &'n str)> {
+    let (method, path) = name.split_once(' ')?;
+    let documented = path.starts_with("/api/management/")
+        && !path.contains(char::is_whitespace)
+        && management?.contains(&format!("`{name}`"));
+    documented.then(|| (method.to_uppercase(), path))
+}
+
 /// The page shows a command that writes data and one that reads it back. Each recorded command
-/// calls a scope operation whose method fits its purpose, names that method, and sends a request
-/// path that the operation's path template matches. A `console` block shows the command after
-/// `$ ` followed by the output it printed.
-fn commands(docs: &Value, page: &str, scope: &Value) -> Vec<Defect> {
+/// calls a scope operation, or a platform management route [`MANAGEMENT`] documents, whose
+/// method fits its purpose; it names that method and sends a request path that the operation's
+/// path template, or the route's path, matches. A `console` block shows the command after `$ `
+/// followed by the output the entry lists. The check does not run a command, so it does not
+/// confirm that the output came from a run; it compares the page with the entry's text.
+fn commands(docs: &Value, page: &str, scope: &Value, root: &Path) -> Vec<Defect> {
     let mut defects = Vec::new();
     let blocks = console_blocks(page);
+    let management = read(root, MANAGEMENT);
     let mut purposes = BTreeSet::new();
     for entry in items(docs, "commands") {
         let purpose = text(entry, "purpose");
         purposes.insert(purpose);
         let name = text(entry, "operation");
         let command = text(entry, "command");
-        match items(scope, "operations")
+        let called = items(scope, "operations")
             .iter()
             .find(|operation| text(operation, "name") == name)
-        {
+            .map(|operation| {
+                (
+                    text(operation, "method").to_uppercase(),
+                    text(operation, "path"),
+                )
+            })
+            .or_else(|| management_route(name, management.as_deref()));
+        match called {
             None => defects.push(defect("command-operation-unknown", name)),
-            Some(operation) => {
-                let method = text(operation, "method").to_uppercase();
+            Some((method, template)) => {
                 let fits = match purpose {
                     "write" => ["PUT", "PATCH", "POST", "DELETE"].contains(&method.as_str()),
                     _ => ["GET", "HEAD"].contains(&method.as_str()),
                 };
-                let template = text(operation, "path");
                 if !method.is_empty() && !fits {
                     defects.push(defect("command-purpose", name));
                 } else if !method.is_empty() && !names_method(command, &method) {

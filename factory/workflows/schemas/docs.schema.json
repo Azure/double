@@ -73,16 +73,16 @@
             "enum": ["write", "read"]
           },
           "operation": {
-            "description": "The scope operation the command calls, by its name in the scope.",
+            "description": "The scope operation the command calls, by its name in the scope, or the platform management route it calls, as its method and path (`POST /api/management/tenants`) exactly as docs/management.md shows them in a code span.",
             "$ref": "common.schema.json#/$defs/text"
           },
           "command": {
-            "description": "The command as the page shows it after `$ `, on one line. It names the operation's HTTP method as a word of its own and sends a request path that the operation's path template in the scope matches.",
+            "description": "The command as the page shows it after `$ `, on one line. It names the operation's HTTP method as a word of its own and sends a request path that the operation's path template in the scope, or the management route's path, matches.",
             "type": "string",
             "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
           },
           "output": {
-            "description": "What the command printed when it ran against the built product, as the page shows it under the command.",
+            "description": "The output the page shows under the command. The check compares it with the page and does not run the command.",
             "type": "string",
             "minLength": 1
           }

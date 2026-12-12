@@ -668,6 +668,69 @@ pub(crate) fn page_shows_its_commands() {
     .passes(STEP);
 }
 
+/// A command may call a platform management route that `docs/management.md` documents, written
+/// as its method and path, instead of a scope operation: a service whose data only the
+/// management API writes still shows a write. The route must be documented, its method must
+/// fit the command's purpose, and the command names that method and sends that path.
+pub(crate) fn commands_may_call_documented_management_routes() {
+    const ROUTE: &str = "POST /api/management/tenants";
+    const SCOPED: &str = "-X PUT \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/contoso-test-rg?api-version=2022-09-01\"";
+    const ROUTED: &str = "-X POST \"$ENDPOINT/api/management/tenants\"";
+    let tree = Tree::new("docs-commands-management");
+    let write = fixture(STEP)["commands"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let routed = write.replacen(SCOPED, ROUTED, 1);
+    tree.edit(DOC, &format!("$ {write}\n"), &format!("$ {routed}\n"));
+    let calling = |command: &str| {
+        let mut docs = fixture(STEP);
+        docs["commands"][0]["operation"] = json!(ROUTE);
+        docs["commands"][0]["command"] = json!(command);
+        docs
+    };
+    let docs = calling(&routed);
+    tree.check(STEP, &docs).names(&format!(
+        "write-service-docs: command-operation-unknown: {ROUTE}"
+    ));
+
+    fs::write(
+        tree.work().join("docs/management.md"),
+        "`azure-double tenant import --document tenant.json` creates a tenant, and \
+         `POST /api/management/tenants` with the body `{\"document\": {...}}` does the same.\n",
+    )
+    .unwrap();
+    tree.check(STEP, &docs).passes(STEP);
+
+    // The command names the route's method and sends the route's path.
+    let posted = routed.replacen("-X POST", "-X PUT", 1);
+    tree.edit(DOC, &format!("$ {routed}\n"), &format!("$ {posted}\n"));
+    tree.check(STEP, &calling(&posted)).names(&format!(
+        "write-service-docs: command-method-missing: {ROUTE}"
+    ));
+    let elsewhere = routed.replacen("/tenants", "/tenants/contoso", 1);
+    tree.edit(DOC, &format!("$ {posted}\n"), &format!("$ {elsewhere}\n"));
+    tree.check(STEP, &calling(&elsewhere)).names(&format!(
+        "write-service-docs: command-path-mismatch: {ROUTE}"
+    ));
+    tree.edit(DOC, &format!("$ {elsewhere}\n"), &format!("$ {write}\n"));
+
+    // The route's method still decides what the command can show.
+    let mut read = fixture(STEP);
+    read["commands"][1]["operation"] = json!(ROUTE);
+    tree.check(STEP, &read)
+        .names(&format!("write-service-docs: command-purpose: {ROUTE}"));
+
+    // Only a route under /api/management, documented with that method, counts.
+    for other in ["PUT /api/management/tenants", "POST /v1.0/groups"] {
+        let mut undocumented = fixture(STEP);
+        undocumented["commands"][0]["operation"] = json!(other);
+        tree.check(STEP, &undocumented).names(&format!(
+            "write-service-docs: command-operation-unknown: {other}"
+        ));
+    }
+}
+
 /// Every relative link resolves inside the repository, every link is recorded as checked, and
 /// the overview links the page.
 pub(crate) fn links_resolve() {

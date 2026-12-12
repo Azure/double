@@ -345,6 +345,10 @@ const TESTS: &[(&str, fn())] = &[
     ),
     ("page_shows_its_commands", docs::page_shows_its_commands),
     (
+        "commands_may_call_documented_management_routes",
+        docs::commands_may_call_documented_management_routes,
+    ),
+    (
         "operation_and_client_links_have_sources",
         docs::operation_and_client_links_have_sources,
     ),
