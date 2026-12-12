@@ -26,6 +26,15 @@ async function showRuntimeStatus() {
   }
 }
 
+// The address of the page `main` shows, without its fragment. Moving to a fragment, as the skip
+// link and Back from it do, stays on that page, so it needs no fetch.
+const withoutFragment = (address) => {
+  const url = new URL(address, location.href);
+  url.hash = "";
+  return url.href;
+};
+let shown = withoutFragment(location.href);
+
 async function navigate(url, addHistory) {
   try {
     const response = await fetch(url, { headers: { Accept: "text/html" } });
@@ -38,6 +47,7 @@ async function navigate(url, addHistory) {
     document.querySelector("main").replaceWith(main);
     document.querySelector(".rail").replaceWith(navigation);
     document.title = next.title;
+    shown = withoutFragment(url);
     if (addHistory) history.pushState(null, "", url);
     main.focus();
     await showRuntimeStatus();
@@ -55,11 +65,15 @@ document.addEventListener("click", (event) => {
       link.getAttribute("href")?.startsWith("#")) return;
   const url = new URL(link.getAttribute("href"), location.href);
   const prefix = new URL(".", location.href).pathname;
-  if (url.origin !== location.origin ||
-      ![prefix, `${prefix}index.html`, `${prefix}about.html`].includes(url.pathname)) return;
+  // Only the pages without a page script swap in place; a page with one loads normally, so its
+  // script runs, and so does Back to it.
+  const swaps = [prefix, `${prefix}index.html`, `${prefix}about.html`];
+  if (url.origin !== location.origin || !swaps.includes(url.pathname) || !swaps.includes(location.pathname)) return;
   event.preventDefault();
   void navigate(url, true);
 }, true);
 
-window.addEventListener("popstate", () => void navigate(location.href, false));
+window.addEventListener("popstate", () => {
+  if (withoutFragment(location.href) !== shown) void navigate(location.href, false);
+});
 void showRuntimeStatus();
