@@ -4,7 +4,7 @@ The `azure-double-tls` crate creates the certificates that Azure Double uses for
 
 ## Installation root
 
-Each installation creates its own root certificate authority. The root's name constraints limit the names it can certify.
+`InstallationRoot::generate` in [src/root.rs](../../crates/azure-double-tls/src/root.rs) creates a root certificate authority for each installation. The root's name constraints limit the names it can certify.
 
 | Field | Value |
 |---|---|
@@ -25,7 +25,7 @@ The subject and key identifier derive from the key, so a root loaded from its fi
 
 ## Root storage
 
-The root is stored in `installation-root.pem` in the directory the caller names. When the directory doesn't exist, `load_or_create` creates it and any missing parents. On Unix systems, only the owner can open the directories it creates (mode `0700`). A directory that already exists keeps its permissions.
+`InstallationRoot::load_or_create` in [src/root.rs](../../crates/azure-double-tls/src/root.rs) stores the root in `installation-root.pem` in the directory the caller names. When the directory doesn't exist, `load_or_create` creates it and any missing parents. On Unix systems, only the owner can open the directories it creates (mode `0700`). A directory that already exists keeps its permissions.
 
 The file holds the PKCS #8 private key, then the certificate, both in PEM form with LF line endings. On Linux and other Unix systems, the file has mode `0600`, so only its owner can read or write it. On Windows, the file inherits its directory's access control list.
 
@@ -68,7 +68,7 @@ A command that trusts or serves the root needs owner and mode checks on Unix, ow
 
 ## Authority leaf
 
-`InstallationRoot::issue_authority_leaf` issues the server certificate for the authority host. Each call creates a new ECDSA P-256 key.
+`InstallationRoot::issue_authority_leaf` in [src/root.rs](../../crates/azure-double-tls/src/root.rs) issues the server certificate for the authority host. Each call creates a new ECDSA P-256 key.
 
 | Field | Value |
 |---|---|
@@ -84,7 +84,7 @@ A command that trusts or serves the root needs owner and mode checks on Unix, ow
 
 ## Host certificates
 
-Some clients call a fixed Microsoft host name, such as `graph.microsoft.com`, and accept no other name. Azure Double never creates a certificate for a name outside the root's constraints. An operator supplies the certificate and key, and `HostCertificate::load` checks them. The checks run in the following order, and the first failure returns its error.
+Some clients call a fixed Microsoft host name, such as `graph.microsoft.com`, and accept no other name. Azure Double never creates a certificate for a name outside the root's constraints. An operator supplies the certificate and key, and `HostCertificate::load` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) checks them. The checks run in the following order, and the first failure returns its error.
 
 | Check | Error |
 |---|---|
@@ -103,7 +103,7 @@ Names are compared in lowercase, without a trailing dot. The certificate file ca
 
 ## Certificate selection
 
-`HostResolver` selects the certificate for each TLS handshake from the server name indication (SNI) that the client sends. Two host certificates with the same name return the `Duplicate` error. The following diagram shows the selection.
+`HostResolver` in [src/resolver.rs](../../crates/azure-double-tls/src/resolver.rs) selects the certificate for each TLS handshake from the server name indication (SNI) that the client sends. Two host certificates with the same name return the `Duplicate` error. The following diagram shows the selection.
 
 ```mermaid
 flowchart TD
@@ -115,6 +115,14 @@ flowchart TD
 A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf. The client then rejects it, because the leaf doesn't certify that name.
 
 `server_config` builds the rustls server configuration around the resolver. It uses the ring cryptography provider, the TLS 1.2 and 1.3 protocol versions that rustls enables by default, and no client certificates. The caller sets the ALPN protocols.
+
+## Cryptography provider
+
+The crate uses [ring](https://github.com/briansmith/ring) for all of its cryptography. [src/key.rs](../../crates/azure-double-tls/src/key.rs) and [src/root.rs](../../crates/azure-double-tls/src/root.rs) call ring directly to generate keys, hash public keys, and check the stored root's signature, and rustls's ring provider runs the handshakes. rcgen is built without its default features, so it signs through the crate's ring key and brings no second library.
+
+rustls 0.23.48 marks its ring provider deprecated, with the note `no support for post-quantum algorithms`. A post-quantum key exchange protects recorded traffic from a future quantum computer. Azure Double's HTTPS traffic stays on the machine, between a local client and a loopback listener, so it doesn't need one. [src/resolver.rs](../../crates/azure-double-tls/src/resolver.rs) records this reason where it uses the provider.
+
+rustls's default provider is [aws-lc-rs](https://github.com/aws/aws-lc-rs). It aims to keep the ring API, and with rustls 0.23.48 its licenses pass the [dependency policy](../dependency-policy.md) once this crate's ISC and BSD-3-Clause allowances are in place. The crate moves to aws-lc-rs when a rustls release removes the ring provider, or when ring stops receiving security fixes. That change replaces the `ring::` calls in `key.rs` and `root.rs` with their aws-lc-rs equivalents, switches the provider in `resolver.rs`, and removes the `windows-sys` 0.52 entry that only ring needs from the [allowed duplicate versions](../dependency-policy.md#allowed-duplicate-versions).
 
 ## Tests
 
