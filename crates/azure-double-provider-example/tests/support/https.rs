@@ -269,12 +269,14 @@ impl OperatorAuthority {
         params.serial_number = Some(key.serial_number());
         let issuer = Issuer::from_params(&self.params, &self.key);
         let certificate = params.signed_by(&key, &issuer).expect("a leaf");
+        // `*` can't be part of a file name on Windows.
+        let stem = name.replace('*', "wildcard");
         let certificate_file = scratch.write(
-            &format!("{name}.pem"),
+            &format!("{stem}.pem"),
             &pem::encode(&pem::Pem::new("CERTIFICATE", certificate.der().to_vec())),
         );
         let key_file = scratch.write(
-            &format!("{name}-key.pem"),
+            &format!("{stem}-key.pem"),
             &pem::encode(&pem::Pem::new("PRIVATE KEY", key.pkcs8.clone())),
         );
         format!(

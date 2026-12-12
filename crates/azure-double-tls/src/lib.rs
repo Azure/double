@@ -24,6 +24,7 @@
 
 mod der;
 mod host_certificate;
+mod host_name;
 mod key;
 mod local_names;
 #[cfg(unix)]
@@ -38,6 +39,7 @@ mod subject_hash;
 mod test_support;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
+pub use host_name::host_matches;
 #[cfg(unix)]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};

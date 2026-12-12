@@ -3,9 +3,7 @@
 //! Azure Double never creates certificates for names outside its root's constraints. The operator
 //! supplies them from a certificate authority of their own.
 
-use std::error::Error;
-use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use rustls::client::verify_server_name;
@@ -14,8 +12,13 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::ParsedCertificate;
 use rustls::sign::CertifiedKey;
 use rustls::{Error as TlsError, InconsistentKeys};
+use webpki::EndEntityCert;
 
 use crate::local_names::covers_dns_name;
+
+mod error;
+
+pub use error::HostCertificateError;
 
 /// A certificate and key that the HTTPS listener presents for one named host.
 #[derive(Debug)]
@@ -28,6 +31,10 @@ impl HostCertificate {
     /// Loads a PEM certificate chain and a PEM private key for a host name, and checks that the
     /// listener can serve them for that name.
     ///
+    /// The name is a DNS name, or `*.` and a DNS name for every name one label under it, such as
+    /// `*.vault.azure.net` for every vault. A wildcard name needs a certificate that lists the same
+    /// wildcard.
+    ///
     /// # Errors
     ///
     /// Returns the [`HostCertificateError`] for the first check that fails, in this order: the name
@@ -37,9 +44,14 @@ impl HostCertificate {
     /// certificate's subject alternative names cover the name.
     pub fn load(name: &str, certificate: &Path, key: &Path) -> Result<Self, HostCertificateError> {
         let given = name;
+        // A wildcard name is `*.` and a DNS name, and covers each name one label under it.
+        let (wildcard, rest) = match given.strip_prefix("*.") {
+            Some(suffix) => (true, suffix),
+            None => (false, given),
+        };
         // Parsing drops a trailing dot, as it does for the name a client sends, so the stored name
         // is the one the resolver compares.
-        let dns = match ServerName::try_from(given) {
+        let dns = match ServerName::try_from(rest) {
             Ok(ServerName::DnsName(dns)) => dns.to_lowercase_owned(),
             _ => {
                 return Err(HostCertificateError::NotADnsName {
@@ -47,7 +59,11 @@ impl HostCertificate {
                 });
             }
         };
-        let name = dns.as_ref().to_owned();
+        let name = if wildcard {
+            format!("*.{}", dns.as_ref())
+        } else {
+            dns.as_ref().to_owned()
+        };
         let server_name = ServerName::DnsName(dns);
         if covers_dns_name(&name) {
             return Err(HostCertificateError::LocalName {
@@ -83,7 +99,17 @@ impl HostCertificate {
             }
             Err(source) => return Err(invalid(source)),
         }
-        if verify_server_name(&parsed, &server_name).is_err() {
+        let covered = if wildcard {
+            // A client checks a vault's name against the certificate's wildcard, so the
+            // certificate must list the wildcard itself, not only names it matches.
+            EndEntityCert::try_from(&certified.cert[0]).is_ok_and(|leaf| {
+                leaf.valid_dns_names()
+                    .any(|listed| listed.eq_ignore_ascii_case(&name))
+            })
+        } else {
+            verify_server_name(&parsed, &server_name).is_ok()
+        };
+        if !covered {
             return Err(HostCertificateError::NameNotCovered {
                 name,
                 path: certificate.to_owned(),
@@ -95,7 +121,7 @@ impl HostCertificate {
         })
     }
 
-    /// The host name in lowercase.
+    /// The host name in lowercase, such as `graph.microsoft.com` or `*.vault.azure.net`.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -145,163 +171,13 @@ fn load_key(name: &str, path: &Path) -> Result<PrivateKeyDer<'static>, HostCerti
     })
 }
 
-/// Why a host certificate was refused.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum HostCertificateError {
-    /// The name is not a DNS name. TLS clients do not send IP addresses as server names.
-    NotADnsName {
-        /// The name as given.
-        name: String,
-    },
-    /// The installation root's constraints cover the name, and only the installation root certifies
-    /// those names.
-    LocalName {
-        /// The name as given.
-        name: String,
-    },
-    /// A file could not be read or does not hold valid PEM.
-    Unreadable {
-        /// The host name.
-        name: String,
-        /// The file.
-        path: PathBuf,
-        /// The underlying error.
-        source: pem::Error,
-    },
-    /// The certificate file holds no PEM certificate.
-    NoCertificate {
-        /// The host name.
-        name: String,
-        /// The certificate file.
-        path: PathBuf,
-    },
-    /// The key file holds no PEM private key.
-    NoKey {
-        /// The host name.
-        name: String,
-        /// The key file.
-        path: PathBuf,
-    },
-    /// The private key is not a supported RSA, ECDSA, or Ed25519 key.
-    UnsupportedKey {
-        /// The host name.
-        name: String,
-        /// The key file.
-        path: PathBuf,
-        /// The underlying error.
-        source: rustls::Error,
-    },
-    /// The first certificate in the file cannot be parsed.
-    InvalidCertificate {
-        /// The host name.
-        name: String,
-        /// The certificate file.
-        path: PathBuf,
-        /// The underlying error.
-        source: rustls::Error,
-    },
-    /// The private key does not belong to the certificate.
-    KeyMismatch {
-        /// The host name.
-        name: String,
-        /// The certificate file.
-        certificate: PathBuf,
-        /// The key file.
-        key: PathBuf,
-    },
-    /// The certificate's subject alternative names do not cover the host name.
-    NameNotCovered {
-        /// The host name.
-        name: String,
-        /// The certificate file.
-        path: PathBuf,
-    },
-    /// The same host name was given more than once.
-    Duplicate {
-        /// The host name.
-        name: String,
-    },
-}
-
-impl fmt::Display for HostCertificateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotADnsName { name } => {
-                write!(f, "host certificate for {name}: the name is not a DNS name")
-            }
-            Self::LocalName { name } => write!(
-                f,
-                "host certificate for {name}: only the installation root certifies local names"
-            ),
-            Self::Unreadable { name, path, source } => write!(
-                f,
-                "host certificate for {name}: cannot read {}: {source}",
-                path.display()
-            ),
-            Self::NoCertificate { name, path } => write!(
-                f,
-                "host certificate for {name}: {} holds no PEM certificate",
-                path.display()
-            ),
-            Self::NoKey { name, path } => write!(
-                f,
-                "host certificate for {name}: {} holds no PEM private key",
-                path.display()
-            ),
-            Self::UnsupportedKey { name, path, source } => write!(
-                f,
-                "host certificate for {name}: the key in {} is not a supported RSA, ECDSA, or \
-                 Ed25519 key: {source}",
-                path.display()
-            ),
-            Self::InvalidCertificate { name, path, source } => write!(
-                f,
-                "host certificate for {name}: the certificate in {} cannot be parsed: {source}",
-                path.display()
-            ),
-            Self::KeyMismatch {
-                name,
-                certificate,
-                key,
-            } => write!(
-                f,
-                "host certificate for {name}: the key in {} does not match the certificate in {}",
-                key.display(),
-                certificate.display()
-            ),
-            Self::NameNotCovered { name, path } => write!(
-                f,
-                "host certificate for {name}: the certificate in {} does not list {name} in its \
-                 subject alternative names",
-                path.display()
-            ),
-            Self::Duplicate { name } => write!(
-                f,
-                "host certificate for {name}: the name is given more than once"
-            ),
-        }
-    }
-}
-
-impl Error for HostCertificateError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Unreadable { source, .. } => Some(source),
-            Self::UnsupportedKey { source, .. } | Self::InvalidCertificate { source, .. } => {
-                Some(source)
-            }
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{HostCertificate, HostCertificateError};
     use crate::test_support::{OperatorAuthority, ScratchDirectory};
 
     const GRAPH: &str = "graph.microsoft.com";
+    const VAULTS: &str = "*.vault.azure.net";
 
     fn load(
         directory: &ScratchDirectory,
@@ -447,6 +323,70 @@ mod tests {
             matches!(refused, Err(HostCertificateError::KeyMismatch { .. })),
             "{refused:?}"
         );
+    }
+
+    /// A Key Vault client reaches each vault at its own name under `vault.azure.net`, so one
+    /// wildcard certificate serves every vault.
+    #[test]
+    fn loads_a_wildcard_certificate_for_a_wildcard_name() {
+        let directory = ScratchDirectory::new("host-wildcard");
+        let issued = OperatorAuthority::new().issue(&[VAULTS]);
+        let host = load(
+            &directory,
+            "*.Vault.Azure.net.",
+            &issued.certificate,
+            &issued.key,
+        )
+        .unwrap();
+        assert_eq!(host.name(), VAULTS);
+    }
+
+    #[test]
+    fn refuses_a_wildcard_name_under_a_local_name() {
+        let directory = ScratchDirectory::new("host-wildcard-local");
+        let issued = OperatorAuthority::new().issue(&["*.vault.localhost"]);
+        let refused = load(
+            &directory,
+            "*.vault.localhost",
+            &issued.certificate,
+            &issued.key,
+        );
+        assert!(
+            matches!(refused, Err(HostCertificateError::LocalName { .. })),
+            "{refused:?}"
+        );
+    }
+
+    /// A certificate for one vault doesn't cover every vault, even though it covers a name the
+    /// wildcard matches.
+    #[test]
+    fn refuses_a_wildcard_name_whose_certificate_lacks_the_wildcard() {
+        let directory = ScratchDirectory::new("host-wildcard-not-covered");
+        let issued = OperatorAuthority::new().issue(&["contoso.vault.azure.net"]);
+        let refused = load(&directory, VAULTS, &issued.certificate, &issued.key);
+        assert!(
+            matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn refuses_a_wildcard_that_isnt_the_whole_leftmost_label() {
+        let directory = ScratchDirectory::new("host-wildcard-malformed");
+        let issued = OperatorAuthority::new().issue(&[VAULTS]);
+        for name in [
+            "*",
+            "*.",
+            "*.*.azure.net",
+            "contoso*.vault.azure.net",
+            "contoso.*.azure.net",
+        ] {
+            let refused = load(&directory, name, &issued.certificate, &issued.key);
+            assert!(
+                matches!(refused, Err(HostCertificateError::NotADnsName { .. })),
+                "{name}: {refused:?}"
+            );
+        }
     }
 
     #[test]

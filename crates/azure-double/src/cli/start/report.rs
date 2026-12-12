@@ -23,10 +23,11 @@ Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origi
                           [--output json]
 
 Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
-each on its own listener. The portal serves plain HTTP, and each other listener does too unless
-its origin option makes it serve HTTPS. Once every listener accepts connections, standard output lists each endpoint and the
-'az cloud register' command that points the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops
-every listener, and the command exits with status 0.
+each on its own listener unless HTTPS origins share a port. The portal serves plain HTTP, and each
+other listener does too unless its origin option makes it serve HTTPS. Once every listener accepts
+connections, standard output lists each endpoint and the 'az cloud register' command that points
+the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits with
+status 0.
 
 Options:
 ";
@@ -40,6 +41,12 @@ from the installation root, which certifies localhost, 127.0.0.1, and <vault>.va
 'azure-double certificate --help' shows how clients can trust it. Any other host needs the
 operator's own certificate and key, as PEM files, through --host-certificate. Each HTTPS listener
 presents the certificate for the host name the client asks for.
+
+An origin's host can be *.<domain>, such as *.vault.azure.net, to serve every name one label
+under <domain>. Its certificate must list the same wildcard. HTTPS origins with the same port
+share one listener. It sends each request to the service whose host the request names,
+preferring an exact name to a wildcard, and answers 421 (Misdirected Request) when no service
+there has that name, or when the name differs from the one the client connected with.
 ";
 
 /// The help, with lines for each listener's port and origin options.
@@ -80,7 +87,11 @@ pub(super) fn help() -> String {
             ),
             (
                 String::new(),
-                "{\"ready\":true,\"endpoints\":{\"portal\":\"<url>\", ...}}".to_owned(),
+                "{\"ready\":true,\"endpoints\":{\"portal\":\"<url>\", ...},".to_owned(),
+            ),
+            (
+                String::new(),
+                "\"hosts\":[{\"service\":\"portal\",\"port\":7400, ...}, ...]}".to_owned(),
             ),
             (
                 "--request-log <path>".to_owned(),
@@ -108,9 +119,22 @@ fn endpoint(origins: &Origins, host: Host) -> &str {
     origins.get(host).unwrap_or_default()
 }
 
+/// Where clients reach one service, for its entry in the `hosts` list of `--output json`.
+pub(super) struct Reach {
+    /// `http` or `https`.
+    pub(super) scheme: &'static str,
+    /// The host name clients connect to, which may be a wildcard such as `*.vault.azure.net`.
+    pub(super) host: String,
+    /// The port the service's listener is bound to.
+    pub(super) port: u16,
+}
+
 /// Readiness as one JSON object, such as
-/// `{"endpoints":{"authority":"http://127.0.0.1:7402/",...},"ready":true}`.
-pub(super) fn ready_json(origins: &Origins) -> String {
+/// `{"endpoints":{"authority":"http://127.0.0.1:7402/",...},"hosts":[...],"ready":true}`.
+/// `reach` has one entry for each service, in [`SERVICES`] order. `hosts` lists them, each as
+/// `{"service":"authority","scheme":"http","host":"127.0.0.1","port":7402}`,
+/// so a client can find the port of a service whose origin leaves out its scheme's default port.
+pub(super) fn ready_json(origins: &Origins, reach: &[Reach]) -> String {
     let endpoints: Map<String, Value> = SERVICES
         .iter()
         .map(|service| {
@@ -120,7 +144,22 @@ pub(super) fn ready_json(origins: &Origins) -> String {
             )
         })
         .collect();
-    format!("{}\n", json!({ "ready": true, "endpoints": endpoints }))
+    let hosts: Vec<Value> = SERVICES
+        .iter()
+        .zip(reach)
+        .map(|(service, reach)| {
+            json!({
+                "service": service.host.name(),
+                "scheme": reach.scheme,
+                "host": reach.host,
+                "port": reach.port,
+            })
+        })
+        .collect();
+    format!(
+        "{}\n",
+        json!({ "ready": true, "endpoints": endpoints, "hosts": hosts })
+    )
 }
 
 /// The startup banner: each endpoint, then the Azure CLI commands that register and select them.
@@ -150,19 +189,31 @@ pub(super) fn banner(origins: &Origins) -> String {
     let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
     let graph = endpoint(origins, Host::Graph);
     // The Azure CLI reaches a vault at `https://` followed by the vault's name and this suffix, as
-    // it reaches `https://<name>.vault.azure.net` in the public cloud. Names under `localhost`
-    // are reserved for this machine, and the port is the Key Vault listener's. The suffix names the
-    // port even when the origin leaves out its scheme's default, since `https` defaults to 443.
-    let key_vault = key_vault_port(endpoint(origins, Host::KeyVault));
+    // it reaches `https://<name>.vault.azure.net` in the public cloud.
+    let key_vault = key_vault_suffix(endpoint(origins, Host::KeyVault));
     format!(
         "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
          {endpoints}\nTo use the Azure CLI with Azure Double, register it as a cloud and select \
          it:\n\n  az cloud register --name {CLOUD} --endpoint-resource-manager {resource_manager} \
          --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
          {ARM_AUDIENCE} --endpoint-microsoft-graph-resource-id {graph} \
-         --suffix-keyvault-dns .vault.localhost:{key_vault} --skip-endpoint-discovery\n  \
+         --suffix-keyvault-dns {key_vault} --skip-endpoint-discovery\n  \
          az cloud set --name {CLOUD}\n\nPress Ctrl+C to stop.\n"
     )
+}
+
+/// The Key Vault DNS suffix for the Key Vault listener's origin.
+///
+/// A wildcard origin, such as `https://*.vault.azure.net/`, serves every vault under its domain,
+/// so the suffix is that domain, with the port the origin names when it isn't 443. Otherwise
+/// vaults are under `vault.localhost`, since names under `localhost` are reserved for this
+/// machine, and the suffix names the listener's port even when the origin leaves out its scheme's
+/// default, since `https` defaults to 443.
+fn key_vault_suffix(origin: &str) -> String {
+    match origin.strip_prefix("https://*") {
+        Some(domain) => domain.trim_end_matches('/').to_owned(),
+        None => format!(".vault.localhost:{}", key_vault_port(origin)),
+    }
 }
 
 /// The port of the Key Vault listener's origin, which leaves out its scheme's default port.
@@ -195,6 +246,22 @@ mod tests {
         let text = banner(&origins("http://127.0.0.1:7404/"));
         assert!(
             text.contains(" --suffix-keyvault-dns .vault.localhost:7404 "),
+            "{text}"
+        );
+    }
+
+    // A wildcard origin serves every vault under its domain, so the suffix is that domain, with
+    // the port only when it isn't https's default.
+    #[test]
+    fn the_key_vault_suffix_is_the_domain_of_a_wildcard_origin() {
+        let text = banner(&origins("https://*.vault.azure.net/"));
+        assert!(
+            text.contains(" --suffix-keyvault-dns .vault.azure.net "),
+            "{text}"
+        );
+        let text = banner(&origins("https://*.vault.azure.net:8443/"));
+        assert!(
+            text.contains(" --suffix-keyvault-dns .vault.azure.net:8443 "),
             "{text}"
         );
     }
