@@ -66,6 +66,30 @@ fn seconds(instant: &Value) -> u64 {
     u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).expect("after 1970")
 }
 
+/// The milliseconds since 1970 of an instant written `YYYY-MM-DDTHH:MM:SS.fffZ`.
+fn millis(instant: &Value) -> u64 {
+    let fraction = instant
+        .as_str()
+        .and_then(|text| text.trim_end_matches('Z').rsplit_once('.'))
+        .and_then(|(_, fraction)| fraction.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("an instant with milliseconds: {instant}"));
+    seconds(instant) * 1000 + fraction
+}
+
+/// Checks that `time show` reports a later instant than `reading` within 20 reads 50 milliseconds
+/// apart, so a running clock advances after the command that started it answered.
+fn assert_advances(server: &Instance, reading: &Value) {
+    for _ in 0..20 {
+        let shown = server.run_json(&["time", "show"]);
+        assert_eq!(shown["mode"], reading["mode"], "{shown}");
+        if millis(&shown["instant"]) > millis(&reading["instant"]) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the clock did not advance from {reading} in 20 reads");
+}
+
 /// Checks that `clock` follows the host: synchronized, and within the seconds bracketing a read.
 fn assert_follows_host(clock: &Value, before: u64, after: u64) {
     assert_eq!(clock["mode"], "systemSynchronized", "{clock}");
@@ -124,6 +148,7 @@ fn stop_set_run_and_synchronize_from_the_command_line() {
         seconds(&running["instant"]) < seconds(&set["instant"]) + 60,
         "{running}"
     );
+    assert_advances(&server, &running);
 
     let before = host_seconds();
     let synchronized = server.run_json(&["time", "synchronize"]);
