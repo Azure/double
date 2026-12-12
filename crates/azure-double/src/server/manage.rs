@@ -272,9 +272,8 @@ fn add_body(
         }
         if !field.kind.accepts(&value) {
             return Err(ManagementError::invalid_input(format!(
-                "The field '{name}' must be {} {}, not {}. On the command line, pass it as {}.",
-                article(field.kind),
-                field.kind.name(),
+                "The field '{name}' must be {}, not {}. On the command line, pass it as {}.",
+                expected(field.kind),
                 json_kind(&value),
                 usage(field)
             )));
@@ -464,7 +463,7 @@ fn example_body(operation: &Operation) -> String {
                 Kind::Text => Value::from("text"),
                 Kind::Integer => Value::from(1),
                 Kind::Boolean => Value::from(true),
-                Kind::Document => Value::Object(Map::new()),
+                Kind::Document | Kind::Pairs => Value::Object(Map::new()),
             };
             (field.name.to_owned(), sample)
         })
@@ -472,10 +471,14 @@ fn example_body(operation: &Operation) -> String {
     Value::Object(fields).to_string()
 }
 
-fn article(kind: Kind) -> &'static str {
+/// The JSON a field of `kind` takes, for an error message, such as `an integer`.
+fn expected(kind: Kind) -> &'static str {
     match kind {
-        Kind::Integer | Kind::Document => "an",
-        Kind::Text | Kind::Boolean => "a",
+        Kind::Text => "a string",
+        Kind::Integer => "an integer",
+        Kind::Boolean => "a boolean",
+        Kind::Document => "an object",
+        Kind::Pairs => "an object whose values are strings",
     }
 }
 
