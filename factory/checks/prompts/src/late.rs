@@ -110,8 +110,13 @@ fn digest(image: &str) -> &str {
     image.strip_prefix("sha256:").unwrap_or(image)
 }
 
-/// The acceptance report accepted the image the evaluation built.
-pub(crate) fn accept(report: &Value, evaluation: Option<&Value>) -> Vec<Defect> {
+/// The acceptance report accepted the image the evaluation built, under a suite that requires
+/// every locked required scenario.
+pub(crate) fn accept(
+    report: &Value,
+    evaluation: Option<&Value>,
+    scenarios: Option<&Value>,
+) -> Vec<Defect> {
     let mut defects = Vec::new();
     let count = |key: &str| report[key].as_u64().unwrap_or_default();
     let clean = ["failed", "skipped", "errors", "missing"]
@@ -144,6 +149,19 @@ pub(crate) fn accept(report: &Value, evaluation: Option<&Value>) -> Vec<Defect> 
             defects.push(defect(
                 "image-mismatch",
                 format!("acceptance ran {product}, but the evaluation built {built}"),
+            ));
+        }
+    }
+    let required: Vec<&str> = items(report, "scenarios")
+        .iter()
+        .filter(|entry| entry.get("excluded").is_none())
+        .map(|entry| text(entry, "id"))
+        .collect();
+    for (id, entry) in by_id(scenarios) {
+        if locked(entry) && entry["required"].as_bool() == Some(true) && !required.contains(&id) {
+            defects.push(defect(
+                "suite-incomplete",
+                format!("{id}: the acceptance suite doesn't require this locked scenario"),
             ));
         }
     }

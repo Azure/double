@@ -13,6 +13,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod adapter;
+mod contract;
 mod early;
 mod late;
 mod stand_in;
@@ -171,6 +172,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "rejected_acceptance_keeps_its_exit_status",
         adapter::rejected_acceptance_keeps_its_exit_status,
+    ),
+    (
+        "acceptance_covers_every_locked_scenario",
+        contract::acceptance_covers_every_locked_scenario,
+    ),
+    (
+        "real_acceptance_report_meets_the_step_contract",
+        contract::real_acceptance_report_meets_the_step_contract,
+    ),
+    (
+        "unknown_runner_outcome_is_a_rejection",
+        contract::unknown_runner_outcome_is_a_rejection,
     ),
     (
         "production_run_completes_without_a_reference",
