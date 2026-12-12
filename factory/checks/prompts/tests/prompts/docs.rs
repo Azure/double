@@ -687,8 +687,8 @@ pub(crate) fn page_covers_scope() {
         .names("write-service-docs: client-undocumented: azure-mgmt-resource-groups");
 }
 
-/// Each operation links Microsoft Learn or the REST specification pinned to a commit, and each
-/// client's endpoint setting links the client's documentation.
+/// Each operation links Microsoft Learn or the REST specification file at the commit the scope
+/// pins for it, and each client's endpoint setting links the client's documentation.
 pub(crate) fn operation_and_client_links_have_sources() {
     const LIST: &str = "https://learn.microsoft.com/rest/api/resources/resource-groups/list";
     const SPEC: &str = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
@@ -715,6 +715,21 @@ pub(crate) fn operation_and_client_links_have_sources() {
     )
     .names("write-service-docs: operation-link-unaccepted: ResourceGroups_List");
 
+    // A specification link names the commit and the file the scope pins for the operation.
+    relinked(
+        "docs-op-commit",
+        &SPEC.replace(
+            "2e5d83cb6120f521e833f7dfc56f6397592581dd",
+            "0123456789abcdef0123456789abcdef01234567",
+        ),
+    )
+    .names("write-service-docs: operation-spec-mismatch: ResourceGroups_List");
+    relinked(
+        "docs-op-file",
+        &SPEC.replace("resources.json", "subscriptions.json"),
+    )
+    .names("write-service-docs: operation-spec-mismatch: ResourceGroups_List");
+
     let tree = Tree::new("docs-client-setting");
     let client = "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient";
     tree.edit(
@@ -729,10 +744,23 @@ pub(crate) fn operation_and_client_links_have_sources() {
         .retain(|link| link["target"] != client);
     tree.check(STEP, &docs)
         .names("write-service-docs: client-setting-unsourced: azure-mgmt-resource");
+
+    // The setting links a documentation page discovery recorded for that client.
+    let tree = Tree::new("docs-client-unrecorded");
+    let readme = "https://learn.microsoft.com/python/api/overview/azure/mgmt-resource-readme";
+    tree.edit(DOC, &format!("({client})"), &format!("({readme})"));
+    let mut docs = fixture(STEP);
+    for link in docs["links"].as_array_mut().unwrap() {
+        if link["target"] == client {
+            link["target"] = json!(readme);
+        }
+    }
+    tree.check(STEP, &docs)
+        .names("write-service-docs: client-setting-unrecorded: azure-mgmt-resource");
 }
 
 /// Differences from Azure names each Unsupported and Not implemented row of the matrix, and any
-/// other difference it lists carries a source link.
+/// other difference it lists links a source that discovery or the scope recorded.
 pub(crate) fn differences_come_from_the_matrix() {
     const CASCADE: &str =
         "Deleting a resource group that still holds resources deletes those resources too.";
@@ -758,22 +786,35 @@ pub(crate) fn differences_come_from_the_matrix() {
     tree.check(STEP, &fixture(STEP))
         .names("write-service-docs: difference-unsourced: The emulator answers faster than Azure.");
 
-    let rules =
-        "https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules";
-    let sourced = Tree::new("docs-diff-sourced");
-    sourced.edit(
-        DOC,
-        "## Differences from Azure\n\n",
-        &format!(
-            "## Differences from Azure\n\n- Azure limits a group name to 90 characters ([naming rules]({rules})), and the emulator accepts any length.\n"
-        ),
-    );
-    let mut docs = fixture(STEP);
-    docs["links"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "target": rules, "kind": "external" }));
-    sourced.check(STEP, &docs).passes(STEP);
+    let names = "Azure limits a group name to 90 characters, and the emulator accepts any length.";
+    let linked = |name: &str, item: &str, target: &str| {
+        let tree = Tree::new(name);
+        tree.edit(
+            DOC,
+            "## Differences from Azure\n\n",
+            &format!("## Differences from Azure\n\n- {item} ([source]({target}))\n"),
+        );
+        let mut docs = fixture(STEP);
+        docs["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "target": target, "kind": "external" }));
+        tree.check(STEP, &docs)
+    };
+    linked(
+        "docs-diff-unrecorded",
+        names,
+        "https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules",
+    )
+    .names(&format!(
+        "write-service-docs: difference-source-unrecorded: {names} ([source](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules))"
+    ));
+    linked(
+        "docs-diff-recorded",
+        "Deleting a group returns before its resources are gone.",
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2021-04-01#response",
+    )
+    .passes(STEP);
 }
 
 /// The matrix command needs every input it reads.

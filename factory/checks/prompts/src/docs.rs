@@ -339,8 +339,12 @@ pub(crate) fn check<'v>(
             let (generated, unregistered) = matrix(registry, inputs);
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
-            defects.extend(scope_rules(&page, scope));
-            defects.extend(differences(&page, &generated));
+            defects.extend(scope_rules(&page, scope, discovery));
+            defects.extend(differences(
+                &page,
+                &generated,
+                &recorded([scope, discovery]),
+            ));
             defects.extend(commands(docs, &page, scope));
         }
         _ => {
@@ -450,9 +454,38 @@ fn difference_rows(generated: &str) -> Vec<String> {
         .collect()
 }
 
+/// A link target without its fragment.
+fn unfragmented(target: &str) -> &str {
+    target.split('#').next().unwrap_or_default()
+}
+
+/// Every https URL written in a string of `outputs`, without its fragment.
+fn recorded(outputs: [&Value; 2]) -> Vec<String> {
+    fn walk(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => found.extend(
+                text.split_whitespace()
+                    .filter(|token| token.starts_with("https://"))
+                    .map(|token| {
+                        unfragmented(token.trim_end_matches(['.', ',', ';', ':', ')', '"', '\'']))
+                            .to_owned()
+                    }),
+            ),
+            Value::Array(values) => values.iter().for_each(|value| walk(value, found)),
+            Value::Object(fields) => fields.values().for_each(|value| walk(value, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for output in outputs {
+        walk(output, &mut found);
+    }
+    found
+}
+
 /// The Differences from Azure section names each Unsupported and Not implemented row of the
-/// generated matrix, and each item it lists names such a row or links its source.
-fn differences(page: &str, generated: &str) -> Vec<Defect> {
+/// generated matrix, and each item it lists names such a row or links a source in `recorded`.
+fn differences(page: &str, generated: &str, recorded: &[String]) -> Vec<Defect> {
     let mut defects = Vec::new();
     let section: Vec<&str> = page
         .lines()
@@ -471,25 +504,34 @@ fn differences(page: &str, generated: &str) -> Vec<Defect> {
     }
     for item in section {
         let names_row = rows.iter().any(|row| item.contains(row.as_str()));
-        let sourced = links(item)
-            .iter()
-            .any(|link| link.target.starts_with("https://"));
-        if !names_row && !sourced {
+        if names_row {
+            continue;
+        }
+        let targets: Vec<String> = links(item)
+            .into_iter()
+            .map(|link| link.target)
+            .filter(|target| target.starts_with("https://"))
+            .collect();
+        if targets.is_empty() {
             defects.push(defect("difference-unsourced", item));
+        } else if !targets
+            .iter()
+            .any(|target| recorded.iter().any(|url| url == unfragmented(target)))
+        {
+            defects.push(defect("difference-source-unrecorded", item));
         }
     }
     defects
 }
 
-/// Whether `target` is Microsoft Learn or a file of the REST specifications pinned to a commit.
-fn operation_source(target: &str) -> bool {
-    if target.starts_with("https://learn.microsoft.com/") {
-        return true;
-    }
+/// The commit and file of a link to the REST specifications pinned to a commit, without the
+/// line fragment or query.
+fn specification(target: &str) -> Option<(&str, &str)> {
     target
         .strip_prefix("https://github.com/Azure/azure-rest-api-specs/blob/")
         .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(commit, path)| {
+        .map(|(commit, path)| (commit, path.split(['#', '?']).next().unwrap_or_default()))
+        .filter(|(commit, path)| {
             commit.len() == 40
                 && commit
                     .bytes()
@@ -498,10 +540,11 @@ fn operation_source(target: &str) -> bool {
         })
 }
 
-/// The page links each operation to Microsoft Learn or to the REST specification pinned to a
-/// commit, and names each pinned client with its version beside a link to the client's
-/// documentation for the setting that reaches the emulator.
-fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
+/// The page links each operation to Microsoft Learn or to the REST specification file at the
+/// commit the scope's `source.location` pins for it, and names each pinned client with its
+/// version beside a link to the client's documentation for the setting that reaches the
+/// emulator. When discovery lists the client's `documentation`, that link is one of them.
+fn scope_rules(page: &str, scope: &Value, discovery: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
     let external_links = |line: &str| -> Vec<String> {
         links(line)
@@ -518,13 +561,20 @@ fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
             .map(external_links)
             .filter(|targets| !targets.is_empty())
             .collect();
+        let pinned = specification(text(&operation["source"], "location"));
+        let targets: Vec<&String> = lines.iter().flatten().collect();
+        let mismatched = targets
+            .iter()
+            .any(|target| specification(target).is_some_and(|spec| Some(spec) != pinned));
+        let accepted = targets.iter().any(|target| {
+            target.starts_with("https://learn.microsoft.com/")
+                || specification(target).is_some_and(|spec| Some(spec) == pinned)
+        });
         if lines.is_empty() {
             defects.push(defect("operation-undocumented", name));
-        } else if !lines
-            .iter()
-            .flatten()
-            .any(|target| operation_source(target))
-        {
+        } else if mismatched {
+            defects.push(defect("operation-spec-mismatch", name));
+        } else if !accepted {
             defects.push(defect("operation-link-unaccepted", name));
         }
     }
@@ -535,10 +585,30 @@ fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
             .lines()
             .filter(|line| line.contains(package) && line.contains(version))
             .collect();
+        let documented: Option<Vec<&str>> = items(discovery, "clients")
+            .iter()
+            .find(|entry| {
+                text(&entry["client"], "package") == package
+                    && text(&entry["client"], "version") == version
+            })
+            .and_then(|entry| entry["documentation"].as_array())
+            .map(|sources| {
+                sources
+                    .iter()
+                    .map(|source| unfragmented(text(source, "location")))
+                    .collect()
+            });
+        let targets: Vec<String> = named.iter().flat_map(|line| external_links(line)).collect();
         if named.is_empty() {
             defects.push(defect("client-undocumented", package));
-        } else if named.iter().all(|line| external_links(line).is_empty()) {
+        } else if targets.is_empty() {
             defects.push(defect("client-setting-unsourced", package));
+        } else if documented.is_some_and(|documented| {
+            !targets
+                .iter()
+                .any(|target| documented.contains(&unfragmented(target)))
+        }) {
+            defects.push(defect("client-setting-unrecorded", package));
         }
     }
     defects

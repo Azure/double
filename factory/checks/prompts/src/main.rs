@@ -16,7 +16,8 @@
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
 //!   service the scenarios describe, or matches a `--shared` path: a file any service build may
 //!   change. A path is a repository-relative file, or a directory followed by `/**`. Contract 4
-//!   also requires select-scope to list the Portal pages the build adds in `portal_pages`.
+//!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
+//!   discover-behavior to list each client's documentation pages in `documentation`.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON.
