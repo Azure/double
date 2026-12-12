@@ -1,0 +1,34 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+  "base": "main",
+  "versions": {
+    "api": ["2022-09-01"],
+    "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }]
+  },
+  "required": 5,
+  "passed": 5,
+  "outcomes": [
+    { "id": "rg-create-or-update", "required": true, "outcome": "passed", "level": "released-client passed", "azure_validated": false },
+    { "id": "rg-created-vs-existing", "required": false, "outcome": "open", "level": "undetermined", "azure_validated": false },
+    { "id": "rg-check-existence-absent", "required": true, "outcome": "passed", "level": "released-client passed", "azure_validated": false },
+    { "id": "rg-check-existence-present", "required": true, "outcome": "passed", "level": "released-client passed", "azure_validated": false },
+    { "id": "rg-list-follows-next-link", "required": true, "outcome": "passed", "level": "released-client passed", "azure_validated": false },
+    { "id": "rg-delete", "required": true, "outcome": "passed", "level": "released-client passed", "azure_validated": false }
+  ],
+  "azure_validated_open": [
+    "rg-create-or-update",
+    "rg-created-vs-existing",
+    "rg-check-existence-absent",
+    "rg-check-existence-present",
+    "rg-list-follows-next-link",
+    "rg-delete"
+  ],
+  "excluded": [],
+  "gaps": [
+    "Azure validation is open for every scenario: no reference run is authorized, so the scenarios locked from the published contract and released-client analysis.",
+    "rg-created-vs-existing is open under investigation rg-put-status: the specification doesn't say when CreateOrUpdate returns 200 rather than 201.",
+    "No recorded Azure run covers resource groups at azure-mgmt-resource 23.1.1."
+  ],
+  "gap": false
+}
