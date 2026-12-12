@@ -41,7 +41,15 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - **Factory run.** When the [factory workflow](../../../docs/design/factory.md#workflow-execution) built the change, the description gives its exact command, with placeholders for local paths and user names, and the state the run ended in, such as completed, failed, or blocked. It lists each action taken after the run ended, with its commits, or says there were none. If you can't tell whether the factory built the change, report that as missing evidence.
 4. Flag changes to agent definitions, skills, contributor instructions, permissions, principles, or other project rules with the maintainer line at the top of the report. Its sentence says what the change affects. When principles change, check their numbering, test questions, exceptions, and references against the values and the rest of the repository. For changes to factory agent roles, check the definitions, routing table, and startup evidence against the [factory design](../../../docs/design/factory.md#agents-and-session-start).
 5. For Rust source, manifests, lockfiles, or Rust tool configuration, apply the [code instructions](../../instructions/code.instructions.md) and the [Rust conventions](references/rust-conventions.md). For other changes, skip the Rust checks.
-
+6. Check the writing in the pull request title, the description, each changed document, and each changed code comment or error message that a user reads. Apply the plain-language rules in the [documentation instructions](../../instructions/documentation.instructions.md) to every changed document, not only to documentation-only changes. Report a sentence that breaks one of the rules below as a needs-attention finding, with the sentence's `path:line` (or "description") and a rewrite. Report it as a required change only when a reader would take the wrong action or get a wrong fact from it.
+   - The first sentence states the result or the action the reader needs. Openers, recaps, and closing offers are cut.
+   - Each claim says what happens. Replace a significance claim ("a big step forward", "robust", "seamless") or a metaphor that stands for a behavior with the behavior itself, or delete it.
+   - Words are everyday words, and sentences are short. Each term, abbreviation, or label is defined where it first appears.
+   - Each claim has one hedge at most. Something the author didn't verify says so; a gap is never filled with a plausible number, date, or reason.
+   - Each number names what it counts.
+   - No em dashes outside a quotation, no curly quotes, and US spelling. No "There is" or "There are" opener. No "not X, but Y" contrast pair where a plain statement of Y works.
+   - Docs use present tense. Events in the description use past tense.
+   - One source line per Markdown paragraph.
 ## Return the report
 
 Every report uses the same format, whoever runs the review. Return the report without posting it or submitting a review decision.
@@ -115,6 +123,7 @@ Write for a new contributor:
 - Use plain words and short sentences. Explain a term or replace it.
 - Put code, paths, commands, and SHAs in backticks. Write repository paths with forward slashes.
 - State each finding once, without filler or hedging.
+- Hold the report to the same writing rules as step 6. Lead with the result, and give each finding's rewrite in the same plain words.
 - Leave out local paths, user names, and machine names.
 
 Before you return the report, check that every repository path in it, including each Where cell, uses forward slashes.
