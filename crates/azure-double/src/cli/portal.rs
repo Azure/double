@@ -87,9 +87,8 @@ fn start(
     }
 
     let listener = Listener {
-        host: Host::Portal,
         port,
-        transport: Transport::Http,
+        transport: Transport::Http(Host::Portal),
     };
     let reported = server::run(
         vec![listener],
@@ -97,7 +96,7 @@ fn start(
         catalog,
         faults,
         requests,
-        |origins| {
+        |origins, _| {
             let url = origins.get(Host::Portal).unwrap_or_default();
             let line = if json {
                 format!("{{\"url\":\"{url}\",\"ready\":true}}\n")

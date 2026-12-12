@@ -1,9 +1,11 @@
 //! The `azure-double start` command. It runs the portal and each emulated Azure service, each on
-//! its own listener, and prints what a client needs to reach them.
+//! its own listener unless HTTPS services share a port, and prints what a client needs to reach
+//! them.
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -19,10 +21,12 @@ use crate::requests::{self, Requests};
 use crate::server::{self, Failure, Listener, Transport};
 
 mod origin;
+mod plan;
 mod report;
 
 use origin::{HostCertificateFiles, HttpsOrigin};
-use report::{banner, help, ready_json};
+use plan::{Plan, plan};
+use report::{Reach, banner, help, ready_json};
 
 /// One listener that `start` runs.
 struct Service {
@@ -133,17 +137,6 @@ struct Arguments {
     request_log: Option<PathBuf>,
 }
 
-/// The listeners to run, once the arguments pass every check.
-struct Plan {
-    /// Each listener's port and, for an HTTPS listener, its origin, in [`SERVICES`] order.
-    listeners: Vec<(u16, Option<HttpsOrigin>)>,
-    /// The option that chose each listener's port, for messages, in [`SERVICES`] order.
-    chosen_by: Vec<&'static str>,
-    host_certificates: Vec<HostCertificateFiles>,
-    json: bool,
-    request_log: Option<PathBuf>,
-}
-
 pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
@@ -168,7 +161,7 @@ pub(super) fn run(
             }
         }
     }
-    let tls = if plan.listeners.iter().any(|(_, origin)| origin.is_some()) {
+    let tls = if plan.origins.iter().any(Option::is_some) {
         match tls_acceptor(&plan.host_certificates) {
             Ok(tls) => Some(tls),
             Err(message) => {
@@ -179,50 +172,74 @@ pub(super) fn run(
     } else {
         None
     };
-    let listeners: Vec<Listener> = SERVICES
+    let listeners: Vec<Listener> = plan
+        .listeners
         .iter()
-        .zip(plan.listeners)
-        .map(|(service, (port, origin))| Listener {
-            host: service.host,
-            port,
-            transport: match origin.zip(tls.clone()) {
-                Some((origin, tls)) => Transport::Https {
-                    name: origin.host,
-                    tls,
+        .map(|listener| {
+            let first = listener.services[0];
+            let transport = match (&plan.origins[first], &tls) {
+                (Some(_), Some(tls)) => Transport::Https {
+                    hosts: listener
+                        .services
+                        .iter()
+                        .filter_map(|&index| {
+                            let origin = plan.origins[index].as_ref()?;
+                            Some((SERVICES[index].host, origin.host.clone()))
+                        })
+                        .collect(),
+                    tls: tls.clone(),
                 },
-                None => Transport::Http,
-            },
+                _ => Transport::Http(SERVICES[first].host),
+            };
+            Listener {
+                port: listener.port,
+                transport,
+            }
         })
         .collect();
-    let json = plan.json;
-    let reported = server::run(listeners, providers, catalog, faults, requests, |origins| {
-        let text = if json {
-            ready_json(origins)
-        } else {
-            banner(origins)
-        };
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(text.as_bytes())?;
-        stdout.flush()
-    });
+    let reported = server::run(
+        listeners,
+        providers,
+        catalog,
+        faults,
+        requests,
+        |origins, ports| {
+            let text = if plan.json {
+                ready_json(origins, &reach(&plan, ports))
+            } else {
+                banner(origins)
+            };
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(text.as_bytes())?;
+            stdout.flush()
+        },
+    );
     let message = match reported {
         Ok(()) => return Ok(ExitCode::SUCCESS),
-        Err(Failure::Bind { host, port, source }) => {
-            let index = SERVICES
-                .iter()
-                .position(|service| service.host == host)
-                .expect("start runs only these hosts");
-            let listener = SERVICES[index].listener;
-            let option = plan.chosen_by[index];
+        Err(Failure::Bind {
+            listener,
+            port,
+            source,
+        }) => {
+            let services = &plan.listeners[listener].services;
+            let options = in_words(services.iter().map(|&index| plan.chosen_by[index]));
+            let listener = match services.as_slice() {
+                [index] => format!("the {} listener", SERVICES[*index].listener),
+                _ => format!(
+                    "the listener that {} share",
+                    in_words(services.iter().map(|&index| SERVICES[index].listener))
+                ),
+            };
             if source.kind() == io::ErrorKind::AddrInUse {
                 format!(
-                    "Port {port} is already in use, so the {listener} listener can't start. Stop \
-                     the program that uses it, or choose another port with {option}."
+                    "Port {port} is already in use, so {listener} can't start. Stop the program \
+                     that uses it, or choose another port with {options}."
                 )
             } else {
                 format!(
-                    "The {listener} listener can't listen on port {port}: {source}. Choose \
-                     another port with {option}."
+                    "{} can't listen on port {port}: {source}. Choose another port with \
+                     {options}.",
+                    capitalized(&listener)
                 )
             }
         }
@@ -232,6 +249,25 @@ pub(super) fn run(
     Ok(ExitCode::FAILURE)
 }
 
+/// Where clients reach each service, in [`SERVICES`] order, given the port each listener in the
+/// plan is bound to.
+fn reach(plan: &Plan, ports: &[u16]) -> Vec<Reach> {
+    plan.origins
+        .iter()
+        .zip(&plan.listener_of)
+        .map(|(origin, &listener)| {
+            let (scheme, host) = match origin {
+                Some(origin) => ("https", origin.host.clone()),
+                None => ("http", Ipv4Addr::LOCALHOST.to_string()),
+            };
+            Reach {
+                scheme,
+                host,
+                port: ports[listener],
+            }
+        })
+        .collect()
+}
 /// Reads the command line. An `Err` holds the outcome of a request for help, or of a usage error
 /// this has already reported.
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Result<ExitCode>> {
@@ -291,71 +327,22 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
     Ok(arguments)
 }
 
-/// Checks that the arguments name one port for each listener, a certificate for each HTTPS
-/// host, and a different port for each listener.
-fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
-    let Arguments {
-        ports,
-        origins,
-        host_certificates,
-        json,
-        request_log,
-    } = arguments;
-    for (service, (port, origin)) in SERVICES.iter().zip(ports.iter().zip(&origins)) {
-        if let (Some(_), Some((option, _))) = (port, origin) {
-            return Err(usage_problem(&format!(
-                "{} and {option} both set the {} listener. Use one of them.",
-                service.option, service.listener
-            )));
-        }
+/// Joins `items` as a list in a sentence: "a", "a and b", or "a, b, and c".
+fn in_words<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let items: Vec<&str> = items.collect();
+    match items.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     }
-    if !host_certificates.is_empty() && origins.iter().all(Option::is_none) {
-        return Err(usage_problem(
-            "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
-             option, such as --graph-origin.",
-        ));
-    }
-    for (service, origin) in SERVICES.iter().zip(&origins) {
-        let Some((_, origin)) = origin else { continue };
-        let certified = matches!(origin.host.as_str(), "localhost" | "127.0.0.1")
-            || host_certificates
-                .iter()
-                .any(|files| files.name == origin.host);
-        if !certified {
-            return Err(usage_problem(&format!(
-                "The {} origin {} names a host Azure Double has no certificate for. Give its \
-                 certificate with --host-certificate {}=<certificate>,<key>, or use localhost or \
-                 127.0.0.1.",
-                service.listener, origin.given, origin.host
-            )));
-        }
-    }
-    let mut listeners = Vec::with_capacity(SERVICES.len());
-    let mut chosen_by = Vec::with_capacity(SERVICES.len());
-    for ((service, port), origin) in SERVICES.iter().zip(ports).zip(origins) {
-        if let Some((option, origin)) = origin {
-            listeners.push((origin.port, Some(origin)));
-            chosen_by.push(option);
-        } else {
-            listeners.push((port.unwrap_or(service.port), None));
-            chosen_by.push(service.option);
-        }
-    }
-    let chosen_ports: Vec<u16> = listeners.iter().map(|(port, _)| *port).collect();
-    if let Some((first, second)) = shared_port(&chosen_ports) {
-        let problem = format!(
-            "{} and {} both choose port",
-            chosen_by[first], chosen_by[second]
-        );
-        let port = OsString::from(chosen_ports[first].to_string());
-        return Err(usage_error(&problem, &port, HELP_COMMAND));
-    }
-    Ok(Plan {
-        listeners,
-        chosen_by,
-        host_certificates,
-        json,
-        request_log,
+}
+
+/// `text` with its first letter in uppercase.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
     })
 }
 
@@ -395,15 +382,4 @@ fn https_acceptor(
         .collect::<Result<Vec<_>, _>>()?;
     let resolver = HostResolver::new(leaf, hosts)?;
     Ok(server::tls_acceptor(server_config(Arc::new(resolver))?))
-}
-
-/// Finds the first two listeners given the same port, other than 0, which lets the operating
-/// system pick a different free port for each.
-fn shared_port(ports: &[u16]) -> Option<(usize, usize)> {
-    ports.iter().enumerate().find_map(|(first, port)| {
-        let second = ports[first + 1..]
-            .iter()
-            .position(|other| *port != 0 && other == port)?;
-        Some((first, first + 1 + second))
-    })
 }

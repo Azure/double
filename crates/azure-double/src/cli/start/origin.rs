@@ -15,7 +15,9 @@ pub(super) struct HttpsOrigin {
 
 impl HttpsOrigin {
     /// Parses `https://<host>` or `https://<host>:<port>`, with an optional trailing `/`. The
-    /// host is a DNS name or an IPv4 address, since every listener listens on `127.0.0.1`.
+    /// host is a DNS name or an IPv4 address, since every listener listens on `127.0.0.1`. It may
+    /// also be `*.` followed by a DNS name, for every name one label under it, such as
+    /// `*.vault.azure.net` for every vault.
     pub(super) fn parse(given: &str) -> Option<Self> {
         let scheme = given.get(..8)?;
         if !scheme.eq_ignore_ascii_case("https://") {
@@ -33,9 +35,13 @@ impl HttpsOrigin {
             Some(_) => return None,
             None => (authority, 443),
         };
-        match ServerName::try_from(host).ok()? {
-            ServerName::DnsName(_) if !host.ends_with('.') => {}
-            ServerName::IpAddress(IpAddr::V4(_)) => {}
+        let (wildcard, name) = match host.strip_prefix("*.") {
+            Some(name) => (true, name),
+            None => (false, host),
+        };
+        match ServerName::try_from(name).ok()? {
+            ServerName::DnsName(_) if !name.ends_with('.') => {}
+            ServerName::IpAddress(IpAddr::V4(_)) if !wildcard => {}
             _ => return None,
         }
         Some(Self {
@@ -112,6 +118,29 @@ mod tests {
             "https://localhost.:443",
             "https://::1",
             "https://local host",
+        ] {
+            assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
+        }
+    }
+
+    #[test]
+    fn an_origin_can_name_every_host_under_a_domain() {
+        assert_eq!(
+            parsed("https://*.Vault.Azure.net"),
+            Some(("*.vault.azure.net".to_owned(), 443))
+        );
+        assert_eq!(
+            parsed("https://*.vault.azure.net:8443/"),
+            Some(("*.vault.azure.net".to_owned(), 8443))
+        );
+        for origin in [
+            "https://*",
+            "https://*.",
+            "https://*.*.azure.net",
+            "https://contoso*.vault.azure.net",
+            "https://contoso.*.azure.net",
+            "https://*.127.0.0.1",
+            "https://*.vault.azure.net.",
         ] {
             assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
         }
