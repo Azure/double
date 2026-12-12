@@ -1,0 +1,8 @@
+[package]
+name = "dev-only-dependency"
+version = "0.1.0"
+description = "A crate used only by tests"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/dev-only-dependency"
+publish = false

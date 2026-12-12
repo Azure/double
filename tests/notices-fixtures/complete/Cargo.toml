@@ -1,0 +1,21 @@
+[package]
+name = "complete"
+version = "0.1.0"
+description = "Depends on crates that ship license texts, through each kind of dependency"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+licensed-dependency = { path = "../vendor/licensed-dependency" }
+
+[build-dependencies]
+build-dependency = { path = "../vendor/build-dependency" }
+
+[dev-dependencies]
+dev-only-dependency = { path = "../vendor/dev-only-dependency" }
+
+[target.'cfg(windows)'.dependencies]
+windows-only-dependency = { path = "../vendor/windows-only-dependency" }
+
+[workspace]
