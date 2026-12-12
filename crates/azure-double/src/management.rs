@@ -243,6 +243,7 @@ pub(crate) fn usage(field: &Field) -> String {
         Kind::Integer => "<integer>",
         Kind::Boolean => "<true|false>",
         Kind::Document => "<file>",
+        Kind::Pairs => "<name=value>",
     };
     format!("{} {placeholder}", field.option())
 }
