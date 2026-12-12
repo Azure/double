@@ -4,6 +4,7 @@ mod ci;
 mod deny;
 mod lint_fixtures;
 mod notices;
+mod package;
 mod portal_assets;
 mod release;
 mod run;
@@ -30,6 +31,8 @@ Tasks:
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
+  package        Build the release installer, archive, and SHA256SUMS in
+                 target/package, or in --out-dir <directory>
   portal-assets  Build the static portal in portal/dist
   run            Manage one worktree's hermetic run (cargo xtask run for usage)";
 
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("notices") => notices::run(args),
+        Some("package") => package::run(args),
         Some("portal-assets") => portal_assets::run(),
         Some("run") => args
             .map(OsString::into_string)
