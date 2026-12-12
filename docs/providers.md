@@ -1,0 +1,97 @@
+# Providers
+
+A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes and an optional command group for the `azure-double` command line. The `azure-double` executable lists its providers in one function, and the server and the command line serve every provider in that list the same way. Adding a provider changes neither the server nor the command line.
+
+## Add a provider
+
+The steps for adding a provider to the `azure-double` executable are:
+
+1. Create a crate under `crates/` that depends on `azure-double-provider`, and give it the workspace lints with `[lints] workspace = true`.
+2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one.
+3. In `crates/azure-double/Cargo.toml`, add the new crate as a dependency.
+4. In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), add `Box::new(<provider type>)` to the list that `providers()` returns.
+5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`.
+6. Run `cargo run --locked -p azure-double -- start` and send a request to one of the provider's routes at the endpoint that the startup banner lists for the route's host. The provider's response comes back.
+
+The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a complete provider with five routes and a command group. Two portal routes carry their version in the path, and [two](../crates/azure-double-provider-example/src/items.rs) carry it in the `api-version` query parameter. The fifth, on the Resource Manager host, answers with the origin of every running host. Its executable, `azure-double-example`, adds it through the same `providers()` function, and its [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) check each behavior on this page over HTTP and on the command line. The `azure-double` executable doesn't include it.
+
+## Hosts
+
+A *host* is one listener on `127.0.0.1`, the loopback address that only programs on the same machine can reach. A client reaches each Azure service at its own endpoint, such as `https://management.azure.com/` for Azure Resource Manager, so Azure Double runs each service on its own listener, and a route answers only on the listener of its host. The same path on another listener matches nothing there. The following table lists the hosts and the listener that `azure-double start` runs for each one.
+
+| Host | Serves | Default port | Option |
+|---|---|---|---|
+| `Host::Portal` | Azure Double's own pages and `/api/status` | 7400 | `--portal-port` |
+| `Host::ResourceManager` | Azure Resource Manager, the control plane that creates and manages resources | 7401 | `--resource-manager-port` |
+| `Host::Authority` | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port` |
+| `Host::Graph` | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port` |
+
+`azure-double start` runs every host, and `azure-double portal start` runs only `Host::Portal`. Every listener speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so a listener that adds TLS changes only how a connection is accepted.
+
+An *origin* is the scheme, host, and port that a client uses to reach a listener, such as `http://127.0.0.1:7401/`. Azure services put addresses in their responses: a sign-in authority names its token endpoint in its discovery document, and a list response links to its next page. A provider builds those addresses from `call.origins`, which holds the origin each running listener actually bound, rather than from the request's `Host` header. `call.origins.get(host)` returns `None` for a host that isn't running, as with every host but the portal under `azure-double portal start`.
+
+## Routes
+
+A `Route` names one method and one path template on one host. The server reads every provider's routes once, when it starts. The following table lists the fields of a route.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | `&'static str` | Names the route. `handle` receives it as `call.route`, so the provider knows which route matched. |
+| `host` | `Host` | The listener that serves the route, as the [hosts](#hosts) section describes. |
+| `method` | `http::Method` | The one method the route answers. |
+| `path` | `&'static str` | The path template, such as `/v1.0/groups/{id}`. |
+
+A path template is a list of segments separated by `/`. A segment written `{name}` matches any non-empty segment and captures it. Every other segment matches only itself, with the same case. The query string isn't part of the match.
+
+### Versions
+
+When a service puts its API version in the path, the version is a literal segment of the template, such as `v1.0` in `/v1.0/groups`. A request for a version that the provider doesn't declare matches no route and gets `404`.
+
+When a service sends its API version as a query parameter, such as the `api-version` parameter of Azure Resource Manager, the template doesn't contain the version. The provider reads the parameter from `call.request.uri().query()` and answers a missing or unsupported version itself, with the status and error body that its service returns. For example, the example provider answers `GET /example/items/{name}` without `api-version=2026-01-01` with `400` and a JSON error whose `code` is `MissingApiVersion` or `UnsupportedApiVersion`.
+
+### Matching order
+
+For each request, the server tries the routes of the request's listener in the order of the `providers()` list, and within one provider in the order that `routes` returns them. The first route whose template matches the path and whose method matches the request answers it. The following table shows how the server answers each kind of request.
+
+| Request | Response |
+|---|---|
+| A path and method that match a route | The provider's response from `handle` |
+| A path that matches one or more routes, with a method that none of them answers | `405` with the plain-text body `Method not allowed.` and an `Allow` header that lists the methods of those routes in declaration order, such as `GET, PUT` |
+| A body larger than 1 MiB (1,048,576 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle` |
+| A body that the server can't read on a matched route | `400` with the plain-text body `The request body could not be read.` |
+| A path that matches no route, on the portal listener | The portal's own pages and `/api/status`, as the [CLI guide](cli.md#start-the-portal) describes |
+
+A route answers only its own method. A `GET` route doesn't answer `HEAD`. If a provider needs `HEAD`, it declares a second route.
+
+## Handle a call
+
+The server calls `handle` with a `Call` for each request that matches one of the provider's routes, and sends the `Response` it returns without changing it. The provider sets the status, the headers, including `Content-Type`, and the body. For example, a provider can answer a long-running request with `202`, the `Location` to poll, and a `Retry-After` delay, or answer an error with its service's own error body. On a path that matches a route, the server itself writes only the plain-text `405`, `413`, and `400` responses in the [matching order](#matching-order) table. The following table lists what a `Call` holds.
+
+| Member | Holds |
+|---|---|
+| `route` | The `id` of the route that matched |
+| `params` | Every segment that the route's `{name}` segments captured, as `&[(&'static str, String)]` pairs of name and segment in template order, still percent-encoded as the client sent them |
+| `param(name)` | The segment that `{name}` captured, still percent-encoded as the client sent it, or `None` if the route has no such segment |
+| `request` | The request as an `http::Request<Bytes>`, with its body read in full |
+| `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes |
+
+`handle` is synchronous and runs on the server's only thread. While one call runs, the server answers no other request, so `handle` doesn't wait on the network or on another process.
+
+## Command groups
+
+A provider adds one command group to the `azure-double` command line by returning a `CommandGroup` from `command_group`. The following table lists its fields.
+
+| Field | Meaning |
+|---|---|
+| `name` | The word that follows `azure-double`, such as `example` in `azure-double example greet` |
+| `summary` | One line for the list of command groups in `azure-double --help` |
+| `run` | A function that receives the arguments after the group's name and returns the exit status |
+
+`azure-double --help` lists the built-in `directory` and `portal` groups first, then each provider's group in the order of the `providers()` list, with the summaries aligned. The built-in `start` command, the `directory` and `portal` groups, `--help`, and `--version` take precedence: a provider group with one of those names never runs. If two providers use the same name, the first one in the list runs.
+
+The group answers its own `--help`. For an argument it doesn't accept, it calls `usage_error` with the problem, the argument and the group's help command. `usage_error` writes one line to standard error in the format that every `azure-double` command uses, and returns exit status `2`. For example, the example provider reports an unknown command like this:
+
+```console
+$ azure-double-example example nonesuch
+Unknown example command or option "nonesuch". Run 'azure-double example --help' for usage.
+```
