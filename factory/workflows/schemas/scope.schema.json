@@ -3,8 +3,8 @@
   "title": "Selected scope for one service build",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "use_case", "operations", "clients", "experiences", "requirements", "set_aside", "official_implementation", "official_search", "gaps"],
-  "x-required-from-contract": { "2": ["experiences"], "3": ["requirements", "set_aside"] },
+  "required": ["service", "use_case", "operations", "clients", "experiences", "requirements", "set_aside", "portal_pages", "official_implementation", "official_search", "gaps"],
+  "x-required-from-contract": { "2": ["experiences"], "3": ["requirements", "set_aside"], "4": ["portal_pages"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "use_case": { "$ref": "common.schema.json#/$defs/text" },
@@ -112,6 +112,12 @@
           }
         ]
       }
+    },
+    "portal_pages": {
+      "description": "Each Azure Portal page the build adds for the service, by the name the Portal shows for it. The docs step captures each one in the light and dark themes. Empty when the build adds no Portal page.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/text" }
     },
     "official_implementation": { "type": "boolean" },
     "official_search": { "$ref": "common.schema.json#/$defs/cited" },

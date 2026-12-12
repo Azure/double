@@ -17,7 +17,8 @@ Read all three files before you start.
 3. Search for a Microsoft emulator or local runtime for this service, such as a published container image, a local development server, or an SDK-supplied test server. List every place you searched in `official_search`, even when you found nothing. Set `official_implementation` to `true` only when Microsoft publishes and supports one that covers the selected operations, and record its name, version, and source in `official`.
 4. List every experience a user will want to test against this service, and choose how far the double goes for each one. Record each in `experiences`, as described in [Choose what to emulate](#choose-what-to-emulate).
 5. Account for every item the use case puts in scope, as described in [Account for the use case](#account-for-the-use-case).
-6. List anything you couldn't settle in `gaps`: an operation whose API version is unknown, a client that isn't released yet, or a use case that needs the requester's choice.
+6. List in `portal_pages` each Azure Portal page this build adds for the service, by the name the Portal shows for it, such as `Resource groups`. The docs step captures each page you list in both themes, and captures no other. Leave the list empty when the build adds no Portal page.
+7. List anything you couldn't settle in `gaps`: an operation whose API version is unknown, a client that isn't released yet, or a use case that needs the requester's choice.
 
 ## Choose what to emulate
 
@@ -79,4 +80,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `requirements`, `set_aside`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.
+Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `requirements`, `set_aside`, `portal_pages`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.

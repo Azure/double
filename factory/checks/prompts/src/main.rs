@@ -8,7 +8,7 @@
 //!   2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The current workflow passes `--contract 3`. A run keeps the contract its workflow named
+//!   The current workflow passes `--contract 4`. A run keeps the contract its workflow named
 //!   when it started; one pinned to a workflow from before contracts were numbered passes none
 //!   and is checked under contract 1. The fields and rules a later contract adds don't fail
 //!   steps that ran under the prompts of their time.
@@ -79,7 +79,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 3;
+const CURRENT: u8 = 4;
 
 /// What the command line asks for.
 enum Mode {

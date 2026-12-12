@@ -3,7 +3,7 @@
   "title": "The emulated service's user documentation and Portal screenshots",
   "type": "object",
   "additionalProperties": false,
-  "required": ["doc", "matrix_sha256", "screenshots", "links"],
+  "required": ["doc", "matrix_sha256", "screenshots", "commands", "links"],
   "properties": {
     "doc": {
       "description": "The service's root page, relative to the repository root.",
@@ -15,7 +15,7 @@
       "$ref": "#/$defs/sha256"
     },
     "screenshots": {
-      "description": "Each Portal page the service declares, captured in the light and dark themes from the built product, or `none: <reason>` when the service has no Portal page.",
+      "description": "Each Portal page the scope's `portal_pages` lists, captured in the light and dark themes from the built product, or `none: the scope lists no Portal page` when that list is empty.",
       "oneOf": [
         {
           "type": "array",
@@ -40,7 +40,7 @@
             }
           }
         },
-        { "type": "string", "pattern": "^none: \\S" }
+        { "const": "none: the scope lists no Portal page" }
       ]
     },
     "capture": {
@@ -59,8 +59,37 @@
         }
       }
     },
-    "links": {
-      "description": "Every link in the page, each checked.",
+    "commands": {
+      "description": "The commands the page shows in `console` blocks: at least one that writes data through the emulator and one that reads it back, each with the output it printed.",
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["purpose", "operation", "command", "output"],
+        "properties": {
+          "purpose": {
+            "description": "write: the command creates, changes, or deletes data. read: the command reads data back.",
+            "enum": ["write", "read"]
+          },
+          "operation": {
+            "description": "The scope operation the command calls, by its name in the scope.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "command": {
+            "description": "The command as the page shows it after `$ `, on one line.",
+            "type": "string",
+            "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+          },
+          "output": {
+            "description": "What the command printed when it ran against the built product, as the page shows it under the command.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "links": {      "description": "Every link in the page, each checked.",
       "type": "array",
       "items": {
         "type": "object",

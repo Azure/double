@@ -11,12 +11,19 @@ const STEP: &str = "write-service-docs";
 const DOC: &str = "docs/services/resource-groups.md";
 const LIGHT: &str = "docs/images/services/resource-groups/resource-groups-light.png";
 
-/// The docs fixture with its screenshot list replaced by `none: <reason>`.
+/// The docs fixture with its screenshot list replaced by the one reason `none` accepts.
 fn without_screenshots() -> Value {
     let mut docs = fixture(STEP);
-    docs["screenshots"] = json!("none: The Portal has no resource groups page yet.");
+    docs["screenshots"] = json!("none: the scope lists no Portal page");
     docs.as_object_mut().unwrap().remove("capture");
     docs
+}
+
+/// The scope fixture with `pages` as the Portal pages it lists.
+fn scope_with_pages(pages: &[&str]) -> Value {
+    let mut scope = fixture("select-scope");
+    scope["portal_pages"] = json!(pages);
+    scope
 }
 
 /// The coverage matrix `prompts --coverage-matrix` prints from the fixture inputs, with each of
@@ -487,17 +494,90 @@ pub(crate) fn no_portal_page_records_why() {
         .as_array_mut()
         .unwrap()
         .retain(|link| !link["target"].as_str().unwrap().starts_with("../images/"));
-    tree.check(STEP, &docs).passes(STEP);
+    let no_pages = scope_with_pages(&[]);
+    let no_pages = [("select-scope", &no_pages)];
+    tree.check_with(STEP, &docs, &no_pages).passes(STEP);
 
-    let mut unexplained = docs.clone();
-    unexplained["screenshots"] = json!("none:");
-    tree.check(STEP, &unexplained)
-        .names("write-service-docs: schema-invalid: /screenshots");
+    // The scope's empty list is the only reason `none` accepts.
+    for reason in ["none:", "none: The Portal has no resource groups page yet."] {
+        let mut other = docs.clone();
+        other["screenshots"] = json!(reason);
+        tree.check_with(STEP, &other, &no_pages)
+            .names("write-service-docs: schema-invalid: /screenshots");
+    }
 
     let shown = Tree::new("docs-none-shown");
     shown
-        .check(STEP, &without_screenshots())
+        .check_with(STEP, &without_screenshots(), &no_pages)
         .names(&format!("write-service-docs: image-unlisted: {LIGHT}"));
+}
+
+/// The scope lists the service's Portal pages from contract 4 on. The docs step captures each
+/// listed page in both themes, captures no page the scope doesn't list, and records `none`
+/// only when the scope lists no page.
+pub(crate) fn portal_pages_come_from_the_scope() {
+    let tree = Tree::new("docs-portal-pages");
+    let mut unlisted = fixture("select-scope");
+    unlisted.as_object_mut().unwrap().remove("portal_pages");
+    tree.check_under(Some("4"), "select-scope", &unlisted, &[])
+        .names("select-scope: evidence-missing: ");
+    tree.check_under(Some("3"), "select-scope", &unlisted, &[])
+        .passes("select-scope");
+
+    tree.check(STEP, &without_screenshots())
+        .names("write-service-docs: screenshots-missing: Resource groups");
+
+    let two = scope_with_pages(&["Resource groups", "Deployments"]);
+    let checked = tree.check_with(STEP, &fixture(STEP), &[("select-scope", &two)]);
+    checked.names("write-service-docs: theme-missing: Deployments: light");
+    checked.names("write-service-docs: theme-missing: Deployments: dark");
+
+    tree.check_with(
+        STEP,
+        &fixture(STEP),
+        &[("select-scope", &scope_with_pages(&[]))],
+    )
+    .names("write-service-docs: portal-page-unlisted: Resource groups");
+}
+
+/// The page shows a command that writes data and one that reads it back, each calling a scope
+/// operation of that kind, in a `console` block followed by the output it printed.
+pub(crate) fn page_shows_its_commands() {
+    let tree = Tree::new("docs-commands");
+    let mut reads_only = fixture(STEP);
+    reads_only["commands"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|command| command["purpose"] == "read");
+    tree.check(STEP, &reads_only)
+        .names("write-service-docs: command-missing: write");
+
+    let mut wrong_kind = fixture(STEP);
+    wrong_kind["commands"][1]["operation"] = json!("ResourceGroups_Delete");
+    tree.check(STEP, &wrong_kind)
+        .names("write-service-docs: command-purpose: ResourceGroups_Delete");
+
+    let mut unknown = fixture(STEP);
+    unknown["commands"][0]["operation"] = json!("ResourceGroups_Update");
+    tree.check(STEP, &unknown)
+        .names("write-service-docs: command-operation-unknown: ResourceGroups_Update");
+
+    // Output the page doesn't show as the command printed it fails.
+    let mut retyped = fixture(STEP);
+    retyped["commands"][1]["output"] = json!("{\"value\":[]}");
+    tree.check(STEP, &retyped)
+        .names("write-service-docs: command-not-shown: curl -s \"$ENDPOINT");
+
+    // So does a command shown outside a `console` block.
+    let unfenced = Tree::new("docs-commands-unfenced");
+    unfenced.edit(
+        DOC,
+        "```console\n$ curl -s -X PUT",
+        "```text\n$ curl -s -X PUT",
+    );
+    unfenced
+        .check(STEP, &fixture(STEP))
+        .names("write-service-docs: command-not-shown: curl -s -X PUT");
 }
 
 /// Every relative link resolves inside the repository, every link is recorded as checked, and
