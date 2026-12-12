@@ -8,7 +8,8 @@
 //! The store never takes a lock. The current state is an immutable map behind an atomic
 //! pointer. A write reads the current state, builds the next state, and publishes it with one
 //! compare-and-swap. A write that loses the race to another write retries against the newer
-//! state, so a paused or crashed caller never blocks another caller.
+//! state, so a paused or crashed caller never blocks another caller. [`Store::put_checked`] also runs a
+//! check on every entry the write replaces, so a write can depend on other keys without a lock.
 //!
 //! A [`Snapshot`] shares the map it captures, so taking one copies no entries. Restoring a
 //! snapshot brings back its entries with the versions they had, so a version saved in the
@@ -99,6 +100,26 @@ impl fmt::Display for PreconditionFailed {
 }
 
 impl Error for PreconditionFailed {}
+
+/// Why [`Store::put_checked`] stored nothing. The store is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutRefused<E> {
+    /// The entry didn't satisfy the write's precondition.
+    Precondition(PreconditionFailed),
+    /// The check refused the entries the write would have replaced, for this reason.
+    Check(E),
+}
+
+impl<E: fmt::Display> fmt::Display for PutRefused<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Precondition(failed) => fmt::Display::fmt(failed, f),
+            Self::Check(reason) => write!(f, "the check refused the write: {reason}"),
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> Error for PutRefused<E> {}
 
 /// A store was asked to restore a snapshot of another store, and the store is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,10 +287,44 @@ impl<V> Store<V> {
         value: V,
         precondition: Precondition,
     ) -> Result<Version, PreconditionFailed> {
+        self.put_checked(key, value, precondition, |_| Ok::<(), Infallible>(()))
+            .map_err(|refused| match refused {
+                PutRefused::Precondition(failed) => failed,
+                PutRefused::Check(never) => match never {},
+            })
+    }
+
+    /// Stores `value` under `key` if `precondition` holds and `check` accepts the entries the
+    /// write would replace, and returns the write's version.
+    ///
+    /// `check` sees every entry, so a write can depend on other keys without a lock: when another
+    /// write publishes first, the write checks the precondition and runs `check` again on the
+    /// newer entries before it retries. The store publishes the value only over the very entries
+    /// that `check` accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PutRefused::Precondition`] if the entry doesn't satisfy `precondition`, and
+    /// [`PutRefused::Check`] with the reason `check` gives if it refuses. The store is then
+    /// unchanged.
+    pub fn put_checked<E>(
+        &self,
+        key: &str,
+        value: V,
+        precondition: Precondition,
+        check: impl Fn(&Snapshot<V>) -> Result<(), E>,
+    ) -> Result<Version, PutRefused<E>> {
         let key: Arc<str> = Arc::from(key);
         let value = Arc::new(value);
         self.update(|state| {
-            precondition.check(state.entries.get(&*key).map(|entry| entry.version))?;
+            precondition
+                .check(state.entries.get(&*key).map(|entry| entry.version))
+                .map_err(PutRefused::Precondition)?;
+            let current = Snapshot {
+                entries: Arc::clone(&state.entries),
+                origin: Arc::clone(&self.origin),
+            };
+            check(&current).map_err(PutRefused::Check)?;
             let version = Version(state.next_version);
             let mut entries = Entries::clone(&state.entries);
             entries.insert(
