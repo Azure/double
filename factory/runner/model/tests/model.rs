@@ -1,5 +1,6 @@
 //! Exhaustive checks of the runner protocol model within its bounds: the five properties hold,
-//! and the states that make recovery hard are reached.
+//! also at larger bounds, the states that make recovery hard are reached, and the search reaches
+//! each case a property guards against, so no property holds only because its case never occurs.
 #![cfg(test)]
 
 use factory_runner_model::{Bounds, Finding, Kind, Report, check};
@@ -60,6 +61,29 @@ fn model_properties_hold() {
 }
 
 #[test]
+fn model_properties_hold_at_larger_bounds() {
+    let bounds = Bounds {
+        crashes: 4,
+        failed_writes: 2,
+        budget_increases: 3,
+        initial_budgets: vec![0, 1, 2, 3, 4],
+    };
+    let report = check(&bounds);
+    for finding in &report.properties {
+        assert!(
+            finding.holds,
+            "`{}` failed at larger bounds: {:?}",
+            finding.name, finding.path
+        );
+    }
+    assert!(
+        report.states > 50_000,
+        "explored only {} states",
+        report.states
+    );
+}
+
+#[test]
 fn model_reaches_hard_states() {
     let report = check(&bounds());
     for name in [
@@ -74,5 +98,53 @@ fn model_reaches_hard_states() {
             finding.holds && !finding.path.is_empty(),
             "`{name}` was not reached"
         );
+    }
+}
+
+/// Each invariant is checked where its guard acts, not only where nothing tests it: the search
+/// reaches every case an invariant guards against.
+#[test]
+fn model_reaches_each_guarded_case() {
+    let guarded = [
+        (
+            "charges-within-authorization",
+            &["spending-block", "spent-to-authorization"][..],
+        ),
+        ("complete-requires-checks", &["required-check-fails"]),
+        (
+            "spending-never-reset",
+            &["crash-after-charge", "authorize-after-charge"],
+        ),
+        (
+            "failed-write-blocks-dispatch",
+            &["write-before-dispatch-fails"],
+        ),
+        (
+            "unknown-outcome-not-repeated",
+            &["unknown-outcome", "interrupted-command-verified"],
+        ),
+    ];
+    let report = check(&bounds());
+    let invariants: Vec<&str> = report
+        .properties
+        .iter()
+        .filter(|finding| finding.kind == Kind::Invariant)
+        .map(|finding| finding.name)
+        .collect();
+    let named: Vec<&str> = guarded.iter().map(|&(invariant, _)| invariant).collect();
+    assert_eq!(named, invariants, "every invariant needs its guarded cases");
+    for (invariant, cases) in guarded {
+        for &name in cases {
+            let finding = finding(&report, name);
+            assert_eq!(
+                finding.kind,
+                Kind::Reachable,
+                "`{name}` guards `{invariant}`"
+            );
+            assert!(
+                finding.holds && !finding.path.is_empty(),
+                "`{name}`, which `{invariant}` guards against, was not reached"
+            );
+        }
     }
 }
