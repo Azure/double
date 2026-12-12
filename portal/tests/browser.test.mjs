@@ -116,40 +116,21 @@ test("keyboard_reaches_every_control", async (t) => {
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("main:focus").count(), 1);
   }
-  await Promise.all([page.waitForURL(base + "about.html"), page.getByRole("link", { name: "About", exact: true }).click()]);
-  await waitForStatus();
-  await Promise.all([page.waitForURL(base + "index.html"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
-  await waitForStatus();
+  await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
   assert.equal(page.url(), base + "index.html");
+  await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
+  assert.equal(page.url(), base + "about.html");
 });
 
 test("workspace_link_works_as_soon_as_it_appears", async (t) => {
   const { page, base, waitForStatus } = await openPortal(t, "navigation.js");
   await page.goto(base + "index.html", { waitUntil: "commit" });
-  await Promise.all([page.waitForURL(base + "about.html"), page.getByRole("link", { name: "About", exact: true }).click()]);
-  await waitForStatus();
-  assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
-});
-
-test("workspace_navigation_uses_history_without_reloading", async (t) => {
-  const { page, base, waitForStatus } = await openPortal(t);
-  await page.goto(base + "index.html");
-  await waitForStatus();
-  let loads = 0;
-  page.on("load", () => { loads += 1; });
   await Promise.all([
     page.waitForURL(base + "about.html"),
     page.getByRole("link", { name: "About", exact: true }).click(),
   ]);
   await waitForStatus();
-  assert.equal(await page.getByRole("heading", { name: "About", level: 1 }).isVisible(), true);
-  await Promise.all([
-    page.waitForURL(base + "index.html"),
-    page.getByRole("link", { name: "Overview", exact: true }).click(),
-  ]);
-  await waitForStatus();
-  assert.equal(await page.getByRole("heading", { name: "Overview", level: 1 }).isVisible(), true);
-  assert.equal(loads, 0);
+  assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
 });
 
 // WCAG 2.2 contrast ratio of two opaque sRGB colors.

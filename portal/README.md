@@ -1,13 +1,13 @@
 # Local portal
 
-This folder holds the source of the Azure Double portal. Its static pages, local navigation, and runtime-status view are embedded in the `azure-double` executable. The [portal page](../docs/portal.md) describes the user experience, and the [CLI guide](../docs/cli.md#start-the-portal) shows how to launch it.
+This folder holds the source of the Azure Double portal. Its static pages and runtime-status view are embedded in the `azure-double` executable. The [portal page](../docs/portal.md) describes the user experience, and the [CLI guide](../docs/cli.md#start-the-portal) shows how to launch it.
 
 ## Build and open the portal
 
 The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components, build tools, and browser test driver. The build bundles the link component locally. Opening the built files needs no package registry or CDN; live runtime status is available when the executable serves the portal.
 
 1. From `portal`, run `npm ci --ignore-scripts --no-audit` using your configured package registry. npm installs the locked packages into `portal/node_modules` and exits with status 0.
-2. Run `cargo xtask portal-assets` from the workspace root, or `npm run build` from `portal`. The build writes the pages, local navigation and status script, styles, and notices to `portal/dist`. The repository tracks these outputs because `azure-double` embeds them at compile time. Rebuild and include `portal/dist` whenever the portal sources change.
+2. Run `cargo xtask portal-assets` from the workspace root, or `npm run build` from `portal`. The build writes the pages, the bundled link script, the status script, the styles, and the notices to `portal/dist`. The repository tracks these outputs because `azure-double` embeds them at compile time. Rebuild and include `portal/dist` whenever the portal sources change.
 
    ```console
    $ npm run build
