@@ -63,6 +63,14 @@ const TESTS: &[(&str, fn())] = &[
         interruption::settle_ends_a_stopped_runners_work,
     ),
     (
+        "free_interruptions_use_up_attempts",
+        interruption::free_interruptions_use_up_attempts,
+    ),
+    (
+        "interrupted_unstarted_work_uses_no_attempt",
+        interruption::interrupted_unstarted_work_uses_no_attempt,
+    ),
+    (
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
         pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
     ),

@@ -15,37 +15,68 @@ pub(crate) struct Settled {
     spent: u64,
 }
 
+/// What pending work's dispatch program reported before the runner process that started it
+/// stopped.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Recovered {
+    /// The program said it never started the work and reported no spending.
+    Unstarted,
+    /// The program reported this spending.
+    Spent(u64),
+    /// No report was saved, such as when the program was stopped first, or the work was a
+    /// command step.
+    Unknown,
+}
+
+impl Recovered {
+    /// What the work is charged: what its program reported, or without a report the whole
+    /// reservation, because a possible charge the runner can't recover counts as spent.
+    pub(crate) fn charge(self, reserved: u64) -> u64 {
+        match self {
+            Self::Unstarted => 0,
+            Self::Spent(spent) => spent,
+            Self::Unknown => reserved,
+        }
+    }
+}
+
 impl Run {
     /// Ends work a stopped runner process left pending, as `runner run` does when it resumes,
-    /// without dispatching anything. `spent` is what the work's dispatch program reported
-    /// before it stopped; without a report the whole reservation is charged. Use it only when no
-    /// process can still submit the work's result.
-    pub(crate) fn settle(&mut self, spent: Option<u64>) -> Result<Settled, String> {
+    /// without dispatching anything. It is charged as its dispatch program's saved report says.
+    /// Use it only when no process can still submit the work's result.
+    pub(crate) fn settle(&mut self, recovered: Recovered) -> Result<Settled, String> {
         let Some(pending) = self.record.pending.clone() else {
             return Err("no work is pending, so there is nothing to settle".into());
         };
         let settled = Settled {
             step: pending.step.clone(),
             attempt: pending.attempt,
-            spent: spent.unwrap_or(pending.reserved),
+            spent: recovered.charge(pending.reserved),
         };
-        self.interrupted(pending, spent)?;
+        self.interrupted(pending, recovered)?;
         Ok(settled)
     }
 
-    /// Handles a step whose work was pending when the process stopped. `spent` is what the
-    /// work's dispatch program reported before it stopped; without a report, the possible
-    /// charge, the whole reservation, counts as spent. `rerun` starts a new attempt. `verify` exits 0 when the action took
-    /// effect, 1 when it did not, and anything else leaves the outcome unknown for diagnosis.
-    /// An attempt that runs again is recorded as interrupted, so it is numbered and charged
-    /// but doesn't use up the step's attempt limit; the budget still bounds the reruns.
+    /// Handles a step whose work was pending when the process stopped. Work its program said
+    /// it never started is released, as when the runner watched it not start: nothing is
+    /// charged and no attempt is counted. Other work is charged as `recovered` says. `rerun`
+    /// starts a new attempt. `verify` exits 0 when the action took effect, 1 when it did not,
+    /// and anything else leaves the outcome unknown for diagnosis. An attempt that runs again
+    /// is recorded as interrupted, so it is numbered and charged. A charged interruption is
+    /// bounded by the budget, so it doesn't use up the step's attempt limit; one charged
+    /// nothing is bounded by the limit instead.
     pub(super) fn interrupted(
         &mut self,
         pending: Pending,
-        spent: Option<u64>,
+        recovered: Recovered,
     ) -> Result<(), String> {
+        if matches!(recovered, Recovered::Unstarted) {
+            self.record.budget.settle(pending.reserved, 0);
+            self.record.pending = None;
+            return self.save();
+        }
         let step = self.step(&pending.step)?;
-        let charge = spent.unwrap_or(pending.reserved);
+        let charge = recovered.charge(pending.reserved);
         let verified = match &step.after_interruption {
             Some(Interruption::Verify { command }) => {
                 let argv = self.expand(command, &pending.inputs, None);

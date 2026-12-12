@@ -1,5 +1,5 @@
 //! Agent and child-workflow work: its work order and prompt, and how the dispatched work ends.
-use super::Run;
+use super::{Recovered, Run};
 use crate::{
     run::record::Pending,
     schema::workflow::{Kind, Step},
@@ -129,11 +129,11 @@ impl Run {
     }
 
     /// Settles dispatched work left by a runner process that stopped, as after any
-    /// interruption, charging `spent` when its dispatch program reported it. Use it only when
+    /// interruption, charging it as its dispatch program's saved report says. Use it only when
     /// no other process can still submit the work's result.
-    pub(crate) fn recover(&mut self, spent: Option<u64>) -> Result<(), String> {
+    pub(crate) fn recover(&mut self, recovered: Recovered) -> Result<(), String> {
         match self.record.pending.clone() {
-            Some(pending) => self.interrupted(pending, spent),
+            Some(pending) => self.interrupted(pending, recovered),
             None => Ok(()),
         }
     }

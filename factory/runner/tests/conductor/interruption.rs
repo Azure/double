@@ -1,4 +1,5 @@
-//! Work that never started or was interrupted doesn't use up a step's attempts.
+//! Work that never started or was interrupted after a charge doesn't use up a step's attempts;
+//! an interruption charged nothing does, because the budget can't bound its reruns.
 use crate::support::{BUILD, PLAN, Scratch, text};
 use serde_json::{Value, json};
 use std::{fs, process::Child};
@@ -94,6 +95,63 @@ pub(crate) fn interrupted_work_reruns_past_attempt_limit() {
         .collect();
     assert_eq!(interrupted, [true, true, true, false]);
     assert_eq!(status["budget"]["spent"], 2 + 3 * 5 + 4);
+}
+
+/// An interruption charged nothing counts toward the step's attempt limit, because the budget
+/// can't bound its reruns. After as many free interruptions as the step's limit, the next
+/// resume blocks the step on attempts instead of dispatching it again.
+pub(crate) fn free_interruptions_use_up_attempts() {
+    let scratch = Scratch::new("free");
+    let hang = json!({ "hang": true, "spent": 0 });
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [hang, hang, hang, { "output": BUILD, "spent": 4 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("free", "30"));
+    // The flow's build step allows three attempts.
+    for _ in 0..2 {
+        interrupt_build(&scratch, scratch.spawn_resume("free"));
+    }
+
+    let out = scratch.resume("free");
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{shown}");
+    let last: Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+    assert_eq!(
+        (&last["blocked"]["step"], &last["blocked"]["cause"]),
+        (&json!("build"), &json!("attempts")),
+        "{last}"
+    );
+    assert_eq!(attempts(&scratch, "build"), [json!(1), json!(2), json!(3)]);
+    let status = scratch.status("free");
+    assert_eq!(status["budget"]["spent"], 2, "{status}");
+}
+
+/// Work a stopped runner left pending whose dispatch program then reported it never started
+/// is settled like work that never started while the runner watched: nothing is charged, no
+/// attempt is counted, and the resumed run dispatches the same attempt again.
+pub(crate) fn interrupted_unstarted_work_uses_no_attempt() {
+    let scratch = Scratch::new("late");
+    let never = json!({ "started": false, "reason": "no agent host" });
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true, "say": never }, { "output": BUILD, "spent": 4 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("late", "20"));
+
+    let out = scratch.resume("late");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(attempts(&scratch, "build"), [json!(1), json!(1)]);
+    let status = scratch.status("late");
+    let build: Vec<&Value> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == "build")
+        .collect();
+    assert_eq!(build.len(), 1, "{status}");
+    assert_ne!(build[0]["interrupted"], true, "{status}");
+    assert_eq!(status["budget"]["spent"], 2 + 4, "{status}");
 }
 
 /// An interrupted attempt is charged the spending its dispatch program reported, when the

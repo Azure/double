@@ -4,6 +4,8 @@ mod interruption;
 mod process;
 mod work;
 
+pub(crate) use interruption::Recovered;
+
 use process::{limit, outcome};
 
 use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
@@ -171,7 +173,7 @@ impl Run {
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
                 }
-                self.interrupted(pending, None)?;
+                self.interrupted(pending, Recovered::Unknown)?;
                 continue;
             }
             let id = self.record.current.clone();
@@ -249,8 +251,8 @@ impl Run {
     }
 
     /// Counts attempts on the same inputs; a changed input starts a new count. Returns every
-    /// attempt, which numbers the next one, and those that count toward the attempt limit,
-    /// which leaves out interrupted ones.
+    /// attempt, which numbers the next one, and those that count toward the attempt limit:
+    /// all but interrupted ones that were charged something, which the budget bounds instead.
     fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> (u32, u32) {
         let same = || {
             self.record
@@ -259,10 +261,8 @@ impl Run {
                 .filter(|result| result.step == id && &result.inputs == inputs)
         };
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        (
-            count(same().count()),
-            count(same().filter(|result| !result.interrupted).count()),
-        )
+        let limited = |result: &&StepResult| !result.interrupted || result.spent == 0;
+        (count(same().count()), count(same().filter(limited).count()))
     }
 
     fn block(
