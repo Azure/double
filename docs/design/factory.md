@@ -90,6 +90,8 @@ Repair tasks are built. A failed check adds a [repair task](../../factory/runner
 
 The runner uses [Microsoft Conductor](https://github.com/microsoft/conductor) to dispatch workflow steps. Conductor can [rerun parallel work on resume](https://github.com/microsoft/conductor/blob/5e37ac7c09d0c37e0192285d2ab1530e85e57424/docs/cli-reference.md#conductor-resume) and [start a new budget window](https://github.com/microsoft/conductor/blob/5e37ac7c09d0c37e0192285d2ab1530e85e57424/src/conductor/engine/limits.py). The runner keeps its own validated results, attempt limits, and cumulative spending across restarts.
 
+Unattended runs are built. [`runner run`](../../factory/runner/README.md#run-to-completion) starts or resumes a run and takes its steps without a person between commands. For each agent or child-workflow step, it starts a dispatch program with the work order, stops that program and every process it started at the step's time limit, and checks the output with the step's validation command. When a run resumes, work that was dispatched when the runner stopped is settled by its `after_interruption` rule, and `--stop-before` pauses a run where a step would begin a new attempt. [`runner summary`](../../factory/runner/README.md#show-what-happened-in-a-pull-request) prints a run's commands, terminal state, and later actions for a pull request. The [conductor tests](../../factory/runner/tests/conductor/main.rs) drive `runner run` with a stand-in dispatch program that answers from a script.
+
 ## Sources and expected behavior
 
 The factory discovers operations and client expectations from these sources:
