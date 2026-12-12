@@ -25,12 +25,14 @@ mod assertions;
 mod directory;
 pub mod issuance;
 mod protocol;
+mod scopes;
 mod signing;
 mod versions;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
 use issuance::{TokenVersion, v2_issuer};
 use protocol::{encode, form, html};
+use scopes::{consented, delegated};
 use signing::SigningKey;
 
 #[derive(Clone, Debug)]
@@ -386,9 +388,11 @@ impl<D: DirectoryRead> Entra<D> {
             .get(Host::Authority)
             .ok_or("The authority origin is unavailable.")?;
         let key = self.key(&grant.tenant)?;
-        let resource = delegated_resource(tenant, &grant.scopes)
+        let (name, requested) =
+            delegated(&grant.scopes).ok_or("The grant's resource is unavailable.")?;
+        let resource = tenant
+            .service_principal_by_name(name)
             .ok_or("The grant's resource is unavailable.")?;
-        let requested = delegated_scopes(&grant.scopes);
         let subject = URL_SAFE_NO_PAD.encode(digest::digest(
             &digest::SHA256,
             format!("{}:{}:{}", grant.tenant, grant.client, grant.user).as_bytes(),
@@ -399,17 +403,12 @@ impl<D: DirectoryRead> Entra<D> {
             "iss":version.issuer(origin,&grant.tenant),
             "iat":now,"nbf":now,"exp":now+3600,"tid":grant.tenant,
             "oid":grant.user,"sub":subject,
-            "scp":requested.iter()
-                .filter_map(|scope|scope.rsplit_once('/').map(|(_,name)|name)).collect::<Vec<_>>().join(" "),
+            "scp":requested.join(" "),
             "ver":version.claim()
         });
         match version {
             // Version 1.0 tokens name the resource as requested, and the client in `appid`.
             TokenVersion::V1 => {
-                let name = requested
-                    .first()
-                    .and_then(|scope| scope.rsplit_once('/'))
-                    .map_or("", |(name, _)| name);
                 claims["aud"] = json!(name);
                 claims["appid"] = json!(grant.client);
             }
@@ -594,50 +593,6 @@ fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> O
         && user.graph().get("accountEnabled") == Some(&Value::Bool(true))
         && matches!(text(user.graph(), "userType"), "Member" | "Guest"))
     .then(|| user.id().to_owned())
-}
-
-fn delegated_scopes(scopes: &str) -> Vec<&str> {
-    scopes
-        .split_whitespace()
-        .filter(|scope| !matches!(*scope, "openid" | "profile" | "offline_access"))
-        .collect()
-}
-
-fn delegated_resource<'a>(
-    tenant: &'a impl TenantRead,
-    scopes: &str,
-) -> Option<&'a azure_double_directory::Resource> {
-    let scopes = delegated_scopes(scopes);
-    let (name, _) = scopes.first()?.rsplit_once('/')?;
-    if scopes
-        .iter()
-        .any(|scope| scope.rsplit_once('/').map(|(resource, _)| resource) != Some(name))
-    {
-        return None;
-    }
-    tenant.service_principal_by_name(name)
-}
-
-fn consented(tenant: &impl TenantRead, client: &str, user: &str, scopes: &str) -> bool {
-    let Some(resource) = delegated_resource(tenant, scopes) else {
-        return false;
-    };
-    let Some(principal) = tenant.service_principal_by_app_id(client) else {
-        return false;
-    };
-    let requested = delegated_scopes(scopes);
-    tenant.grants_for(principal.id()).iter().any(|grant| {
-        let graph = grant.graph();
-        text(graph, "resourceId") == resource.id()
-            && (text(graph, "consentType") == "AllPrincipals" || text(graph, "principalId") == user)
-            && requested.iter().all(|scope| {
-                text(graph, "scope").split_whitespace().any(|allowed| {
-                    scope
-                        .rsplit_once('/')
-                        .is_some_and(|(_, name)| name == allowed)
-                })
-            })
-    })
 }
 
 fn opaque() -> Result<String, String> {
