@@ -247,5 +247,6 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The host name, in lowercase, such as graph.microsoft.com. |
-| `address` | string | The address at which a client on this machine reaches the listener that answers at the name: the first address it listens on, with 127.0.0.1 or ::1 in place of every IPv4 or IPv6 address. |
+| `address` | string | The address at which a client on this machine reaches the listener that answers at the name: the first loopback address it listens on, or its first address when it has no loopback address. 127.0.0.1 stands for every IPv4 address, 0.0.0.0, and ::1 for every IPv6 address, ::. |
+| `port` | integer | The port of the listener that answers at the name, such as 443. On Linux, azure-double hosts apply gives the program the permission to listen on the port when Linux keeps it for privileged programs, as it keeps ports below 1024 by default. |
 | `host` | string | The listener that answers at the name, as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. |

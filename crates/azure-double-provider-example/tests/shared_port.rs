@@ -696,12 +696,14 @@ fn host_names_on_the_shared_port_name_each_vault() {
     );
 
     let listed = manage(&state, portal, &["host", "name", "list"]);
+    let port = |service: &str| host_entry(&server.ready, service)["port"].clone();
+    assert_eq!(port("authority"), port("keyVault"), "one shared port");
     assert_eq!(
         listed,
         json!([
-            { "name": LOGIN, "address": "127.0.0.1", "host": "authority" },
-            { "name": GRAPH, "address": "127.0.0.1", "host": "graph" },
-            { "name": "contoso.vault.azure.net", "address": "127.0.0.1", "host": "keyVault" },
+            { "name": LOGIN, "address": "127.0.0.1", "port": port("authority"), "host": "authority" },
+            { "name": GRAPH, "address": "127.0.0.1", "port": port("graph"), "host": "graph" },
+            { "name": "contoso.vault.azure.net", "address": "127.0.0.1", "port": port("keyVault"), "host": "keyVault" },
         ])
     );
     for entry in listed.as_array().expect("a list") {

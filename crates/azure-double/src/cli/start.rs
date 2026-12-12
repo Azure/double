@@ -307,6 +307,15 @@ fn failure_message(plan: &Plan, failure: Failure) -> String {
                     "Port {port}{place} is already in use, so {listener} can't start. Stop the \
                      program that uses it, or choose another port with {options}."
                 )
+            } else if cfg!(target_os = "linux")
+                && source.kind() == io::ErrorKind::PermissionDenied
+                && port < 1024
+            {
+                format!(
+                    "{} can't listen on port {port}{place}: {source}. {}",
+                    capitalized(&listener),
+                    super::hosts::low_port_advice(&options)
+                )
             } else if plan.binds.contains(&address) {
                 format!(
                     "{} can't listen on {address}: {source}. Choose an address this machine has \

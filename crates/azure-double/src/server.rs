@@ -195,7 +195,7 @@ async fn serve(
         for (host, name) in &hosts {
             if !origins.iter().any(|(running, _)| running == host) {
                 origins.push((*host, origin(scheme, name, first.port())));
-                reached.push((*host, reached_at(first.ip())));
+                reached.push((*host, reached_from(&local)));
             }
         }
         let hosts: Hosts = hosts.into();
@@ -359,6 +359,20 @@ fn reached_at(address: IpAddr) -> IpAddr {
     }
 }
 
+/// The address at which a client on this machine reaches a listener bound to the addresses
+/// `local`, for a hosts file entry: the first one [reached at](reached_at) a loopback address,
+/// since `azure-double hosts` writes only loopback addresses, or else the first one. A listener
+/// always has an address; with none, this gives `127.0.0.1`.
+fn reached_from(local: &[SocketAddr]) -> IpAddr {
+    let mut reached = local.iter().map(|address| reached_at(address.ip()));
+    let first = reached.next().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    if first.is_loopback() {
+        first
+    } else {
+        reached.find(IpAddr::is_loopback).unwrap_or(first)
+    }
+}
+
 /// The name in the origin of a plain-HTTP listener bound to `address`: the address it's
 /// [reached at](reached_at). An IPv6 address is in brackets, as a URL writes it.
 pub(crate) fn http_name(address: IpAddr) -> String {
@@ -430,9 +444,9 @@ async fn serve_connection<I>(
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-    use super::{http_name, origin};
+    use super::{http_name, origin, reached_from};
 
     #[test]
     fn a_plain_http_origin_names_an_address_clients_on_this_machine_reach() {
@@ -446,6 +460,27 @@ mod tests {
         assert_eq!(http_name(Ipv6Addr::LOCALHOST.into()), "[::1]");
         let unique_local = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
         assert_eq!(http_name(unique_local.into()), "[fd00::1]");
+    }
+
+    /// A hosts file entry names a loopback address that the listener listens on when it has one,
+    /// whatever order `--bind` gave, since `azure-double hosts` writes only loopback addresses.
+    #[test]
+    fn a_host_name_maps_to_a_loopback_address_the_listener_listens_on() {
+        let reached = |addresses: &[&str]| {
+            let local: Vec<SocketAddr> = addresses
+                .iter()
+                .map(|address| address.parse().expect("a socket address"))
+                .collect();
+            reached_from(&local).to_string()
+        };
+        assert_eq!(reached(&["127.0.0.1:443"]), "127.0.0.1");
+        assert_eq!(reached(&["127.0.0.2:443"]), "127.0.0.2");
+        assert_eq!(reached(&["10.1.2.3:443", "127.0.0.1:443"]), "127.0.0.1");
+        assert_eq!(reached(&["[fd00::1]:443", "[::1]:443"]), "::1");
+        assert_eq!(reached(&["10.1.2.3:443", "0.0.0.0:443"]), "127.0.0.1");
+        assert_eq!(reached(&["[::]:443", "0.0.0.0:443"]), "::1");
+        // With no loopback address, the entry names the first address, which the command refuses.
+        assert_eq!(reached(&["10.1.2.3:443", "10.1.2.4:443"]), "10.1.2.3");
     }
 
     #[test]
