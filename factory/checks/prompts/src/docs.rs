@@ -545,7 +545,7 @@ fn scope_rules(page: &str, scope: &Value) -> Vec<Defect> {
 }
 
 /// Each listed screenshot is a PNG with its recorded checksum, shown in the page with its alt
-/// text; each Portal page the scope lists has both themes, and no other page is captured; and
+/// text, which says the values it shows are fictional; each Portal page the scope lists has both themes, and no other page is captured; and
 /// the page shows no image the output doesn't list, wherever it comes from. A scope from before
 /// contract 4 lists no pages, so only the pages the output records need both themes.
 fn screenshots(
@@ -626,6 +626,13 @@ fn screenshots(
                 .any(|(target, text)| target == path && text.trim() == alt)
         {
             defects.push(defect("image-alt-missing", path));
+        }
+        if !alt.is_empty()
+            && !alt
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word.eq_ignore_ascii_case("fictional"))
+        {
+            defects.push(defect("image-alt-not-fictional", path));
         }
     }
     for page in unlisted {

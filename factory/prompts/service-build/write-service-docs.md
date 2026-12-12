@@ -37,7 +37,7 @@ Capture each Portal page the scope lists in `portal_pages` from the built produc
 - Build the product from the tested commit, and drive it with the repository's existing Portal browser tooling: the browser test driver pinned in `portal/package.json`, with the browser named by `PORTAL_BROWSER`, and the Portal test container and launcher under `portal/` where the repository has them. Don't add a browser, driver, or package.
 - Run headless and offline. In a container, run it with `podman run --rm --pull=never --network none`. Abort every request that isn't to the local Portal, as `portal/tests/browser.test.mjs` does.
 - Seed the data the screenshots show through the emulator's own API first, with fictional names, and record that seeding in `capture.scenario`.
-- Save each image as a PNG under `docs/images/services/<service>/`, named `<page>-<theme>.png`, where the documentation instructions keep every image. Show each in the page as `![alt](../images/services/<service>/<file>.png)`, with alt text that says what the image shows. Record each image's `path`, `page`, `theme`, `sha256`, and the same `alt`.
+- Save each image as a PNG under `docs/images/services/<service>/`, named `<page>-<theme>.png`, where the documentation instructions keep every image. Show each in the page as `![alt](../images/services/<service>/<file>.png)`, with alt text that says what the image shows and that its values are fictional, using the word "fictional". Record each image's `path`, `page`, `theme`, `sha256`, and the same `alt`.
 - Record the exact command that produced the images in `capture.command`.
 
 When `portal_pages` is empty, set `screenshots` to exactly `none: the scope lists no Portal page`, add no image, and show none. That is the only case without screenshots. If a listed page can't be captured, report it as the blocker. Never draw, edit, or reuse an image from elsewhere.
@@ -52,7 +52,7 @@ Return one JSON object that matches `factory/workflows/schemas/docs.schema.json`
 
 - the page's matrix is the generated one, and `matrix_sha256` is its hash;
 - every implemented scenario has a Supported row, and every scenario not implemented shows its reason;
-- every image exists, matches its checksum, and appears in the page with its alt text;
+- every image exists, matches its checksum, and appears in the page with its alt text, which says its values are fictional;
 - each page `portal_pages` lists has both themes, and no other page is captured;
 - the page shows a write command and a read command in `console` blocks with their recorded output, each calling a scope operation of its kind;
 - every relative link resolves, every link is listed, and `docs/overview.md` links the page;

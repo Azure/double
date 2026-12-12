@@ -447,8 +447,8 @@ pub(crate) fn matrix_covers_every_scenario() {
         .names("write-service-docs: matrix-missing-reason: rg-created-vs-existing");
 }
 
-/// Each listed screenshot is a PNG on disk with the recorded checksum, shown in the page with its
-/// alt text, and each page has both themes.
+/// Each listed screenshot is a PNG on disk with the recorded checksum, shown in the page with alt
+/// text that says its values are fictional, and each page has both themes.
 pub(crate) fn screenshots_match_their_record() {
     let tree = Tree::new("docs-images");
     fs::remove_file(tree.work().join(LIGHT)).unwrap();
@@ -470,6 +470,20 @@ pub(crate) fn screenshots_match_their_record() {
     );
     tree.check(STEP, &fixture(STEP))
         .names(&format!("write-service-docs: image-alt-missing: {LIGHT}"));
+
+    // The alt text says the values the image shows are fictional.
+    let tree = Tree::new("docs-alt-fictional");
+    let real = "The Resource groups page in the light theme, listing two resource groups";
+    tree.edit(
+        DOC,
+        "![The Resource groups page in the light theme, listing two fictional resource groups]",
+        &format!("![{real}]"),
+    );
+    let mut docs = fixture(STEP);
+    docs["screenshots"][0]["alt"] = json!(real);
+    tree.check(STEP, &docs).names(&format!(
+        "write-service-docs: image-alt-not-fictional: {LIGHT}"
+    ));
 
     let tree = Tree::new("docs-theme");
     let mut light_only = fixture(STEP);

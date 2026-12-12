@@ -34,7 +34,7 @@
               "theme": { "enum": ["light", "dark"] },
               "sha256": { "$ref": "#/$defs/sha256" },
               "alt": {
-                "description": "The alt text the page gives the image: what it shows, and that the values are fictional.",
+                "description": "The alt text the page gives the image: what it shows, and, with the word `fictional`, that the values are fictional.",
                 "$ref": "common.schema.json#/$defs/text"
               }
             }

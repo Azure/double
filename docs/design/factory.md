@@ -324,7 +324,7 @@ Prompt inspection alone cannot establish that a workflow works. Generated workfl
 - The service page holds the generated coverage matrix: a Supported row for each implemented scenario, the reason for each unimplemented one, and a Provided by row for each operation another service provides that names the registered service and links its page.
 - Each operation on the service page links Microsoft Learn or the REST specifications pinned to a commit, and each pinned client's setting links the client's documentation.
 - The page shows a write command and a read command with the output each printed. Its differences from Azure name each Unsupported and Not implemented matrix row, and any other difference links its source.
-- Each Portal page the scope lists has screenshots in both themes that match their recorded checksums and carry alt text. Every relative link resolves.
+- Each Portal page the scope lists has screenshots in both themes that match their recorded checksums and carry alt text that says the values are fictional. Every relative link resolves.
 - Published results match acceptance.
 
 `prompts --service-links <dir>` checks that the registry names no service twice, that each page belongs to a registered service, and that every relative link resolves, including a Provided by link to a page that a later pull request in the same stack adds. `cargo xtask ci` runs it on the repository's `docs/services` through the prompts check's tests, so every commit, including the top of a stack, fails on a service page link whose target is missing.
