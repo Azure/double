@@ -35,8 +35,8 @@ const TESTS: &[(&str, fn())] = &[
         dispatch::reply_without_json_fails,
     ),
     (
-        "agent_reply_cannot_report_spending",
-        dispatch::agent_reply_cannot_report_spending,
+        "agent_reply_stays_out_of_the_report",
+        dispatch::agent_reply_stays_out_of_the_report,
     ),
     (
         "step_without_a_prompt_is_refused",
@@ -53,6 +53,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "limit_under_copilot_minimum_is_refused",
         dispatch::limit_under_copilot_minimum_is_refused,
+    ),
+    (
+        "missing_copilot_uses_no_attempt",
+        dispatch::missing_copilot_uses_no_attempt,
     ),
     (
         "model_for_agent_replaces_the_shared_model",

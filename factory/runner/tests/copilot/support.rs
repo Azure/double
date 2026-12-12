@@ -125,6 +125,24 @@ impl Scratch {
         runner.output().unwrap()
     }
 
+    /// Continues `run` with `copilot-dispatch` as its dispatch program, given `extra` after the
+    /// options that point it at the stand-in, and waits for it to finish or stop.
+    pub(crate) fn resume(&self, run: &str, extra: &[&str]) -> Output {
+        let state = self.state.to_str().unwrap();
+        let mut runner = self.process(env!("CARGO_BIN_EXE_runner"));
+        runner
+            .args(["run", "--state", state, "--run", run, "--"])
+            .arg(env!("CARGO_BIN_EXE_copilot-dispatch"))
+            .args(options())
+            .args(extra);
+        runner.output().unwrap()
+    }
+
+    /// The agent's reply to the last order given to `dispatch`, kept beside the order.
+    pub(crate) fn reply(&self) -> String {
+        fs::read_to_string(self.root.join("order").join("reply.md")).unwrap()
+    }
+
     /// Runs `copilot-dispatch` on its own with `order` as the work order, as the runner would.
     pub(crate) fn dispatch(&self, order: &Value, options: &[String]) -> Output {
         let dir = self.root.join("order");

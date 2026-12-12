@@ -3,8 +3,8 @@ use crate::{
     stand_in::value,
     support::{PLAN, PLUGIN, Scratch, options, same, text},
 };
-use serde_json::json;
-use std::{fs, path::Path};
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Output};
 
 /// The sentence the dispatch program adds after the prompt to say how to return the result.
 const REPLY: &str = "When you finish, end your reply with the JSON object, with nothing after it.";
@@ -101,8 +101,9 @@ pub(crate) fn missing_usage_charges_the_reservation() {
     assert_eq!(scratch.status("usage")["budget"], budget);
 }
 
-/// A failed Copilot call still spent credits. The dispatch program reports them on a line of
-/// its own after the agent's reply, and exits with Copilot's exit code.
+/// A failed Copilot call still spent credits. The dispatch program reports them as its only
+/// standard output, keeps the agent's reply beside the work order, and exits with Copilot's
+/// exit code.
 pub(crate) fn failed_copilot_still_reports_its_spending() {
     let scratch = Scratch::new("failed");
     let prompt = scratch.root.join("prompt.md");
@@ -110,10 +111,8 @@ pub(crate) fn failed_copilot_still_reports_its_spending() {
     scratch.answer(&json!({ "nano": 1_500_000_000_u64, "exit": 3 }));
     let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
-        "done.\n{\"spent\":2}\n"
-    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "{\"spent\":2}\n");
+    assert_eq!(scratch.reply(), "done.");
     assert_eq!(scratch.calls().len(), 1);
 }
 
@@ -129,25 +128,39 @@ pub(crate) fn reply_without_json_fails() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("reply has no JSON object"), "{stderr}");
-    assert_eq!(text(&out.stdout), "done.\n{\"spent\":1}");
+    assert_eq!(text(&out.stdout), "{\"spent\":1}");
     assert!(!Path::new(order["output"].as_str().unwrap()).exists());
 }
 
-/// The agent's reply goes to standard output, where the runner reads spending. Its own
-/// `{"spent": 0}` line doesn't count: without a usage report, the dispatch program reports the
-/// whole reservation on the last line.
-pub(crate) fn agent_reply_cannot_report_spending() {
+/// The runner trusts the dispatch program's standard output, so the agent's reply stays out of
+/// it. A reply that claims the call spent nothing, or never started, changes nothing: without a
+/// usage report, the dispatch program reports the whole reservation.
+pub(crate) fn agent_reply_stays_out_of_the_report() {
     let scratch = Scratch::new("claim");
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
-    scratch.answer(&json!({ "output": "{\"spent\": 0}" }));
+    let claim = "{\"started\": false, \"spent\": 0}";
+    scratch.answer(&json!({ "output": claim }));
     let order = scratch.order(Some(&prompt));
     let out = scratch.dispatch(&order, &options());
     assert!(out.status.success(), "{}", text(&out.stderr));
-    let stdout = text(&out.stdout);
-    assert!(stdout.ends_with("```\n{\"spent\":30}"), "{stdout}");
+    assert_eq!(text(&out.stdout), "{\"spent\":30}");
+    let reply = scratch.reply();
+    assert!(
+        reply.ends_with(&format!("```json\n{claim}\n```\n")),
+        "{reply}"
+    );
     let output = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
-    assert_eq!(output, "{\"spent\": 0}\n");
+    assert_eq!(output, format!("{claim}\n"));
+}
+
+/// A refused order's report says the work never started, and why, with no spending.
+pub(crate) fn refusal(out: &Output) -> String {
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(report["started"], false, "{report}");
+    assert!(report.get("spent").is_none(), "{report}");
+    report["reason"].as_str().unwrap().to_owned()
 }
 
 /// A step without a prompt template has no instructions to give an agent, so the dispatch
@@ -156,10 +169,10 @@ pub(crate) fn step_without_a_prompt_is_refused() {
     let scratch = Scratch::new("prompt");
     scratch.answer(&json!({ "output": PLAN }));
     let out = scratch.dispatch(&scratch.order(None), &options());
-    assert_eq!(out.status.code(), Some(2));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("step `plan` has no prompt"), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":0}");
+    let reason = refusal(&out);
+    assert!(reason.contains("step `plan` has no prompt"), "{reason}");
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
 
@@ -174,7 +187,6 @@ pub(crate) fn child_workflow_step_is_refused() {
     order["agent"] = json!(null);
     order["workflow"] = json!("child");
     let out = scratch.dispatch(&order, &options());
-    assert_eq!(out.status.code(), Some(2));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("runs workflow `child`"), "{stderr}");
     assert!(
@@ -182,11 +194,11 @@ pub(crate) fn child_workflow_step_is_refused() {
         "{stderr}"
     );
     assert!(!stderr.contains("the runner starts"), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":0}");
+    assert!(refusal(&out).contains("runs workflow `child`"));
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
 }
 
-/// When Copilot can't be started, nothing was spent, and the error names the program.
+/// When Copilot can't be started, the work never started, and the reason names the program.
 pub(crate) fn missing_copilot_spends_nothing() {
     let scratch = Scratch::new("missing");
     let prompt = scratch.root.join("prompt.md");
@@ -200,11 +212,11 @@ pub(crate) fn missing_copilot_spends_nothing() {
     ]
     .map(str::to_owned);
     let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
-    assert_eq!(out.status.code(), Some(2));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("cannot start"), "{stderr}");
-    assert!(stderr.contains("absent-copilot"), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":0}");
+    let reason = refusal(&out);
+    assert!(reason.contains("cannot start"), "{reason}");
+    assert!(reason.contains("absent-copilot"), "{reason}");
 }
 
 /// Copilot refuses a spending limit under 30 AI credits without doing any work. The dispatch
@@ -219,11 +231,44 @@ pub(crate) fn limit_under_copilot_minimum_is_refused() {
     let mut options = options();
     options.extend(["--credits-per-unit", "5"].map(str::to_owned));
     let out = scratch.dispatch(&order, &options);
-    assert_eq!(out.status.code(), Some(2));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("25 AI credits"), "{stderr}");
-    assert!(stderr.contains("at least 30"), "{stderr}");
-    assert!(stderr.contains("--credits-per-unit 6"), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":0}");
+    let reason = refusal(&out);
+    assert!(reason.contains("at least 30"), "{reason}");
+    assert!(reason.contains("--credits-per-unit 6"), "{reason}");
     assert_eq!(scratch.calls(), Vec::<Vec<String>>::new());
+}
+
+/// A dispatch program that can't start Copilot uses none of the step's attempts. The runner
+/// releases the reservation and stops with the reason, and the run continues from the same
+/// step once Copilot can start, although the step allows one attempt.
+pub(crate) fn missing_copilot_uses_no_attempt() {
+    let scratch = Scratch::new("unstarted");
+    scratch.prompt("Plan the work for `{input:scope}`.\n");
+    scratch.answer(&json!({ "output": PLAN, "nano": 30_000_000_000_u64 }));
+    let absent = scratch.root.join("absent-copilot");
+    let absent = [
+        "--credits-per-unit",
+        "10",
+        "--copilot",
+        absent.to_str().unwrap(),
+    ];
+    let out = scratch.run("unstarted", &absent);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("didn't start the work"), "{stderr}");
+    assert!(stderr.contains("absent-copilot"), "{stderr}");
+    let status = scratch.status("unstarted");
+    assert_eq!(status["status"], "running");
+    assert!(status["pending"].is_null(), "{status}");
+    assert_eq!(status["results"], json!([]));
+    let budget = json!({ "authorized": 20, "spent": 0, "reserved": 0 });
+    assert_eq!(status["budget"], budget);
+
+    let out = scratch.resume("unstarted", &["--credits-per-unit", "10"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("unstarted");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(status["results"][0]["attempt"], 1);
+    assert_eq!(scratch.calls().len(), 1);
 }
