@@ -10,6 +10,7 @@
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+mod evidence;
 mod interruption;
 mod pinned;
 mod run;
@@ -73,6 +74,18 @@ const TESTS: &[(&str, fn())] = &[
     (
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
         pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
+    ),
+    (
+        "summary_lists_commands_state_and_actions",
+        evidence::summary_lists_commands_state_and_actions,
+    ),
+    (
+        "summary_names_each_terminal_state",
+        evidence::summary_names_each_terminal_state,
+    ),
+    (
+        "action_needs_a_commit_from_the_workdir",
+        evidence::action_needs_a_commit_from_the_workdir,
     ),
 ];
 
