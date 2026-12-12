@@ -58,6 +58,14 @@ const TESTS: &[(&str, fn())] = &[
         interruption::unstarted_work_uses_no_attempt,
     ),
     (
+        "failure_before_starting_uses_no_attempt",
+        interruption::failure_before_starting_uses_no_attempt,
+    ),
+    (
+        "missing_dispatch_program_names_path",
+        interruption::missing_dispatch_program_names_path,
+    ),
+    (
         "interrupted_work_reruns_past_attempt_limit",
         interruption::interrupted_work_reruns_past_attempt_limit,
     ),

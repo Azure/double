@@ -1,14 +1,19 @@
 //! `runner run`: takes steps until the run completes or is blocked, and hands each piece of
 //! agent or child-workflow work to a dispatch program.
 //!
-//! The dispatch program receives the work order's file as its last argument. It writes the
-//! work's result to the order's `output` file, may print `{"spent": N}` on a line of standard
-//! output, of which the runner takes the last that holds `spent`, and exits with status 0 when
-//! the work finished. The runner then checks the
+//! The dispatch program receives the work order's file as its last argument. Before it starts
+//! anything that can spend, it prints `{"started": true}` on a line of standard output. It
+//! writes the work's result to the order's `output` file, may print `{"spent": N}` on a line of
+//! standard output, of which the runner takes the last that holds `spent`, and exits with
+//! status 0 when the work finished. The runner then checks the
 //! output itself; the program's own report of success changes nothing. A program that could
 //! not start the work at all, such as when the agent host is missing, prints
 //! `{"started": false, "reason": "..."}` instead and spends nothing; the runner releases the
 //! reservation, counts no attempt, and stops with the reason so the operator can fix it. A
+//! program that exits without reporting a start or spending, and without output, ends the same
+//! way, with its error output as the reason, as when a wrapper script can't find the program it
+//! calls. Work stopped at its time limit, or left pending by a runner that stopped, is charged
+//! its reservation when it reported nothing, because it may still have spent. A
 //! program that gave the agent its prompt in a file, because it was too long for a command
 //! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
 mod tree;
@@ -109,7 +114,8 @@ fn dispatch(
         Ok(child) => child,
         Err(error) => {
             run.release(&step)?;
-            return Err(format!("cannot start `{shown}`: {error}"));
+            let hint = lookup_hint(program, &error);
+            return Err(format!("cannot start `{shown}`: {error}{hint}"));
         }
     };
     let limit = order["minutes"]
@@ -125,6 +131,20 @@ fn dispatch(
             .or_else(|| Some(stderr.trim().to_owned()).filter(|text| !text.is_empty()))
             .unwrap_or_else(|| "it gave no reason".to_owned());
         return Err(format!("`{shown}` didn't start the work: {reason}"));
+    }
+    // A program that ends without saying it started, without spending, and without output
+    // failed before it started anything that can spend, such as a wrapper script whose own
+    // program is missing.
+    if let Ended::Exited(exit) = &status
+        && !report.began()
+        && !output.is_file()
+    {
+        run.release(&step)?;
+        return Err(format!(
+            "`{shown}` exited with {exit} before it reported starting the work, so it uses no \
+             attempt and spends nothing{}",
+            tail(&files.stderr)
+        ));
     }
     let failure = match status {
         Ended::Stopped(tree) => Some(format!(
@@ -223,6 +243,19 @@ pub(crate) fn recovered(run: &Run) -> Recovered {
         return Recovered::Unstarted;
     }
     report.spent.map_or(Recovered::Unknown, Recovered::Spent)
+}
+
+/// What to check when the dispatch program can't be found by its name alone: the system looks
+/// for such a name on PATH.
+fn lookup_hint(program: &[String], error: &std::io::Error) -> String {
+    let name = program.first().map_or("", String::as_str);
+    if error.kind() != std::io::ErrorKind::NotFound || name.contains(['/', '\\']) {
+        return String::new();
+    }
+    format!(
+        ". A program named without a folder is looked up on PATH, so put the folder of \
+         `{name}` on PATH or name the program by its path"
+    )
 }
 
 /// The end of the program's error output, bounded for a repair task.

@@ -3,8 +3,9 @@
 //! `runner run` starts this program with a work order as its last argument. The program gives
 //! the order's prompt to the plugin agent the step names, limits the call to the step's
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
-//! output file, keeps the whole reply in `reply.md` beside the order, and reports the AI credits
-//! the call used as the step's spending, which is all it writes to standard output. A reply
+//! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
+//! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
+//! can spend, and then the AI credits the call used as the step's spending. A reply
 //! Copilot printed after its logs say it dropped events from the reply's stream gives no
 //! output, and the call fails as `reply-incomplete`. A prompt too long for a command line goes
 //! to `prompt/prompt.md` beside the order, which the agent may read, and Copilot gets a short
@@ -107,15 +108,29 @@ fn main() -> ExitCode {
     // line left from one would describe someone else's stream.
     let _ = fs::remove_file(&call.usage);
     let logs = stream::Logs::before(&call.logs);
-    let called = Command::new(&options.copilot)
+    let started = Command::new(&options.copilot)
         .args(&call.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .output();
-    let called = match called {
-        Ok(called) => called,
+        .spawn();
+    let started = match started {
+        Ok(started) => started,
         Err(error) => return refuse(&format!("cannot start `{}`: {error}", options.copilot)),
+    };
+    // Copilot can spend from here on, so the runner counts this attempt whatever follows.
+    report(&json!({ "started": true }));
+    let called = match started.wait_with_output() {
+        Ok(called) => called,
+        Err(error) => {
+            warn(&format!(
+                "lost `{}` while it ran: {error}, so the call reports the step's whole \
+                 reservation",
+                options.copilot
+            ));
+            report(&json!({ "spent": call.reserved }));
+            return ExitCode::FAILURE;
+        }
     };
     let reply = String::from_utf8_lossy(&called.stdout);
     // Standard output carries only the report the runner trusts, so the reply goes to a file.
@@ -361,7 +376,7 @@ fn spent(usage: &Path, per_unit: u64) -> Option<u64> {
     Some(nano.div_ceil(NANO.checked_mul(per_unit)?))
 }
 
-/// Writes the report the runner reads, as the only line on standard output.
+/// Writes one line of the report the runner reads on standard output.
 fn report(report: &Value) {
     let mut stdout = io::stdout().lock();
     let _ = writeln!(stdout, "{report}");

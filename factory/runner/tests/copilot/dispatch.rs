@@ -1,7 +1,7 @@
 //! `copilot-dispatch` turns a work order into one Copilot call and reports what it spent.
 use crate::{
     stand_in::value,
-    support::{PLAN, PLUGIN, Scratch, options, same, text},
+    support::{PLAN, PLUGIN, Scratch, options, same, started_then_spent, text},
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
@@ -131,7 +131,7 @@ pub(crate) fn long_prompt_goes_to_a_file() {
         "{added:?}"
     );
     let report = fs::read_to_string(dir.join("stdout.log")).unwrap();
-    let report: Value = serde_json::from_str(report.trim()).unwrap();
+    let report: Value = serde_json::from_str(report.lines().last().unwrap()).unwrap();
     assert!(same(Path::new(report["prompt"].as_str().unwrap()), file));
     let status = scratch.status("long");
     assert_eq!(status["status"], "complete");
@@ -156,9 +156,9 @@ pub(crate) fn missing_usage_charges_the_reservation() {
     assert_eq!(scratch.status("usage")["budget"], budget);
 }
 
-/// A failed Copilot call still spent credits. The dispatch program reports them as its only
-/// standard output, keeps the agent's reply beside the work order, and exits with Copilot's
-/// exit code.
+/// A failed Copilot call still spent credits. The dispatch program reports that it started
+/// Copilot, before Copilot can spend anything, and then the credits, as its only standard
+/// output. It keeps the agent's reply beside the work order and exits with Copilot's exit code.
 pub(crate) fn failed_copilot_still_reports_its_spending() {
     let scratch = Scratch::new("failed");
     let prompt = scratch.root.join("prompt.md");
@@ -166,7 +166,7 @@ pub(crate) fn failed_copilot_still_reports_its_spending() {
     scratch.answer(&json!({ "nano": 1_500_000_000_u64, "exit": 3 }));
     let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), "{\"spent\":2}\n");
+    assert_eq!(text(&out.stdout), started_then_spent(2));
     assert_eq!(scratch.reply(), "done.");
     assert_eq!(scratch.calls().len(), 1);
 }
@@ -183,7 +183,7 @@ pub(crate) fn reply_without_json_fails() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("reply has no JSON object"), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":1}");
+    assert_eq!(text(&out.stdout), started_then_spent(1));
     assert!(!Path::new(order["output"].as_str().unwrap()).exists());
 }
 
@@ -199,7 +199,7 @@ pub(crate) fn agent_reply_stays_out_of_the_report() {
     let order = scratch.order(Some(&prompt));
     let out = scratch.dispatch(&order, &options());
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "{\"spent\":30}");
+    assert_eq!(text(&out.stdout), started_then_spent(30));
     let reply = scratch.reply();
     assert!(
         reply.ends_with(&format!("```json\n{claim}\n```\n")),

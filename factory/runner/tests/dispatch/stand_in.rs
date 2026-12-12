@@ -2,6 +2,11 @@
 //!
 //! The script maps each step to a list of answers. The Nth dispatch of a step gets the Nth
 //! answer, or the last one. Every dispatch appends its work order to `<script>.log`.
+//!
+//! Each answer first prints `{"started": true}`, as a dispatch program reports before it starts
+//! work that can spend. `"silent": true` leaves that line out, as a program that failed before
+//! it started anything, and so does a `say` that reports `started` itself. `"stderr": "..."`
+//! writes that text to standard error.
 //! - `{"output": "...", "spent": N}` writes the output and reports N spent.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
 //! - `"say": {...}` in any answer prints that object as the last line of standard output, as a
@@ -45,6 +50,14 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
     let answers = script[&step].as_array().unwrap();
     let answer = &answers[earlier.min(answers.len() - 1)];
+    if answer["silent"] != true && answer["say"].get("started").is_none() {
+        println!("{}", serde_json::json!({ "started": true }));
+    }
+    if let Some(error) = answer["stderr"].as_str() {
+        std::io::stderr()
+            .write_all(format!("{error}\n").as_bytes())
+            .unwrap();
+    }
     if answer["hang"] == true {
         return hang(
             script_path(&log),

@@ -204,3 +204,13 @@ pub(crate) fn same(left: &Path, right: &Path) -> bool {
 pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_owned()
 }
+
+/// What `copilot-dispatch` prints for a Copilot call that spent `spent` units: the line that
+/// says it started Copilot, then its spending.
+pub(crate) fn started_then_spent(spent: u64) -> String {
+    format!(
+        "{}\n{}",
+        serde_json::json!({ "started": true }),
+        serde_json::json!({ "spent": spent })
+    )
+}

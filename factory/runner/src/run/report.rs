@@ -23,6 +23,12 @@ impl Report {
     pub(crate) fn unstarted(&self) -> bool {
         self.started == Some(false) && self.spent.unwrap_or(0) == 0
     }
+
+    /// Whether the program reported starting the work: it said so, or it reported spending,
+    /// which only started work has.
+    pub(crate) fn began(&self) -> bool {
+        self.started == Some(true) || self.spent.is_some()
+    }
 }
 
 /// The program's report: for each field, the last standard output line that is a JSON object

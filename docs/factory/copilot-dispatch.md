@@ -46,7 +46,7 @@ An agent without its own entry, including a reviewer added later, then gets the 
 
 ## What it reports
 
-After the call, `copilot-dispatch` prints one JSON line to standard output, `{"spent": UNITS}`, which the runner reads as the attempt's report, and exits with Copilot's exit status:
+Once Copilot is running, before it can spend, `copilot-dispatch` prints `{"started": true}` on standard output, so the runner counts the attempt even if `copilot-dispatch` ends before its final report. After the call, it prints one more JSON line, `{"spent": UNITS}`, which the runner reads as the attempt's report, and exits with Copilot's exit status:
 
 - `spent` is the AI credits the call used, divided by `CREDITS` and rounded up. Copilot reports AI credits in billionths, as `totalNanoAiu` in the usage report; this field name was observed with Copilot 1.0.125. Without a usage report, `spent` is the step's whole reservation.
 - `prompt`, when the prompt went to a file, is that file. The runner records it as the attempt's `prompt_file`.

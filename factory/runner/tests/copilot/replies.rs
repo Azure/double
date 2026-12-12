@@ -1,7 +1,7 @@
 //! An agent's reply ends with the step's result as JSON. A reply whose JSON doesn't parse fails
 //! the attempt with `reply-not-json`, the parse error, and where it is, rather than giving the
 //! step an object that happens to parse inside it.
-use crate::support::{Scratch, options, text};
+use crate::support::{Scratch, options, started_then_spent, text};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 
@@ -22,7 +22,7 @@ fn dispatched(test: &str, answer: &Value) -> (Scratch, Value, Output) {
 fn not_json(order: &Value, out: &Output) -> String {
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":1}");
+    assert_eq!(text(&out.stdout), started_then_spent(1));
     assert!(!Path::new(order["output"].as_str().unwrap()).exists());
     assert!(stderr.contains("reply-not-json"), "{stderr}");
     stderr

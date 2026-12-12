@@ -1,7 +1,7 @@
 //! Copilot prints the agent's reply from a stream of events. When its log says it dropped events
 //! from that stream, the printed reply can be missing parts and still parse, so the dispatch
 //! program keeps no output from it and fails the attempt with the call's spending.
-use crate::support::{PLAN, Scratch, options, text};
+use crate::support::{PLAN, Scratch, options, started_then_spent, text};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 
@@ -37,7 +37,7 @@ pub(crate) fn dropped_events_keep_no_output() {
     let (_scratch, order, out) = dispatched("dropped", DROPPED);
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert_eq!(text(&out.stdout), "{\"spent\":1}");
+    assert_eq!(text(&out.stdout), started_then_spent(1));
     assert!(!Path::new(order["output"].as_str().unwrap()).exists());
     assert!(stderr.contains("reply-incomplete"), "{stderr}");
     assert!(stderr.contains("8192 events"), "{stderr}");
