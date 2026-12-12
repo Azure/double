@@ -1,0 +1,204 @@
+//! Exercises sign-in at the `organizations` and `common` aliases on the real host.
+//!
+//! The multitenant guide says a multitenant application sends its requests to `/common`, or to
+//! `/organizations` when it admits only work and school accounts. Neither alias is a tenant: the
+//! platform signs the user in, discovers which tenant the user is from, and issues tokens whose
+//! issuer is that tenant's. Error AADSTS50194 refuses `/common` to an application that isn't
+//! multitenant.
+
+#[path = "support/authority.rs"]
+mod authority;
+#[path = "support/tenancy.rs"]
+mod tenancy;
+
+use authority::{form, no_tokens, parameter, send};
+use serde_json::json;
+use tenancy::{
+    CALLBACK, CLIENT, HOME, HOME_CLIENT_SP, MEMBER, MEMBER_NAME, REGISTRATION, SINGLE, Server,
+    account, posted, session,
+};
+
+#[test]
+fn organizations_signs_a_member_in_as_their_home_tenant() {
+    let server = Server::start();
+    let page = server.sign_in(
+        "organizations",
+        CLIENT,
+        &[("response_mode", "form_post"), ("client_info", "1")],
+    );
+    assert_eq!(page.status, 200, "{}", page.body);
+    let home = json!({"uid":MEMBER,"utid":HOME});
+    let info = posted(&page.body, "client_info").expect("posted client_info");
+    assert_eq!(account(&json!(info)), home);
+    assert_eq!(
+        posted(&page.body, "state").as_deref(),
+        Some("synthetic-state")
+    );
+    let code = posted(&page.body, "code").expect("posted code");
+
+    // MSAL.NET redeems the code at the authority it was configured with.
+    let redeemed = server.redeem("organizations", &code, &[("client_info", "1")]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let body = redeemed.json();
+    assert_eq!(account(&body["client_info"]), home);
+    // A multitenant validator reads the alias's keys and matches each key's issuer to `iss`.
+    let (identity, key) = server.verified("organizations", &body["id_token"]);
+    assert_eq!(identity["iss"], format!("{}{HOME}/v2.0", server.authority));
+    assert_eq!(key["issuer"], identity["iss"]);
+    assert_eq!(identity["tid"], HOME);
+    assert_eq!(identity["oid"], MEMBER);
+    assert_eq!(identity["aud"], CLIENT);
+    assert_eq!(identity["nonce"], "synthetic-nonce");
+    let access = server.claims(HOME, &body["access_token"]);
+    assert_eq!(access["tid"], HOME);
+    assert_eq!(access["scp"], "read");
+
+    let refresh = body["refresh_token"].as_str().expect("refresh token");
+    let refreshed = server.token(
+        "organizations",
+        CLIENT,
+        &server.key,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_info", "1"),
+        ],
+    );
+    assert_eq!(refreshed.status, 200, "{}", refreshed.body);
+    let refreshed = refreshed.json();
+    assert_eq!(account(&refreshed["client_info"]), home);
+    assert_eq!(server.claims(HOME, &refreshed["access_token"])["tid"], HOME);
+}
+
+#[test]
+fn common_signs_a_member_in_and_redeems_the_code_once() {
+    let server = Server::start();
+    let callback = server.sign_in("common", CLIENT, &[]);
+    assert_eq!(callback.status, 302, "{}", callback.body);
+    let location = callback.header("location").expect("callback");
+    assert!(location.starts_with(CALLBACK), "{location}");
+    assert_eq!(parameter(location, "state"), "synthetic-state");
+    let code = parameter(location, "code");
+
+    let redeemed = server.redeem("common", &code, &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let identity = server.claims(HOME, &redeemed.json()["id_token"]);
+    assert_eq!(identity["iss"], format!("{}{HOME}/v2.0", server.authority));
+    assert_eq!(identity["oid"], MEMBER);
+
+    let replayed = server.redeem("common", &code, &[]);
+    assert_eq!(replayed.status, 400, "{}", replayed.body);
+    no_tokens(&replayed.json());
+}
+
+#[test]
+fn the_aliases_refuse_a_single_tenant_application() {
+    let server = Server::start();
+    for alias in ["organizations", "common"] {
+        let path = Server::authorize(alias, SINGLE, &[]);
+        let refused = send(&server.authority, "GET", &path, "", &[]);
+        assert_eq!(refused.status, 400, "{alias}: {}", refused.body);
+        assert_eq!(refused.header("location"), None);
+        let body = refused.json();
+        assert_eq!(body["error_codes"], json!([50194]), "{body}");
+        no_tokens(&body);
+
+        let redeemed = server.token(
+            alias,
+            SINGLE,
+            &server.key,
+            &[
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", CALLBACK),
+                ("code", "synthetic-code"),
+                ("code_verifier", "synthetic-verifier"),
+            ],
+        );
+        assert_ne!(redeemed.status, 200, "{alias}: {}", redeemed.body);
+        no_tokens(&redeemed.json());
+    }
+    // The tenant-specific endpoint AADSTS50194 points to still serves the application.
+    let path = Server::authorize(REGISTRATION, SINGLE, &[]);
+    let page = send(&server.authority, "GET", &path, "", &[]);
+    assert_eq!(page.status, 200, "{}", page.body);
+}
+
+#[test]
+fn consumers_signs_nobody_in() {
+    let server = Server::start();
+    let path = Server::authorize("consumers", CLIENT, &[]);
+    let refused = send(&server.authority, "GET", &path, "", &[]);
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.header("location"), None);
+    no_tokens(&refused.json());
+}
+
+#[test]
+fn an_alias_session_signs_in_again_without_a_form_until_sign_out_at_the_alias() {
+    let server = Server::start();
+    let first = server.sign_in("organizations", CLIENT, &[]);
+    assert_eq!(first.status, 302, "{}", first.body);
+    let cookie = session(&first);
+    let path = Server::authorize("organizations", CLIENT, &[]);
+    let silent = send(&server.authority, "GET", &path, "", &[("Cookie", &cookie)]);
+    assert_eq!(silent.status, 302, "{}", silent.body);
+    let code = parameter(silent.header("location").expect("callback"), "code");
+    let redeemed = server.redeem("organizations", &code, &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    assert_eq!(
+        server.claims(HOME, &redeemed.json()["id_token"])["oid"],
+        MEMBER
+    );
+    // The session belongs to the member's home tenant, so its own endpoint reuses it too.
+    let home = Server::authorize(HOME, CLIENT, &[]);
+    let reused = send(&server.authority, "GET", &home, "", &[("Cookie", &cookie)]);
+    assert_eq!(reused.status, 302, "{}", reused.body);
+
+    let signed_out = send(
+        &server.authority,
+        "GET",
+        &format!(
+            "/organizations/oauth2/v2.0/logout?{}",
+            form(&[("post_logout_redirect_uri", CALLBACK), ("state", "bye")])
+        ),
+        "",
+        &[("Cookie", &cookie)],
+    );
+    assert_eq!(signed_out.status, 302, "{}", signed_out.body);
+    assert_eq!(
+        signed_out.header("location"),
+        Some(format!("{CALLBACK}&state=bye").as_str())
+    );
+    let again = send(&server.authority, "GET", &path, "", &[("Cookie", &cookie)]);
+    assert_eq!(again.status, 200, "{}", again.body);
+}
+
+#[test]
+fn client_credentials_name_a_tenant_rather_than_an_alias() {
+    let server = Server::start();
+    for alias in ["organizations", "common"] {
+        let refused = server.application_token(alias, CLIENT, &server.key);
+        assert_eq!(refused.status, 400, "{alias}: {}", refused.body);
+        no_tokens(&refused.json());
+    }
+    let issued = server.application_token(HOME, CLIENT, &server.key);
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    assert_eq!(
+        server.claims(HOME, &issued.json()["access_token"])["oid"],
+        HOME_CLIENT_SP
+    );
+}
+
+#[test]
+fn the_aliases_refuse_a_wrong_password_and_an_unknown_domain() {
+    let server = Server::start();
+    for (username, password) in [
+        (MEMBER_NAME, "synthetic-wrong-password"),
+        ("member@unknown.example", "synthetic-wrong-password"),
+    ] {
+        let refused = server.sign_in_as("organizations", CLIENT, &[], username, password);
+        assert_eq!(refused.status, 400, "{username}: {}", refused.body);
+        assert_eq!(refused.header("location"), None);
+        no_tokens(&refused.json());
+    }
+}
