@@ -15,9 +15,9 @@ pub(super) struct HttpsOrigin {
 
 impl HttpsOrigin {
     /// Parses `https://<host>` or `https://<host>:<port>`, with an optional trailing `/`. The
-    /// host is a DNS name or an IPv4 address, since every listener listens on `127.0.0.1`. It may
-    /// also be `*.` followed by a DNS name, for every name one label under it, such as
-    /// `*.vault.azure.net` for every vault.
+    /// host is a DNS name or an IPv4 address; for IPv6 loopback, `localhost` also listens on
+    /// `::1`. It may also be `*.` followed by a DNS name, for every name one label under it, such
+    /// as `*.vault.azure.net` for every vault.
     pub(super) fn parse(given: &str) -> Option<Self> {
         let scheme = given.get(..8)?;
         if !scheme.eq_ignore_ascii_case("https://") {
