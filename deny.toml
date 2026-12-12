@@ -33,6 +33,13 @@ allow = [
     # it requires keeping the copyright notice and not using the authors'
     # names to endorse a product.
     "BSD-3-Clause",
+    # Required by unicode-ident, beside MIT or Apache-2.0, for its tables derived
+    # from the Unicode Character Database, which serde's derive macros reach
+    # through proc-macro2 and syn. Also the only license of the ICU crates
+    # (icu_properties, zerovec, litemap, and their dependencies) that boon, the
+    # JSON Schema validator of the factory's prompts check, uses through url
+    # and idna.
+    "Unicode-3.0",
 ]
 
 [bans]
