@@ -29,6 +29,8 @@
 //!   each page is a registered service's, and every relative link resolves. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
 mod coverage;
+#[path = "../../../runner/src/run/digest.rs"]
+mod digest;
 mod docs;
 mod external;
 mod late;
