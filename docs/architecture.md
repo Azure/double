@@ -17,6 +17,7 @@ graph LR
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
         ambient["azure-double-ambient<br/>time, space, and randomness sources"]
+        tls["azure-double-tls<br/>HTTPS certificates"]
     end
     experiment["experiments/state-store<br/>excluded from the workspace"]
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
@@ -32,6 +33,7 @@ graph LR
     policy -- "applies to" --> xtask
     policy -- "applies to" --> state
     policy -- "applies to" --> ambient
+    policy -- "applies to" --> tls
     experiment -- "chose the design of" --> state
 ```
 
@@ -39,6 +41,7 @@ graph LR
 |---|---|---|
 | `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses arguments and dispatches the `directory` and `portal` groups. [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs) checks a directory configuration file; [src/cli/portal.rs](../crates/azure-double/src/cli/portal.rs) starts the Portal; and [src/portal.rs](../crates/azure-double/src/portal.rs) serves its embedded assets and live status over loopback HTTP. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
+| `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | The certificates for HTTPS. [src/root.rs](../crates/azure-double-tls/src/root.rs) creates, stores, and loads the installation root and issues the `localhost` certificate; [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks a certificate that an operator supplies for another host name; and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake and builds the rustls server configuration. No other crate calls it yet. The [certificates design](design/certificates.md) describes each part. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |

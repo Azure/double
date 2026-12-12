@@ -12,8 +12,9 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 |---|---|
 | [CLI guide](cli.md) | The `azure-double` command: build it, show help, the banner, and the version, the `directory` command group, the `portal start` command, usage errors, and exit status |
 | [Portal](portal.md) | The local portal's launch path, live runtime status, pages, navigation, keyboard use, and appearance |
-| [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, and the lint policy |
+| [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [State store design](design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
+| [Certificates design](design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
 | [Ambient sources](ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
 
