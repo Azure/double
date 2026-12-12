@@ -13,11 +13,12 @@ use std::process::{self, Command, Output};
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 const TARGET: &str = "x86_64-unknown-linux-gnu";
 const LABEL: &str = "org.azure.double.run";
-const CHECKS: [&str; 11] = [
+const CHECKS: [&str; 12] = [
     "environment",
     "archive",
     "install-refused",
     "install",
+    "install-damaged",
     "install-root",
     "version",
     "help",

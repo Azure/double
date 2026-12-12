@@ -35,7 +35,7 @@ const ENDPOINTS: [(&str, u16); 5] = [
     ("graph", 7403),
     ("keyVault", 7404),
 ];
-const CHECKS: usize = 11;
+const CHECKS: usize = 12;
 /// A path that no Azure service API uses, so no provider route serves it.
 const UNROUTED: &str = "azure-double-artifact-check/unrouted";
 
@@ -257,6 +257,7 @@ fn check(run: &mut Run, release: &Release) -> Result<usize, Box<dyn Error>> {
         ("archive", &|| target.archive(release)),
         ("install-refused", &|| target.install_refused(release)),
         ("install", &|| target.install(release)),
+        ("install-damaged", &|| target.install_damaged(release)),
         ("install-root", &|| target.install_root(release)),
         ("version", &|| target.version(&release.version)),
         ("help", &|| target.help()),
@@ -461,6 +462,32 @@ impl Target<'_> {
                          LICENSE\nTHIRD-PARTY-NOTICES.txt\n"
                     ),
             "sh <installer> did not install azure-double on dev's PATH",
+            &output,
+        )
+    }
+
+    /// An installer read from standard input, or cut short, installs nothing and leaves the
+    /// installed CLI as it was.
+    fn install_damaged(&self, release: &Release) -> Check {
+        let output = self.login(
+            "before=$(sha256sum < \"$HOME/.local/bin/azure-double\") && \
+             size=$(wc -c < \"$1\") && head -c $((size - 100)) \"$1\" > short.sh && \
+             if sh < \"$1\"; then echo piped-installed; fi && \
+             if sh short.sh; then echo short-installed; fi && \
+             rm short.sh && \
+             test \"$(sha256sum < \"$HOME/.local/bin/azure-double\")\" = \"$before\" && \
+             ls -A \"$HOME/.local/bin\" && azure-double --version",
+            &[release.installer()],
+        )?;
+        let version = &release.version;
+        let stderr = text(&output.stderr);
+        expect(
+            output.status.success()
+                && text(&output.stdout) == format!("{PACKAGE}\n{PACKAGE} {version}\n")
+                && stderr.contains("azure-double: run this installer as: sh <file>")
+                && stderr
+                    .contains("azure-double: short.sh is incomplete, so nothing was installed."),
+            "a piped or incomplete installer changed the installed CLI",
             &output,
         )
     }
