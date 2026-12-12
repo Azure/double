@@ -17,15 +17,17 @@ use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::TcpListener;
 use tokio::runtime;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::time;
 
 mod assets;
+mod stop;
+
+use stop::Stop;
 
 const DRAIN_LIMIT: Duration = Duration::from_secs(1);
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
-/// Serves the embedded portal on loopback until SIGINT or SIGTERM arrives.
+/// Serves the embedded portal on loopback until a stop request, such as Ctrl+C, arrives.
 pub(crate) fn run(port: u16, ready: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
     runtime::Builder::new_current_thread()
         .enable_io()
@@ -36,15 +38,14 @@ pub(crate) fn run(port: u16, ready: impl FnOnce(&str) -> io::Result<()>) -> io::
 
 async fn serve(port: u16, ready: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
+    let mut stop = Stop::register()?;
     let address = listener.local_addr()?;
     ready(&format!("http://{address}/"))?;
 
     let connections = GracefulShutdown::new();
     loop {
         let accepted = future::poll_fn(|context| {
-            if interrupt.poll_recv(context).is_ready() || terminate.poll_recv(context).is_ready() {
+            if stop.poll(context).is_ready() {
                 return Poll::Ready(None);
             }
             listener.poll_accept(context).map(Some)
