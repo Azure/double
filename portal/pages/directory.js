@@ -121,8 +121,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
         const cells = kind.row(item, state.lookup);
         if (kind.linked !== undefined && cells[kind.linked]) cells[kind.linked] = h("a", { href: address(kind, item) }, cells[kind.linked]);
         return [...cells, h("td", {}, edit)];
-      }));
-      shown.caption.className = "visually-hidden";
+      }), { hiddenCaption: true });
       listed.replaceChildren(shown);
     }
     const reload = async () => {
