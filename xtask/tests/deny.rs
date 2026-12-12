@@ -4,12 +4,20 @@
 //! Every run gets a new directory of its own under the system temporary
 //! directory, so runs that overlap, in one test process or in several, never
 //! share or delete each other's inputs. A fixture run copies
-//! `tests/deny-fixtures` there and runs cargo-deny on its copy. Cargo
-//! and cargo-deny read `.cargo/config.toml` in every directory above the one
-//! they run in, and the temporary directory keeps the checkout's parent
-//! directories out of that walk. A test fails with a message naming the file
-//! if such a file remains above its run. The tests also remove
-//! `CARGO_REGISTRIES_CRATES_IO_PROTOCOL`, which chooses the crates.io index.
+//! `tests/deny-fixtures` there and runs cargo-deny on its copy, and the
+//! workspace run copies the workspace there.
+//!
+//! Cargo and cargo-deny read `.cargo/config.toml` in every directory above the
+//! one they run in, and the deepest file's value for a key wins. On Windows the
+//! temporary directory sits in the user's profile, whose `.cargo/config.toml`
+//! is the default Cargo home's configuration, so a file above the run is
+//! common there, and it often points crates.io at a mirror. Each run's
+//! directory therefore holds a `.cargo/config.toml` of its own that sets
+//! crates.io's source, which overrides that setting in every file above it. A
+//! file above the run can still change what Cargo resolves through keys that
+//! no file can unset, so a test fails with a message naming the file if one
+//! sets them. The tests also remove `CARGO_REGISTRIES_CRATES_IO_PROTOCOL`,
+//! which chooses the crates.io index.
 //!
 //! Each run's Cargo home holds a Git repository built from
 //! `tests/deny-fixtures/advisory-db` in place of the advisory database that
@@ -36,8 +44,10 @@ use toml::{Table, Value};
 /// directory name ends with a hash of the database URL.
 const ADVISORY_DATABASE: [&str; 2] = ["advisory-dbs", "advisory-db-3157b0e258782691"];
 
-/// Where Cargo caches crates.io's sparse index inside a Cargo home.
-const CRATES_IO_INDEX: &str = "registry/index/index.crates.io-1949cf8c6b5b557f/.cache";
+/// Where cargo-deny reads the crates.io index inside a Cargo home: the cache of
+/// the index that [`RUN_CONFIG`] replaces crates.io with. The directory name
+/// ends with a hash of the index URL.
+const CRATES_IO_INDEX: &str = "registry/index/crates-io.example.invalid-401a7b0dcb733f01/.cache";
 
 /// The source `Cargo.lock` records for a crate from crates.io.
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -68,30 +78,66 @@ fn fixtures() -> PathBuf {
     workspace_root().join("tests").join("deny-fixtures")
 }
 
-/// Panics if a directory at or above `directory` holds a `.cargo/config.toml`.
-/// Cargo, and cargo-deny when it looks up the crates.io index, read every such
-/// file above the directory they run in, so one that points crates.io at a
-/// mirror would replace the inputs a test builds.
+/// The Cargo configuration at the root of every run. It replaces crates.io
+/// with an index that only the run's Cargo home holds, so a file above the run
+/// that replaces crates.io with a mirror no longer applies. Cargo uses a
+/// fixture's own replacement, which sits deeper. cargo-deny looks up the
+/// crates.io index in the first file that replaces crates.io with a registry
+/// it defines, and skips the fixtures' replacements, which are directories, so
+/// it reads this one. Cargo rejects a second definition of crates.io's own
+/// index, so the replacement has an address of its own, under a domain that
+/// never resolves. Every run is offline, so nothing contacts it.
+const RUN_CONFIG: &str = "[source.crates-io]\nreplace-with = \"crates-io-index\"\n\n\
+                          [source.crates-io-index]\n\
+                          registry = \"sparse+https://crates-io.example.invalid/index/\"\n";
+
+/// Panics if a Cargo configuration file at or above `directory` sets a key
+/// that changes what Cargo resolves and that the run's own configuration
+/// doesn't override: a patch, a path override, or a replacement for any source
+/// other than crates.io.
 fn assert_no_cargo_config_above(directory: &Path) {
     for ancestor in directory.ancestors() {
-        let config = ancestor.join(".cargo").join("config.toml");
-        assert!(
-            !config.exists(),
-            "{} would change the deny test run in {}, because Cargo and cargo-deny read \
-             .cargo/config.toml in every directory above the one they run in. Point the \
-             temporary directory (TMPDIR, or TMP on Windows) at a directory with no \
-             .cargo/config.toml above it, or move the checkout to such a directory.",
-            config.display(),
-            directory.display()
-        );
+        for name in ["config", "config.toml"] {
+            let config = ancestor.join(".cargo").join(name);
+            let Ok(text) = fs::read_to_string(&config) else {
+                continue;
+            };
+            let table: Table = text
+                .parse()
+                .unwrap_or_else(|error| panic!("{} isn't valid TOML: {error}", config.display()));
+            let replaced = table
+                .get("source")
+                .and_then(Value::as_table)
+                .into_iter()
+                .flatten()
+                .filter(|(source, value)| {
+                    *source != "crates-io" && value.get("replace-with").is_some()
+                })
+                .map(|(source, _)| format!("source.{source}.replace-with"));
+            let keys: Vec<String> = ["patch", "paths"]
+                .into_iter()
+                .filter(|key| table.contains_key(*key))
+                .map(str::to_owned)
+                .chain(replaced)
+                .collect();
+            assert!(
+                keys.is_empty(),
+                "{} sets {} and would change the deny test run in {}, because Cargo reads \
+                 .cargo/config.toml in every directory above the one it runs in. Point the \
+                 temporary directory (TMPDIR, or TMP on Windows) at a directory with no such \
+                 file above it.",
+                config.display(),
+                keys.join(", "),
+                directory.display()
+            );
+        }
     }
 }
 
 /// The inputs of one run, in a new directory of its own under the system
-/// temporary directory: a Cargo home and, for a fixture run, copies of the
-/// fixture and the stub crates it uses. The temporary directory sits outside
-/// the checkout, so no Cargo configuration above the checkout applies.
-/// Dropping it removes the directory.
+/// temporary directory: the run's Cargo configuration, a Cargo home and, for a
+/// fixture run, copies of the fixture and the stub crates it uses, or for the
+/// workspace run, a copy of the workspace. Dropping it removes the directory.
 struct CargoHome {
     root: PathBuf,
     path: PathBuf,
@@ -99,16 +145,22 @@ struct CargoHome {
 
 impl CargoHome {
     /// Creates an empty Cargo home in a new directory whose name starts with
-    /// `name`. Creating a directory that already exists fails, so the next
-    /// number is tried, and no two runs ever get the same directory.
+    /// `name`, beside the run's [`RUN_CONFIG`]. Creating a directory that
+    /// already exists fails, so the next number is tried, and no two runs ever
+    /// get the same directory.
     fn empty(name: &str) -> Self {
         let parent = std::env::temp_dir().join("azure-double-deny-tests");
         fs::create_dir_all(&parent).expect("the parent of the test runs is created");
+        assert_no_cargo_config_above(&parent);
         let mut number = 0_u32;
         loop {
             let root = parent.join(format!("{name}-{number}"));
             match fs::create_dir(&root) {
                 Ok(()) => {
+                    let config = root.join(".cargo");
+                    fs::create_dir(&config).expect("the run's Cargo directory is created");
+                    fs::write(config.join("config.toml"), RUN_CONFIG)
+                        .expect("the run's Cargo configuration is written");
                     let path = root.join("cargo-home");
                     fs::create_dir(&path).expect("the Cargo home is created");
                     return Self { root, path };
@@ -127,7 +179,6 @@ impl CargoHome {
         if !copies.exists() {
             copy_dir(&fixtures(), &copies);
         }
-        assert_no_cargo_config_above(&copies);
         copies.join(name).join("Cargo.toml")
     }
 
@@ -144,17 +195,19 @@ impl CargoHome {
 
     /// Creates a Cargo home for the workspace, with the fixture advisory
     /// database, a vendored copy of every crate in the workspace's
-    /// `Cargo.lock`, and an index entry for each crate from crates.io.
-    /// `cargo vendor` copies the crates from the Cargo home that runs the
-    /// tests, so it needs the crates that `cargo fetch` downloads.
-    fn workspace() -> Self {
-        // The workspace test runs cargo-deny in the checkout, so only the
-        // checkout's own Cargo configuration may apply.
-        assert_no_cargo_config_above(
-            workspace_root()
-                .parent()
-                .expect("the workspace has a parent directory"),
-        );
+    /// `Cargo.lock`, and an index entry for each crate from crates.io, and
+    /// returns the manifest of a copy of the workspace. `cargo vendor` copies
+    /// the crates from the Cargo home that runs the tests, so it needs the
+    /// crates that `cargo fetch` downloads.
+    ///
+    /// cargo-deny runs in the copy, so that the run's Cargo configuration
+    /// applies instead of any file above the checkout. The copy holds every
+    /// file in the checkout that Git doesn't ignore, and sits one directory
+    /// below a configuration that replaces crates.io with the vendored crates.
+    /// Cargo reads that replacement, which is deeper than [`RUN_CONFIG`], and
+    /// cargo-deny skips it, because the vendored crates are a directory, and
+    /// looks up the crates.io index in [`RUN_CONFIG`].
+    fn workspace() -> (Self, PathBuf) {
         let home = Self::empty("workspace");
         home.add_advisory_database();
         let vendor = home.path.join("vendor");
@@ -181,8 +234,31 @@ impl CargoHome {
             "[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = '{}'\n",
             vendor.display()
         );
-        fs::write(home.path.join("config.toml"), config)
+        let parent = home.root.join("workspace");
+        fs::create_dir_all(parent.join(".cargo")).expect("the workspace's parent is created");
+        fs::write(parent.join(".cargo").join("config.toml"), config)
             .expect("the Cargo configuration is written");
+        let copy = parent.join("checkout");
+        let files = git(
+            workspace_root(),
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        );
+        for file in files.split('\0').filter(|file| !file.is_empty()) {
+            let from = workspace_root().join(file);
+            // A file that Git tracks but the checkout deleted isn't copied.
+            if from.is_file() {
+                let to = copy.join(file);
+                fs::create_dir_all(to.parent().expect("the file has a directory"))
+                    .expect("the file's directory is created");
+                fs::copy(&from, &to).expect("the workspace file is copied");
+            }
+        }
         let lock: Table = fs::read_to_string(workspace_root().join("Cargo.lock"))
             .expect("Cargo.lock is readable")
             .parse()
@@ -200,7 +276,7 @@ impl CargoHome {
                 home.add_index_entry(field("name"), field("version"), false);
             }
         }
-        home
+        (home, copy.join("Cargo.toml"))
     }
 
     fn database(&self) -> PathBuf {
@@ -396,8 +472,11 @@ fn diagnostic(text: &str, needle: &str) -> String {
 
 #[test]
 fn deny_passes_on_workspace() {
-    let home = CargoHome::workspace();
-    let (output, text) = run(xtask_deny().env("CARGO_HOME", &home.path));
+    let (home, manifest) = CargoHome::workspace();
+    let (output, text) = run(xtask_deny()
+        .arg("--manifest-path")
+        .arg(manifest)
+        .env("CARGO_HOME", &home.path));
 
     assert!(output.status.success(), "{text}");
     assert!(
