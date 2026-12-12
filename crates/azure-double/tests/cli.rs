@@ -912,9 +912,13 @@ fn directory_check_usage_errors_show_the_command_syntax() {
 fn directory_help_lists_the_check_command() {
     let root_help = run(&["--help"]);
     assert_eq!(root_help.status.code(), Some(0));
+    // The summaries align to the longest group name, so compare the row's words, not its padding.
+    let help = String::from_utf8_lossy(&root_help.stdout);
     assert!(
-        String::from_utf8_lossy(&root_help.stdout)
-            .contains("directory  Check directory configuration.")
+        help.lines()
+            .any(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")
+                == "directory Check directory configuration."),
+        "{help}"
     );
 
     for args in [
