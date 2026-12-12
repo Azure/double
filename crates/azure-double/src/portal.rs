@@ -22,6 +22,7 @@ use tokio::time;
 mod assets;
 mod stop;
 
+use crate::cli;
 use stop::Stop;
 
 const DRAIN_LIMIT: Duration = Duration::from_secs(1);
@@ -78,11 +79,13 @@ async fn serve(port: u16, ready: impl FnOnce(&str) -> io::Result<()>) -> io::Res
 }
 
 fn respond(method: &Method, path: &str, address: SocketAddr) -> Response<Full<Bytes>> {
-    if method != Method::GET {
+    // RFC 9110 §9.1: every general-purpose server supports GET and HEAD. Hyper sends the
+    // headers of a HEAD response without its body.
+    if method != Method::GET && method != Method::HEAD {
         let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
         response
             .headers_mut()
-            .insert(ALLOW, HeaderValue::from_static("GET"));
+            .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
         return response;
     }
     if path == "/api/status" {
@@ -100,8 +103,9 @@ fn respond(method: &Method, path: &str, address: SocketAddr) -> Response<Full<By
 
 fn status(address: SocketAddr) -> Response<Full<Bytes>> {
     let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"http://{address}/\"}},\"capabilities\":[\"directory check\"]}}\n",
-        env!("CARGO_PKG_VERSION")
+        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"http://{address}/\"}},\"capabilities\":{}}}\n",
+        env!("CARGO_PKG_VERSION"),
+        serde_json::Value::from(cli::CAPABILITIES),
     );
     let mut response = Response::new(Full::new(Bytes::from(body)));
     response
