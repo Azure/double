@@ -1,0 +1,9 @@
+{
+  "kind": "authentication",
+  "description": "A request without a token is rejected and stores nothing.",
+  "steps": [
+    {"request": {"method": "PUT", "path": "/items/report", "body": "anonymous"}, "response": {"status": 401}},
+    {"request": {"method": "GET", "path": "/items/report"}, "response": {"status": 401}},
+    {"request": {"method": "GET", "path": "/items/report", "token": "tenant-a-reader"}, "response": {"status": 404}}
+  ]
+}
