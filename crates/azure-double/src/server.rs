@@ -27,6 +27,8 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 
 mod assets;
+#[cfg(test)]
+mod dispatch;
 mod hosts;
 mod manage;
 #[cfg(test)]
