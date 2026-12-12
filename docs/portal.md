@@ -6,7 +6,7 @@ The [portal README](../portal/README.md) explains how to build the embedded asse
 
 ## Pages, navigation, and status
 
-The portal has two pages, **Overview** and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page updates the URL and page content without reloading the document; direct requests to `/` and `/about` open the matching page.
+The portal has five pages: **Overview**, **Management**, **Directory**, **Faults**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Moving between **Overview** and **About** updates the URL and page content without reloading the document, and the other pages load as their own documents so their scripts run. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the three pages that work with what the services hold.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -33,6 +33,106 @@ Select **About** to open the About page. The navigation marks **About** as the c
 1. **About** is now the current page.
 2. The heading and the sentence under it describe Azure Double.
 3. **Local runtime** displays the same status as Overview.
+
+## Manage the emulated services
+
+Three pages work with what the emulated services hold: **Management**, **Directory**, and **Faults**. Every action on them sends the same management request as an `azure-double` command, and the page shows that command as you fill in the form, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
+
+Changes are conditional. An edit sends the version it opened, the `etag` that a list or show returned, as `If-Match`. If something else changed the resource since then, Azure Double refuses the change with 412 Precondition Failed, and the page shows the message, which names the current version. Open the resource again and repeat the edit.
+
+### Management
+
+The **Management** page lists every management operation the running instance declares. The **Management operations** table shows each operation's command, its request, and whether it changes state. Below the table, each service has a heading with one form per operation:
+
+- Each input has a field named after it. A JSON document input has a text area and a file picker.
+- An operation that changes state also has **Version (if-match)**. Leave it empty to create something new.
+- **Command** shows the command line that sends the same request, and updates as you type.
+- **Run** sends the request and shows the answer: a table for a list, and names and values for one item. An operation that only reads sends the fields you fill in as query parameters, in the order the operation declares them, as its command does. For example, **Run** on `azure-double request list` with **status** `404` and **limit** `5` sends `GET /api/management/requests?status=404&limit=5`.
+
+A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count.
+
+The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. Its command takes each header as a repeated `--header name=value` instead, but **Command** shows a JSON file for it, because the operation listing describes it the same way as a JSON document input. Copy the command and replace that option before you run it.
+
+### Directory
+
+The **Directory** page manages the Microsoft Entra ID directory that Azure Double emulates: tenants, and the users, groups, applications, service principals, app role assignments, and permission grants in them. It shows each resource in its Microsoft Graph shape: [user](https://learn.microsoft.com/en-us/graph/api/resources/user), [group](https://learn.microsoft.com/en-us/graph/api/resources/group), [application](https://learn.microsoft.com/en-us/graph/api/resources/application), [servicePrincipal](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), [appRoleAssignment](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), [oAuth2PermissionGrant](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), and [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization).
+
+1. Under **Import a tenant**, choose a tenant document file and select **Import**. A tenant document is the JSON object that `azure-double tenant import` takes, with `organization`, `users`, `groups`, `applications`, `servicePrincipals`, `appRoleAssignments`, and `oauth2PermissionGrants`. The page selects the tenant it imported.
+2. Choose a **Tenant**. Its panel shows the tenant's name, its ID, and how many resources of each kind it holds.
+3. Choose a **Collection**. The table lists its resources. Select **Edit** on a row, or **New** above the table, to open the editor below it.
+4. Change the fields and select **Save**. **Resource file** shows the JSON that Save sends, and **Command** shows the command that sends the same file.
+
+![Directory page in the light theme, showing the Users collection of the Contoso tenant, with callouts on the tenant picker, tenant panel, collection picker, New user button, and user table.](images/portal-directory-light-1280.png)
+
+1. **Tenant** chooses the tenant to manage.
+2. The tenant panel shows the tenant's name, ID, and resource counts, and **Delete tenant**.
+3. **Collection** chooses the kind of resource to list.
+4. **New user** opens an empty editor. Its label names the chosen collection's kind of resource.
+5. The table lists the collection's resources, each with an **Edit** button. In the Users table, each user principal name is also a link to the user's address.
+
+Every resource has an address that opens the page on it: `directory.html?tenant=<tenant>&collection=<collection>&id=<id>`, where `<collection>` is one of the names `azure-double tenant resource list` takes, such as `users`. Opening the address, from the Users table or from a bookmark, chooses that tenant and collection and opens the resource's editor; a user's editor starts with **Display name**, and **Save** sends the change. If the tenant doesn't hold a resource with that ID, the page says so and opens no editor.
+
+The editor changes these fields. It keeps everything else in the resource as it was, such as a user's `jobTitle`.
+
+| Collection | What the editor changes |
+|---|---|
+| Users | Display name, user principal name, mail nickname, member or guest, a guest's home tenant, whether the account is enabled, and the password. Leave **Password** empty to keep the current one. |
+| Groups | Display name, mail nickname, description, kind, and **Direct members**: users, groups, and service principals. A group can be a direct member of another group. Groups can share a display name, so each member choice also shows its ID. |
+| Applications | Display name, application (client) ID, supported account types, redirect URIs for the web, single-page applications, and mobile and desktop apps, one per line, and certificates. |
+| Service principals | Display name, application ID, whether it's enabled, and whether callers need an app role assignment. The editor lists the service principal's app roles. |
+| App role assignments | The principal, and the app role, chosen from each service principal's roles. |
+| Permission grants | The client, the resource, consent for all users or for one user, and the scopes, separated by spaces. |
+| Tenant settings | The tenant's display name and verified domains, one per line. |
+
+To add a certificate to an application, choose a PEM or DER certificate file under **Add a certificate**. The editor gives it a new key ID and shows it; **Save** uploads it, and Azure Double computes its thumbprint. A file that holds a private key is refused before anything is sent.
+
+**Resource file** shows a user's password as the tenant document holds it, so use only test passwords.
+
+**Delete** in the editor deletes the resource. Azure Double refuses to delete a resource that another one still refers to, such as a service principal with app role assignments, and the editor shows its message. **Delete tenant** deletes the tenant and everything in it. After either, **Undo** puts back what was deleted.
+
+### Faults
+
+The **Faults** page sets rules that make a listener answer the next matching requests with an error, so a test can check how an application backs off and retries. Without more, a rule makes the Microsoft Graph listener answer with 429 Too Many Requests and the body that [Microsoft Graph throttling](https://learn.microsoft.com/en-us/graph/throttling) documents. Add a `Retry-After` header with **Retry after (seconds)**.
+
+1. Under **Set a rule**, enter a **Name**, the **Path** to answer, such as `/v1.0/users/*`, and the **Requests to refuse**. To narrow the rule, choose a **Method** or enter a **Caller object ID**.
+2. To answer another service's requests, choose its **Service**. To answer with another error, enter an **Answer status** from 400 to 599. A rule for anything other than Microsoft Graph's 429 needs an **Answer body (JSON)**. **Answer headers (JSON)** adds headers, as a JSON object of names and text values.
+3. Select **Save rule**. The rule appears under **Rules**.
+
+![Faults page in the light theme with one rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
+
+1. **Set a rule** holds the rule's fields.
+2. **Command** shows the `azure-double fault set` command that saves the same rule.
+3. **Save rule** creates the rule, or replaces it when **Version (if-match)** is filled in.
+4. **Requests left** counts down as the listener refuses matching requests.
+
+Each refused request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
+
+The header field's command takes each header as `--header name=value`. See the note under [Management](#management).
+
+### Portal actions and their commands
+
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, and the request log's `<host>`, `<status>`, `<time>`, and `<count>` stand for the values the page fills in; the page shows the exact command.
+
+| Page | Portal action | Request | Command |
+|---|---|---|---|
+| Management | **Run** on an operation's form | The operation's request, as the **Management operations** table lists it | The command under **Command** |
+| Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count>` |
+| Directory | Open the page, or choose a **Tenant** | `GET /api/management/tenants`, then the collection lists in the next row | `azure-double tenant list`, then the next row's command |
+| Directory | Choose a **Collection** | `GET /api/management/tenants/{tenant}/{collection}`, for the chosen collection and for the users, groups, and service principals that the editors offer | `azure-double tenant resource list --tenant <tenant> --collection users` |
+| Directory | Open a resource's address, such as a user principal name link | `GET /api/management/tenants`, then `GET /api/management/tenants/{tenant}/{collection}` for the address's tenant and collection; the editor starts from the listed item | `azure-double tenant resource show --tenant <tenant> --collection users --id <id>` |
+| Directory | **Import** | `POST /api/management/tenants` | `azure-double tenant import --document tenant.json` |
+| Directory | **New**, then **Save** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json` |
+| Directory | **Edit**, then **Save** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` with `If-Match` | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json --if-match <version>` |
+| Directory | **Delete** in the editor | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` with `If-Match` | `azure-double tenant resource delete --tenant <tenant> --collection users --id <id> --if-match <version>` |
+| Directory | **Undo** after **Delete** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` with the deleted resource | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json` |
+| Directory | **Delete tenant** | `GET /api/management/tenants/{tenant}`, then `DELETE /api/management/tenants/{tenant}` with `If-Match` | `azure-double tenant show --tenant <tenant>`, then `azure-double tenant delete --tenant <tenant> --if-match <version>` |
+| Directory | **Undo** after **Delete tenant** | `POST /api/management/tenants` with the deleted tenant's document | `azure-double tenant import --document tenant.json` |
+| Faults | Open the page, or **Refresh** | `GET /api/management/faults` | `azure-double fault list` |
+| Faults | **Save rule** | `PUT /api/management/faults/{name}`, with `If-Match` when **Version (if-match)** is filled in | `azure-double fault set --name <name> --path '/v1.0/users/*' --count 3 --retry-after 2`, with `--if-match <version>` to replace a rule |
+| Faults | **Edit** | `GET /api/management/faults/{name}` | `azure-double fault show --name <name>` |
+| Faults | **Delete** | `GET /api/management/faults/{name}`, then `DELETE /api/management/faults/{name}` with `If-Match` | `azure-double fault show --name <name>`, then `azure-double fault delete --name <name> --if-match <version>` |
+
+The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses; `azure-double management reference --output json` prints the same listing. After a change, the page reads its lists again with the list requests above.
 
 ## Use the keyboard
 
