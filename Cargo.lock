@@ -326,6 +326,15 @@ name = "factory-plugin-checks"
 version = "0.1.0"
 
 [[package]]
+name = "factory-prompts-check"
+version = "0.1.0"
+dependencies = [
+ "boon",
+ "serde_json",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "factory-runner"
 version = "0.1.0"
 dependencies = [

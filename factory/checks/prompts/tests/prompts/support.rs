@@ -1,0 +1,217 @@
+//! A private copy of the repository files the check reads, the step fixtures, and CLI runs.
+use serde_json::Value;
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+/// The repository root, three levels above this crate.
+pub(crate) fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// Files the check and the runner read, relative to the repository root.
+const FILES: &[&str] = &[
+    "factory/workflows/service-build.yaml",
+    "factory/schemas/pack.schema.json",
+    "docs/design/ambient-conditions.md",
+];
+
+/// Directories copied whole, relative to the repository root.
+const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-build"];
+
+/// The workflow file, relative to the copy's root, as the production workflow names it.
+pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
+
+/// A step's passing fixture output.
+pub(crate) fn fixture(step: &str) -> Value {
+    let file = match step {
+        "references" => "inputs/references.json".to_owned(),
+        _ => format!("returned/{step}.json"),
+    };
+    let path = repo()
+        .join("factory/fixtures/prompts/service-build")
+        .join(file);
+    serde_json::from_slice(&fs::read(&path).unwrap()).unwrap()
+}
+
+/// The inputs each step's validation passes, in the production workflow's order.
+pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
+    match step {
+        "discover-behavior" => &["select-scope"],
+        "write-and-validate-scenarios" => &["references", "discover-behavior"],
+        "build-the-fake" | "check-and-repair" => &["write-and-validate-scenarios"],
+        "run-acceptance" => &["check-and-repair"],
+        "publish-results" => &["write-and-validate-scenarios", "run-acceptance"],
+        _ => &[],
+    }
+}
+
+/// The result of one `prompts` run.
+pub(crate) struct Checked {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+impl Checked {
+    /// Asserts the check failed with a defect line that starts with `prefix`.
+    pub(crate) fn names(&self, prefix: &str) {
+        assert_eq!(self.code, Some(1), "expected defects: {}", self.stderr);
+        assert!(
+            self.stderr.lines().any(|line| line.starts_with(prefix)),
+            "no defect starting `{prefix}` in:\n{}",
+            self.stderr
+        );
+    }
+
+    /// Asserts the check passed.
+    pub(crate) fn passes(&self, step: &str) {
+        assert_eq!(self.code, Some(0), "expected a pass: {}", self.stderr);
+        assert_eq!(
+            self.stdout,
+            format!("step `{step}` output passed its checks\n")
+        );
+    }
+}
+
+/// A private copy of the files under the system temporary directory, outside every repository.
+pub(crate) struct Tree {
+    pub(crate) root: PathBuf,
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Tree {
+    pub(crate) fn new(test: &str) -> Self {
+        let root = env::temp_dir().join(format!("factory-prompts-{test}-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let tree = Self { root };
+        for file in FILES {
+            let to = tree.work().join(file);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(repo().join(file), to).unwrap();
+        }
+        for dir in DIRS {
+            let to = tree.work().join(dir);
+            fs::create_dir_all(&to).unwrap();
+            for entry in fs::read_dir(repo().join(dir)).unwrap() {
+                let entry = entry.unwrap();
+                fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        }
+        for dir in ["files", "state", "bin"] {
+            fs::create_dir_all(tree.root.join(dir)).unwrap();
+        }
+        tree
+    }
+
+    /// The copy's root: the runner's working directory and the check's repository.
+    pub(crate) fn work(&self) -> PathBuf {
+        self.root.join("work")
+    }
+
+    /// Writes `value` as a JSON file outside the copy and returns its path.
+    pub(crate) fn write(&self, name: &str, value: &Value) -> PathBuf {
+        let path = self.root.join("files").join(format!("{name}.json"));
+        fs::write(&path, value.to_string()).unwrap();
+        path
+    }
+
+    /// `PATH` with this tree's `bin` directory, then the `prompts` binary's, first. Stand-ins
+    /// in `bin` come before anything built beside `prompts`.
+    pub(crate) fn path(&self) -> OsString {
+        let prompts = Path::new(env!("CARGO_BIN_EXE_prompts")).parent().unwrap();
+        let mut dirs = vec![self.root.join("bin"), prompts.to_path_buf()];
+        dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+        env::join_paths(dirs).unwrap()
+    }
+
+    /// Runs `prompts` in the copy with `args`.
+    pub(crate) fn prompts(&self, args: &[&str]) -> Checked {
+        let out = Command::new(env!("CARGO_BIN_EXE_prompts"))
+            .args(args)
+            .current_dir(self.work())
+            .env("PATH", self.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        checked(&out)
+    }
+
+    /// Checks `output` as `step`'s output, with `inputs` replacing the step's fixture inputs.
+    pub(crate) fn check_with(
+        &self,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+    ) -> Checked {
+        let output = self.write(step, output);
+        let mut paths = Vec::new();
+        for name in inputs_of(step) {
+            let value = inputs
+                .iter()
+                .find(|(given, _)| given == name)
+                .map_or_else(|| fixture(name), |(_, value)| (*value).clone());
+            paths.push((*name, self.write(&format!("input-{name}"), &value)));
+        }
+        let mut args = vec![
+            "--workflow",
+            WORKFLOW,
+            "--step",
+            step,
+            "--output",
+            output.to_str().unwrap(),
+        ];
+        for (name, path) in &paths {
+            args.extend(["--input", name, path.to_str().unwrap()]);
+        }
+        self.prompts(&args)
+    }
+
+    /// Checks `output` as `step`'s output with the step's fixture inputs.
+    pub(crate) fn check(&self, step: &str, output: &Value) -> Checked {
+        self.check_with(step, output, &[])
+    }
+}
+
+/// Splits a finished process into its exit code and text.
+pub(crate) fn checked(out: &Output) -> Checked {
+    Checked {
+        code: out.status.code(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// The references input with one authorized reference run, not yet run, covering `case`.
+pub(crate) fn authorized(case: &str) -> Value {
+    let mut references = fixture("references");
+    references["authorizations"] = serde_json::json!([{
+        "id": "rg-reference-1",
+        "authorized_by": "A maintainer, in the build's planning record.",
+        "target": "A test subscription",
+        "spending": 1,
+        "cases": [case]
+    }]);
+    references
+}
+
+/// The scenario entry with `id` in a scenarios output.
+pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value {
+    scenarios["scenarios"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["case"]["id"] == id || entry["id"] == id)
+        .unwrap()
+}

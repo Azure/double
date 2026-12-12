@@ -1,10 +1,10 @@
 {
-  "image": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1",
+  "product": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1",
   "clients": [
     {
-      "language": "Python",
-      "package": "azure-mgmt-resource",
-      "version": "23.1.1"
+      "name": "python",
+      "image": "sha256:2b7e0c4a9d1f6e3b8a5c0d7f2e9b4a1c6d3f8e0b5a2c7d4f9e1b6a3c8d0f5e27",
+      "versions": { "azure-mgmt-resource": "23.1.1" }
     }
   ],
   "required": 5,
@@ -12,31 +12,15 @@
   "failed": 0,
   "skipped": 0,
   "errors": 0,
-  "cases": [
-    {
-      "id": "rg-create-or-update",
-      "outcome": "passed",
-      "artifact": "runs/acceptance/rg-create-or-update.json"
-    },
-    {
-      "id": "rg-check-existence-absent",
-      "outcome": "passed",
-      "artifact": "runs/acceptance/rg-check-existence-absent.json"
-    },
-    {
-      "id": "rg-check-existence-present",
-      "outcome": "passed",
-      "artifact": "runs/acceptance/rg-check-existence-present.json"
-    },
-    {
-      "id": "rg-list-follows-next-link",
-      "outcome": "passed",
-      "artifact": "runs/acceptance/rg-list-follows-next-link.json"
-    },
-    {
-      "id": "rg-delete",
-      "outcome": "passed",
-      "artifact": "runs/acceptance/rg-delete.json"
-    }
-  ]
+  "missing": 0,
+  "excluded": 0,
+  "scenarios": [
+    { "id": "rg-create-or-update", "outcome": "passed", "detail": "" },
+    { "id": "rg-check-existence-absent", "outcome": "passed", "detail": "" },
+    { "id": "rg-check-existence-present", "outcome": "passed", "detail": "" },
+    { "id": "rg-list-follows-next-link", "outcome": "passed", "detail": "" },
+    { "id": "rg-delete", "outcome": "passed", "detail": "" }
+  ],
+  "accepted": true,
+  "reasons": []
 }

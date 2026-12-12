@@ -37,7 +37,17 @@ For each pinned client in `{input:select-scope}`:
 - Authentication: token acquisition (authority, tenant, scopes or resource, flow, cache behavior, and refresh) and challenges (`WWW-Authenticate` responses, claims challenges, continuous access evaluation, and the client's retry on a challenge). Cite both the protocol documentation and the client source.
 - Also record errors (envelope shape and codes the client maps to typed errors), retries (status codes, `Retry-After`, and limits), and polling (`Azure-AsyncOperation`, `Location`, terminal states). Each finding lists its sources.
 
-## 5. List every ambient condition
+## 5. Trace each chosen experience
+
+`{input:select-scope}` lists the experiences users will test and the choice made for each. For every experience whose choice is `emulate`, `local-runtime`, or `review-surface`, record in `experiences` the same `experience` text and the findings that show what a user observes. Each finding lists its sources.
+
+- `emulate`: the requests, responses, and state the surface exposes, from the contract and the client source.
+- `local-runtime`: what the double still owns around the runtime, such as the values the runtime reads from the platform and the endpoints it calls.
+- `review-surface`: what the side effect contains, so the double can record it for review where the portal, the CLI, and the API show it.
+
+For example, an Azure App Service build that emulates `az webapp deploy` records that the Azure CLI posts the zip package to the Kudu endpoint `https://<app>.scm.azurewebsites.net/api/publish?type=zip`, cites the CLI source at its release tag that builds the request, and cites [Deploy files to App Service](https://learn.microsoft.com/azure/app-service/deploy-zip) and the [Kudu REST API](https://github.com/projectkudu/kudu/wiki/REST-API). An application on the local runtime that reads `IDENTITY_ENDPOINT` records the request and response shape from the [managed identity REST endpoint reference](https://learn.microsoft.com/azure/app-service/overview-managed-identity#rest-endpoint-reference).
+
+## 6. List every ambient condition
 
 `docs/design/ambient-conditions.md` defines the conditions that change what a client observes. For each one, record its effect on the selected operations, or exactly `no effect found`, and the sources you checked:
 
@@ -51,7 +61,7 @@ For each pinned client in `{input:select-scope}`:
 - `device-state`: enrollment and compliance
 - `injected-signals`: timestamped metric samples
 
-## 6. Record gaps
+## 7. Record gaps
 
 List each question the sources don't settle in `gaps`, such as a response the specification omits, sources that disagree, or a recording that doesn't match the pinned versions.
 
@@ -61,4 +71,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `ambient`, and `gaps`.
+Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, and `gaps`. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.

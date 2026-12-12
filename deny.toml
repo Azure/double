@@ -19,7 +19,7 @@ yanked = "deny"
 [licenses]
 # A crate passes when its license expression is satisfied by these licenses.
 allow = [
-    # The workspace's own license. Every dependency offers it, alone or as one
+    # The workspace's own license. Most dependencies offer it, alone or as one
     # choice in an OR expression.
     "MIT",
     # Offered with MIT by serde, serde_json, toml, and most other dependencies.
@@ -31,6 +31,10 @@ allow = [
     # Required by foldhash, the default hasher of hashbrown, which the factory
     # runner's YAML reader, yaml-rust2, uses through hashlink.
     "Zlib",
+    # Required by borrow-or-share, which boon, the JSON Schema validator of the
+    # factory's prompts check, uses through fluent-uri. MIT-0 is MIT without the
+    # condition to include the copyright and permission notice in copies.
+    "MIT-0",
 ]
 
 [bans]

@@ -17,6 +17,26 @@ You are Sage. This step records the build's checked results for the caller. It r
 3. For each scenario, record whether it is required, its acceptance outcome (`open` when it wasn't run), its evidence level (`implemented` or `released-client passed`; `reference-compared` only with an Azure reference result), and whether it is Azure-validated.
 4. List every scenario whose Azure validation is open in `azure_validated_open`. Report open validation as open; never describe a scenario locked from the contract as validated against Azure.
 5. List excluded cases with reasons, and every gap: open cases, missing recordings, and unresolved client paths. Set `gap` to `true` when the caller still needs evidence or input before the change is complete.
+6. Write the pull request draft in `pull_request`: a `title` that says what the change adds, and a `body` that a reviewer can read without the run record:
+   - What the change adds, and why the service needs it.
+   - Each unfamiliar term, explained where it first appears.
+   - What the change establishes and what it doesn't: the evidence level of the scenarios, the Azure validation that remains open, and the gaps.
+   - The exact verification commands with their results, including the acceptance counts from `{input:run-acceptance}`.
+   - The base it builds on, `{input:target-base}`.
+
+   Don't add a `## Workflow run` section. When the run ends, the operator appends the runner's summary there: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
+
+## After the run ends
+
+These commands belong to the operator, not to this step. The operator records each action taken after the run ended, then appends the summary and checks the draft:
+
+```console
+runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <sha>
+runner summary --state <dir> --run <id>
+prompts --pull-request <draft> --state <dir> --run <id>
+```
+
+`prompts --pull-request` exits 0 only when the draft's `## Workflow run` section is the runner's current summary of that run.
 
 ## Credentials
 
@@ -24,4 +44,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/service-result.schema.json`.
+Return one JSON object that matches `factory/workflows/schemas/service-result.schema.json`, including `pull_request`.
