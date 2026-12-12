@@ -1,7 +1,7 @@
 //! Runs `start` with HTTPS origins in an executable that adds the example provider. It checks
 //! that each HTTPS listener reports the origin it's bound to, completes a TLS handshake with the
-//! certificate chosen by the server name the client sends, and serves the same routes it serves
-//! over plain HTTP.
+//! certificate chosen by the server name the client sends, serves the same routes it serves over
+//! plain HTTP, and answers with a fault rule the way a plain listener does.
 //!
 //! The clients are rustls clients that trust only the root a test names: the installation root
 //! that `azure-double certificate export` prints, or an operator's own root for explicit
@@ -28,6 +28,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
+const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
 const GRAPH: &str = "graph.localhost";
@@ -132,6 +133,84 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
         !answer.starts_with(b"HTTP/"),
         "an HTTPS listener doesn't answer plain HTTP: {answer:?}"
     );
+}
+
+/// A fault rule answers on an HTTPS listener the way it does on a plain one: before the route,
+/// over TLS, until its count runs out. The rule names the listener's host, not its transport.
+#[test]
+fn a_fault_rule_answers_over_https() {
+    let state = Scratch::new("fault-rule");
+    let Some(server) = Server::start_https_with(
+        FAULT_BIN,
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let endpoints = &server.ready["endpoints"];
+    let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
+    let portal = endpoints["portal"].as_str().expect("an origin");
+    // Microsoft documents IMDS's 410 without a body, so this body is the test's own.
+    let body = r#"{"error":"updating","error_description":"IMDS is going through updates."}"#;
+    let output = Command::new(FAULT_BIN)
+        .args([
+            "fault",
+            "set",
+            "--name",
+            "imds",
+            "--host",
+            "resourceManager",
+            "--path",
+            "/metadata/identity/oauth2/token",
+            "--status",
+            "410",
+            "--body",
+            body,
+            "--count",
+            "1",
+            "--portal",
+            portal,
+        ])
+        .env("XDG_STATE_HOME", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let trusts_root = client(&[&export_root(&state)]);
+    let host = format!("localhost:{resource_manager}");
+    let path = "/metadata/identity/oauth2/token?api-version=2018-02-01";
+    let (status, head, answer) =
+        https_request(&trusts_root, resource_manager, "localhost", &host, path)
+            .expect("the Resource Manager listener answers over TLS");
+    assert_eq!(status, 410, "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    let answer: Value = serde_json::from_slice(&answer).expect("the body is JSON");
+    assert_eq!(answer, serde_json::from_str::<Value>(body).expect("JSON"));
+
+    let (status, head, answer) =
+        https_request(&trusts_root, resource_manager, "localhost", &host, path)
+            .expect("the Resource Manager listener answers over TLS");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(answer, b"example token");
 }
 
 /// Explicit certificates for local DNS names take precedence by server name. A client reaching
@@ -322,20 +401,24 @@ struct Server {
 }
 
 impl Server {
-    /// Starts a server whose options ask for HTTPS, as [`Server::start`] does, on a system where
+    /// Starts a server whose options ask for HTTPS on a system where
     /// Azure Double serves HTTPS. Elsewhere it checks the documented refusal with
     /// [`refuses_https`] and returns `None`, so the test ends having checked what `start` does
     /// there.
     fn start_https(state: &Scratch, args: &[&str]) -> Option<Self> {
-        if refuses_https(state, args) {
+        Self::start_https_with(BIN, state, args)
+    }
+
+    fn start_https_with(bin: &str, state: &Scratch, args: &[&str]) -> Option<Self> {
+        if refuses_https(bin, state, args) {
             None
         } else {
-            Some(Self::start(state, args))
+            Some(Self::start_with(bin, state, args))
         }
     }
 
-    fn start(state: &Scratch, args: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
+    fn start_with(bin: &str, state: &Scratch, args: &[&str]) -> Self {
+        let mut child = Command::new(bin)
             .args(args)
             .env("XDG_STATE_HOME", state.path())
             .stdin(Stdio::null())
@@ -382,13 +465,13 @@ impl Drop for Server {
 /// Unix system this returns `false` without running anything. Elsewhere it runs `start`, checks
 /// that refusal, that standard output is empty, and that the state directory is as it was, then
 /// returns `true`.
-fn refuses_https(state: &Scratch, args: &[&str]) -> bool {
+fn refuses_https(bin: &str, state: &Scratch, args: &[&str]) -> bool {
     if cfg!(unix) {
         return false;
     }
     let root = state.path().join("azure-double");
     let root_existed = root.exists();
-    let mut child = Command::new(BIN)
+    let mut child = Command::new(bin)
         .args(args)
         .env("XDG_STATE_HOME", state.path())
         .stdin(Stdio::null())

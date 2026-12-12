@@ -178,6 +178,39 @@ pub enum Host {
     KeyVault,
 }
 
+impl Host {
+    /// Every host, in the order `azure-double start` lists their endpoints.
+    pub const ALL: &'static [Self] = &[
+        Self::Portal,
+        Self::ResourceManager,
+        Self::Authority,
+        Self::Graph,
+        Self::KeyVault,
+    ];
+
+    /// The host's name, as `azure-double start --output json` names its endpoint and as
+    /// management input names the host, such as `resourceManager`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Portal => "portal",
+            Self::ResourceManager => "resourceManager",
+            Self::Authority => "authority",
+            Self::Graph => "graph",
+            Self::KeyVault => "keyVault",
+        }
+    }
+
+    /// The host that [`Host::name`] names `name`, ignoring ASCII letter case, or `None`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|host| host.name().eq_ignore_ascii_case(name))
+    }
+}
+
 /// The origin at which each running host is reached, such as `http://127.0.0.1:7401/`.
 ///
 /// Azure services put their own and each other's addresses in responses: a sign-in authority

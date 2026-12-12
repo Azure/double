@@ -36,8 +36,6 @@ struct Service {
     /// The port the listener uses without its option. The defaults are fixed, so a cloud
     /// registered with the Azure CLI keeps working each time Azure Double starts.
     port: u16,
-    /// The endpoint's name in `--output json`.
-    key: &'static str,
 }
 
 /// The listeners `start` runs, in the order it reports them.
@@ -49,7 +47,6 @@ const SERVICES: [Service; 5] = [
         option: "--portal-port",
         origin: None,
         port: 7400,
-        key: "portal",
     },
     Service {
         host: Host::ResourceManager,
@@ -58,7 +55,6 @@ const SERVICES: [Service; 5] = [
         option: "--resource-manager-port",
         origin: Some("--resource-manager-origin"),
         port: 7401,
-        key: "resourceManager",
     },
     Service {
         host: Host::Authority,
@@ -67,7 +63,6 @@ const SERVICES: [Service; 5] = [
         option: "--authority-port",
         origin: Some("--authority-origin"),
         port: 7402,
-        key: "authority",
     },
     Service {
         host: Host::Graph,
@@ -76,7 +71,6 @@ const SERVICES: [Service; 5] = [
         option: "--graph-port",
         origin: Some("--graph-origin"),
         port: 7403,
-        key: "graph",
     },
     Service {
         host: Host::KeyVault,
@@ -85,7 +79,6 @@ const SERVICES: [Service; 5] = [
         option: "--key-vault-port",
         origin: Some("--key-vault-origin"),
         port: 7404,
-        key: "keyVault",
     },
 ];
 
@@ -565,7 +558,7 @@ fn ready_json(origins: &Origins) -> String {
         .iter()
         .map(|service| {
             (
-                service.key.to_owned(),
+                service.host.name().to_owned(),
                 Value::from(endpoint(origins, service.host)),
             )
         })
