@@ -72,6 +72,15 @@ cargo test --locked -p azure-double --features trust-store --test trust_store --
 
 Each target reports how many tests passed: 2 for `certificate_env_curl`, 1 for `certificate_env_dotnet`, and 4 for `trust_store`.
 
+The [`hosts_file`](crates/azure-double-provider-example/tests/hosts_file.rs) test checks the [one-time setup for public host names](docs/cli.md#reach-azure-double-at-public-host-names) on Linux. It builds only with the `hosts-file` feature of `azure-double-provider-example`. As root, it runs `azure-double hosts apply` and `remove`, and as an account with no privileges, it starts Azure Double on port 443 and runs a plain `curl` against `login.microsoftonline.com`, `graph.microsoft.com`, and a vault's name. It shows that the setup lets that account listen on port 443, that each name reaches its listener only while the block is in place, that a new vault's name follows a second `apply`, that after an upgrade replaces the program `show` plans the permission again, an `apply` by that account on a hosts file it owns writes the entries and names the command that gives the permission, and `apply` as root gives it while Azure Double runs, and that `remove` restores `/etc/hosts` byte for byte and takes the permission away. It changes `/etc/hosts`, the system trust store, and a program file's capabilities, so it refuses to run outside a container or as a user other than root. It needs `curl`, `getcap` and `setcap`, and `update-ca-certificates` or `update-ca-trust`. Run it in a container with the network off and with ports below 1024 kept for privileged programs, the Linux default that some container engines change:
+
+```shell
+podman run --network none --sysctl net.ipv4.ip_unprivileged_port_start=1024 ...
+cargo test --locked -p azure-double-provider-example --features hosts-file --test hosts_file -- --test-threads=1
+```
+
+The target reports `test result: ok. 1 passed`.
+
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
 
 The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
