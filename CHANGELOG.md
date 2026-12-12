@@ -70,6 +70,7 @@ These changes are waiting for the next release.
 - The service build ends by writing the service's page under `docs/services/`, with a coverage matrix that `prompts --coverage-matrix` generates and Portal screenshots in light and dark themes. ([#86](https://github.com/Azure/double/pull/86) by [@nihaue](https://github.com/nihaue))
 - A service-build run that finished without a service page gets one from a one-step docs run, `service-docs.yaml`, that reads the run's accepted outputs. ([#105](https://github.com/Azure/double/pull/105) by [@nihaue](https://github.com/nihaue))
 - A service-build run in progress takes newer prompts and checks: `runner pin` records the newer check programs, `runner revalidate` checks the passed steps again, and the run keeps its workflow and contract. ([#106](https://github.com/Azure/double/pull/106) by [@nihaue](https://github.com/nihaue))
+- A service-build run records an operation or a request that another emulated service provides, instead of implementing it. The service registry, `docs/services/services.yaml`, names the services a run can point to. ([#83](https://github.com/Azure/double/pull/83) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
