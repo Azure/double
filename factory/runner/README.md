@@ -2,6 +2,8 @@
 
 The `runner` executable checks a factory workflow definition before any of its steps run, as [Workflow execution](../../docs/design/factory.md#workflow-execution) describes.
 
+If an option is not defined for the selected command, the runner prints that command's usage to standard error and exits with status `2`. Missing or extra arguments also produce this result. These invocations print nothing to standard output and leave run state unchanged.
+
 ## Validate a workflow definition
 
 The `runner` executable checks a workflow definition before any of its steps run. The runner decides each transition from check results, so the definition itself must bound every step and route every way to completion through the required checks ([Workflow execution](../../docs/design/factory.md#workflow-execution)). A definition is a YAML file that names the workflow, lists the inputs its caller supplies, names the checks every completed run passes, and gives the start step and the steps. The [workflow schema](src/schema/workflow.schema.json) describes the format. The [service build fixture](tests/fixtures/service-build.yaml) expresses [Build one service](../../docs/design/workflows/service-build.md) in it.
@@ -29,7 +31,7 @@ $ echo $?
 0
 ```
 
-An invalid definition exits with status `1` and writes every finding to standard error, each prefixed with the file name. A missing or extra argument prints the usage line and exits with status `2`. The validator reports:
+An invalid definition exits with status `1` and writes every finding to standard error, each prefixed with the file name. The validator reports:
 
 - A file that isn't exactly one YAML document, a key that appears twice in the same mapping, an anchor or alias, and a key that isn't a string.
 - A null or empty value, and a number that isn't a whole number in the signed 64-bit range. No field accepts null or a fraction. A float that equals a whole number, such as `2.0`, counts as that number.

@@ -11,103 +11,178 @@ mod validate;
 
 use run::machine::Run;
 use std::{
-    env,
+    env, fmt,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: runner validate --workflow <file>
-       runner start --state <dir> --run <id> --workflow <file> [--input <name>=<file>]...
-       runner supply --state <dir> --run <id> --input <name>=<file>
-       runner status --state <dir> --run <id>";
+#[derive(Clone, Copy, Debug)]
+struct FlagSpec {
+    name: &'static str,
+    value: &'static str,
+    optional_repeated: bool,
+}
+
+impl FlagSpec {
+    const fn required(name: &'static str, value: &'static str) -> Self {
+        Self {
+            name,
+            value,
+            optional_repeated: false,
+        }
+    }
+}
+
+const STATE: FlagSpec = FlagSpec::required("--state", "<dir>");
+const RUN: FlagSpec = FlagSpec::required("--run", "<id>");
+const WORKFLOW: FlagSpec = FlagSpec::required("--workflow", "<file>");
+const INPUT: FlagSpec = FlagSpec::required("--input", "<name>=<file>");
+
+#[derive(Debug)]
+struct Command {
+    name: &'static str,
+    options: &'static [FlagSpec],
+    execute: fn(&Flags<'_>) -> Result<String, String>,
+}
+
+const COMMANDS: &[Command] = &[
+    Command {
+        name: "validate",
+        options: &[WORKFLOW],
+        execute: validate_workflow,
+    },
+    Command {
+        name: "start",
+        options: &[
+            STATE,
+            RUN,
+            WORKFLOW,
+            FlagSpec {
+                optional_repeated: true,
+                ..INPUT
+            },
+        ],
+        execute: start,
+    },
+    Command {
+        name: "supply",
+        options: &[STATE, RUN, INPUT],
+        execute: supply,
+    },
+    Command {
+        name: "status",
+        options: &[STATE, RUN],
+        execute: status,
+    },
+];
+
+impl fmt::Display for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "runner {}", self.name)?;
+        for option in self.options {
+            let FlagSpec { name, value, .. } = option;
+            if option.optional_repeated {
+                write!(f, " [{name} {value}]...")?;
+            } else {
+                write!(f, " {name} {value}")?;
+            }
+        }
+        Ok(())
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if let [command, flag, path] = args.as_slice()
-        && command == "validate"
-        && flag == "--workflow"
-    {
-        return match validate::validate(Path::new(path)) {
-            Ok(summary) => report(&mut io::stdout().lock(), &[summary], 0),
-            Err(findings) => report(&mut io::stderr().lock(), &prefixed(path, findings), 1),
-        };
-    }
-    let Some((command, flags)) = args.split_first().and_then(|(command, rest)| {
-        let flags = Flags::parse(rest)?;
-        Some((command.as_str(), flags))
+    let Some((command, rest)) = args.split_first().and_then(|(name, rest)| {
+        let command = COMMANDS.iter().find(|command| command.name == name)?;
+        Some((command, rest))
     }) else {
-        return report(&mut io::stderr().lock(), &[USAGE.to_owned()], 2);
+        let usage = COMMANDS
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n       ");
+        return report(&mut io::stderr().lock(), &format!("usage: {usage}"), 2);
     };
-    match execute(command, &flags) {
-        Ok(Some(line)) => report(&mut io::stdout().lock(), &[line], 0),
-        Ok(None) => report(&mut io::stderr().lock(), &[USAGE.to_owned()], 2),
-        Err(error) => report(&mut io::stderr().lock(), &[error], 1),
+    let Some(flags) = Flags::parse(rest, command.options) else {
+        return report(&mut io::stderr().lock(), &format!("usage: {command}"), 2);
+    };
+    match (command.execute)(&flags) {
+        Ok(line) => report(&mut io::stdout().lock(), &line, 0),
+        Err(error) => report(&mut io::stderr().lock(), &error, 1),
     }
 }
 
-/// Runs one record command. `Ok(None)` means the command or its flags were not recognized.
-fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
-    let (Some(state), Some(id)) = (flags.one("--state"), flags.one("--run")) else {
-        return Ok(None);
-    };
-    let state = Path::new(state);
-    let line = match command {
-        "start" => {
-            let Some(workflow) = flags.one("--workflow") else {
-                return Ok(None);
-            };
-            let inputs = flags
-                .all("--input")
-                .map(pair)
-                .collect::<Result<Vec<_>, _>>()?;
-            let run = Run::start(state, id, Path::new(workflow), &inputs)?;
-            format!("run `{id}` started at step `{}`", run.record.current)
-        }
-        "supply" => {
-            let Some(input) = flags.one("--input") else {
-                return Ok(None);
-            };
-            let (name, file) = pair(input)?;
-            let changed = Run::open(state, id)?.supply(&name, &file)?;
-            let effect = if changed { "changed" } else { "is unchanged" };
-            format!("input `{name}` {effect}")
-        }
-        "status" => serde_json::to_string_pretty(&Run::open(state, id)?.record)
-            .map_err(|error| error.to_string())?,
-        _ => return Ok(None),
-    };
-    Ok(Some(line))
+fn validate_workflow(flags: &Flags<'_>) -> Result<String, String> {
+    let path = flags.one(WORKFLOW);
+    validate::validate(Path::new(path)).map_err(|findings| {
+        findings
+            .into_iter()
+            .map(|finding| format!("{path}: {finding}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
-/// Flag and value pairs. Every flag takes one value; only `--input` may repeat.
+fn start(flags: &Flags<'_>) -> Result<String, String> {
+    let state = Path::new(flags.one(STATE));
+    let id = flags.one(RUN);
+    let workflow = Path::new(flags.one(WORKFLOW));
+    let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
+    let run = Run::start(state, id, workflow, &inputs)?;
+    Ok(format!(
+        "run `{id}` started at step `{}`",
+        run.record.current
+    ))
+}
+
+fn supply(flags: &Flags<'_>) -> Result<String, String> {
+    let (name, file) = pair(flags.one(INPUT))?;
+    let changed = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?.supply(&name, &file)?;
+    let effect = if changed { "changed" } else { "is unchanged" };
+    Ok(format!("input `{name}` {effect}"))
+}
+
+fn status(flags: &Flags<'_>) -> Result<String, String> {
+    let run = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?;
+    serde_json::to_string_pretty(&run.record).map_err(|error| error.to_string())
+}
+
+/// Flag and value pairs admitted by the command.
 #[derive(Debug)]
-struct Flags(Vec<(String, String)>);
+struct Flags<'a>(Vec<(&'static str, &'a str)>);
 
-impl Flags {
-    fn parse(args: &[String]) -> Option<Self> {
-        let pairs: Vec<(String, String)> = args
-            .chunks(2)
-            .map(|pair| match pair {
-                [flag, value] if flag.starts_with("--") => Some((flag.clone(), value.clone())),
-                _ => None,
+impl<'a> Flags<'a> {
+    fn parse(args: &'a [String], options: &[FlagSpec]) -> Option<Self> {
+        let mut pairs = Vec::new();
+        for pair in args.chunks(2) {
+            let [name, value] = pair else {
+                return None;
+            };
+            let option = options.iter().find(|option| option.name == name)?;
+            if !option.optional_repeated && pairs.iter().any(|(name, _)| *name == option.name) {
+                return None;
+            }
+            pairs.push((option.name, value.as_str()));
+        }
+        options
+            .iter()
+            .all(|option| {
+                option.optional_repeated || pairs.iter().any(|(name, _)| *name == option.name)
             })
-            .collect::<Option<_>>()?;
-        let repeated = pairs.iter().enumerate().any(|(index, (flag, _))| {
-            flag != "--input" && pairs[..index].iter().any(|(earlier, _)| earlier == flag)
-        });
-        (!repeated).then_some(Self(pairs))
+            .then_some(Self(pairs))
     }
 
-    fn one(&self, flag: &str) -> Option<&str> {
-        self.all(flag).next()
+    fn one(&self, option: FlagSpec) -> &str {
+        self.all(option).next().expect("parsed required option")
     }
 
-    fn all(&self, flag: &str) -> impl Iterator<Item = &str> {
+    fn all(&self, option: FlagSpec) -> impl Iterator<Item = &str> {
         self.0
             .iter()
-            .filter(move |(name, _)| name == flag)
-            .map(|(_, value)| value.as_str())
+            .filter(move |(name, _)| *name == option.name)
+            .map(|(_, value)| *value)
     }
 }
 
@@ -117,18 +192,9 @@ fn pair(text: &str) -> Result<(String, PathBuf), String> {
         .ok_or_else(|| format!("`{text}` is not of the form <name>=<file>"))
 }
 
-fn prefixed(path: &str, findings: Vec<String>) -> Vec<String> {
-    findings
-        .into_iter()
-        .map(|finding| format!("{path}: {finding}"))
-        .collect()
-}
-
-fn report(out: &mut impl Write, lines: &[String], status: u8) -> ExitCode {
-    for line in lines {
-        if writeln!(out, "{line}").is_err() {
-            return ExitCode::FAILURE;
-        }
+fn report(out: &mut impl Write, text: &str, status: u8) -> ExitCode {
+    if writeln!(out, "{text}").is_err() {
+        return ExitCode::FAILURE;
     }
     ExitCode::from(status)
 }
