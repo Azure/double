@@ -7,6 +7,7 @@ use azure_double_provider::Provider;
 
 mod banner;
 mod cli;
+mod management;
 mod server;
 
 /// Runs the `azure-double` command line with the arguments of this process and returns its exit

@@ -1,6 +1,6 @@
 //! Azure Double's server. It runs one plain-HTTP listener on the loopback address for each host
-//! it's given, and serves the portal and every provider's routes on them until a stop request,
-//! such as Ctrl+C, arrives.
+//! it's given, and serves the portal, the management API, and every provider's routes on them until
+//! a stop request, such as Ctrl+C, arrives.
 
 use std::convert::Infallible;
 use std::future;
@@ -21,6 +21,7 @@ use tokio::runtime;
 use tokio::time;
 
 mod assets;
+mod manage;
 mod respond;
 mod routes;
 mod stop;
@@ -28,6 +29,8 @@ mod stop;
 use respond::Served;
 use routes::Routes;
 use stop::Stop;
+
+use crate::management::Catalog;
 
 /// Open connections get this long to finish after a stop request. The server then exits anyway,
 /// so it stops promptly even when a browser holds a connection open.
@@ -56,7 +59,8 @@ impl From<io::Error> for Failure {
     }
 }
 
-/// Serves the providers' routes, and the portal on [`Host::Portal`], on one listener for each
+/// Serves the providers' routes, and the portal and the management operations in `catalog` on
+/// [`Host::Portal`], on one listener for each
 /// `(host, port)` in `listeners`, all on `127.0.0.1`, until a stop request arrives. Port 0 lets
 /// the operating system pick a free port.
 ///
@@ -66,14 +70,15 @@ impl From<io::Error> for Failure {
 /// receives the same origins.
 pub(crate) fn run(
     listeners: &[(Host, u16)],
-    providers: Vec<Box<dyn Provider>>,
+    providers: &[Arc<dyn Provider>],
+    catalog: Catalog,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(listeners, providers, ready))
+        .block_on(serve(listeners, providers, catalog, ready))
 }
 
 /// A bound listener and the host it serves.
@@ -84,7 +89,8 @@ struct Bound {
 
 async fn serve(
     listeners: &[(Host, u16)],
-    providers: Vec<Box<dyn Provider>>,
+    providers: &[Arc<dyn Provider>],
+    catalog: Catalog,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let mut bound = Vec::with_capacity(listeners.len());
@@ -99,7 +105,11 @@ async fn serve(
     for listener in &bound {
         origins.push((listener.host, origin(listener.socket.local_addr()?.port())));
     }
-    let served = Arc::new(Served::new(Routes::new(providers), Origins::new(origins)));
+    let served = Arc::new(Served::new(
+        Routes::new(providers),
+        catalog,
+        Origins::new(origins),
+    ));
     ready(served.origins())?;
 
     let connections = GracefulShutdown::new();

@@ -3,9 +3,11 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_provider::{Host, Provider, usage_error};
 
+use crate::management::Catalog;
 use crate::server::{self, Failure};
 
 const HELP: &str = "\
@@ -26,10 +28,11 @@ const HELP_COMMAND: &str = "azure-double portal --help";
 
 pub(super) fn run(
     mut args: impl Iterator<Item = OsString>,
-    providers: Vec<Box<dyn Provider>>,
+    providers: &[Arc<dyn Provider>],
+    catalog: Catalog,
 ) -> io::Result<ExitCode> {
     match args.next() {
-        Some(command) if command == "start" => return start(args, providers),
+        Some(command) if command == "start" => return start(args, providers, catalog),
         Some(flag) if flag != "--help" => {
             return usage_error("Unknown portal command or option", &flag, HELP_COMMAND);
         }
@@ -48,7 +51,8 @@ fn help() -> io::Result<ExitCode> {
 
 fn start(
     mut args: impl Iterator<Item = OsString>,
-    providers: Vec<Box<dyn Provider>>,
+    providers: &[Arc<dyn Provider>],
+    catalog: Catalog,
 ) -> io::Result<ExitCode> {
     let mut port = 0;
     let mut json = false;
@@ -74,7 +78,7 @@ fn start(
         }
     }
 
-    let reported = server::run(&[(Host::Portal, port)], providers, |origins| {
+    let reported = server::run(&[(Host::Portal, port)], providers, catalog, |origins| {
         let url = origins.get(Host::Portal).unwrap_or_default();
         let line = if json {
             format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
