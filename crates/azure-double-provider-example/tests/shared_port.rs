@@ -8,17 +8,20 @@
 //!
 //! The operator's own root certifies the Microsoft names, as the acceptance harness's does.
 
-use std::io;
-use std::net::TcpListener;
+use std::io::{self, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 
-use rustls::ClientConfig;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use serde_json::{Value, json};
 
 #[path = "support/https.rs"]
 mod support;
 
-use support::{OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request};
+use support::{
+    HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
+};
 
 const GRAPH: &str = "graph.microsoft.com";
 const VAULTS: &str = "*.vault.azure.net";
@@ -248,6 +251,40 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
         let refused = https_request(&client, port, name, name, "/example/v1.0/host");
         assert!(refused.is_err(), "{name}: {refused:?}");
     }
+}
+
+/// A client that waits for `100 Continue` before it sends a body gets the 421 instead, so it never
+/// sends a body that no service reads.
+#[test]
+fn a_misdirected_request_gets_421_before_its_body_is_sent() {
+    let Shared {
+        server: _server,
+        port,
+        client,
+        _state,
+        ..
+    } = start_shared("shared-port-misdirected-continue");
+
+    let name = ServerName::try_from(GRAPH).expect("a server name");
+    let connection = ClientConnection::new(client, name).expect("a client connection");
+    let socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    socket
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let mut stream = StreamOwned::new(connection, socket);
+    // The certificate covers Microsoft Graph, not the vault the request names.
+    let head = "PUT /example/v1.0/echo HTTP/1.1\r\nHost: contoso-kv.vault.azure.net\r\n\
+                Content-Length: 1024\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n";
+    stream.write_all(head.as_bytes()).expect("the head is sent");
+    let mut status_line = [0; 12];
+    stream
+        .read_exact(&mut status_line)
+        .expect("the listener answers before the body");
+    assert_eq!(
+        String::from_utf8_lossy(&status_line),
+        "HTTP/1.1 421",
+        "the listener asked for the body of a request it refuses"
+    );
 }
 
 /// The path and query of MSAL.NET's instance discovery request.

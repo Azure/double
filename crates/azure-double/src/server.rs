@@ -33,7 +33,7 @@ mod respond;
 mod routes;
 mod stop;
 
-use hosts::{choose, normalize, target_name};
+use hosts::{choose, normalize, refused_by, target_name};
 pub(crate) use respond::BODY_LIMIT;
 use respond::Served;
 use routes::Routes;
@@ -295,11 +295,12 @@ async fn serve_connection<I>(
     let service = service_fn(move |request: Request<Incoming>| {
         let served = Arc::clone(&served);
         let target = target_name(&request);
-        let host = choose(&hosts, server_name.as_deref(), target.as_deref());
+        let host = choose(&hosts, server_name.as_deref(), target.as_deref())
+            .ok_or_else(|| refused_by(&hosts, server_name.as_deref()));
         async move {
             Ok::<_, Infallible>(match host {
-                Some(host) => served.respond(host, request).await,
-                None => respond::misdirected(request).await,
+                Ok(host) => served.respond(host, request).await,
+                Err(refused) => served.misdirected(refused, request).await,
             })
         }
     });
