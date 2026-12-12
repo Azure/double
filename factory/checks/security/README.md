@@ -42,7 +42,7 @@ A request has these fields:
 | `token` | Optional. The check sends it as `Authorization: Bearer <token>`. Leave it out to send an anonymous request. |
 | `body` | Optional. The request body, sent as text. |
 
-A response has a `status`, the HTTP status code the package must return, and an optional `body`, the exact text it must return. The check doesn't compare the body when the case leaves it out.
+A response has a `status`, the HTTP status code the package must return, and an optional `body`, the exact text it must return. The check doesn't compare the body when the case leaves it out. A response to `HEAD` has no body, as HTTP requires, so the check reads none and compares it as empty text.
 
 The check keeps sending steps after a response differs, so the report shows every difference in the case. It stops the case when a request gets no response, because the package may have stopped.
 

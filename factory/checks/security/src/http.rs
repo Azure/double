@@ -90,7 +90,8 @@ pub fn send(base: &Base, request: &case::Request, timeout: Duration) -> Result<R
         .write_all(text.as_bytes())
         .and_then(|()| (&stream).flush())
         .map_err(|error| format!("cannot send the request: {error}"))?;
-    read(&stream).map_err(|error| format!("cannot read the response: {error}"))
+    let head = request.method.eq_ignore_ascii_case("HEAD");
+    read(&stream, head).map_err(|error| format!("cannot read the response: {error}"))
 }
 
 fn connect(authority: &str, timeout: Duration) -> Result<TcpStream, String> {
@@ -114,8 +115,9 @@ fn connect(authority: &str, timeout: Duration) -> Result<TcpStream, String> {
 }
 
 /// Reads the status line, the headers, and a body framed by `Content-Length`, by chunked
-/// encoding, or by the end of the connection.
-fn read(stream: &TcpStream) -> std::io::Result<Response> {
+/// encoding, or by the end of the connection. A response to `HEAD` has no body, whatever its
+/// headers say, so `head` skips it.
+fn read(stream: &TcpStream, head: bool) -> std::io::Result<Response> {
     let mut reader = BufReader::new(stream);
     let status_line = line(&mut reader)?;
     let status = status_line
@@ -140,7 +142,7 @@ fn read(stream: &TcpStream) -> std::io::Result<Response> {
         }
     }
     let mut body = Vec::new();
-    if (100..200).contains(&status) || status == 204 || status == 304 {
+    if head || (100..200).contains(&status) || status == 204 || status == 304 {
         // These responses have no body.
     } else if chunked {
         loop {

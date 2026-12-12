@@ -1,7 +1,8 @@
 //! A tenant-scoped item store that serves HTTP on loopback. The security check's tests start it
 //! as a stand-in for a built package.
 //!
-//! `PUT /items/<name>` stores the request body and `GET /items/<name>` returns it. Each request
+//! `PUT /items/<name>` stores the request body and `GET /items/<name>` returns it. `HEAD` answers
+//! like `GET`, with the same `content-length` and no body, as HTTP requires. Each request
 //! carries `Authorization: Bearer <token>`, and the token names a tenant and a role. Readers can
 //! read their tenant's items; writers can also store them.
 
@@ -46,14 +47,15 @@ pub fn serve() -> io::Result<()> {
     let mut items = BTreeMap::new();
     for stream in listener.incoming() {
         let mut stream = stream?;
-        let (status, body) = match read(&stream) {
-            Ok(request) => handle(&mut items, request),
-            Err(_) => (400, String::new()),
+        let (head, (status, body)) = match read(&stream) {
+            Ok(request) => (request.method == "HEAD", handle(&mut items, request)),
+            Err(_) => (false, (400, String::new())),
         };
+        let sent = if head { "" } else { body.as_str() };
         // A client that has gone away doesn't stop the store.
         let _ = write!(
             stream,
-            "HTTP/1.1 {status} {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            "HTTP/1.1 {status} {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sent}",
             reason(status),
             body.len()
         );
@@ -112,7 +114,7 @@ fn handle(items: &mut BTreeMap<(String, String), String>, request: Request) -> (
     };
     let key = (tenant.to_owned(), name.to_owned());
     match (request.method.as_str(), role) {
-        ("GET", _) => items
+        ("GET" | "HEAD", _) => items
             .get(&key)
             .map_or((404, String::new()), |value| (200, value.clone())),
         ("PUT", Role::Writer) => {
