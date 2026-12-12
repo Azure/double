@@ -442,7 +442,9 @@ impl Parts {
         document.insert("appId".to_owned(), Value::from(app_id.clone()));
         key_credentials(&mut document, at)?;
         if collection == Collection::Applications {
-            federated::check(&mut document, at)?;
+            federated::check(&mut document, at).map_err(|message| {
+                Problem::new(format!("{at}.{}", federated::PROPERTY), message)
+            })?;
         }
         let secrets = password_credentials(&mut document, at)?;
         if collection == Collection::Applications {
