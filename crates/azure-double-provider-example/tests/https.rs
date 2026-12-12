@@ -33,7 +33,7 @@ const GRAPH: &str = "graph.microsoft.com";
 #[test]
 fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     let state = Scratch::new("bound-origins");
-    let Some(server) = Server::start_https(
+    let server = Server::start(
         &state,
         &[
             "start",
@@ -50,9 +50,7 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
             "--output",
             "json",
         ],
-    ) else {
-        return;
-    };
+    );
     let endpoints = &server.ready["endpoints"];
     let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
     let authority = https_port(&endpoints["authority"], "localhost");
@@ -134,7 +132,7 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
 #[test]
 fn a_fault_rule_answers_over_https() {
     let state = Scratch::new("fault-rule");
-    let Some(server) = Server::start_https(
+    let server = Server::start(
         &state,
         &[
             "start",
@@ -151,9 +149,7 @@ fn a_fault_rule_answers_over_https() {
             "--output",
             "json",
         ],
-    ) else {
-        return;
-    };
+    );
     let endpoints = &server.ready["endpoints"];
     let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
     let portal = endpoints["portal"].as_str().expect("an origin");
@@ -218,7 +214,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     let operator = OperatorAuthority::new();
     let login = operator.issue_files(&state, LOGIN);
     let graph_files = operator.issue_files(&state, GRAPH);
-    let Some(server) = Server::start_https(
+    let server = Server::start(
         &state,
         &[
             "start",
@@ -239,9 +235,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
             "--output",
             "json",
         ],
-    ) else {
-        return;
-    };
+    );
     let endpoints = &server.ready["endpoints"];
     let authority = https_port(&endpoints["authority"], "localhost");
     let graph = https_port(&endpoints["graph"], GRAPH);
@@ -301,9 +295,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
 #[test]
 fn a_stalled_handshake_blocks_no_other_client_and_is_closed_after_the_limit() {
     let state = Scratch::new("stalled-handshake");
-    let Some(server) = Server::start_https(&state, &one_https_listener()) else {
-        return;
-    };
+    let server = Server::start(&state, &one_https_listener());
     let port = https_port(&server.ready["endpoints"]["resourceManager"], "localhost");
     let mut stalled = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
 
@@ -349,9 +341,7 @@ fn a_stalled_handshake_blocks_no_other_client_and_is_closed_after_the_limit() {
 #[test]
 fn a_client_that_offers_only_http2_is_refused() {
     let state = Scratch::new("alpn-h2");
-    let Some(server) = Server::start_https(&state, &one_https_listener()) else {
-        return;
-    };
+    let server = Server::start(&state, &one_https_listener());
     let port = https_port(&server.ready["endpoints"]["resourceManager"], "localhost");
     let mut config = (*client(&[&export_root(&state)])).clone();
     config.alpn_protocols = vec![b"h2".to_vec()];
@@ -400,7 +390,7 @@ fn host_names_list_the_public_names_of_https_origins() {
     let operator = OperatorAuthority::new();
     let login = operator.issue_files(&state, LOGIN);
     let graph = operator.issue_files(&state, GRAPH);
-    let Some(server) = Server::start_https(
+    let server = Server::start(
         &state,
         &[
             "start",
@@ -421,9 +411,7 @@ fn host_names_list_the_public_names_of_https_origins() {
             "--output",
             "json",
         ],
-    ) else {
-        return;
-    };
+    );
     let portal = server.ready["endpoints"]["portal"]
         .as_str()
         .expect("an origin");
@@ -463,7 +451,7 @@ fn host_names_map_to_the_address_the_listener_listens_on() {
     ] {
         let state = Scratch::new(scratch);
         let login = OperatorAuthority::new().issue_files(&state, LOGIN);
-        let Some(server) = Server::start_https(
+        let server = Server::start(
             &state,
             &[
                 "start",
@@ -484,9 +472,7 @@ fn host_names_map_to_the_address_the_listener_listens_on() {
                 "--output",
                 "json",
             ],
-        ) else {
-            return;
-        };
+        );
         let portal = server.ready["endpoints"]["portal"]
             .as_str()
             .expect("an origin");

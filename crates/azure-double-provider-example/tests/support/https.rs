@@ -34,18 +34,6 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts a server whose options ask for HTTPS, as [`Server::start`] does, on a system where
-    /// Azure Double serves HTTPS. Elsewhere it checks the documented refusal with
-    /// [`refuses_https`] and returns `None`, so the test ends having checked what `start` does
-    /// there.
-    pub fn start_https(state: &Scratch, args: &[&str]) -> Option<Self> {
-        if refuses_https(state, args) {
-            None
-        } else {
-            Some(Self::start(state, args))
-        }
-    }
-
     pub fn start(state: &Scratch, args: &[&str]) -> Self {
         Self::try_start(state, args).unwrap_or_else(|error| panic!("{error}"))
     }
@@ -100,57 +88,6 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// Whether `start` with `args`, which ask for HTTPS, refuses to serve it. Azure Double keeps an
-/// installation root only on Unix systems, where it can check that no other user can read or
-/// change it, so it serves HTTPS only there: on other systems, `start` "names the problem on
-/// standard error before any listener binds, and exits with status `1`" (docs/cli.md, "Serve a
-/// listener over HTTPS" and "Manage the installation root"; docs/design/certificates.md). On a
-/// Unix system this returns `false` without running anything. Elsewhere it runs `start`, checks
-/// that refusal, that standard output is empty, and that the state directory is as it was, then
-/// returns `true`.
-pub fn refuses_https(state: &Scratch, args: &[&str]) -> bool {
-    if cfg!(unix) {
-        return false;
-    }
-    let root = state.path().join("azure-double");
-    let root_existed = root.exists();
-    let mut child = Command::new(BIN)
-        .args(args)
-        .env("XDG_STATE_HOME", state.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double-example starts");
-    let mut stdout = child.stdout.take().expect("standard output is piped");
-    let mut stderr = child.stderr.take().expect("standard error is piped");
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut err = String::new();
-        let _ = stdout.read_to_end(&mut out);
-        let _ = stderr.read_to_string(&mut err);
-        let _ = sender.send((out, err));
-    });
-    let Ok((stdout, stderr)) = receiver.recv_timeout(HANG_LIMIT) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("start kept running instead of refusing HTTPS on a system that keeps no root");
-    };
-    let status = child.wait().expect("the server's status");
-    assert_eq!(status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.starts_with(
-            "Azure Double can't serve HTTPS: Azure Double keeps an installation root only on Unix \
-             systems"
-        ),
-        "{stderr}"
-    );
-    assert!(stdout.is_empty(), "{stdout:?}");
-    assert_eq!(root.exists(), root_existed, "{}", root.display());
-    true
 }
 
 /// The port of an endpoint written `https://<name>:<port>/`. Port 0 means the server reported

@@ -41,7 +41,7 @@ fn fetch_path(url: &str) -> String {
 #[test]
 fn a_provider_fetches_json_over_https_from_a_listener_the_installation_root_signs() {
     let state = Scratch::new("fetch-https");
-    let Some(server) = Server::start_https(
+    let server = Server::start(
         &state,
         &[
             "start",
@@ -58,9 +58,7 @@ fn a_provider_fetches_json_over_https_from_a_listener_the_installation_root_sign
             "--output",
             "json",
         ],
-    ) else {
-        return;
-    };
+    );
     let endpoints = &server.ready["endpoints"];
     let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
     let authority = https_port(&endpoints["authority"], "localhost");
@@ -105,7 +103,7 @@ fn a_provider_fetches_over_https_from_a_name_with_an_operators_certificate() {
     let state = Scratch::new("fetch-operator");
     let operator = OperatorAuthority::new();
     let graph_files = operator.issue_files(&state, GRAPH);
-    let Some(server) = Server::start_https(
+    let server = Server::start(
         &state,
         &[
             "start",
@@ -124,9 +122,7 @@ fn a_provider_fetches_over_https_from_a_name_with_an_operators_certificate() {
             "--output",
             "json",
         ],
-    ) else {
-        return;
-    };
+    );
     let endpoints = &server.ready["endpoints"];
     let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
     let graph = https_port(&endpoints["graph"], GRAPH);

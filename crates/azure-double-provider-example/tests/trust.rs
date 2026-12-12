@@ -54,7 +54,7 @@ struct Shared {
 
 /// Starts the server. Microsoft Graph's file holds only the operator's certificate; the vaults'
 /// file holds the certificate and then the operator's root.
-fn start_shared(test: &str) -> Option<Shared> {
+fn start_shared(test: &str) -> Shared {
     let state = Scratch::new(test);
     let operator = OperatorAuthority::new();
     let graph = operator.issue(&state, &[GRAPH, "localhost"], false);
@@ -82,10 +82,10 @@ fn start_shared(test: &str) -> Option<Shared> {
         }
         args.extend(strings(&["--output", "json"]));
         args
-    })?;
+    });
     let resource_manager = https_port(&server.ready["endpoints"]["resourceManager"], "localhost");
     let client = client(&[&export_root(&state)]);
-    Some(Shared {
+    Shared {
         _server: server,
         port,
         resource_manager,
@@ -93,7 +93,7 @@ fn start_shared(test: &str) -> Option<Shared> {
         operator,
         graph,
         state,
-    })
+    }
 }
 
 impl Shared {
@@ -134,9 +134,7 @@ fn own_client_path(url: &str) -> String {
 /// root issued.
 #[test]
 fn a_providers_own_client_trusts_the_installation_root_with_no_setting() {
-    let Some(shared) = start_shared("trust-installation") else {
-        return;
-    };
+    let shared = start_shared("trust-installation");
     let url = format!(
         "https://localhost:{}/contoso/discovery/instance",
         shared.port
@@ -160,9 +158,7 @@ fn a_providers_own_client_trusts_the_installation_root_with_no_setting() {
 /// presents Microsoft Graph's certificate at `localhost`.
 #[test]
 fn a_providers_own_client_trusts_an_operators_certificate() {
-    let Some(shared) = start_shared("trust-operator-certificate") else {
-        return;
-    };
+    let shared = start_shared("trust-operator-certificate");
     let (certificate, key) = &shared.graph;
     let outside = Outside::start(certificate, key);
     let (status, body) = shared.own_client(&format!("https://localhost:{}/keys", outside.port));
@@ -176,9 +172,7 @@ fn a_providers_own_client_trusts_an_operators_certificate() {
 /// never saw.
 #[test]
 fn a_providers_own_client_trusts_a_root_an_operator_added() {
-    let Some(shared) = start_shared("trust-operator-root") else {
-        return;
-    };
+    let shared = start_shared("trust-operator-root");
     let (certificate, key) = shared.operator.issue(&shared.state, &["localhost"], false);
     let outside = Outside::start(&certificate, &key);
     let (status, body) = shared.own_client(&format!("https://localhost:{}/keys", outside.port));
@@ -192,9 +186,7 @@ fn a_providers_own_client_trusts_a_root_an_operator_added() {
 /// the same name as the operator's root, so only its key tells them apart.
 #[test]
 fn a_providers_own_client_refuses_any_other_root() {
-    let Some(shared) = start_shared("trust-refuses") else {
-        return;
-    };
+    let shared = start_shared("trust-refuses");
     let foreign = OperatorAuthority::new();
     let (certificate, key) = foreign.issue(&shared.state, &["localhost"], true);
     let outside = Outside::start(&certificate, &key);
