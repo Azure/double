@@ -30,6 +30,7 @@ These changes are waiting for the next release.
 - The `azure-double-ambient` crate supplies test-controlled sources for an environment's time, location, Azure region, and caller network address, and identifiers that a recorded seed reproduces. ([#27](https://github.com/Azure/double/pull/27) by [@nihaue](https://github.com/nihaue))
 - `azure-double directory check <file>` checks tenant configurations using the published Microsoft Graph v1.0 organization, user, group, and application resource field names and shapes. It reports counts or field errors as JSON without echoing file values. ([#30](https://github.com/Azure/double/pull/30) by [@nihaue](https://github.com/nihaue))
 - `azure-double portal start` serves the portal from the executable on `127.0.0.1` and reports live status at `/api/status`; Ctrl+C stops it on Windows and Unix. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
+- The `azure-double-tls` crate creates a certificate authority for each installation that can certify only `localhost` and loopback addresses, issues the server certificate for `localhost`, and selects operator-supplied certificates for other host names. ([#36](https://github.com/Azure/double/pull/36) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
