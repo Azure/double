@@ -1,0 +1,42 @@
+{
+  "image": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1",
+  "clients": [
+    {
+      "language": "Python",
+      "package": "azure-mgmt-resource",
+      "version": "23.1.1"
+    }
+  ],
+  "required": 5,
+  "passed": 5,
+  "failed": 0,
+  "skipped": 0,
+  "errors": 0,
+  "cases": [
+    {
+      "id": "rg-create-or-update",
+      "outcome": "passed",
+      "artifact": "runs/acceptance/rg-create-or-update.json"
+    },
+    {
+      "id": "rg-check-existence-absent",
+      "outcome": "passed",
+      "artifact": "runs/acceptance/rg-check-existence-absent.json"
+    },
+    {
+      "id": "rg-check-existence-present",
+      "outcome": "passed",
+      "artifact": "runs/acceptance/rg-check-existence-present.json"
+    },
+    {
+      "id": "rg-list-follows-next-link",
+      "outcome": "passed",
+      "artifact": "runs/acceptance/rg-list-follows-next-link.json"
+    },
+    {
+      "id": "rg-delete",
+      "outcome": "passed",
+      "artifact": "runs/acceptance/rg-delete.json"
+    }
+  ]
+}
