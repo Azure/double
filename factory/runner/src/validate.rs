@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     fs,
-    path::Path,
+    path::{Component, Path},
 };
 
 /// Reads and checks one workflow file, returning a summary or every finding.
@@ -181,7 +181,10 @@ fn output_schema(step: &Step, dir: &Path, findings: &mut Vec<String>) -> Option<
         findings.push("no output schema".into());
         return None;
     };
-    if Path::new(location).is_absolute() {
+    // On Windows, `/x` has a root but no drive and `C:x` has a drive but no root. Neither is
+    // `is_absolute`, and both resolve outside the workflow's directory.
+    let path = Path::new(location);
+    if path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_))) {
         findings.push(format!(
             "output schema `{location}` must be relative to the workflow"
         ));
