@@ -33,6 +33,7 @@ These changes are waiting for the next release.
 - An opt-in pre-commit hook runs rustfmt and Clippy on the staged files before each commit. `cargo xtask lint-map`, a new step in the standard CI suite, checks that the review guide's map from guidelines to lints lists exactly the lints the workspace configures. ([#38](https://github.com/Azure/double/pull/38) by [@nihaue](https://github.com/nihaue))
 - A dev container on Azure Linux 4, pinned by digest and run as the `dev` account, builds the workspace and runs `cargo xtask ci` with the network off. The contribution guide shows how to build it with Podman. ([#39](https://github.com/Azure/double/pull/39) by [@nihaue](https://github.com/nihaue))
 - A Copilot CLI plugin for contributors, `azure-double` in `factory/`, and a marketplace catalog that installs it from a checkout. Installation tests check the plugin manifest against the pinned Agent Plugins 1.0.0 schema and install the plugin in an offline container with a fresh Copilot profile. ([#40](https://github.com/Azure/double/pull/40) by [@nihaue](https://github.com/nihaue))
+- Ten factory agents in the contributor plugin, each a part-time expert consultant with an explicit tool grant, and session-start hooks that give a new Copilot CLI session the table of agents and their roles. A check compares the agents with the table and runs both hooks. ([#44](https://github.com/Azure/double/pull/44) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
