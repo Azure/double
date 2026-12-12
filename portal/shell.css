@@ -150,14 +150,16 @@ button:hover { background: var(--colorNeutralBackground1Hover); }
 button.primary { color: var(--colorNeutralForegroundOnBrand); background: var(--colorBrandBackground); border-color: var(--colorBrandBackground); }
 button.primary:hover { background: var(--colorBrandBackgroundHover); border-color: var(--colorBrandBackgroundHover); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
-table { inline-size: 100%; max-inline-size: 72rem; margin-block: .75rem; border-collapse: collapse; }
+/* A table keeps its words whole. When it is wider than the page has room for, the group that holds
+   it scrolls sideways, and its size containment keeps the table's width from widening the page. */
+.scroll { margin-block: .75rem; overflow-x: auto; contain: inline-size; }
+table { inline-size: 100%; max-inline-size: 72rem; border-collapse: collapse; }
 caption { padding-block-end: .5rem; text-align: start; font-weight: var(--fontWeightSemibold); }
 th, td {
   padding: .5rem .75rem;
   text-align: start;
   vertical-align: top;
   border-block-end: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
-  overflow-wrap: anywhere;
 }
 th { color: var(--colorNeutralForeground2); border-block-end-color: var(--colorNeutralStrokeAccessible); }
 td .actions { margin: 0; }
