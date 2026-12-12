@@ -1,13 +1,14 @@
 //! The `azure-double hosts` command group. It points the public host names Azure Double serves,
 //! such as `graph.microsoft.com`, at this machine's listeners by keeping one block of entries in
 //! the system's hosts file, so a released client with its built-in host names reaches Azure Double
-//! instead of Azure.
+//! instead of Azure. On Linux it also gives the executable the permission to listen on ports below
+//! 1024, so that Azure Double can serve those names on port 443, where released clients send them.
 //!
-//! The command, not the server, writes the file. Changing the hosts file needs the root user or an
-//! administrator, and the server answers requests from any local program, so it never runs with
-//! that privilege. A person runs `apply` with the privilege after the names change, such as after a
-//! vault is created or deleted, and the command reads the names from the running instance's
-//! `host name list` operation.
+//! The command, not the server, makes these changes. They need the root user or an administrator,
+//! and the server answers requests from any local program, so it never runs with that privilege. A
+//! person runs `apply` with the privilege once before the first start, which gives the port
+//! permission, and again after the names change, such as after a vault is created or deleted. The
+//! command reads the names from the running instance's `host name list` operation.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -15,7 +16,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 
 use azure_double_provider::{MANAGEMENT_PREFIX, usage_error};
 use serde_json::{Value, json};
@@ -28,6 +29,7 @@ use crate::names;
 use block::{Conflict, Entry, Refusal};
 
 mod block;
+mod ports;
 
 const HELP: &str = "\
 Usage: azure-double hosts <command> [options]
@@ -36,28 +38,43 @@ Points public host names, such as graph.microsoft.com, at this machine's Azure D
 so that released clients, which have those names built in, reach Azure Double instead of Azure.
 It keeps one block of entries in the system's hosts file, the file the system reads before it
 asks a DNS server, between the lines '# BEGIN azure-double hosts' and '# END azure-double hosts'.
-It leaves every other line as it is.
+It leaves every other line as it is. On Linux, it also gives this program the permission to
+listen on ports below 1024, such as 443, where released clients send those names.
 
 Commands:
   show    Show the entries the running Azure Double needs and how the block would change.
           Changes nothing.
-  apply   Show the change, then write it. Run it again after the names change, such as after a
-          vault is created or deleted. Needs the root user on Linux and macOS, and an
-          administrator on Windows.
+  apply   Show the change, ask, then write it. Run it once before the first start, which on Linux
+          gives the port permission, and again after the names change, such as after a vault is
+          created or deleted. On Linux, run it again after installing a new azure-double, which
+          has no permission until apply gives it. Needs the root user, or an administrator on
+          Windows.
   remove  Show the entries in the block, then take the block out, which leaves the file as it
-          was before apply. Needs the same privilege as apply. Doesn't call Azure Double.
+          was before apply. On Linux, also take the port permission away. Needs the same
+          privilege as apply. Doesn't call Azure Double.
 
 Options:
   --portal <url>       The running Azure Double's portal address, for show and apply.
                        Default: http://127.0.0.1:7400/
-  --hosts-file <path>  The hosts file. Default: /etc/hosts on Linux and macOS, and
-                       %SystemRoot%\\System32\\drivers\\etc\\hosts on Windows.
-  --output json        Print the change as JSON, for scripts and agents.
+  --hosts-file <path>  The hosts file. Default: %SystemRoot%\\System32\\drivers\\etc\\hosts on
+                       Windows, and /etc/hosts elsewhere.
+  --yes                For apply, make the change without asking first.
+  --output json        Print the change as JSON, for scripts and agents. With apply, needs
+                       --yes, because a script can't answer the question.
   --help               Show this help.
 
-Exit status: 0 when the file holds the entries, or no block after remove; 1 when the command
-can't read the names from Azure Double or can't change the file; and 2 when the command line is
-wrong.
+When no Azure Double answers at the portal address, show and apply on Linux show or give only the
+port permission and leave the hosts file as it is; elsewhere they say to start Azure Double.
+
+apply writes the names that the program answering at the portal address lists, so it shows them
+and asks before it writes. Check that each name is one you expect Azure Double to serve.
+
+Exit status: 0 when the command made, or found, the change it shows, which on Linux includes
+showing or giving only the port permission when no Azure Double answers; 1 when it can't read the
+names from an Azure Double that answers, can't make the change, or wasn't told to make it,
+including when apply writes the
+hosts file but can't give the port permission; and 2 when the command line is wrong. With
+--output json, 'answered' says whether an Azure Double answered.
 ";
 
 const HELP_COMMAND: &str = "azure-double hosts --help";
@@ -86,16 +103,70 @@ struct Invocation {
     portal: Portal,
     file: PathBuf,
     json: bool,
+    /// `apply` makes the change without asking first.
+    yes: bool,
 }
 
-/// What a command does to the file.
+/// What a command does to the file and to the program's port permission.
 struct Plan {
     file: PathBuf,
+    /// Whether an instance answered at the portal address, or `None` for `remove`, which asks
+    /// none.
+    answered: Option<bool>,
     /// The entries the block holds after the command.
     entries: Vec<Entry>,
     added: Vec<Entry>,
     removed: Vec<Entry>,
     conflicts: Vec<Conflict>,
+    /// On Linux, the program's permission to listen on ports below 1024, when `getcap` can read
+    /// it.
+    permission: Option<Permission>,
+}
+
+/// A program's file capabilities, as `getcap` prints them, before and after the command. An empty
+/// string means none.
+struct Permission {
+    program: PathBuf,
+    before: String,
+    after: String,
+}
+
+impl Permission {
+    fn changes(&self) -> bool {
+        self.before != self.after
+    }
+
+    /// Whether the program has capabilities that `apply` didn't give it, which the command leaves
+    /// as they are.
+    fn foreign(&self) -> bool {
+        !self.before.is_empty() && self.before != ports::CAPABILITY
+    }
+
+    /// Makes the change: gives the permission to a program that had no file capabilities, or
+    /// takes it away.
+    fn change(&self) -> Result<(), ports::Failure> {
+        if self.after.is_empty() {
+            ports::revoke(&self.program)
+        } else {
+            ports::grant(&self.program)
+        }
+    }
+}
+
+/// The names the running instance lists, as hosts file entries.
+struct Listed {
+    entries: Vec<Entry>,
+    /// The lowest port of the listeners that answer at the names, or `None` when there are no
+    /// names.
+    lowest_port: Option<u16>,
+}
+
+/// Why `fetch` returned no names.
+enum Unlisted {
+    /// Nothing accepted the connection, so no instance runs at the portal address.
+    Unanswered(client::Failure),
+    /// The command printed the error, and exits with this code.
+    Reported(ExitCode),
 }
 
 /// Why the file wasn't written.
@@ -130,6 +201,7 @@ fn parse(args: &[OsString]) -> io::Result<Result<Option<Invocation>, ExitCode>> 
     let mut portal = None;
     let mut file = None;
     let mut json = false;
+    let mut yes = false;
     let mut seen: Vec<&OsString> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -142,6 +214,13 @@ fn parse(args: &[OsString]) -> io::Result<Result<Option<Invocation>, ExitCode>> 
                 Some(_) => return refuse("Unexpected argument", arg),
                 None => return refuse("Unknown hosts command or option", arg),
             }
+            continue;
+        }
+        if arg == "--yes" {
+            if yes {
+                return refuse("Repeated option", arg);
+            }
+            yes = true;
             continue;
         }
         if arg != "--portal" && arg != "--hosts-file" && arg != "--output" {
@@ -180,12 +259,25 @@ fn parse(args: &[OsString]) -> io::Result<Result<Option<Invocation>, ExitCode>> 
             OsStr::new("--portal"),
         );
     }
+    if command != Command::Apply && yes {
+        return refuse(
+            "Only apply asks before it changes anything, so only apply takes",
+            OsStr::new("--yes"),
+        );
+    }
+    if command == Command::Apply && json && !yes {
+        return refuse(
+            "apply with --output json can't ask before it writes, so it needs",
+            OsStr::new("--yes"),
+        );
+    }
     let portal = portal.or_else(|| Portal::parse(DEFAULT_PORTAL));
     Ok(Ok(Some(Invocation {
         command,
         portal: portal.expect("the default portal address is a loopback address"),
         file: file.unwrap_or_else(system_hosts_file),
         json,
+        yes,
     })))
 }
 
@@ -201,27 +293,28 @@ fn system_hosts_file() -> PathBuf {
 
 fn execute(invocation: &Invocation, args: &[OsString]) -> io::Result<ExitCode> {
     let json = invocation.json;
-    let wanted = if invocation.command == Command::Remove {
-        Vec::new()
+    let command = invocation.command;
+    let (wanted, lowest_port) = if command == Command::Remove {
+        (Vec::new(), None)
     } else {
         match fetch(&invocation.portal, json)? {
-            Ok(wanted) => wanted,
-            Err(code) => return Ok(code),
+            Ok(listed) => (listed.entries, listed.lowest_port),
+            Err(Unlisted::Unanswered(_)) if ports::NEEDED => {
+                return before_start(invocation, args);
+            }
+            Err(Unlisted::Unanswered(failure)) => {
+                return show::unanswered(&invocation.portal, failure, json);
+            }
+            Err(Unlisted::Reported(code)) => return Ok(code),
         }
     };
     let path = &invocation.file;
-    let current = match fs::read(path) {
+    let current = match read_hosts(path, json)? {
         Ok(current) => current,
-        Err(error) => {
-            let message = format!(
-                "Azure Double can't read the hosts file {} ({error}). Pass --hosts-file with the file's path.",
-                path.display()
-            );
-            return show::error("HostsFileUnreadable", &message, json);
-        }
+        Err(code) => return Ok(code),
     };
     let (had, next) = match block::entries(&current).and_then(|had| {
-        let next = if invocation.command == Command::Remove {
+        let next = if command == Command::Remove {
             block::remove(&current)?
         } else {
             block::apply(&current, &wanted)?
@@ -231,8 +324,9 @@ fn execute(invocation: &Invocation, args: &[OsString]) -> io::Result<ExitCode> {
         Ok(found) => found,
         Err(refusal) => return refused_file(path, refusal, json),
     };
-    let plan = Plan {
+    let mut plan = Plan {
         file: path.clone(),
+        answered: (command != Command::Remove).then_some(true),
         added: wanted
             .iter()
             .filter(|entry| !had.contains(entry))
@@ -245,38 +339,275 @@ fn execute(invocation: &Invocation, args: &[OsString]) -> io::Result<ExitCode> {
             .collect(),
         conflicts: block::conflicts(&current, &wanted),
         entries: wanted,
+        permission: held_permission(command, lowest_port),
     };
-    let changes = next != current;
+    let file_changes = next != current;
+    let changes = file_changes || plan.permission.as_ref().is_some_and(Permission::changes);
     if !json {
-        show_plan(&plan, invocation.command)?;
+        show_plan(&plan, command)?;
     }
-    if invocation.command == Command::Show || !changes {
+    if command == Command::Show || !changes {
         if json {
             print_json(&plan, false)?;
         } else {
-            say(&unchanged(&plan, invocation.command, changes))?;
+            say(&unchanged(&plan, command, changes))?;
         }
         return Ok(ExitCode::SUCCESS);
     }
-    if let Err(unwritten) = write(path, &current, &next) {
-        if json {
-            print_json(&plan, false)?;
+    // The names came from whatever answers at the portal address, which on Windows any program
+    // may listen on, so a person checks them before a privileged command writes them.
+    if command == Command::Apply && !invocation.yes && declined()? {
+        return Ok(ExitCode::FAILURE);
+    }
+    // The program's permission comes first, so that a hosts file it can't write afterwards
+    // reports the permission it changed already. When `apply` can't give it, the command still
+    // writes the hosts file: its names serve the instance running now, and the permission only
+    // the instance's next start.
+    let mut ungranted = None;
+    if let Some(permission) = plan.permission.as_mut().filter(|held| held.changes())
+        && let Err(failure) = permission.change()
+    {
+        let program = permission.program.clone();
+        if command == Command::Apply && file_changes {
+            permission.after.clone_from(&permission.before);
+            ungranted = Some((program, failure));
+        } else {
+            if json {
+                print_json(&plan, false)?;
+            }
+            return permission_error(&program, failure, args, false, json);
         }
-        return unwritten_error(path, unwritten, args, json);
+    }
+    let made = plan.permission.as_ref().filter(|held| held.changes());
+    if file_changes && let Err(unwritten) = write(path, &current, &next) {
+        if json {
+            print_json(&plan, made.is_some())?;
+        }
+        let done = made.map(already);
+        return unwritten_error(path, unwritten, args, done.as_deref(), json);
     }
     if json {
         print_json(&plan, true)?;
     } else {
-        say(&written(&plan, invocation.command))?;
+        say(&written(&plan, command, file_changes))?;
+    }
+    if let Some((program, failure)) = ungranted {
+        return permission_error(&program, failure, args, true, json);
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// Reads the names from the running instance and checks that each entry is a loopback address
-/// and a DNS host name, which is all an Azure Double entry needs. A program that answers at the
-/// portal address with anything else could otherwise point a Microsoft sign-in name elsewhere, or
-/// add lines of its own with a line break in a name.
-fn fetch(portal: &Portal, json: bool) -> io::Result<Result<Vec<Entry>, ExitCode>> {
+/// On Linux, the program's port permission as it is, and after the command, as
+/// [`permission_after`] decides. A system without `getcap` has no permission `apply` gave, so the
+/// command leaves it out.
+fn held_permission(command: Command, lowest_port: Option<u16>) -> Option<Permission> {
+    if !ports::NEEDED {
+        return None;
+    }
+    let program = ports::program().ok()?;
+    let before = ports::read(&program).ok()?;
+    let after = permission_after(command, &before, lowest_port, ports::reserved_below());
+    Some(Permission {
+        program,
+        before,
+        after,
+    })
+}
+
+/// The program's file capabilities after the command, from those it has `before`. `apply` gives
+/// the permission when the program file has none, as after an upgrade replaces it, and Linux
+/// keeps the `lowest_port` of the listed names for privileged programs: the port is below
+/// `reserved_below`, the first port every program may listen on. The running instance listens
+/// already, but its next start needs the permission. `show` plans the same. `remove` takes away
+/// only the permission `apply` gave.
+fn permission_after(
+    command: Command,
+    before: &str,
+    lowest_port: Option<u16>,
+    reserved_below: u32,
+) -> String {
+    let reserved = lowest_port.is_some_and(|port| u32::from(port) < reserved_below);
+    match command {
+        Command::Remove if before == ports::CAPABILITY => String::new(),
+        Command::Show | Command::Apply if reserved && before.is_empty() => {
+            ports::CAPABILITY.to_owned()
+        }
+        _ => before.to_owned(),
+    }
+}
+
+/// `show` and `apply` on Linux when no instance answers, as before the first start. The command
+/// can't list the instance's names, so it leaves the hosts file alone. It shows, or with `apply`
+/// gives, the program's permission to listen on ports below 1024, which a start on port 443 needs.
+fn before_start(invocation: &Invocation, args: &[OsString]) -> io::Result<ExitCode> {
+    let json = invocation.json;
+    let read = ports::program().and_then(|program| Ok((ports::read(&program)?, program)));
+    let (before, program) = match read {
+        Ok(read) => read,
+        Err(failure) => {
+            let program = env::current_exe().unwrap_or_else(|_| PathBuf::from("azure-double"));
+            return permission_error(&program, failure, args, false, json);
+        }
+    };
+    let after = if before.is_empty() {
+        ports::CAPABILITY.to_owned()
+    } else {
+        before.clone()
+    };
+    let permission = Permission {
+        program,
+        before,
+        after,
+    };
+    if !json {
+        show_permission(&permission, true)?;
+    }
+    let grant = invocation.command == Command::Apply && permission.changes();
+    if grant && let Err(failure) = ports::grant(&permission.program) {
+        if json {
+            print_before_start(invocation, &permission, false)?;
+        }
+        return permission_error(&permission.program, failure, args, false, json);
+    }
+    if json {
+        print_before_start(invocation, &permission, grant)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let program = permission.program.display();
+    let done = if grant {
+        format!("Gave {program} the permission to listen on ports below 1024.")
+    } else if permission.before == ports::CAPABILITY {
+        format!("{program} may listen on ports below 1024 already.")
+    } else if permission.changes() {
+        format!(
+            "Before the first start on a port below 1024, such as 443, run 'azure-double hosts apply' as the root user to give {program} this permission."
+        )
+    } else {
+        String::new()
+    };
+    say(format!(
+        "{done} No Azure Double answered at {}, so the command can't list its host names and leaves the hosts file as it is. Start Azure Double, then run 'azure-double hosts apply' to point its host names at it.",
+        invocation.portal.url
+    )
+    .trim_start())?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_before_start(
+    invocation: &Invocation,
+    permission: &Permission,
+    written: bool,
+) -> io::Result<()> {
+    let value = json!({
+        "file": invocation.file.to_string_lossy(),
+        "answered": false,
+        "portal": invocation.portal.url,
+        "port_permission": permission_json(Some(permission)),
+        "written": written,
+    });
+    writeln!(io::stdout().lock(), "{value}")
+}
+
+/// Prints why the program's port permission couldn't be read or changed. `wrote` says whether the
+/// command changed the hosts file all the same.
+fn permission_error(
+    program: &Path,
+    failure: ports::Failure,
+    args: &[OsString],
+    wrote: bool,
+    json: bool,
+) -> io::Result<ExitCode> {
+    let (code, message) = permission_message(program, failure, &elevated(args), wrote, is_root());
+    show::error(code, &message, json)
+}
+
+/// Whether this process runs as the root user, for whom `sudo` adds nothing.
+fn is_root() -> bool {
+    #[cfg(unix)]
+    {
+        rustix::process::geteuid().is_root()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// The error code and message for a port permission that couldn't be read or changed. `rerun`
+/// is the command line that runs the command again as root. `wrote` says whether the command
+/// changed the hosts file all the same. `root` says whether this process runs as the root user.
+fn permission_message(
+    program: &Path,
+    failure: ports::Failure,
+    rerun: &str,
+    wrote: bool,
+    root: bool,
+) -> (&'static str, String) {
+    let program = program.display();
+    let file = if wrote {
+        " The hosts file changed as shown."
+    } else {
+        ""
+    };
+    match failure {
+        ports::Failure::Denied => {
+            let outcome = if wrote {
+                "so the program is as it was."
+            } else {
+                "so nothing changed."
+            };
+            let message = if root {
+                // capabilities(7): setting file capabilities needs CAP_SETFCAP, and a root
+                // process can run without it, as in a container that drops it.
+                format!(
+                    "Changing the permission of {program} to listen on ports below 1024 needs the CAP_SETFCAP capability, which this root process doesn't hold, {outcome}{file} Container engines and service managers can drop it. Run the command where root holds it, for example in a container started with --cap-add SETFCAP, or on the host."
+                )
+            } else {
+                format!(
+                    "Changing the permission of {program} to listen on ports below 1024 needs the root user, {outcome}{file} Run: {rerun}"
+                )
+            };
+            ("AccessDenied", message)
+        }
+        ports::Failure::Missing(tool) => (
+            "CapabilityToolMissing",
+            format!(
+                "Azure Double reads and changes the permission to listen on ports below 1024 with getcap and setcap, and {tool} isn't in /usr/sbin, /usr/bin, /sbin, or /bin.{file} Install it, from the libcap package on Azure Linux and Fedora or libcap2-bin on Debian and Ubuntu, then run the command again."
+            ),
+        ),
+        ports::Failure::Failed(tool, said) => (
+            "PermissionUnchanged",
+            format!(
+                "{tool} couldn't read or change the permission of {program} to listen on ports below 1024 ({said}), so it is as it was.{file} Check that the file system that holds the program supports extended attributes, then run the command again."
+            ),
+        ),
+    }
+}
+
+/// What `start` says to do when Linux refuses it a port below 1024, where `option` is the start
+/// option that chose the port.
+pub(super) fn low_port_advice(option: &str) -> String {
+    let program = ports::program().ok();
+    let held = program
+        .as_deref()
+        .and_then(|program| ports::read(program).ok());
+    match (program, held) {
+        (Some(program), Some(held)) if held == ports::CAPABILITY => format!(
+            "{} has the permission to listen on ports below 1024, but Linux ignored it, as it does when the file system that holds the program is mounted with nosuid, or when the process may not gain privileges, such as in a container started with no-new-privileges. Install Azure Double on another file system, or choose another port with {option}.",
+            program.display()
+        ),
+        _ => format!(
+            "On Linux, a program needs a permission to listen on a port below 1024. Give Azure Double that permission once with: {} Or choose another port with {option}.",
+            elevated(&[OsString::from("apply")])
+        ),
+    }
+}
+
+/// Reads the names from the running instance and checks that each entry has a loopback address,
+/// a DNS host name, and a port from 1 to 65535, which is all an Azure Double entry needs. A
+/// program that answers at the portal address with anything else could otherwise point a
+/// Microsoft sign-in name elsewhere, or add lines of its own with a line break in a name.
+fn fetch(portal: &Portal, json: bool) -> io::Result<Result<Listed, Unlisted>> {
     let path = format!("{MANAGEMENT_PREFIX}{}", names::PATH);
     let request = Request {
         method: "GET",
@@ -286,41 +617,66 @@ fn fetch(portal: &Portal, json: bool) -> io::Result<Result<Vec<Entry>, ExitCode>
     };
     let answer = match client::send(portal, &request) {
         Ok(answer) => answer,
-        Err(failure) => return show::unanswered(portal, failure, json).map(Err),
+        Err(failure @ client::Failure::Unreachable(_)) => {
+            return Ok(Err(Unlisted::Unanswered(failure)));
+        }
+        Err(failure) => return reported(show::unanswered(portal, failure, json)),
     };
     if !(200..300).contains(&answer.status) {
-        return show::refused(portal, &answer, json).map(Err);
+        return reported(show::refused(portal, &answer, json));
     }
     let Ok(Value::Array(listed)) = serde_json::from_slice::<Value>(&answer.body) else {
         let message = format!(
             "{} answered the host name list with something other than a JSON list. Pass --portal with the portal address 'azure-double start' prints.",
             portal.url
         );
-        return show::error("UnexpectedAnswer", &message, json).map(Err);
+        return reported(show::error("UnexpectedAnswer", &message, json));
     };
     let mut entries = Vec::new();
+    let mut lowest_port = None;
     for item in &listed {
         let name = item.get("name").and_then(Value::as_str);
         let address = item.get("address").and_then(Value::as_str);
-        let checked = name.zip(address).filter(|(name, address)| {
-            names::is_host_name(name)
-                && address
-                    .parse::<IpAddr>()
-                    .is_ok_and(|address| address.is_loopback())
+        let port = item
+            .get("port")
+            .and_then(Value::as_u64)
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|&port| port != 0);
+        let checked = name.zip(address).zip(port).filter(|((name, address), _)| {
+            names::is_host_name(name) && address.parse::<IpAddr>().is_ok()
         });
-        let Some((name, address)) = checked else {
+        let Some(((name, address), port)) = checked else {
             let message = format!(
-                "{} listed the host name entry {item}, which isn't a loopback address and a DNS host name. The command writes only those, so it changed nothing. Pass --portal with the portal address 'azure-double start' prints.",
+                "{} listed the host name entry {item}, which doesn't have an IP address, a DNS host name, and a port from 1 to 65535. The command writes only entries that do, so it changed nothing. Pass --portal with the portal address 'azure-double start' prints.",
                 portal.url
             );
-            return show::error("InvalidHostEntry", &message, json).map(Err);
+            return reported(show::error("InvalidHostEntry", &message, json));
         };
+        if !address
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+        {
+            let message = format!(
+                "{} lists {name} at {address}, which isn't a loopback address, so the command changed nothing. It writes only loopback addresses, so that a program that answers at the portal address can't send a Microsoft name to another machine. To reach Azure Double at its host names from this machine, start it with a loopback address as well, such as --bind 127.0.0.1.",
+                portal.url
+            );
+            return reported(show::error("InvalidHostEntry", &message, json));
+        }
+        lowest_port = Some(lowest_port.map_or(port, |lowest: u16| lowest.min(port)));
         entries.push(Entry {
             address: address.to_owned(),
             name: name.to_ascii_lowercase(),
         });
     }
-    Ok(Ok(entries))
+    Ok(Ok(Listed {
+        entries,
+        lowest_port,
+    }))
+}
+
+/// An error `fetch` printed, as its result.
+fn reported(printed: io::Result<ExitCode>) -> io::Result<Result<Listed, Unlisted>> {
+    printed.map(|code| Err(Unlisted::Reported(code)))
 }
 
 /// Prints why the file's block can't be changed safely.
@@ -357,7 +713,10 @@ fn show_plan(plan: &Plan, command: Command) -> io::Result<()> {
     for entry in &plan.removed {
         writeln!(stdout, "- {} {}", entry.address, entry.name)?;
     }
-    stdout.flush()?;
+    drop(stdout);
+    if let Some(permission) = &plan.permission {
+        show_permission(permission, command == Command::Remove)?;
+    }
     if command == Command::Remove {
         return Ok(());
     }
@@ -375,13 +734,50 @@ fn show_plan(plan: &Plan, command: Command) -> io::Result<()> {
     Ok(())
 }
 
+/// Prints the program and its file capabilities after the command, marked as entries are, when
+/// it has or gets any. With `acting`, when the command would change the permission but the
+/// program has capabilities that `apply` didn't give it, it warns on standard error that it
+/// leaves them as they are.
+fn show_permission(permission: &Permission, acting: bool) -> io::Result<()> {
+    if permission.before.is_empty() && permission.after.is_empty() {
+        return Ok(());
+    }
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "Program: {}", permission.program.display())?;
+    let (mark, capabilities) = match (permission.before.is_empty(), permission.after.is_empty()) {
+        (true, _) => ('+', &permission.after),
+        (_, true) => ('-', &permission.before),
+        _ => (' ', &permission.after),
+    };
+    if capabilities == ports::CAPABILITY {
+        writeln!(
+            stdout,
+            "{mark} {capabilities} (may listen on ports below 1024, such as 443)"
+        )?;
+    } else {
+        writeln!(stdout, "{mark} {capabilities}")?;
+    }
+    stdout.flush()?;
+    if acting && permission.foreign() {
+        writeln!(
+            io::stderr().lock(),
+            "Warning: {} has the file capabilities '{}', which Azure Double didn't give it, so the command leaves them as they are.",
+            permission.program.display(),
+            permission.before
+        )?;
+    }
+    Ok(())
+}
+
 /// The sentence after the plan when the command writes nothing.
 fn unchanged(plan: &Plan, command: Command, changes: bool) -> String {
     if changes {
-        return "Run 'azure-double hosts apply' as the root user or an administrator to make this change.".to_owned();
+        return "This only shows the change. To make it, run 'azure-double hosts apply', which needs the root user or an administrator.".to_owned();
     }
     match (command, plan.entries.is_empty()) {
-        (Command::Remove, _) => "The hosts file has no Azure Double block. Nothing to change.",
+        (Command::Remove, _) => {
+            "The hosts file has no Azure Double block, and the program has no permission that apply gave. Nothing to change."
+        }
         (_, true) => {
             "Azure Double lists no host names, because every listener uses localhost or an IP address, and the hosts file has no Azure Double block. Nothing to change."
         }
@@ -390,24 +786,77 @@ fn unchanged(plan: &Plan, command: Command, changes: bool) -> String {
     .to_owned()
 }
 
-/// The sentence after the plan when the command wrote the file.
-fn written(plan: &Plan, command: Command) -> String {
-    let done = if command == Command::Remove || plan.entries.is_empty() {
-        format!(
-            "Removed the Azure Double block from {}.",
-            plan.file.display()
-        )
-    } else {
-        format!("Wrote the Azure Double block in {}.", plan.file.display())
-    };
-    let flush = if cfg!(windows) {
-        " Run 'ipconfig /flushdns' so that Windows forgets addresses it looked up before."
-    } else {
-        ""
-    };
-    format!(
-        "{done}{flush} Restart programs that were already running, because they may keep connections they opened before."
-    )
+/// The sentences after the plan when the command changed the file, the program's permission, or
+/// both.
+fn written(plan: &Plan, command: Command, file_changes: bool) -> String {
+    let mut done = Vec::new();
+    if let Some(permission) = plan.permission.as_ref().filter(|held| held.changes()) {
+        let program = permission.program.display();
+        done.push(if permission.after.is_empty() {
+            format!("Took away the permission to listen on ports below 1024 from {program}.")
+        } else {
+            format!("Gave {program} the permission to listen on ports below 1024.")
+        });
+    }
+    if file_changes {
+        let file = plan.file.display();
+        if command == Command::Remove || plan.entries.is_empty() {
+            done.push(format!("Removed the Azure Double block from {file}."));
+        } else {
+            done.push(format!("Wrote the Azure Double block in {file}."));
+        }
+        if cfg!(windows) {
+            done.push(
+                "Run 'ipconfig /flushdns' so that Windows forgets addresses it looked up before."
+                    .to_owned(),
+            );
+        }
+        done.push(
+            "Restart programs that were already running, because they may keep connections they opened before."
+                .to_owned(),
+        );
+    }
+    if command == Command::Apply {
+        done.push(
+            "To undo it, run 'azure-double hosts remove' with the same privilege.".to_owned(),
+        );
+    }
+    done.join(" ")
+}
+
+/// The hosts file's bytes, or the exit code after the command printed why it can't read them.
+fn read_hosts(path: &Path, json: bool) -> io::Result<Result<Vec<u8>, ExitCode>> {
+    match fs::read(path) {
+        Ok(current) => Ok(Ok(current)),
+        Err(error) => {
+            let message = format!(
+                "Azure Double can't read the hosts file {} ({error}). Pass --hosts-file with the file's path.",
+                path.display()
+            );
+            show::error("HostsFileUnreadable", &message, json).map(Err)
+        }
+    }
+}
+
+/// Asks on standard output whether to make the change shown, and reads the answer from standard
+/// input. Only `y` or `yes` agrees. Any other answer, or none, declines, and the command says on
+/// standard error that it changed nothing.
+fn declined() -> io::Result<bool> {
+    let mut stdout = io::stdout().lock();
+    write!(stdout, "Make this change? [y/N] ")?;
+    stdout.flush()?;
+    drop(stdout);
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    let answer = answer.trim().to_ascii_lowercase();
+    if answer == "y" || answer == "yes" {
+        return Ok(false);
+    }
+    writeln!(
+        io::stderr().lock(),
+        "Nothing changed. To make the change without this question, pass --yes."
+    )?;
+    Ok(true)
 }
 
 fn say(sentence: &str) -> io::Result<()> {
@@ -430,15 +879,31 @@ fn print_json(plan: &Plan, written: bool) -> io::Result<()> {
             json!({ "line": conflict.line, "address": conflict.address, "name": conflict.name })
         })
         .collect();
-    let value = json!({
+    let mut value = json!({
         "file": plan.file.to_string_lossy(),
         "entries": entries(&plan.entries),
         "added": entries(&plan.added),
         "removed": entries(&plan.removed),
         "conflicts": conflicts,
+        "port_permission": permission_json(plan.permission.as_ref()),
         "written": written,
     });
+    if let Some(answered) = plan.answered {
+        value["answered"] = Value::Bool(answered);
+    }
     writeln!(io::stdout().lock(), "{value}")
+}
+
+/// The program and its file capabilities before and after the command, or `null` where the
+/// command doesn't read them.
+fn permission_json(permission: Option<&Permission>) -> Value {
+    permission.map_or(Value::Null, |permission| {
+        json!({
+            "program": permission.program.to_string_lossy(),
+            "before": permission.before,
+            "after": permission.after,
+        })
+    })
 }
 
 /// Replaces `before` with `after` in the file at `path`, in place. Writing in place, rather than
@@ -479,51 +944,157 @@ fn write(path: &Path, before: &[u8], after: &[u8]) -> Result<(), Unwritten> {
     }
 }
 
-/// Prints why the file wasn't written, with the command to run when the user lacks the privilege.
+/// Prints why the file wasn't written, with what to do. `done` says what the command changed
+/// before it tried the file.
 fn unwritten_error(
     path: &Path,
     unwritten: Unwritten,
     args: &[OsString],
+    done: Option<&str>,
     json: bool,
 ) -> io::Result<ExitCode> {
-    let path = path.display();
-    let (code, message) = match unwritten {
-        Unwritten::Denied(error) => {
-            let command = elevated(args);
-            let how = if cfg!(windows) {
-                format!(
-                    "Changing it needs an administrator. Open PowerShell with Run as administrator and run: {command}"
-                )
-            } else {
-                format!("Changing it needs the root user. Run: {command}")
-            };
-            (
-                "AccessDenied",
-                format!(
-                    "Azure Double can't write the hosts file {path} ({error}), so nothing changed. {how}"
-                ),
-            )
-        }
+    let refused = Refused {
+        command: elevated(args),
+        privileged: matches!(unwritten, Unwritten::Denied(_)) && privileged(),
+        read_only: cfg!(windows)
+            && fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly()),
+    };
+    let (code, message) = unwritten_message(path, unwritten, &refused, done);
+    show::error(code, &message, json)
+}
+
+/// What the command knows when the system refuses it the hosts file.
+struct Refused {
+    /// The command line that runs the command again with the privilege to write the file.
+    command: String,
+    /// Whether this process holds that privilege already.
+    privileged: bool,
+    /// Whether the file has the Windows read-only attribute.
+    read_only: bool,
+}
+
+/// The error code and message for a file the command didn't write: what failed, then `done`,
+/// which says how the command changed the program's port permission before it tried the file,
+/// then what to do.
+fn unwritten_message(
+    path: &Path,
+    unwritten: Unwritten,
+    refused: &Refused,
+    done: Option<&str>,
+) -> (&'static str, String) {
+    let shown = path.display();
+    let (code, failed, advice) = match unwritten {
+        Unwritten::Denied(error) => (
+            "AccessDenied",
+            format!(
+                "Azure Double can't write the hosts file {shown} ({error}), so {}.",
+                if done.is_some() {
+                    "the file is as it was"
+                } else {
+                    "nothing changed"
+                }
+            ),
+            denied_advice(path, refused),
+        ),
         Unwritten::Failed(error) => (
             "HostsFileUnwritable",
-            format!(
-                "Azure Double couldn't write the hosts file {path} ({error}). Check that the file exists and isn't on a read-only file system, then run the command again."
-            ),
+            format!("Azure Double couldn't write the hosts file {shown} ({error})."),
+            "Check that the file exists and isn't on a read-only file system, then run the command again.".to_owned(),
         ),
         Unwritten::Changed => (
             "HostsFileChanged",
             format!(
-                "The hosts file {path} changed while the command ran, so it changed nothing. Run the command again."
+                "The hosts file {shown} changed while the command ran, so {}.",
+                if done.is_some() {
+                    "the command left it as it was"
+                } else {
+                    "it changed nothing"
+                }
             ),
+            "Run the command again.".to_owned(),
         ),
         Unwritten::Reset => (
             "HostsFileReset",
             format!(
-                "The hosts file {path} read back differently right after the command wrote it. Security software may be resetting it: Microsoft Defender reports a changed hosts file as SettingsModifier:Win32/HostsFileHijack. Allow the change, then run the command again."
+                "The hosts file {shown} read back differently right after the command wrote it."
             ),
+            "Security software may be resetting it: Microsoft Defender reports a changed hosts file as SettingsModifier:Win32/HostsFileHijack. Allow the change, then run the command again.".to_owned(),
         ),
     };
-    show::error(code, &message, json)
+    let message = match done {
+        Some(done) => format!("{failed} {done} {advice}"),
+        None => format!("{failed} {advice}"),
+    };
+    (code, message)
+}
+/// What to do when the system refuses the command the hosts file. Without the privilege, that's
+/// the command to run with it. With it, running the same command again would fail the same way,
+/// so the advice names what else refuses a privileged write: on Windows, the read-only attribute
+/// or security software, and on Linux, the immutable attribute or a security module.
+fn denied_advice(path: &Path, refused: &Refused) -> String {
+    let command = &refused.command;
+    if cfg!(windows) && refused.read_only {
+        let clear = format!("attrib -r {}; {command}", quote(path.as_os_str(), true));
+        if refused.privileged {
+            format!(
+                "The file has the read-only attribute, which refuses a change even from an administrator. Clear it and run the command again: {clear}"
+            )
+        } else {
+            format!(
+                "Changing it needs an administrator, and the file has the read-only attribute, which refuses a change even from an administrator. Open PowerShell with Run as administrator and run: {clear}"
+            )
+        }
+    } else if cfg!(windows) && refused.privileged {
+        "The command runs as an administrator already, so something else refuses the change: security software, such as Microsoft Defender, can protect the hosts file or refuse entries for some Microsoft host names. Allow the change in that software, then run the command again.".to_owned()
+    } else if cfg!(windows) {
+        format!(
+            "Changing it needs an administrator. Open PowerShell with Run as administrator and run: {command}"
+        )
+    } else if refused.privileged {
+        let path = quote(path.as_os_str(), false);
+        format!(
+            "The command runs with the root user's privilege already, so something else refuses the change: the file may be immutable, which 'lsattr {path}' shows as an i and 'chattr -i {path}' clears, or a security module such as SELinux may refuse it. Clear the attribute or allow the change, then run the command again."
+        )
+    } else {
+        format!("Changing it needs the root user. Run: {command}")
+    }
+}
+
+/// Whether this process holds the privilege that writing the system's hosts file needs. On
+/// Linux, that's `CAP_DAC_OVERRIDE`, which the root user holds. On Windows, it's the high or the
+/// system integrity level, which a process run as administrator has, read from `whoami /groups`
+/// as the mandatory label SID S-1-16-12288 or S-1-16-16384.
+fn privileged() -> bool {
+    if cfg!(windows) {
+        let root = env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
+        let whoami = Path::new(&root).join(r"System32\whoami.exe");
+        process::Command::new(whoami)
+            .args(["/groups", "/fo", "csv", "/nh"])
+            .stdin(process::Stdio::null())
+            .stderr(process::Stdio::null())
+            .output()
+            .is_ok_and(|output| {
+                let groups = String::from_utf8_lossy(&output.stdout);
+                groups.contains("\"S-1-16-12288\"") || groups.contains("\"S-1-16-16384\"")
+            })
+    } else {
+        ports::holds(ports::OVERRIDE_FILE_PERMISSIONS) == Some(true)
+    }
+}
+
+/// The sentence that says how the command changed the program's port permission before a write
+/// of the hosts file failed.
+fn already(permission: &Permission) -> String {
+    let program = permission.program.display();
+    if permission.after.is_empty() {
+        format!(
+            "The command had already taken away the permission to listen on ports below 1024 from {program}."
+        )
+    } else {
+        format!(
+            "The command had already given {program} the permission to listen on ports below 1024, which it keeps."
+        )
+    }
 }
 
 /// The command line that runs this command again with the privilege to write the file: the
@@ -553,7 +1124,17 @@ fn quote(word: &OsStr, always: bool) -> String {
     if plain && !always {
         text.into_owned()
     } else if cfg!(windows) {
-        format!("'{}'", text.replace('\'', "''"))
+        // PowerShell ends a single-quoted string at an apostrophe or at any of the typographic
+        // single quotes U+2018 to U+201B, and reads each of them doubled as itself.
+        let mut quoted = String::from("'");
+        for character in text.chars() {
+            if matches!(character, '\'' | '\u{2018}'..='\u{201B}') {
+                quoted.push(character);
+            }
+            quoted.push(character);
+        }
+        quoted.push('\'');
+        quoted
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
     }
@@ -581,5 +1162,196 @@ mod tests {
         assert_eq!(quote(OsStr::new("$HOME"), false), "'$HOME'");
         assert_eq!(quote(OsStr::new("a,b"), false), "'a,b'");
         assert_eq!(quote(OsStr::new("plain"), true), "'plain'");
+        // PowerShell ends a single-quoted string at any of its four typographic single quotes
+        // too, and reads each one doubled as itself. A POSIX shell treats them as other letters.
+        let typographic = quote(OsStr::new("O\u{2019}Neil \u{2018}\u{201A}\u{201B}"), false);
+        if cfg!(windows) {
+            assert_eq!(
+                typographic,
+                "'O\u{2019}\u{2019}Neil \u{2018}\u{2018}\u{201A}\u{201A}\u{201B}\u{201B}'"
+            );
+        } else {
+            assert_eq!(typographic, "'O\u{2019}Neil \u{2018}\u{201A}\u{201B}'");
+        }
+    }
+
+    fn refused(privileged: bool, read_only: bool) -> Refused {
+        Refused {
+            command: "RUN-AGAIN".to_owned(),
+            privileged,
+            read_only,
+        }
+    }
+
+    fn denied() -> Unwritten {
+        Unwritten::Denied(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    /// Without the privilege, the message names the command to run with it. With the privilege,
+    /// it names what else refuses the write, instead of the same command again.
+    #[test]
+    fn a_refused_write_says_what_to_do_with_the_privilege_held() {
+        let path = system_hosts_file();
+        let (code, message) = unwritten_message(&path, denied(), &refused(false, false), None);
+        assert_eq!(code, "AccessDenied");
+        assert!(message.contains("so nothing changed"), "{message}");
+        assert!(message.ends_with("RUN-AGAIN"), "{message}");
+
+        let (code, message) = unwritten_message(&path, denied(), &refused(true, false), None);
+        assert_eq!(code, "AccessDenied");
+        assert!(!message.contains("RUN-AGAIN"), "{message}");
+        if cfg!(windows) {
+            assert!(!message.contains("Run as administrator"), "{message}");
+            assert!(message.contains("Microsoft Defender"), "{message}");
+        } else {
+            assert!(!message.contains("sudo"), "{message}");
+            assert!(message.contains("chattr -i /etc/hosts"), "{message}");
+        }
+    }
+
+    /// On Windows, the read-only attribute refuses a write even from an administrator, so the
+    /// message says to clear it first, from PowerShell opened as an administrator unless it is
+    /// one already.
+    #[test]
+    fn a_read_only_attribute_is_named_on_windows() {
+        let path = system_hosts_file();
+        let clear = format!("attrib -r '{}'; RUN-AGAIN", path.display());
+        let (_, held) = unwritten_message(&path, denied(), &refused(true, true), None);
+        let (_, lacked) = unwritten_message(&path, denied(), &refused(false, true), None);
+        if cfg!(windows) {
+            assert!(held.ends_with(&clear), "{held}");
+            assert!(!held.contains("Run as administrator"), "{held}");
+            assert!(lacked.ends_with(&clear), "{lacked}");
+            assert!(lacked.contains("Run as administrator"), "{lacked}");
+        } else {
+            assert!(!held.contains("attrib -r"), "{held}");
+            assert!(lacked.ends_with("Run: RUN-AGAIN"), "{lacked}");
+        }
+    }
+
+    /// When the write fails after the command changed the program's port permission, the message
+    /// says so, instead of saying nothing changed.
+    #[test]
+    fn a_failed_write_reports_the_permission_change_before_it() {
+        let path = system_hosts_file();
+        let program = PathBuf::from("/home/dev/.local/bin/azure-double");
+        let given = Permission {
+            program: program.clone(),
+            before: String::new(),
+            after: ports::CAPABILITY.to_owned(),
+        };
+        let taken = Permission {
+            program,
+            before: ports::CAPABILITY.to_owned(),
+            after: String::new(),
+        };
+        let gave = already(&given);
+        let took = already(&taken);
+        assert_eq!(
+            gave,
+            "The command had already given /home/dev/.local/bin/azure-double the permission to listen on ports below 1024, which it keeps."
+        );
+        assert_eq!(
+            took,
+            "The command had already taken away the permission to listen on ports below 1024 from /home/dev/.local/bin/azure-double."
+        );
+        for (unwritten, done) in [
+            (denied(), &gave),
+            (Unwritten::Changed, &took),
+            (
+                Unwritten::Failed(io::Error::from(io::ErrorKind::StorageFull)),
+                &took,
+            ),
+        ] {
+            let (_, message) =
+                unwritten_message(&path, unwritten, &refused(false, false), Some(done));
+            assert!(!message.contains("nothing changed"), "{message}");
+            assert!(!message.contains("changed nothing"), "{message}");
+            assert!(message.contains(done.as_str()), "{message}");
+        }
+    }
+
+    /// `apply` gives the permission to a program file without capabilities, as after an upgrade,
+    /// only where Linux keeps the lowest listed port for privileged programs. In a container
+    /// where every program may listen on any port, it leaves the program as it is.
+    #[test]
+    fn the_permission_is_given_only_where_linux_reserves_a_listed_port() {
+        let given = ports::CAPABILITY;
+        for (command, before, lowest, reserved_below, after) in [
+            (Command::Apply, "", Some(443), 1024, given),
+            (Command::Show, "", Some(443), 1024, given),
+            (Command::Apply, "", Some(443), 444, given),
+            (Command::Apply, "", Some(443), 443, ""),
+            (Command::Apply, "", Some(443), 0, ""),
+            (Command::Show, "", Some(443), 0, ""),
+            (Command::Apply, "", Some(50_000), 1024, ""),
+            (Command::Apply, "", None, 1024, ""),
+            (Command::Apply, given, Some(443), 1024, given),
+            (
+                Command::Apply,
+                "cap_net_raw=ep",
+                Some(443),
+                1024,
+                "cap_net_raw=ep",
+            ),
+            (Command::Remove, given, None, 1024, ""),
+            (
+                Command::Remove,
+                "cap_net_raw=ep",
+                None,
+                1024,
+                "cap_net_raw=ep",
+            ),
+        ] {
+            assert_eq!(
+                permission_after(command, before, lowest, reserved_below),
+                after,
+                "before {before:?}, lowest port {lowest:?}, reserved below {reserved_below}"
+            );
+        }
+    }
+
+    /// When `apply` wrote the hosts file but couldn't give the permission, the error says the file
+    /// changed and how to give the permission, instead of saying nothing changed.
+    #[test]
+    fn a_permission_it_cannot_give_after_writing_says_the_file_changed() {
+        let program = Path::new("/home/dev/.local/bin/azure-double");
+        let rerun = "sudo '/home/dev/.local/bin/azure-double' hosts apply";
+        for failure in [
+            ports::Failure::Denied,
+            ports::Failure::Missing("setcap"),
+            ports::Failure::Failed("setcap", "Read-only file system".to_owned()),
+        ] {
+            let (_, message) = permission_message(program, failure, rerun, true, false);
+            assert!(!message.contains("nothing changed"), "{message}");
+            assert!(
+                message.contains("The hosts file changed as shown."),
+                "{message}"
+            );
+        }
+        let (code, message) =
+            permission_message(program, ports::Failure::Denied, rerun, true, false);
+        assert_eq!(code, "AccessDenied");
+        assert!(message.ends_with(&format!("Run: {rerun}")), "{message}");
+        let (_, message) = permission_message(program, ports::Failure::Denied, rerun, false, false);
+        assert!(message.contains("so nothing changed"), "{message}");
+    }
+
+    /// Root that may not set file capabilities gains nothing from `sudo`: the message names the
+    /// capability it lacks, `CAP_SETFCAP` in capabilities(7), and how to get it, instead of
+    /// telling it to run the command with `sudo`.
+    #[test]
+    fn root_without_the_capability_is_not_told_to_use_sudo() {
+        let program = Path::new("/usr/local/bin/azure-double");
+        let rerun = "sudo '/usr/local/bin/azure-double' hosts apply";
+        for wrote in [false, true] {
+            let (code, message) =
+                permission_message(program, ports::Failure::Denied, rerun, wrote, true);
+            assert_eq!(code, "AccessDenied");
+            assert!(!message.contains("sudo"), "{message}");
+            assert!(!message.contains("needs the root user"), "{message}");
+            assert!(message.contains("CAP_SETFCAP"), "{message}");
+            assert!(message.contains("--cap-add SETFCAP"), "{message}");
+        }
     }
 }

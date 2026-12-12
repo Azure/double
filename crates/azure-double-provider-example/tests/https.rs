@@ -435,19 +435,26 @@ fn host_names_list_the_public_names_of_https_origins() {
         ],
     );
 
+    let port = |service: &str| {
+        server.ready["hosts"]
+            .as_array()
+            .and_then(|hosts| hosts.iter().find(|host| host["service"] == service))
+            .unwrap_or_else(|| panic!("no {service} entry in {}", server.ready))["port"]
+            .clone()
+    };
     assert_eq!(
         manage(&state, portal, &["host", "name", "list"]),
         json!([
-            { "name": LOGIN, "address": "127.0.0.1", "host": "authority" },
-            { "name": GRAPH, "address": "127.0.0.1", "host": "graph" },
-            { "name": "contoso.example.test", "address": "127.0.0.1", "host": "keyVault" },
+            { "name": LOGIN, "address": "127.0.0.1", "port": port("authority"), "host": "authority" },
+            { "name": GRAPH, "address": "127.0.0.1", "port": port("graph"), "host": "graph" },
+            { "name": "contoso.example.test", "address": "127.0.0.1", "port": port("keyVault"), "host": "keyVault" },
         ])
     );
 }
 
-/// Each name maps to the address its listener listens on, so the entries `hosts apply` writes
-/// reach the listener after `start --bind`. A listener on every IPv4 address, `0.0.0.0`, is reached
-/// at `127.0.0.1`.
+/// Each name maps to the loopback address its listener listens on, with the listener's port, so the
+/// entries `hosts apply` writes reach the listener after `start --bind`. A listener on every IPv4
+/// address, `0.0.0.0`, is reached at `127.0.0.1`.
 #[test]
 fn host_names_map_to_the_address_the_listener_listens_on() {
     for (scratch, bind, address) in [
@@ -483,10 +490,14 @@ fn host_names_map_to_the_address_the_listener_listens_on() {
         let portal = server.ready["endpoints"]["portal"]
             .as_str()
             .expect("an origin");
+        let port = &server.ready["hosts"]
+            .as_array()
+            .and_then(|hosts| hosts.iter().find(|host| host["service"] == "authority"))
+            .unwrap_or_else(|| panic!("no authority entry in {}", server.ready))["port"];
 
         assert_eq!(
             manage(&state, portal, &["host", "name", "list"]),
-            json!([{ "name": LOGIN, "address": address, "host": "authority" }]),
+            json!([{ "name": LOGIN, "address": address, "port": port, "host": "authority" }]),
             "--bind {bind}"
         );
     }
