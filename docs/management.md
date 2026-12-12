@@ -321,7 +321,20 @@ azure-double start --request-log requests.jsonl
 When a client fails against Azure Double, start with the request log:
 
 1. Run `azure-double request list --status 501`. An `unrouted` entry there is a request for a path that Azure Double doesn't serve. Its host, method, and path show whether the client sent it to the wrong listener or used a route that isn't emulated yet. `--status 405` lists the requests whose method the route doesn't accept.
-2. Look for the client's requests at all. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS.
+2. Look for the client's requests at all. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS. For a client with a public host name built in, `azure-double hosts show` lists the hosts file entries it needs, with `+` before each one that's missing.
 3. Check `answeredBy` on the errors. A `fault:<name>` entry came from a fault rule that's still set; `azure-double fault list` shows it.
 4. Compare `api-version` with the versions the provider serves, and `time` with the client's own log, to match each failure to its request.
 5. For a long run, or one that ends before you look, start with `--request-log <path>` and read the file afterward.
+
+## Host names
+
+`azure-double host name list`, the built-in operation `GET /api/management/host-names`, lists the public host names that clients on this machine must resolve to Azure Double's listeners: the host of each listener's origin, unless it's `localhost` or an IP address, and each name a provider gives a resource, such as one for each vault. Each entry has `name`; `address` and `port`, where a client on this machine reaches the listener, at the first loopback address it listens on; and `host`, the listener that answers at the name:
+
+```console
+$ azure-double host name list
+NAME                       ADDRESS    PORT  HOST
+login.microsoftonline.com  127.0.0.1  443   authority
+graph.microsoft.com        127.0.0.1  443   graph
+```
+
+The operation only reads. Changing the system's hosts file needs the root user or an administrator, which the server never has, so `azure-double hosts apply`, a command that runs with that privilege, reads this list and writes the entries. When Linux keeps a port for privileged programs, as it keeps ports below 1024 by default, the command also gives the program the permission to listen there, as the [CLI guide](cli.md#reach-azure-double-at-public-host-names) describes.
