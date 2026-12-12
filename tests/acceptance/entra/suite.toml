@@ -1,0 +1,42 @@
+name = "entra-authority"
+version = "1"
+pack = "pack.json"
+tools = "sha256:f13e9c03cdea553a652207829fe782e1670c0a37f321a30fd73b794b19f6bb78"
+hosts = ["login.microsoftonline.com", "localhost"]
+ready_seconds = 60
+required = ["tenant-discovery-and-signing-keys","member-web-sign-in","guest-resource-tenant-sign-in","public-client-custom-api","authorization-code-binding-and-single-use","app-only-resource-and-assignment-selection","confidential-client-authentication-on-each-grant","documented-certificate-assertion","incorrect-client-secret-error","certificate-credential-rejection","client-credentials-invalid-scope","refresh-and-client-cache","refresh-token-binding","token-validation-rejects-invalid-input","web-sign-out-callback","instance-discovery-pinned-port-routing","bounded-authority-faults-and-msal-retries","metadata-transient-retrieval","offline-startup-and-shared-directory-import"]
+
+[excluded]
+"common-and-organizations-issuer-validation" = "Open validation: local-issuer-template-acceptance. Discovery read AadIssuerValidator only partially and explicitly left authority normalization and issuer-template matching unresolved. The documented authority selectors do not determine the exact local validation outcome. Complete the pinned source analysis before locking. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc and https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.Validators/AadIssuerValidator/AadIssuerValidator.cs."
+"native-client-certificate-compatibility" = "Open validation: certificate-wire-compatibility. The certificate documentation specifies numeric timestamps and PS256; released MSAL writes string timestamps and supports an RS256 fallback and string x5c. Discovery explicitly states that Azure acceptance of the union is unproven. Complete source-backed compatibility analysis or obtain an operator-authorized result before locking success. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials and https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/JsonWebToken.cs."
+"refresh-id-token-format" = "Open validation: refresh-id-token-signing. Discovery explicitly records conflicting refresh-response and ID-token documentation. It read no matching refresh recording. Determine the response and validation conditions from additional recorded Microsoft evidence before locking; validation checks remain enabled."
+"unknown-signing-key-refresh" = "Open validation: unknown-kid-recovery. Discovery traced RequestRefresh and changed-configuration retry but left recoverability predicates, issuer-template handling and the local rollover control unresolved. No matching Azure recording was read. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/signing-key-rollover and https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.JsonWebTokens/JsonWebTokenHandler.ValidateToken.cs."
+"client-info-home-account-identifiers" = "Open validation: client-info-service-issuance. A released parser determines how the client reads client_info, but not when the service issues it or which home-account identifiers it chooses. Discovery explicitly records this missing evidence. Source: https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/ClientInfo.cs."
+"guest-home-sign-in-name" = "Open validation: guest-home-name-resolution. Discovery explicitly identifies the synthetic guest home-sign-in-name mapping as an inference. The documented login_hint parameter and released authorization request builder do not supply the missing directory mapping. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc and https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/Requests/Interactive/AuthCodeRequestComponent.cs."
+
+[product]
+ready = 443
+
+[[client]]
+name = "standalone"
+image = "sha256:967951b99e55084e3963125100dbf2e2dc120bdd2084983b92ca1a31e2027fe7"
+args = ["standalone"]
+results = "/results.json"
+env = { EVALUATION_SEED = "39906c64c7d6b358-standalone", ACCEPTANCE_SCENARIOS = "tenant-discovery-and-signing-keys,guest-resource-tenant-sign-in,public-client-custom-api,authorization-code-binding-and-single-use,app-only-resource-and-assignment-selection,confidential-client-authentication-on-each-grant,documented-certificate-assertion,incorrect-client-secret-error,certificate-credential-rejection,client-credentials-invalid-scope,refresh-and-client-cache,refresh-token-binding,token-validation-rejects-invalid-input,instance-discovery-pinned-port-routing,bounded-authority-faults-and-msal-retries,metadata-transient-retrieval,offline-startup-and-shared-directory-import", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+[client.versions]
+"Azure.Identity" = "1.17.2"
+"Microsoft.Identity.Client" = "4.90.0"
+"Microsoft.IdentityModel.JsonWebTokens" = "8.23.0"
+"Microsoft.IdentityModel.Protocols" = "8.23.0"
+"Microsoft.IdentityModel.Protocols.OpenIdConnect" = "8.23.0"
+
+[[client]]
+name = "web"
+image = "sha256:967951b99e55084e3963125100dbf2e2dc120bdd2084983b92ca1a31e2027fe7"
+args = ["web"]
+results = "/results.json"
+env = { EVALUATION_SEED = "39906c64c7d6b358-web", ACCEPTANCE_SCENARIOS = "web-sign-out-callback,member-web-sign-in", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+[client.versions]
+"Microsoft.AspNetCore.Authentication.OpenIdConnect" = "10.0.0"
+"Microsoft.Identity.Client" = "4.90.1"
+"Microsoft.Identity.Web" = "4.16.1"

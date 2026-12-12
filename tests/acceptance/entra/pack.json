@@ -1,0 +1,562 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "tenant-discovery-and-signing-keys",
+        "kind": "positive",
+        "initial_state": "Import a synthetic tenant with a verified domain and registered application. Start the real binary with a configured HTTPS authority origin and an active tenant signing key.",
+        "action": "Use OpenIdConnectConfigurationRetriever to fetch metadata by tenant ID and by verified domain, including a case-varied domain. Fetch the returned jwks_uri. Repeat through the locally routed login.microsoftonline.com alias.",
+        "expected_result": "Metadata and JWKS retrieval succeed. Metadata supplies issuer, authorization_endpoint, token_endpoint, end_session_endpoint and jwks_uri. The concrete tenant issuer identifies the seeded tenant. Endpoint URLs remain inside the isolated network. The published RSA signing key has a kid and public key material usable by Microsoft.IdentityModel. Metadata supports the selected code flow, form_post and S256 without advertising an unimplemented pushed authorization endpoint.",
+        "source": {
+          "location": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.Protocols.OpenIdConnect/Configuration/OpenIdConnectConfigurationRetriever.cs",
+          "license": "MIT",
+          "version": "8.23.0; commit 8b16f418b3d587416d293e9ba34c5d310781cdb3"
+        },
+        "comparison_rules": "Parse JSON structurally and resolve endpoint URLs. Compare tenant identity and configured origins to fixture inputs. Ignore JSON property and supported-value array ordering. Treat kid and key material as generated: check public RSA structure and verify issued signatures in subsequent scenarios rather than matching fixed bytes. Never require private key fields.",
+        "api_version": "none",
+        "conditions": "Outbound traffic is blocked. Trust the exported local root for the client process only. Certificate validation and RequireHttps remain enabled. Each run has fresh client configuration caches and isolated state. Microsoft HTML and live-cloud endpoint values are not fixtures.",
+        "client": {
+          "name": "Microsoft.IdentityModel.Protocols.OpenIdConnect",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "common-and-organizations-issuer-validation",
+        "kind": "positive",
+        "initial_state": "Seed a tenant, application and member. Configure separate released-client applications with common and organizations HTTPS authorities.",
+        "action": "Fetch each authority's metadata and complete a member sign-in. Validate the returned tenant-specific token using AadIssuerValidator with the discovered issuer configuration.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "local-issuer-template-acceptance"
+        },
+        "source": {
+          "location": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.Validators/AadIssuerValidator/AadIssuerValidator.cs",
+          "license": "MIT",
+          "version": "8.23.0; commit 8b16f418b3d587416d293e9ba34c5d310781cdb3"
+        },
+        "comparison_rules": "Investigate the exact issuer-template substitution and tenant matching. Never replace issuer validation with an always-successful delegate. Compare the token tid to the seeded tenant and verify its signature, audience, lifetime and nonce using served metadata and keys.",
+        "api_version": "none",
+        "conditions": "HTTPS, process-local root trust, isolated browser and blocked egress. Common and organizations are documented selectors; the exact local issuer-template acceptance remains unestablished. No expected issuer string is invented.",
+        "client": {
+          "name": "Microsoft.IdentityModel.Validators",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "member-web-sign-in",
+        "kind": "state-transition",
+        "initial_state": "Seed a member, synthetic password, confidential web application, valid client secret, registered HTTPS callback and consented custom API scope. The browser has no authority or application session.",
+        "action": "Run the web application with Microsoft.Identity.Web, MSAL.NET 4.90.1, ASP.NET Core OpenIdConnect 10.0.0 and IdentityModel 8.23.0. Challenge with response_type=code, form_post, S256 PKCE, state and nonce. Drive the documented Azure Double username, password and submit controls. Let the released handler redeem the returned code.",
+        "expected_result": "No authorization code is returned before authentication. Successful sign-in posts a code and the original state to the registered callback. Confidential code redemption authenticates the client and returns usable signed tokens. The application completes its normal callback validation and establishes its local authenticated session. The ID token identifies the seeded member and tenant; idp is absent or equals iss.",
+        "source": {
+          "location": "https://github.com/dotnet/aspnetcore/blob/7387de91234d3ef751fa50b3d1bfede4130213ff/src/Security/Authentication/OpenIdConnect/src/OpenIdConnectHandler.cs",
+          "license": "MIT",
+          "version": "10.0.0; commit 7387de91234d3ef751fa50b3d1bfede4130213ff"
+        },
+        "comparison_rules": "Compare callback state after form decoding, including values containing plus signs, spaces, percent signs and non-ASCII text. Treat code, cookies, nonce and PKCE verifier as opaque per-flow values; verify nonce equality and the S256 relationship. Fetch served jwks_uri and use IdentityModel to verify every issued access and ID token's RS256 signature, kid, issuer, audience and lifetime. Compare member oid and tid to seeded IDs. Check numeric iat, nbf and exp against the issuance interval without fixing a production lifetime.",
+        "api_version": "none",
+        "conditions": "Use real local application and browser processes with blocked egress and process-local certificate trust. Keep HTTPS, signature, issuer, audience, lifetime, state and nonce checks enabled. Use a fresh cache and browser profile. Grant consent in the fixture. Document the actual Azure Double form selectors; no Microsoft HTML selectors are prescribed. The supplied Microsoft.Identity.Web source-to-package provenance remains unverified, so this is a target expectation rather than execution evidence.",
+        "client": {
+          "name": "Microsoft.Identity.Web",
+          "version": "4.16.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "guest-resource-tenant-sign-in",
+        "kind": "state-transition",
+        "initial_state": "Seed a resource tenant containing a guest user, an explicit resource-tenant principal name, synthetic password, distinct home tenant, application and delegated grant. Start with an empty browser session.",
+        "action": "Use the resource tenant's HTTPS authority for a query-mode authorization-code flow with S256 PKCE, state, nonce and login_hint. Authenticate using the explicitly seeded resource-tenant principal name and redeem the code.",
+        "expected_result": "The callback returns a code and the original state. Redeemed signed tokens identify the guest object in the resource tenant. The ID token's tid and oid identify that resource tenant and guest object. Its idp differs from iss. The client can identify the account from oid or sub together with tid.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/IdToken.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Compare decoded state and requested nonce exactly. Compare resource-tenant tid and guest oid to fixture IDs. Require guest idp to differ from iss without requiring an exact URI. Verify every issued token against the served JWKS through IdentityModel 8.23.0, including RS256 signature, issuer, audience and lifetime. Treat code, session cookies and key IDs as generated relational values.",
+        "api_version": "none",
+        "conditions": "MSAL.NET uses HTTPS with authority validation enabled. Block egress and trust the local root for the client process only. Use documented local form selectors. This case does not infer a mapping from a home email address to a guest principal name or exact home-account client_info identifiers.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "public-client-custom-api",
+        "kind": "positive",
+        "initial_state": "Seed a public client with a registered loopback redirect, a member, a custom API requesting v2 access tokens, and a delegated access_as_user grant for that client and user.",
+        "action": "Run MSAL.NET interactive authorization with S256 PKCE and scope api://{api-client-id}/access_as_user. Authenticate through the local browser and redeem the code without a client secret. Send the resulting token to a local custom API using the released IdentityModel validator.",
+        "expected_result": "Code redemption succeeds without confidential-client credentials. The access token represents the user, has aud equal to the custom API client ID, tid equal to the resource tenant, oid equal to the seeded user and scp containing access_as_user. The custom API accepts the correctly signed token with issuer, audience and lifetime validation enabled.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/Requests/Interactive/AuthCodeExchangeComponent.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Compare aud, tid and oid exactly to fixture IDs. Compare scp as a whitespace-separated set of consented scopes. Verify every issued token's RS256 signature with keys fetched from served jwks_uri, then validate issuer, audience, exp and nbf; validate the ID-token nonce when an ID token is issued. Check generated code and PKCE values by binding, not fixed text.",
+        "api_version": "none",
+        "conditions": "Use HTTPS authority validation, isolated browser state, preseeded consent and blocked egress. Register the actual loopback redirect used by the client. Keep downstream validation local. No Graph or ARM response behavior is asserted.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "authorization-code-binding-and-single-use",
+        "kind": "negative",
+        "initial_state": "Seed two public clients, distinct registered redirects, a user and consent. Obtain separate fresh authorization codes for independent negative probes. Configure a documented local code lifetime for the expiry probe.",
+        "action": "Attempt redemption with a wrong PKCE verifier, wrong client or different redirect. Separately redeem a code successfully and attempt to redeem it again. Obtain another code, advance service time beyond its configured lifetime and attempt redemption. Request authorization with an unregistered redirect in a separate flow.",
+        "expected_result": "Invalidly bound, reused and expired codes do not yield tokens. Authorization does not return a code to an unregistered redirect. The successful control redemption yields signed, valid tokens. The authority never treats an arbitrary code string as a grant.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/Requests/Interactive/AuthCodeExchangeComponent.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Assert token absence for each failed exchange and absence of a code redirect to an unregistered URI. Do not prescribe an exact HTTP status, AADSTS number, error wording or failed-attempt consumption policy. For token JSON errors, check the documented error envelope structurally; accept variable descriptions and generated trace/correlation IDs and timestamps. Verify control tokens through served JWKS using IdentityModel, including nonce for ID tokens.",
+        "api_version": "none",
+        "conditions": "Independent fixture per invalid binding avoids assumptions about code consumption after failure. The configured local expiry is a harness input, not a claim that Azure always uses a fixed lifetime. Keep client clocks compatible with valid control tokens. HTTPS and all client validation remain enabled.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "app-only-resource-and-assignment-selection",
+        "kind": "positive",
+        "initial_state": "Seed a confidential application with a valid synthetic secret, its service principal, and distinct Microsoft Graph, Azure Monitor and custom-resource service principals. Seed different application-role assignments for each resource. Include a transitive-group assignment and a custom ACL resource permitting role-less access.",
+        "action": "Use ClientSecretCredential to request each resource's /.default scope in isolated acquisitions. Validate each issued token locally. For the custom resource, repeat with a second explicit directory fixture that changes the granted roles and optional idtyp configuration.",
+        "expected_result": "Each valid client-credentials request returns a Bearer access token with positive expires_in and no refresh token. Resource selection follows the requested scope and seeded directory state. Granted application roles are resource-specific, including applicable transitive-group assignments. The ACL resource can receive a role-less token when assignment requirements allow it. idtyp=app is emitted when requested by the resource's optional-claim configuration.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/6030161d369e0abb43ef8e3085b2632d0869bb34/sdk/identity/Azure.Identity/src/MsalConfidentialClient.cs",
+          "license": "MIT",
+          "version": "Azure.Identity 1.17.2; commit 6030161d369e0abb43ef8e3085b2632d0869bb34"
+        },
+        "comparison_rules": "Compare roles as sets and resource/tenant/client identities to fixture values. Do not prescribe a production access-token version or fixed lifetime for Microsoft's resources. For every locally issued access token, fetch served JWKS and use IdentityModel 8.23.0 to verify RS256 signature, issuer, configured resource audience and exp/nbf. For the custom v2 resource, aud equals its application client ID. Treat key IDs and token bytes as generated.",
+        "api_version": "none",
+        "conditions": "Use distinct client caches or forced fresh acquisitions between directory fixtures. Directory state comes from the shared store's Graph-shaped resources. No wids or directory-role source is assumed. HTTPS, certificate validation and blocked egress remain in effect. The historical recording's original capture client version is unverified and is not recorded validation.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.17.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "confidential-client-authentication-on-each-grant",
+        "kind": "negative",
+        "initial_state": "Seed a confidential application with a valid synthetic secret and consent. Obtain independent valid authorization codes and a refresh token through a successful interactive flow.",
+        "action": "For client_credentials, authorization_code and refresh_token requests, submit a missing secret and an incorrect secret in independent probes. Run each grant's valid-secret control from equivalent independent state.",
+        "expected_result": "Every grant requiring confidential-client authentication rejects missing or incorrect credentials without issuing tokens. Valid-secret controls succeed. Possession of a code or refresh token does not bypass registered client authentication.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/OAuth2/TokenClient.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Assert success only for valid controls and token absence for failed authentication. Compare the documented OAuth error envelope structurally without assuming the same HTTP status or numeric diagnostic across all missing-credential variants. Treat diagnostic text, timestamp and trace/correlation IDs as variable. Verify all control tokens through served JWKS using IdentityModel, including nonce on ID tokens.",
+        "api_version": "none",
+        "conditions": "Use independently seeded grants for each probe and fresh caches so failures cannot be hidden by access-token cache hits. Credentials are synthetic fixture inputs and are not retained in result artifacts. Complete confidential-refresh client internals remain partially analyzed; this expectation follows the documented confidential-client requirement.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "documented-certificate-assertion",
+        "kind": "positive",
+        "initial_state": "Seed a confidential application with a synthetic public certificate in keyCredentials, its service principal and an application-role assignment. Keep the corresponding synthetic private key only in the isolated test process.",
+        "action": "Submit a form-encoded client_credentials request using client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer and a PS256 assertion. Use x5t#S256 computed from the registered DER certificate, numeric nbf/exp, a unique jti, iss/sub equal to the client ID and aud equal to the token endpoint.",
+        "expected_result": "The registered, correctly signed, currently valid assertion authenticates the client. The token response supplies a Bearer access token for the requested resource without a refresh token.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/JsonWebToken.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Check the assertion thumbprint against the seeded public DER certificate and verify its signature. Treat jti, assertion signature and issued token bytes as generated. Validate the issued token through IdentityModel 8.23.0 using the served jwks_uri, checking RS256 signature, kid, issuer, resource audience and lifetime. Compare seeded identity and role values exactly or as sets.",
+        "api_version": "none",
+        "conditions": "This case uses the documented numeric-timestamp assertion format. Native MSAL string-timestamp compatibility is a separate open case. Use the existing HTTPS authority and shared directory public-certificate source. Align service and client time within the explicitly configured validation skew.",
+        "client": {
+          "name": "Microsoft.IdentityModel.JsonWebTokens",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "native-client-certificate-compatibility",
+        "kind": "positive",
+        "initial_state": "Seed a registered synthetic certificate for each confidential client. Prepare standalone MSAL.NET 4.90.0 and the Microsoft.Identity.Web 4.16.1 stack with MSAL.NET 4.90.1.",
+        "action": "Acquire tokens through each released client's native certificate credential path. Investigate actual emitted PS256/x5t#S256 and RS256/x5t requests, string nbf/exp and optional string x5c. Assess authorization-code and confidential refresh authentication as well as client_credentials. Compare only documented numeric-timestamp and array-x5c variants whose acceptance can be established.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "certificate-wire-compatibility"
+        },
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/JsonWebToken.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Record representation and algorithm categories without retaining assertions, keys or tokens. Do not assume acceptance of the Cartesian product of observed field forms. For any successful flow, independently verify all issued tokens with IdentityModel and served JWKS, including issuer, audience, lifetime and ID-token nonce.",
+        "api_version": "none",
+        "conditions": "Discovery found JsonWebToken.cs byte-identical in the two MSAL versions but did not complete credential resolver or platform cryptography traversal. The published certificate recording does not establish its original capture client version or all request representations. Keep credential and token validation enabled.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "incorrect-client-secret-error",
+        "kind": "negative",
+        "initial_state": "Seed a valid confidential application and resource. Configure ClientSecretCredential with a different synthetic secret and an empty token cache.",
+        "action": "Request the resource's /.default scope through ClientSecretCredential.",
+        "expected_result": "The token endpoint returns HTTP 401 with error=invalid_client and error_codes containing 7000215. The body includes error_description, timestamp, trace_id and correlation_id. The credential call fails without returning an access token.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/4e73ccefdeecad24e95641f3592a7da92c153bd3/net/sdk/identity/Azure.Identity/tests/SessionRecords/ClientSecretCredentialLiveTests/GetTokenIncorrectPassword.json",
+          "license": "MIT",
+          "version": "commit 4e73ccefdeecad24e95641f3592a7da92c153bd3; original capture client version unverified"
+        },
+        "comparison_rules": "Compare HTTP status, error and presence of numeric code 7000215 exactly. Require nonempty diagnostic fields and a parseable UTC timestamp near request execution. Do not match diagnostic prose, error_uri, generated trace/correlation IDs or the exact released-client exception message. Retain no submitted secret.",
+        "api_version": "none",
+        "conditions": "Use Azure.Identity 1.17.2 with HTTPS validation and blocked egress. The recording supplies exact response facts, but its original capture version is unverified; validation is contract rather than recorded. No retry count or composed Azure.Identity pipeline behavior is prescribed.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.17.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "certificate-credential-rejection",
+        "kind": "negative",
+        "initial_state": "Seed an application with a registered public certificate and resource grant. Prepare a valid documented-format assertion and independent altered assertions.",
+        "action": "Submit assertions signed by an unregistered key, with a corrupted signature, with another client identity, with the wrong audience, expired, or not yet valid. Keep all other fields valid in each probe. Submit the unaltered assertion as a control.",
+        "expected_result": "Invalid assertions fail client authentication and yield no tokens. The registered, valid control succeeds. A matching thumbprint or an x5c value alone does not establish possession of the registered private key.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/JsonWebToken.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Assert failure and token absence without fixing an unsupported AADSTS number, HTTP status or diagnostic string for each assertion defect. Check documented token-error fields structurally. Validate the successful control token through served JWKS using IdentityModel, including RS256 signature, issuer, audience and lifetime. Compare validity boundaries relative to explicitly set service time.",
+        "api_version": "none",
+        "conditions": "Use PS256, x5t#S256 and numeric assertion timestamps to isolate credential validation from the open native-client representation question. Every key and credential is synthetic. Use isolated probes, HTTPS and blocked egress.",
+        "client": {
+          "name": "Microsoft.IdentityModel.JsonWebTokens",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "client-credentials-invalid-scope",
+        "kind": "negative",
+        "initial_state": "Seed a confidential client with a valid synthetic secret and resource service principal.",
+        "action": "Submit a client_credentials token request whose scope is the resource URI without the required /.default suffix.",
+        "expected_result": "The endpoint returns HTTP 400 with error=invalid_scope and error_codes containing 70011. The error body includes error_description, timestamp, trace_id and correlation_id. No access token or refresh token is returned.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/OAuth2/OAuth2Client.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Compare status, OAuth category and presence of code 70011 exactly. Parse the body structurally. Require nonempty descriptions and generated diagnostic identifiers plus a parseable UTC timestamp; do not compare exact prose or identifier bytes. Verify that neither token field is present.",
+        "api_version": "none",
+        "conditions": "Submit the documented malformed scope over HTTPS so local client argument validation cannot replace the endpoint check. Credentials and resource registration are otherwise valid. No expectation is inferred for unrelated malformed-scope variants.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "refresh-and-client-cache",
+        "kind": "state-transition",
+        "initial_state": "Complete a valid confidential authorization-code flow requesting offline_access and a consented custom API scope. Retain isolated MSAL cache state, a valid refresh token and a currently usable access token.",
+        "action": "Acquire the same scope silently while the access token remains usable. Then force a refresh through the released client's documented option and authenticate the confidential client. If a replacement refresh token is returned, retain it as the current token. Independently redeem the original refresh token again with valid credentials.",
+        "expected_result": "The initial silent acquisition can use the valid access-token cache without a token-endpoint call. Forced refresh returns a valid access token for the authorized scope. Cache notifications persist changed MSAL state when using the selected cache adapter. Normal redemption does not revoke the previous refresh token, so the original token remains usable under otherwise unchanged conditions.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/Requests/Silent/CacheSilentStrategy.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Observe token-endpoint requests at the public HTTP surface and distinguish a cache hit from an actual refresh. Treat refresh tokens as opaque credentials; do not require rotation on every response or compare their bytes. Compare granted scopes as sets. Verify every issued access token through served JWKS using IdentityModel, checking signature, issuer, audience and lifetime. Do not assert the disputed refresh ID-token format in this case.",
+        "api_version": "none",
+        "conditions": "Keep the first access token outside the client's proactive-refresh window. Use forced refresh rather than pretending that service-clock advancement expires a client cache. Repeat the cache-adapter integration with Microsoft.Identity.Web.TokenCache 4.16.1 and MSAL.NET 4.90.1. Concrete backend restart persistence and source-to-package provenance were not established by discovery. signInSessionsValidFromDateTime revocation is unsupported.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "refresh-token-binding",
+        "kind": "negative",
+        "initial_state": "Seed two distinct applications and a consented user. Obtain a refresh token for the first application through a valid offline_access flow.",
+        "action": "Submit an arbitrary refresh-token string. In a separate request, submit the issued refresh token under the second client identity with otherwise valid authentication.",
+        "expected_result": "Neither request yields tokens. The authority requires recorded refresh-token state and enforces the issuing client binding.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/Requests/Silent/CacheSilentStrategy.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Assert token absence and a structured documented OAuth error. Do not require an exact diagnostic number, status or typed UI-required exception that discovery did not establish. Treat submitted refresh tokens as opaque and retain no token values in artifacts.",
+        "api_version": "none",
+        "conditions": "Use distinct non-family applications to avoid introducing family-refresh-token semantics. Keep credentials valid to isolate grant binding. Use HTTPS, empty access-token caches and blocked egress. Do not model revocation through unsupported directory properties.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "refresh-id-token-format",
+        "kind": "positive",
+        "initial_state": "Complete a valid OpenID Connect flow with offline_access, openid and nonce, retaining its refresh token.",
+        "action": "Perform a refresh request under the documented conditions for an ID-token response and investigate the returned ID token using the pinned web handler and IdentityModel validator.",
+        "expected_result": {
+          "status": "disputed",
+          "investigation": "refresh-id-token-signing",
+          "conflicting_sources": [
+            {
+              "location": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token",
+              "license": "Microsoft Learn published terms",
+              "retrieved_on": "2026-12-12",
+              "content": "Discovery records wording and an example describing the refresh response ID token as unsigned."
+            },
+            {
+              "location": "https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference",
+              "license": "Microsoft Learn published terms",
+              "retrieved_on": "2026-12-12",
+              "content": "Discovery records signed ID tokens with signing-key and payload claims."
+            }
+          ]
+        },
+        "source": {
+          "location": "https://github.com/dotnet/aspnetcore/blob/7387de91234d3ef751fa50b3d1bfede4130213ff/src/Security/Authentication/OpenIdConnect/src/OpenIdConnectHandler.cs",
+          "license": "MIT",
+          "version": "10.0.0; commit 7387de91234d3ef751fa50b3d1bfede4130213ff"
+        },
+        "comparison_rules": "Resolve issuance conditions, signing and nonce semantics before fixing exact assertions. Never accept alg=none or disable signature validation to satisfy the unsigned example. If a token is issued, test it with the served JWKS and the pinned validator while keeping issuer, audience and lifetime checks enabled.",
+        "api_version": "none",
+        "conditions": "No refresh Azure recording was read and no reference run is authorized. The operator requires signed RS256 tokens, but that implementation requirement does not erase the documented source conflict.",
+        "client": {
+          "name": "Microsoft.AspNetCore.Authentication.OpenIdConnect",
+          "version": "10.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "token-validation-rejects-invalid-input",
+        "kind": "negative",
+        "initial_state": "Obtain valid access and ID tokens through a local authorization-code flow. Fetch metadata and signing keys through the released retriever. Configure the expected issuer, resource audience, client audience and nonce.",
+        "action": "Validate the untouched tokens as controls. Then independently test a signature-byte mutation, a wrong expected issuer, a wrong expected audience, a validation time after exp, a validation time before nbf and a wrong expected ID-token nonce.",
+        "expected_result": "Untouched controls validate. Each invalid probe fails the corresponding token or protocol validation. JsonWebTokenHandler reports IsValid=false for failed asynchronous token validation; protocol nonce validation rejects a mismatch. A parsed MSAL account alone is not evidence that a signature was verified.",
+        "source": {
+          "location": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.JsonWebTokens/JsonWebTokenHandler.ValidateToken.cs",
+          "license": "MIT",
+          "version": "8.23.0; commit 8b16f418b3d587416d293e9ba34c5d310781cdb3"
+        },
+        "comparison_rules": "Use the actual served RSA key and require RS256 on valid controls. Assert validation outcome and failure category rather than exact diagnostic text. Isolate each defect; use validation-clock controls supported by the harness or bounded real waits rather than changing the host clock. Keep all validators enabled. Check nonce with OpenIdConnectProtocolValidator in addition to JWT validation.",
+        "api_version": "none",
+        "conditions": "The validator and tokens run locally with blocked egress. Specify clock skew explicitly and place invalid time probes outside it. Run the same valid controls through System.IdentityModel.Tokens.Jwt 8.23.0 when the application selects the legacy handler. No custom always-successful validation delegates are allowed.",
+        "client": {
+          "name": "Microsoft.IdentityModel.JsonWebTokens",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "web-sign-out-callback",
+        "kind": "state-transition",
+        "initial_state": "Complete a valid web sign-in. Register the application's post-logout callback and retain its ID token and authority session.",
+        "action": "Invoke the released ASP.NET Core handler's sign-out flow. Follow its request containing post_logout_redirect_uri, protected state and id_token_hint without adding client_id. Complete the callback, then begin a new authorization request in the same browser.",
+        "expected_result": "The authority ends its local sign-in session and returns to the registered post-logout callback with the original state. The released handler processes that callback. The application clears its own cookie through its normal sign-out flow. The next authorization request cannot silently reuse the ended authority session.",
+        "source": {
+          "location": "https://github.com/dotnet/aspnetcore/blob/7387de91234d3ef751fa50b3d1bfede4130213ff/src/Security/Authentication/OpenIdConnect/src/OpenIdConnectHandler.cs",
+          "license": "MIT",
+          "version": "10.0.0; commit 7387de91234d3ef751fa50b3d1bfede4130213ff"
+        },
+        "comparison_rules": "Compare the registered callback URI and decoded state exactly. Treat protected state and cookies as opaque. Verify the input ID token through served JWKS before using it as a hint. Assert session termination through the subsequent public authorization flow rather than reading provider state. Do not assert refresh-token revocation or a particular logout page.",
+        "api_version": "none",
+        "conditions": "HTTPS, isolated browser profile, process-local trust and blocked egress. Use the handler's default request shape with an available valid ID token hint. The application remains responsible for its own cookies. Hint-free client identification is not inferred.",
+        "client": {
+          "name": "Microsoft.AspNetCore.Authentication.OpenIdConnect",
+          "version": "10.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "instance-discovery-pinned-port-routing",
+        "kind": "positive",
+        "initial_state": "Start the HTTPS authority with a seeded confidential client and resource. Route login.microsoftonline.com only inside the isolated client network. Prepare fresh standalone MSAL.NET 4.90.0 and 4.90.1 clients with an AAD-type authority.",
+        "action": "Acquire a token with authority validation enabled. Observe GET /common/discovery/instance with api-version=1.1 and authorization_endpoint. For differing authority and discovery hosts, provide the custom authority port for 4.90.0 and HTTPS port 443 for 4.90.1. Also exercise the matching-host configuration.",
+        "expected_result": "Instance discovery returns tenant_discovery_endpoint and metadata entries containing preferred_network, preferred_cache and aliases. The configured authority host is usable through the local alias set. Both pinned releases complete authority validation and subsequent token acquisition without an external request.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Compare api-version=1.1 and the decoded authorization_endpoint to the configured authority. Resolve returned URLs and compare host/port routing to each pinned client's source behavior. Compare alias arrays as sets. Do not match recording tenant IDs or generated diagnostics. Validate every issued token with IdentityModel against the served JWKS, issuer, audience and lifetime.",
+        "api_version": "1.1",
+        "conditions": "Trust the configured authority and alias certificates for the client process only. Use the existing host-certificate support. Egress is blocked; DNS and hosts changes exist only inside this run's client container. Use fresh instance caches. Do not disable instance discovery.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "bounded-authority-faults-and-msal-retries",
+        "kind": "state-transition",
+        "initial_state": "Seed valid confidential-client credentials and permissions. Warm authority metadata, then use an empty access-token cache. Configure independent bounded authority fault rules through the existing management surface.",
+        "action": "Run separate token acquisitions with: one HTTP 503 OAuth temporarily_unavailable response without Retry-After; one such response with Retry-After: 2; and one HTTP 429 OAuth temporarily_unavailable response without Retry-After. Use --body, --retry-after and --count through azure-double fault set --host authority, or the equivalent existing management operation. Run a fresh acquisition after each fault is exhausted.",
+        "expected_result": "Standalone MSAL performs one internal retry for the 503 without Retry-After and then succeeds. A valid Retry-After suppresses that internal STS retry, so that acquisition fails. HTTP 429 alone does not trigger the inspected STS retry. A fresh acquisition succeeds after the bounded fault is consumed.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Http/Retry/HttpRetryConditions.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "Count actual public token-endpoint requests: two for the first acquisition and one for each suppressed/nonretrying acquisition. Do not require exact wall-clock timing; source default delay is 1000 ms, subject to scheduling. Compare injected status, OAuth category and Retry-After seconds exactly. Give diagnostic fields synthetic values. Verify every successful token through served JWKS using IdentityModel, including issuer, audience and lifetime.",
+        "api_version": "none",
+        "conditions": "Use standalone MSAL.NET without Azure.Identity pipeline retries or application-level retries. Repeat with 4.90.1, whose inspected retry files were byte-identical. Fault rules target only the intended token request and have count=1. No fault default body is assumed. Use finite request deadlines and blocked egress.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "metadata-transient-retrieval",
+        "kind": "state-transition",
+        "initial_state": "Start a valid HTTPS authority and use a fresh OpenIdConnectConfigurationRetriever with the default HttpDocumentRetriever. Configure one path-specific metadata fault.",
+        "action": "Fetch metadata after injecting one HTTP 503. Repeat independently with one HTTP 408. In a third isolated run, inject two HTTP 503 responses, then clear the exhausted fault and make a fresh retrieval.",
+        "expected_result": "The first two retrievals succeed after a second metadata attempt. Two consecutive 503 responses exhaust the inspected retriever's two attempts and fail retrieval. A fresh retrieval succeeds after the fault is exhausted and follows the returned jwks_uri.",
+        "source": {
+          "location": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.Protocols/Configuration/HttpDocumentRetriever.cs",
+          "license": "MIT",
+          "version": "8.23.0; commit 8b16f418b3d587416d293e9ba34c5d310781cdb3"
+        },
+        "comparison_rules": "Count metadata requests separately from JWKS requests. Assert two metadata attempts in each faulted retrieval and a retrieval failure after two failures. Do not prescribe a Retry-After delay or an exact exception message. After recovery, parse metadata and keys structurally and verify a valid issued-token control with those keys.",
+        "api_version": "none",
+        "conditions": "Use the existing bounded fault controls with explicit status and body. Disable only additional harness retries, not client security checks. Avoid configuration-manager cache hits by using an independent retriever and fixture per probe. Keep HTTPS and process-local certificate trust.",
+        "client": {
+          "name": "Microsoft.IdentityModel.Protocols",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "offline-startup-and-shared-directory-import",
+        "kind": "state-transition",
+        "initial_state": "Create isolated run state and a client network with no external route. Prepare two Graph-shaped tenant fixtures with caller-chosen synthetic IDs, verified domains, users, applications, service principals, groups, memberships, app-role assignments, delegated grants and synthetic credentials.",
+        "action": "Import the fixtures through Directory::import or the existing POST /api/management/tenants surface. Start the real binary with an HTTPS authority origin, export its local root and trust it only for the test process. Check readiness through metadata, then perform a delegated flow and an app-only flow using different seeded tenants and resources.",
+        "expected_result": "The authority becomes responsive without egress. Protocol outcomes reflect the imported tenant IDs, users, resource selection, memberships, grants and registered credentials. Distinct tenants remain isolated. Certificate assertions use imported public keyCredentials. The scenario requires no second directory store, new management operation or automatic host-wide certificate change.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/060cc9c14be4c609042c96681794009353d936a6/schemas/v1.0-Prod.csdl",
+          "license": "MIT",
+          "version": "commit 060cc9c14be4c609042c96681794009353d936a6"
+        },
+        "comparison_rules": "Compare caller-chosen IDs exactly through public protocol results. Compare roles, scopes and memberships' token effects as sets. Check startup and requests under blocked egress without inventing a performance budget. Verify every issued token through IdentityModel with served JWKS, issuer, audience and lifetime, plus nonce for ID tokens. Treat process ports, keys, codes, cookies and tokens as per-run values. Retain no credentials or authenticated traffic.",
+        "api_version": "none",
+        "conditions": "This is an Azure Double harness requirement recorded by discovery, not an Azure management API expectation. Use only this run's state, processes, container routes and trust configuration. Optional location/language claims are not requested; MFA and Conditional Access requirements are absent from the synthetic fixture. Service time is compatible with client clocks, latency overrides are zero and faults are disabled.",
+        "client": {
+          "name": "Microsoft.IdentityModel.Protocols.OpenIdConnect",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "unknown-signing-key-refresh",
+        "kind": "state-transition",
+        "initial_state": "A released validator has cached metadata and key A. Prepare a controlled local signing-key transition to key B without changing tenant, issuer or audience.",
+        "action": "Issue a token with key B and validate it with the existing configuration manager. Investigate metadata/JWKS refresh, retry with changed configuration and last-known-good handling under explicit refresh intervals.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "unknown-kid-recovery"
+        },
+        "source": {
+          "location": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8b16f418b3d587416d293e9ba34c5d310781cdb3/src/Microsoft.IdentityModel.JsonWebTokens/JsonWebTokenHandler.ValidateToken.cs",
+          "license": "MIT",
+          "version": "8.23.0; commit 8b16f418b3d587416d293e9ba34c5d310781cdb3"
+        },
+        "comparison_rules": "Observe actual metadata and JWKS requests and the validation result. Compare kid-to-served-key relationships and verify signatures cryptographically. Do not assume immediate refresh, a fixed request count, retention of old keys or success with an unpublished key. Keep issuer, audience and lifetime validation enabled.",
+        "api_version": "none",
+        "conditions": "Discovery records defaults of 12 hours automatic refresh, 5 minutes requested refresh and 1 hour last-known-good lifetime, but did not complete recoverability predicates or custom-handler analysis. A public local rollover control was not established. Do not invent a management endpoint to drive this case.",
+        "client": {
+          "name": "Microsoft.IdentityModel.JsonWebTokens",
+          "version": "8.23.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "client-info-home-account-identifiers",
+        "kind": "positive",
+        "initial_state": "Seed separate member and guest identities with explicit resource and home tenants. Prepare interactive and app-only MSAL clients.",
+        "action": "Investigate token responses to client_info=1 and client_info=2 and the resulting MSAL account identifiers.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "client-info-service-issuance"
+        },
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/ClientInfo.cs",
+          "license": "MIT",
+          "version": "4.90.0; commit c34d5b49f88808479661267d142ae3ff02d6027f"
+        },
+        "comparison_rules": "If client_info is present, decode base64url JSON and inspect uid/utid structurally. Do not equate guest uid or utid with resource-tenant identifiers without issuance evidence. Do not require client_info for every client_info=2 response. Verify any issued tokens independently using served JWKS and IdentityModel.",
+        "api_version": "none",
+        "conditions": "Discovery verified parsing and uid.utid account construction only. It did not establish complete service issuance rules, guest home identifiers or all client_info=2 outcomes. No response payload is invented.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "guest-home-sign-in-name",
+        "kind": "positive",
+        "initial_state": "Seed a guest whose resource-tenant principal name differs from the intended home sign-in name. Record the guest's home tenant through the supplied local directory annotation.",
+        "action": "Start resource-tenant authorization with login_hint equal to the home sign-in name and attempt authentication through the documented local form controls.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "guest-home-name-resolution"
+        },
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "license": "Microsoft Learn published terms",
+          "retrieved_on": "2026-12-12",
+          "content": "The recorded documentation describes login_hint and targeting the resource tenant for guest sign-in; discovery does not establish an exact synthetic home-name mapping."
+        },
+        "comparison_rules": "Determine the explicit directory input that resolves the home sign-in name before asserting success. Do not derive a home address by parsing an external-user principal name or invent a federation exchange. If resolved, compare the issued resource-tenant tid and guest oid to fixture IDs and verify all tokens with served JWKS and IdentityModel, including ID-token nonce.",
+        "api_version": "none",
+        "conditions": "The supplied directory trait exposes user_by_principal_name and home_tenant but no home-sign-in-name lookup. Keep all traffic local and use synthetic credentials only. The direct resource-principal-name guest flow is covered separately.",
+        "client": {
+          "name": "Microsoft.Identity.Client",
+          "version": "4.90.0"
+        }
+      }
+    }
+  ]
+}
