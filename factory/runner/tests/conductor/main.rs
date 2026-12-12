@@ -13,6 +13,7 @@
 mod evidence;
 mod folder;
 mod interruption;
+mod pinned;
 mod repair;
 mod run;
 mod stand_in;
@@ -83,6 +84,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "interrupted_work_reruns_past_attempt_limit",
         interruption::interrupted_work_reruns_past_attempt_limit,
+    ),
+    (
+        "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
+        pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
     ),
 ];
 
