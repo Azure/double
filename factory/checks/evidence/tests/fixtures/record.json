@@ -1,0 +1,144 @@
+{
+  "run": "queue-messages-1",
+  "workflow": "name: service-build\ninputs: [service, use-case]\nrequired_checks: []\nstart: select-scope\nsteps:\n  - id: select-scope\n    kind: agent\n    agent: scoper\n    inputs: [service, use-case]\n    output_schema: scope.schema.json\n    validation: [prompts, --step, select-scope, --output, \"{output}\"]\n    transitions: { success: build-the-fake, failure: select-scope }\n    limits: { attempts: 2, minutes: 30, spending: 50 }\n    after_interruption: { mode: rerun }\n  - id: build-the-fake\n    kind: agent\n    agent: builder\n    inputs: [select-scope, use-case]\n    output_schema: build.schema.json\n    validation: [prompts, --step, build-the-fake, --output, \"{output}\"]\n    transitions: { success: complete, failure: build-the-fake }\n    limits: { attempts: 3, minutes: 120, spending: 300 }\n    after_interruption: { mode: rerun }\n",
+  "workdir": "/home/operator/src/double",
+  "status": "complete",
+  "current": "build-the-fake",
+  "inputs": {
+    "service": 1,
+    "use-case": 2
+  },
+  "budget": {
+    "authorized": 900,
+    "spent": 712,
+    "reserved": 0
+  },
+  "pending": null,
+  "blocked": null,
+  "results": [
+    {
+      "step": "select-scope",
+      "attempt": 1,
+      "inputs": {
+        "service": "runs/queue-messages-1/inputs/service/1",
+        "use-case": "runs/queue-messages-1/inputs/use-case/1"
+      },
+      "output": "runs/queue-messages-1/steps/select-scope/1",
+      "validation": [],
+      "passed": true,
+      "next": "build-the-fake",
+      "spent": 25
+    }
+  ],
+  "transitions": [
+    {
+      "from": "select-scope",
+      "to": "build-the-fake",
+      "passed": true,
+      "reused": false
+    }
+  ],
+  "repairs": [],
+  "invocations": [
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
+        "start",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1",
+        "--workflow",
+        "factory/workflows/service-build.yaml",
+        "--budget",
+        "600",
+        "--input",
+        "service=/home/operator/factory state/inputs/queue-messages-1/service.md",
+        "--input",
+        "use-case=/home/operator/factory state/inputs/queue-messages-1/use-case.md"
+      ],
+      "at": "2026-12-14T09:02:11Z"
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
+        "run",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1",
+        "--",
+        "/home/operator/bin/dispatch"
+      ],
+      "at": "2026-12-14T09:02:15Z"
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
+        "supply",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1",
+        "--input",
+        "use-case=/home/operator/factory state/inputs/queue-messages-1/use-case-2.md"
+      ],
+      "at": "2026-12-14T11:40:03Z",
+      "changed": {
+        "input": {
+          "name": "use-case",
+          "from": 1,
+          "to": 2
+        }
+      }
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
+        "authorize",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1",
+        "--amount",
+        "300"
+      ],
+      "at": "2026-12-14T11:41:27Z",
+      "changed": {
+        "budget": {
+          "from": 600,
+          "to": 900
+        }
+      }
+    },
+    {
+      "command": [
+        "/home/operator/src/double/target/release/runner",
+        "run",
+        "--state",
+        "/home/operator/factory state",
+        "--run",
+        "queue-messages-1",
+        "--",
+        "/home/operator/bin/dispatch"
+      ],
+      "at": "2026-12-14T11:42:05Z"
+    }
+  ],
+  "actions": [
+    {
+      "by": "Operator",
+      "action": "Narrowed the peek-lock scenarios to one queue",
+      "reason": "The build step used all its attempts\n  on cross-queue locks",
+      "commit": "<fix-commit>",
+      "after": "failed"
+    },
+    {
+      "by": "Reviewer",
+      "action": "Documented the visibility timeout",
+      "reason": "The workflow has no step for service notes",
+      "commit": "<docs-commit>",
+      "after": "completed"
+    }
+  ]
+}
