@@ -7,6 +7,9 @@
 //!   block. Without `output`, the reply is `done.` without a line ending.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
 //! - `exit` is the exit code, or 0.
+//!
+//! When the prompt names a file between backticks that lies in a directory given with `--add-dir`,
+//! the stand-in reads the file, as an agent would, and keeps what it read in `read.md`.
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -27,6 +30,9 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         .unwrap();
     writeln!(log, "{}", json!(args)).unwrap();
     drop(log);
+    if let Some(text) = pointed(&args) {
+        fs::write(dir.join("read.md"), text).unwrap();
+    }
     let answer: Value =
         serde_json::from_slice(&fs::read(dir.join("answer.json")).unwrap()).unwrap();
     if let Some(nano) = answer["nano"].as_u64() {
@@ -45,6 +51,23 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     stdout.flush().unwrap();
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// The file the prompt points to, read through a directory the agent may read: the first path
+/// between backticks in the prompt that names a file in one of the `--add-dir` directories.
+fn pointed(args: &[String]) -> Option<String> {
+    let added: Vec<&Path> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| Path::new(&pair[1]))
+        .collect();
+    value(args, "-p")
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(Path::new)
+        .find(|file| file.is_file() && added.iter().any(|dir| file.starts_with(dir)))
+        .map(|file| fs::read_to_string(file).unwrap())
 }
 
 /// The argument after `flag`.

@@ -23,6 +23,10 @@ const TESTS: &[(&str, fn())] = &[
         dispatch::runs_the_step_agent_with_its_prompt,
     ),
     (
+        "long_prompt_goes_to_a_file",
+        dispatch::long_prompt_goes_to_a_file,
+    ),
+    (
         "missing_usage_charges_the_reservation",
         dispatch::missing_usage_charges_the_reservation,
     ),
