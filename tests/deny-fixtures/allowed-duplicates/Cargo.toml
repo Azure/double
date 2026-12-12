@@ -15,5 +15,6 @@ getrandom = "=0.4.4"
 getrandom-old = { package = "getrandom", version = "=0.2.17" }
 windows-sys = "=0.61.2"
 windows-sys-old = { package = "windows-sys", version = "=0.59.0" }
+windows-sys-ring = { package = "windows-sys", version = "=0.52.0" }
 
 [workspace]
