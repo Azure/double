@@ -63,6 +63,10 @@ const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
 const BUDGET: FlagSpec = FlagSpec::required("--budget", "<units>");
 const SPENT: FlagSpec = FlagSpec::required("--spent", "<units>");
 const AMOUNT: FlagSpec = FlagSpec::required("--amount", "<units>");
+const BY: FlagSpec = FlagSpec::required("--by", "<who>");
+const ACTION: FlagSpec = FlagSpec::required("--action", "<what>");
+const REASON: FlagSpec = FlagSpec::required("--reason", "<why>");
+const COMMIT: FlagSpec = FlagSpec::required("--commit", "<commit>");
 
 /// The line a command prints on standard output and the status it exits with, or why it failed.
 type Exit = Result<(String, u8), String>;
@@ -132,6 +136,16 @@ const COMMANDS: &[Command] = &[
         options: &[STATE, RUN],
         execute: Execute::Record(status),
     },
+    Command {
+        name: "act",
+        options: &[STATE, RUN, BY, ACTION, REASON, COMMIT],
+        execute: Execute::Record(act),
+    },
+    Command {
+        name: "summary",
+        options: &[STATE, RUN],
+        execute: Execute::Record(summary),
+    },
 ];
 
 impl Command {
@@ -166,7 +180,8 @@ impl fmt::Display for Command {
 const BLOCKED: u8 = 3;
 
 fn main() -> ExitCode {
-    let mut args: Vec<String> = env::args().skip(1).collect();
+    let line: Vec<String> = env::args().collect();
+    let mut args = line.get(1..).unwrap_or_default().to_vec();
     let program = args
         .iter()
         .position(|arg| arg == "--")
@@ -182,7 +197,7 @@ fn main() -> ExitCode {
         return usage(COMMANDS);
     }
     let Some((command, flags)) = forms.iter().find_map(|command| {
-        let flags = Flags::parse(rest, command.options)?;
+        let flags = Flags::parse(rest, command.options, &line)?;
         command
             .admits(program.as_deref())
             .then_some((*command, flags))
@@ -222,12 +237,18 @@ fn validate_workflow(flags: &Flags<'_>) -> Result<String, String> {
 
 /// Starts or resumes a run and dispatches its work to `program` until it completes or is
 /// blocked. Progress goes to standard error; the final line and status say where it stopped.
+/// The record keeps the whole command line as the command that started or resumed the run.
 fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> {
     let id = flags.one(RUN);
-    let mut run = match flags.optional(WORKFLOW) {
-        Some(_) => begin(flags)?,
-        None => Run::open(Path::new(flags.one(STATE)), id)?,
+    let started = flags.optional(WORKFLOW).is_some();
+    let mut run = if started {
+        begin(flags)?
+    } else {
+        Run::open(Path::new(flags.one(STATE)), id)?
     };
+    if !started {
+        run.resumed(flags.line.to_vec())?;
+    }
     Ok(
         match dispatch::drive(&mut run, program, &mut io::stderr().lock())? {
             Outcome::Complete => (format!("run `{id}` is complete"), 0),
@@ -239,14 +260,24 @@ fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> 
     )
 }
 
-/// Starts a run from the flags `start` and `run` share.
+/// Starts a run from the flags `start` and `run` share, and keeps the whole command line as the
+/// command that started it.
 fn begin(flags: &Flags<'_>) -> Result<Run, String> {
     let state = Path::new(flags.one(STATE));
     let workflow = Path::new(flags.one(WORKFLOW));
     let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
     let budget = units(flags.one(BUDGET))?;
-    Run::start(state, flags.one(RUN), workflow, budget, workdir, &inputs)
+    let line = flags.line.to_vec();
+    Run::start(
+        state,
+        flags.one(RUN),
+        workflow,
+        budget,
+        workdir,
+        &inputs,
+        line,
+    )
 }
 
 fn start(flags: &Flags<'_>) -> Result<String, String> {
@@ -302,14 +333,27 @@ fn status(flags: &Flags<'_>) -> Result<String, String> {
     serde_json::to_string_pretty(&open(flags)?.record).map_err(|error| error.to_string())
 }
 
-/// Flag and value pairs admitted by the command.
+fn act(flags: &Flags<'_>) -> Result<String, String> {
+    let (by, action) = (flags.one(BY), flags.one(ACTION));
+    let (reason, commit) = (flags.one(REASON), flags.one(COMMIT));
+    let action = open(flags)?.act(by, action, reason, commit)?;
+    Ok(serde_json::json!({ "action": action }).to_string())
+}
+
+fn summary(flags: &Flags<'_>) -> Result<String, String> {
+    Ok(open(flags)?.summary())
+}
+
+/// Flag and value pairs admitted by the command, and the whole command line, which the record
+/// keeps for each command that starts, resumes, or changes a run.
 #[derive(Debug)]
 struct Flags<'a> {
     pairs: Vec<(&'static str, &'a str)>,
+    line: &'a [String],
 }
 
 impl<'a> Flags<'a> {
-    fn parse(args: &'a [String], options: &[FlagSpec]) -> Option<Self> {
+    fn parse(args: &'a [String], options: &[FlagSpec], line: &'a [String]) -> Option<Self> {
         let mut pairs = Vec::new();
         for pair in args.chunks(2) {
             let [name, value] = pair else {
@@ -328,7 +372,7 @@ impl<'a> Flags<'a> {
                 option.arity != Arity::Required
                     || pairs.iter().any(|(name, _)| *name == option.name)
             })
-            .then_some(Self { pairs })
+            .then_some(Self { pairs, line })
     }
 
     fn one(&self, option: FlagSpec) -> &str {

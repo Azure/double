@@ -1,11 +1,14 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
+mod evidence;
 mod process;
 mod work;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
+use super::record::{
+    Block, Cause, Invocation, Pending, Record, Repair, Status, StepResult, Store, Transition,
+};
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow},
     yaml,
@@ -48,8 +51,9 @@ impl Run {
         })
     }
 
-    /// Starts a run from a valid workflow. The state directory must be outside every Git
-    /// working tree, so the run never writes into the repository.
+    /// Starts a run from a valid workflow, recording command as the command that started it.
+    /// The state directory must be outside every Git working tree, so the run never writes into
+    /// the repository.
     pub(crate) fn start(
         state: &Path,
         id: &str,
@@ -57,6 +61,7 @@ impl Run {
         budget: u64,
         workdir: &Path,
         inputs: &[(String, PathBuf)],
+        command: Vec<String>,
     ) -> Result<Self, String> {
         crate::validate::validate(definition).map_err(|findings| findings.join("\n"))?;
         if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || id.is_empty() {
@@ -92,6 +97,8 @@ impl Run {
                 results: Vec::new(),
                 transitions: Vec::new(),
                 repairs: Vec::new(),
+                invocations: vec![Invocation { command }],
+                actions: Vec::new(),
             },
             workflow,
         };

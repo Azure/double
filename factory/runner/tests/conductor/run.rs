@@ -81,7 +81,7 @@ pub(crate) fn run_completes_a_workflow() {
 }
 
 /// Kills the runner while the dispatch program is still working on `build`.
-fn kill_during_build(scratch: &Scratch, run: &str, budget: &str) {
+pub(crate) fn kill_during_build(scratch: &Scratch, run: &str, budget: &str) {
     let mut child = scratch.spawn(run, budget);
     scratch.wait_while_running(&mut child, "started");
     child.kill().unwrap();

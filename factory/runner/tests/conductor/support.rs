@@ -2,7 +2,7 @@
 use serde_json::Value;
 use std::{
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread,
     time::Duration,
@@ -109,29 +109,47 @@ impl Scratch {
         child
     }
 
+    /// The arguments of `runner run` with the stand-in as its dispatch program.
+    fn run_args(&self, run: &str, rest: &[&str]) -> Vec<String> {
+        let program = env::current_exe().unwrap();
+        let state = self.state.to_str().unwrap();
+        let mut args: Vec<String> = ["run", "--state", state, "--run", run]
+            .iter()
+            .chain(rest)
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        args.push("--".to_owned());
+        args.push(program.to_str().unwrap().to_owned());
+        args.push("stand-in".to_owned());
+        args.push(self.script.to_str().unwrap().to_owned());
+        args
+    }
+
+    /// The command line the runner receives for `run_command`, starting with its own path.
+    pub(crate) fn run_line(&self, run: &str, rest: &[&str]) -> Vec<String> {
+        let mut line = vec![env!("CARGO_BIN_EXE_runner").to_owned()];
+        line.extend(self.run_args(run, rest));
+        line
+    }
+
     /// `runner run` with the stand-in as its dispatch program.
     fn run_command(&self, run: &str, rest: &[&str]) -> Command {
-        let mut command = self.command(run, "run", rest);
-        let program = env::current_exe().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_runner"));
         command
-            .arg("--")
-            .arg(program)
-            .arg("stand-in")
-            .arg(&self.script);
+            .args(self.run_args(run, rest))
+            .current_dir(&self.work)
+            .stdin(Stdio::null());
         command
+    }
+
+    /// Runs `runner run` with `rest` before the dispatch program, and waits for it to finish.
+    pub(crate) fn launch(&self, run: &str, rest: &[&str]) -> Output {
+        self.run_command(run, rest).output().unwrap()
     }
 
     /// Starts `run` with the flow workflow and `scope.txt`, and waits for it to finish.
     pub(crate) fn start(&self, run: &str, budget: &str) -> Output {
-        let rest = [
-            "--workflow",
-            "flow.yaml",
-            "--budget",
-            budget,
-            "--input",
-            "scope=scope.txt",
-        ];
-        self.run_command(run, &rest).output().unwrap()
+        self.launch(run, &start_args(budget))
     }
 
     /// Resumes `run` and waits for it to finish.
@@ -141,24 +159,21 @@ impl Scratch {
 
     /// Starts `run` without waiting, for a test that kills it.
     pub(crate) fn spawn(&self, run: &str, budget: &str) -> Child {
-        let rest = [
-            "--workflow",
-            "flow.yaml",
-            "--budget",
-            budget,
-            "--input",
-            "scope=scope.txt",
-        ];
-        self.run_command(run, &rest)
+        self.run_command(run, &start_args(budget))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap()
     }
 
-    /// Runs another record command and returns its standard output.
+    /// Runs another record command and waits for it to finish.
+    pub(crate) fn invoke(&self, run: &str, command: &str, rest: &[&str]) -> Output {
+        self.command(run, command, rest).output().unwrap()
+    }
+
+    /// Runs another record command, checks that it succeeded, and returns its standard output.
     pub(crate) fn ok(&self, run: &str, command: &str, rest: &[&str]) -> String {
-        let out = self.command(run, command, rest).output().unwrap();
+        let out = self.invoke(run, command, rest);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "runner {command} failed: {stderr}");
         String::from_utf8(out.stdout).unwrap()
@@ -221,6 +236,55 @@ impl Scratch {
     pub(crate) fn release(&self) {
         fs::write(self.script.with_extension("json.release"), "").unwrap();
     }
+}
+
+/// The arguments that start the flow workflow with `scope.txt` and `budget`.
+pub(crate) fn start_args(budget: &str) -> [&str; 6] {
+    [
+        "--workflow",
+        "flow.yaml",
+        "--budget",
+        budget,
+        "--input",
+        "scope=scope.txt",
+    ]
+}
+
+/// Commits everything in `dir`, making it a Git repository first if needed, and returns the
+/// commit's full ID. The identity is set here, so no Git configuration is read or written.
+pub(crate) fn commit_all(dir: &Path, message: &str) -> String {
+    if !dir.join(".git").exists() {
+        git(dir, &["init", "--quiet"]);
+    }
+    git(dir, &["add", "--all"]);
+    git(
+        dir,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Factory Test",
+            "-c",
+            "user.email=test@example.com",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", text(&out.stderr));
+    text(&out.stdout)
 }
 
 pub(crate) fn text(bytes: &[u8]) -> String {
