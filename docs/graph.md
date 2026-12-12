@@ -46,6 +46,8 @@ Use the [HTTPS listener options](cli.md) to supply a certificate for `graph.micr
 
 The named tests in [Program.cs](../tests/acceptance/graph/Program.cs) send requests through the pinned released SDK to the built executable. The fixture generates a test-only RSA issuer and certificates, serves discovery and JWKS over HTTPS, imports its own tenant, and removes its state afterward. It keeps the SDK's default Graph endpoint and uses the .NET connection callback to route that name to the local listener. Certificate name, chain and validity checks remain enabled.
 
+The tests also check the authority request paths, continuation origins, action metadata, error timestamps and the SDK's minimum retry delay. Graph error dates follow the controlled service clock; injected throttling dates follow the host fault rule's clock.
+
 | Scenario | Test |
 | --- | --- |
 | Directory collections, individual reads and concrete types | `test_read_directory_resources` |

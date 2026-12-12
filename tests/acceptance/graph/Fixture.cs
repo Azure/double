@@ -22,7 +22,7 @@ sealed class Fixture : IAsyncDisposable
   public readonly string U = Guid.NewGuid().ToString();
   public readonly string Guest = Guid.NewGuid().ToString();
   public readonly string[] Groups = Enumerable.Range(0, 20).Select(_ => Guid.NewGuid().ToString()).ToArray();
-  public readonly List<(int Status, string? Retry)> Attempts = [];
+  public readonly List<(int Status, string? Retry, long Started, long Completed, string Body)> Attempts = [];
   public readonly List<string> AuthorityRequests = [];
   public readonly System.Collections.Concurrent.ConcurrentQueue<string> Diagnostics = new();
   public JsonObject Document = new();
@@ -86,9 +86,9 @@ sealed class Fixture : IAsyncDisposable
     builder.Logging.ClearProviders();
     builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(leaf)));
     authority = builder.Build();
-    authority.MapGet("/{tenant}/v2.0/.well-known/openid-configuration", async (string tenant) =>
+    authority.MapGet("/{tenant}/v2.0/.well-known/openid-configuration", async (string tenant, HttpContext context) =>
     {
-      AuthorityRequests.Add("discovery");
+      AuthorityRequests.Add(context.Request.Path);
       if (ProbeHost)
       {
         using var status = await Http.GetAsync(Portal + "api/status");
@@ -100,9 +100,9 @@ sealed class Fixture : IAsyncDisposable
         jwks_uri = Issuer + "/" + tenant + "/discovery/v2.0/keys"
       });
     });
-    authority.MapGet("/{tenant}/discovery/v2.0/keys", () =>
+    authority.MapGet("/{tenant}/discovery/v2.0/keys", (HttpContext context) =>
     {
-      AuthorityRequests.Add("keys");
+      AuthorityRequests.Add(context.Request.Path);
       var key = signing.ExportParameters(false);
       return Results.Json(new
       {
@@ -314,12 +314,15 @@ sealed class Fixture : IAsyncDisposable
   }
 
   static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-  sealed class Observer(List<(int Status, string? Retry)> attempts) : DelegatingHandler
+  sealed class Observer(List<(int Status, string? Retry, long Started, long Completed, string Body)> attempts) : DelegatingHandler
   {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
     {
+      var started = Stopwatch.GetTimestamp();
       var response = await base.SendAsync(request, cancellation);
-      attempts.Add(((int)response.StatusCode, request.Headers.TryGetValues("Retry-Attempt", out var values) ? values.Single() : null));
+      var body = await response.Content.ReadAsStringAsync(cancellation);
+      attempts.Add(((int)response.StatusCode, request.Headers.TryGetValues("Retry-Attempt", out var values) ? values.Single() : null,
+          started, Stopwatch.GetTimestamp(), body));
       return response;
     }
   }

@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Graph.Models;
@@ -178,9 +180,11 @@ static class Scenarios
       var obj = await f.Graph.DirectoryObjects[f.U].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new OGet { SecurityEnabledOnly = security }, c => f.Auth(c.Headers));
       SetEqual(user!.Value!, security ? f.Groups[..2] : f.Groups[..3]);
       SetEqual(obj!.Value!, security ? f.Groups[..2] : f.Groups[..3]);
+      Check(user.AdditionalData.ContainsKey("@odata.context") && obj.AdditionalData.ContainsKey("@odata.context"), "Missing action context");
     }
     var group = await f.Graph.Groups[f.Groups[0]].GetMemberGroups.PostAsGetMemberGroupsPostResponseAsync(new GGet { SecurityEnabledOnly = false }, c => f.Auth(c.Headers));
     SetEqual(group!.Value!, f.Groups[1]);
+    Check(group.AdditionalData.ContainsKey("@odata.context"), "Missing group action context");
   }
 
   public static async Task test_follow_collection_continuations(Fixture f)
@@ -194,6 +198,8 @@ static class Scenarios
     var pages = 1;
     while (users.OdataNextLink != null)
     {
+      Check(new Uri(users.OdataNextLink).GetLeftPart(UriPartial.Authority)
+          == new Uri(f.Origin).GetLeftPart(UriPartial.Authority), "User continuation origin differs");
       Check(++pages < 10, "Continuation loop");
       users = await f.Graph.Users.WithUrl(users.OdataNextLink).GetAsync(c => f.Auth(c.Headers));
       Check(users!.Value!.Count <= 2, "User continuation page size differs");
@@ -205,6 +211,8 @@ static class Scenarios
     var groupIds = groups!.Value!.Select(x => x.Id).ToList(); pages = 1;
     while (groups.OdataNextLink != null)
     {
+      Check(new Uri(groups.OdataNextLink).GetLeftPart(UriPartial.Authority)
+          == new Uri(f.Origin).GetLeftPart(UriPartial.Authority), "Group continuation origin differs");
       Check(++pages < 10, "Continuation loop");
       groups = await f.Graph.Groups.WithUrl(groups.OdataNextLink).GetAsync(c => f.Auth(c.Headers));
       Check(groups!.Value!.Count <= 2, "Group continuation page size differs");
@@ -220,6 +228,8 @@ static class Scenarios
       var ids = result!.Value!.Select(x => x.Id).ToList(); pages = 1;
       while (result.OdataNextLink != null)
       {
+        Check(new Uri(result.OdataNextLink).GetLeftPart(UriPartial.Authority)
+            == new Uri(f.Origin).GetLeftPart(UriPartial.Authority), "Membership continuation origin differs");
         Check(++pages < 10, "Continuation loop");
         result = await new Microsoft.Graph.Users.Item.TransitiveMemberOf.TransitiveMemberOfRequestBuilder(
             result.OdataNextLink, f.Graph.RequestAdapter).GetAsync(c => f.Auth(c.Headers));
@@ -242,7 +252,8 @@ static class Scenarios
       Check(user["id"]!.ToString() == f.U && user["displayName"]!.ToString() == "Before"
           && user["userPrincipalName"]!.ToString() == "member@example.test", "Profile differs");
     }
-    Check(f.AuthorityRequests.Contains("discovery") && f.AuthorityRequests.Contains("keys"), "Authority HTTP calls missing");
+    Check(f.AuthorityRequests.Contains($"/{f.Tenant}/v2.0/.well-known/openid-configuration")
+        && f.AuthorityRequests.Contains($"/{f.Tenant}/discovery/v2.0/keys"), "Authority HTTP destinations differ");
   }
 
   public static async Task test_reject_invalid_authentication(Fixture f)
@@ -274,6 +285,7 @@ static class Scenarios
       Check(error.Error?.Code != null && error.Error.Message != null, "Error fields missing");
       var inner = error.Error!.InnerError!;
       Check(inner.ClientRequestId == requestId && inner.RequestId != null && inner.Date != null, "Inner error fields differ");
+      Check(inner.Date == DateTimeOffset.FromUnixTimeSeconds(Now), "Error date differs from the controlled service time");
     }
   }
 
@@ -288,11 +300,20 @@ static class Scenarios
   public static async Task test_injected_throttling_envelope(Fixture f)
   {
     await f.Read(); await f.Fault(1, 10);
+    var before = DateTimeOffset.UtcNow;
     try { await f.Read(); throw new InvalidOperationException("Injected throttle succeeded"); }
     catch (ODataError error)
     {
       Check(error.ResponseStatusCode == 429 && error.Error?.Code == "TooManyRequests", "Throttle differs");
       Check(error.ResponseHeaders.Single(x => x.Key.Equals("Retry-After", StringComparison.OrdinalIgnoreCase)).Value.Single() == "10", "Retry-After differs");
+      var inner = error.Error!.InnerError!;
+      var wire = JsonNode.Parse(f.Attempts.Last().Body)!["error"]!["innerError"]!;
+      var date = DateTimeOffset.Parse(wire["date"]!.GetValue<string>(), CultureInfo.InvariantCulture,
+          DateTimeStyles.AssumeUniversal);
+      Check(error.Error.Message == "Please retry again later." && inner.RequestId != null
+          && wire["request-id"]!.GetValue<string>() == inner.RequestId
+          && date >= before.AddSeconds(-1) && date <= DateTimeOffset.UtcNow,
+          "Throttling message or inner error differs");
     }
     Check((await f.Read()).Id == f.U, "Fault recovery failed");
   }
@@ -303,6 +324,9 @@ static class Scenarios
     Check((await f.Read()).Id == f.U, "Retried user differs");
     Check(f.Attempts.Select(x => x.Status).SequenceEqual([429, 429, 200]), "Attempt sequence differs");
     Check(f.Attempts[1].Retry == "1" && f.Attempts[2].Retry == "2", "Retry headers differ");
+    for (var i = 1; i < f.Attempts.Count; i++)
+      Check(Stopwatch.GetElapsedTime(f.Attempts[i - 1].Completed, f.Attempts[i].Started) >= TimeSpan.FromMilliseconds(900),
+          "Retry-After delay was not honored");
   }
 
   public static async Task test_exhaust_throttling_retries(Fixture f)
