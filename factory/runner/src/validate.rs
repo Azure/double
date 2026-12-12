@@ -267,68 +267,82 @@ fn limits(step: &Step) -> Vec<String> {
     findings
 }
 
-/// A step paired with the set of required checks passed on the way to it, one bit per check.
-type State = (usize, u64);
+struct Edge {
+    to: usize,
+    passed: u64,
+}
 
-/// Searches every path from the start step and reports the shortest that reaches `complete`
-/// without passing each required check, along with unreachable steps.
+/// A predecessor, ordered by outgoing edge index so equal-length routes can be compared.
+type Parent = (usize, usize);
+
+/// Checks ordinary reachability and finds the shortest route that skips any required check.
 fn paths(workflow: &Workflow) -> Vec<String> {
+    let complete = workflow.steps.len();
     let index: HashMap<&str, usize> = workflow
         .steps
         .iter()
         .enumerate()
         .map(|(position, step)| (step.id.as_str(), position))
+        .chain([(COMPLETE, complete)])
         .collect();
-    let passes: Vec<u64> = workflow
-        .steps
-        .iter()
-        .map(|step| check_bits(workflow, &step.checks))
-        .collect();
-    let all = check_bits(workflow, &workflow.required_checks);
     let Some(&start) = index.get(workflow.start.as_str()) else {
         return Vec::new();
     };
-    let mut parents: HashMap<State, State> = HashMap::new();
-    let mut queue = VecDeque::from([(start, 0)]);
-    let mut reached = vec![false; workflow.steps.len()];
-    reached[start] = true;
-    let mut completes = false;
+    let graph: Vec<Vec<Edge>> = workflow
+        .steps
+        .iter()
+        .map(|step| {
+            let passed = check_bits(workflow, &step.checks);
+            edges(step)
+                .filter_map(|(to, success)| {
+                    // `blocked` has no onward edges and cannot lead to completion.
+                    index.get(to).map(|&to| Edge {
+                        to,
+                        passed: if success { passed } else { 0 },
+                    })
+                })
+                .collect()
+        })
+        .chain([Vec::new()])
+        .collect();
+    let reached = reachable(&graph, start, 0);
     let mut findings = Vec::new();
-    while let Some(state @ (position, passed)) = queue.pop_front() {
-        for (to, success) in edges(&workflow.steps[position]) {
-            let next = if success {
-                passed | passes[position]
-            } else {
-                passed
-            };
-            if to == COMPLETE {
-                if next != all && findings.is_empty() {
-                    findings.push(skipped(workflow, &parents, state, all & !next));
-                }
-                completes = true;
-            } else if let Some(&step) = index.get(to) {
-                let child = (step, next);
-                if child != (start, 0) && !parents.contains_key(&child) {
-                    parents.insert(child, state);
-                    reached[step] = true;
-                    queue.push_back(child);
-                }
-            }
-        }
-    }
-    if !completes {
+    if reached[complete].is_none() {
         findings.push(format!(
             "no path from `{}` reaches complete",
             workflow.start
         ));
+    } else if let Some(message) = skipped(workflow, &graph, start) {
+        findings.push(message);
     }
-    for (step, _) in workflow.steps.iter().zip(reached).filter(|(_, seen)| !seen) {
+    for (step, _) in workflow
+        .steps
+        .iter()
+        .zip(reached)
+        .filter(|(_, parent)| parent.is_none())
+    {
         findings.push(format!(
             "step `{}` is unreachable from the start step",
             step.id
         ));
     }
     findings
+}
+
+/// Visits each vertex once, ignoring all edges that pass the check being tested.
+fn reachable(graph: &[Vec<Edge>], start: usize, omit: u64) -> Vec<Option<Parent>> {
+    let mut parents = vec![None; graph.len()];
+    parents[start] = Some((0, start));
+    let mut queue = VecDeque::from([start]);
+    while let Some(from) = queue.pop_front() {
+        for (edge_index, edge) in graph[from].iter().enumerate() {
+            if edge.passed & omit == 0 && parents[edge.to].is_none() {
+                parents[edge.to] = Some((edge_index, from));
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    parents
 }
 
 fn check_bits(workflow: &Workflow, checks: &[String]) -> u64 {
@@ -352,31 +366,41 @@ fn edges(step: &Step) -> impl Iterator<Item = (&str, bool)> {
         .chain(rules.failure.iter().map(|to| (to.as_str(), false)))
 }
 
-fn skipped(
-    workflow: &Workflow,
-    parents: &HashMap<State, State>,
-    mut state: State,
-    missing: u64,
-) -> String {
-    let mut route = vec![COMPLETE];
-    loop {
-        route.push(workflow.steps[state.0].id.as_str());
-        match parents.get(&state) {
-            Some(&parent) => state = parent,
-            None => break,
-        }
+/// A route skips a check exactly when it can reach `complete` without using an edge
+/// that passes that check. The first shortest route in transition order supplies the finding.
+fn skipped(workflow: &Workflow, graph: &[Vec<Edge>], start: usize) -> Option<String> {
+    let complete = workflow.steps.len();
+    let route = (0..workflow.required_checks.len())
+        .filter_map(|check| {
+            let parents = reachable(graph, start, 1 << check);
+            let mut route = Vec::new();
+            let mut to = complete;
+            while to != start {
+                let parent @ (_, from) = parents[to]?;
+                route.push(parent);
+                to = from;
+            }
+            route.reverse();
+            Some(route)
+        })
+        .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))?;
+    let mut passed = 0;
+    let mut steps = Vec::new();
+    for (edge_index, from) in route {
+        steps.push(workflow.steps[from].id.as_str());
+        passed |= graph[from][edge_index].passed;
     }
-    route.reverse();
+    steps.push(COMPLETE);
     let checks: Vec<String> = workflow
         .required_checks
         .iter()
         .enumerate()
-        .filter(|(position, _)| missing & (1 << position) != 0)
+        .filter(|(position, _)| passed & (1 << position) == 0)
         .map(|(_, check)| format!("`{check}`"))
         .collect();
-    format!(
+    Some(format!(
         "path {} reaches complete without passing required checks {}",
-        route.join(" -> "),
+        steps.join(" -> "),
         checks.join(", ")
-    )
+    ))
 }

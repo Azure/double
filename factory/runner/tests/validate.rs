@@ -159,6 +159,98 @@ fn validate_rejects_missing_transition() {
 }
 
 #[test]
+fn validate_accepts_checked_paths_that_join_after_a_retry() {
+    let mut workflow = service_build();
+    step(&mut workflow, "official-integration")["transitions"] =
+        json!({"success": "publish-results", "failure": "select-scope"});
+    step(&mut workflow, "publish-results")["inputs"] = json!([]);
+    let output = Scratch::new("checked-join").validate(&workflow);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn validate_rejects_a_failure_that_joins_the_success_path() {
+    let mut workflow = service_build();
+    step(&mut workflow, "official-integration")["transitions"] =
+        json!({"success": "publish-results", "failure": "publish-results"});
+    let output = Scratch::new("unchecked-join").validate(&workflow);
+    assert_eq!(output.status.code(), Some(1));
+    let error = rejected(&output);
+    assert!(
+        error.contains(
+            "path select-scope -> official-integration -> publish-results -> complete \
+             reaches complete without passing required checks `scenarios`, `package`, `acceptance`"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn validate_breaks_shortest_path_ties_by_transition_order() {
+    let mut workflow = service_build();
+    step(&mut workflow, "discover-behavior")["transitions"]["success"] = "publish-results".into();
+    step(&mut workflow, "discover-behavior")["checks"] = json!(["scenarios", "acceptance"]);
+    step(&mut workflow, "official-integration")["transitions"]["success"] =
+        "publish-results".into();
+    step(&mut workflow, "official-integration")["checks"] = json!(["package"]);
+    let output = Scratch::new("shortest-tie").validate(&workflow);
+    assert_eq!(output.status.code(), Some(1));
+    let error = rejected(&output);
+    assert!(
+        error.contains(
+            "path select-scope -> discover-behavior -> publish-results -> complete \
+             reaches complete without passing required checks `package`"
+        ),
+        "{error}"
+    );
+}
+
+/// Each step may pass its own check or skip it, so the routes to `complete` pass every
+/// subset of 24 checks. The validator still answers well within its 10-second test limit.
+#[test]
+fn validate_handles_many_independent_checks() {
+    let mut workflow = service_build();
+    let template = step(&mut workflow, "discover-behavior").clone();
+    let count = 24;
+    let checks: Vec<String> = (0..count).map(|i| format!("check-{i}")).collect();
+    let steps: Vec<Value> = (0..count)
+        .map(|i| {
+            let mut step = template.clone();
+            let next = if i + 1 == count {
+                "complete".to_string()
+            } else {
+                format!("choose-{}", i + 1)
+            };
+            let skip = if i + 1 == count {
+                "blocked".to_string()
+            } else {
+                next.clone()
+            };
+            step["id"] = format!("choose-{i}").into();
+            step["inputs"] = json!([]);
+            step["checks"] = json!([checks[i]]);
+            step["transitions"] = json!({"success": next, "failure": skip});
+            step
+        })
+        .collect();
+    workflow["required_checks"] = json!(checks);
+    workflow["start"] = "choose-0".into();
+    workflow["steps"] = json!(steps);
+    let output = Scratch::new("many-checks").validate(&workflow);
+    assert_eq!(output.status.code(), Some(1));
+    let error = rejected(&output);
+    assert!(
+        error.contains("reaches complete without passing required checks `check-22`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn validate_rejects_unbounded_step() {
     let mut workflow = service_build();
     step(&mut workflow, "run-acceptance")["limits"]

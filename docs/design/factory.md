@@ -78,6 +78,8 @@ Each step specifies its identifier, kind, input artifacts, output schema, valida
 
 Workflow validation is built. [`runner validate`](../../factory/runner/README.md#validate-a-workflow-definition) checks a definition against the [workflow schema](../../factory/runner/src/schema/workflow.schema.json) before any step runs. It rejects ambiguous YAML, an unknown field, a step without these fields or with a zero limit, an unknown input or transition target, a failure transition to `complete`, an unreachable step, and any path to `complete` that skips a required check. The [service build fixture](../../factory/runner/tests/fixtures/service-build.yaml) expresses [Build one service](workflows/service-build.md) in this format. The [validation tests](../../factory/runner/tests/validate.rs) break each rule in a copy of the fixture and check that the validator, and the schema where JSON Schema can express the rule, rejects it.
 
+To find a path that skips a required check, the validator searches for `complete` without following transitions that pass that check. It visits each step at most once per check, even when paths join or return to an earlier step.
+
 The runner takes the next step whose inputs are ready, checks its output, and saves the result. A failed check sends the work straight to the role that can fix it. Other steps with valid inputs continue.
 
 A blocked run records what prevents the next step and what would let it proceed. It spends nothing retrying the same blocked work. New evidence, a corrected input, or additional spending authorization can unblock the same run. For example, a missing client package blocks only the scenarios that use it. An incomplete report lists the missing results; it neither closes the run nor counts as acceptance.
