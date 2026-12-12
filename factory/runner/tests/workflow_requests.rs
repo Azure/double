@@ -101,6 +101,13 @@ fn plan_completes_only_after_collecting_every_child() {
         "{collect}"
     );
     walk.submit("collect-results", &json!({ "combined": "missing" }), false);
+    let redispatch = walk.next();
+    assert_eq!(
+        (redispatch["step"].as_str(), redispatch["attempt"].as_u64()),
+        (Some("dispatch-ready-work"), Some(3)),
+        "a missing child is dispatched again before results are collected again: {redispatch}"
+    );
+    walk.submit("dispatch-ready-work", &json!({ "child": "passed" }), true);
     walk.dispatches(&[("collect-results", json!({ "combined": "passed" }))]);
     assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
     let transitions = walk.transitions();

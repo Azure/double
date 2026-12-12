@@ -509,6 +509,65 @@ fn changed_input_keeps_cited_outputs() {
     assert_eq!(records[1]["inputs"]["write"], cited[1]);
 }
 
+/// A check whose failure sends the run back to the step that built the checked output.
+const REPAIR_LOOP: &str = r#"
+name: repair-loop
+inputs: [scope]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: check, failure: build }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: check
+    kind: agent
+    agent: Ellis
+    inputs: [build]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, expected.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: build }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+#[test]
+fn failed_check_sends_the_repair_to_the_builder() {
+    let s = Scratch::new("repair-loop");
+    s.start("r", REPAIR_LOOP, "9", &["scope=scope.txt"]);
+    assert_eq!(s.next("r")["step"], "build");
+    s.submit("r", "build", "{\"expectation\": false}\n", "1");
+    let first = s.next("r");
+    assert_eq!(first["step"], "check");
+    s.submit("r", "check", "{\"scenarios\": 0}\n", "1");
+
+    let order = s.next("r");
+    assert_eq!(
+        (order["step"].as_str(), order["agent"].as_str()),
+        (Some("build"), Some("Rowan")),
+        "the check ran again on the output it rejected"
+    );
+    assert_eq!(order["attempt"], 2);
+    let repairs = s.status("r")["repairs"].clone();
+    assert_eq!(repairs[0]["role"], "Rowan");
+
+    s.submit("r", "build", "{\"expectation\": true}\n", "1");
+    let second = s.next("r");
+    assert_eq!(second["step"], "check");
+    assert_ne!(
+        second["inputs"]["build"], first["inputs"]["build"],
+        "the check did not read the rebuilt output"
+    );
+    s.submit("r", "check", "{\"scenarios\": 1}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+}
+
 /// Acceptance failures go to Ellis for triage, which routes a wrong expectation to Sage.
 const TRIAGE: &str = r#"
 name: triage

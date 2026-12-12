@@ -153,7 +153,9 @@ impl Run {
                     continue;
                 }
             };
-            if let Some(result) = self.reusable(&id, &inputs) {
+            if !self.sent_back(&id)
+                && let Some(result) = self.reusable(&id, &inputs)
+            {
                 let next = result.next.clone();
                 self.advance(&id, next, true, true)?;
                 continue;
@@ -262,6 +264,16 @@ impl Run {
             inputs.insert(name.clone(), cited.ok_or_else(|| name.clone())?);
         }
         Ok(inputs)
+    }
+
+    /// True when a failed check sent the run to `id`. That step's passing result is the work the
+    /// check rejected, so it runs again with the repair task instead of being reused; reuse is
+    /// for restarts and changed inputs, where the earlier result still stands.
+    fn sent_back(&self, id: &str) -> bool {
+        self.record
+            .transitions
+            .last()
+            .is_some_and(|last| last.to == id && !last.passed)
     }
 
     fn reusable(&self, id: &str, inputs: &BTreeMap<String, String>) -> Option<&StepResult> {
