@@ -14,6 +14,8 @@ static partial class Acceptance
   internal static string Verifier = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(48));
   internal static string Nonce = Guid.NewGuid().ToString();
   internal static string State = "reserved + % & / \u00e9";
+  // docs/entra-authority.md: the 60-second authorization code lifetime plus 1 second.
+  internal static readonly TimeSpan CodeExpiryWait = TimeSpan.FromSeconds(61);
 
   internal static async Task<string> Code(string? callback = null, string? client = null)
   {
@@ -41,13 +43,8 @@ static partial class Acceptance
       return "Callback received.";
     });
     await application.StartAsync();
-    using var playwright = await Playwright.CreateAsync();
-    await using var browser = await playwright.Chromium.LaunchAsync(new()
-    {
-      Headless = true,
-      ExecutablePath = Environment.GetEnvironmentVariable("CHROMIUM_EXECUTABLE")
-    });
-    var page = await browser.NewPageAsync();
+    await using var context = await Browser.NewContextAsync();
+    var page = await context.NewPageAsync();
     var responses = new List<string>();
     page.Response += (_, response) =>
     {
@@ -137,7 +134,7 @@ static partial class Acceptance
     using var unregistered = await Http.GetAsync(uri);
     Check(!unregistered.IsSuccessStatusCode && unregistered.Headers.Location == null);
     var expiring = await Code();
-    await Task.Delay(TimeSpan.FromSeconds(601));
+    await Task.Delay(CodeExpiryWait);
     rejected = false;
     try { await Redeem(expiring); } catch (MsalServiceException) { rejected = true; }
     Check(rejected);

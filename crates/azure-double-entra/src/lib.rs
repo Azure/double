@@ -25,6 +25,8 @@ mod assertions;
 mod directory;
 mod protocol;
 mod signing;
+#[cfg(test)]
+mod tests;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use protocol::{encode, form, html};
 use signing::SigningKey;
@@ -233,7 +235,7 @@ impl<D: DirectoryRead> Entra<D> {
             scopes: value(&query, "scope").to_owned(),
             challenge: value(&query, "code_challenge").to_owned(),
             nonce: query.get("nonce").cloned(),
-            expires: now + 600,
+            expires: now + 60,
         };
         let code = opaque()?;
         self.codes
