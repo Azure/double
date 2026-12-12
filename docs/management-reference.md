@@ -197,13 +197,16 @@ Returns a JSON array of objects with these fields, each with its `etag`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
-| `method` | string | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. Without it, graph. |
+| `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `count` | integer | How many matching requests the rule answers with 429 Too Many Requests. |
-| `remaining` | integer | How many more matching requests the rule answers with 429 Too Many Requests. |
-| `retryAfter` | integer | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+| `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
+| `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
+| `count` | integer | How many matching requests the rule answers. |
+| `remaining` | integer | How many more matching requests the rule answers. |
+| `retryAfter` | integer | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 ## `azure-double fault show`
 
@@ -221,17 +224,20 @@ Returns one JSON object with these fields, and its `etag`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
-| `method` | string | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. Without it, graph. |
+| `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `count` | integer | How many matching requests the rule answers with 429 Too Many Requests. |
-| `remaining` | integer | How many more matching requests the rule answers with 429 Too Many Requests. |
-| `retryAfter` | integer | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+| `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
+| `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
+| `count` | integer | How many matching requests the rule answers. |
+| `remaining` | integer | How many more matching requests the rule answers. |
+| `retryAfter` | integer | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 ## `azure-double fault set`
 
-Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.
+Answer the next requests on a path with an error, or change such a rule at the version you read.
 
 - Request: `PUT /api/management/faults/{name}`
 - Changes state: yes
@@ -239,25 +245,31 @@ Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, o
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `--host <text>` | `host` | body | string | no | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
-| `--method <text>` | `method` | body | string | no | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `--host <text>` | `host` | body | string | no | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. Without it, graph. |
+| `--method <text>` | `method` | body | string | no | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `--path <text>` | `path` | body | string | yes | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `--principal <text>` | `principal` | body | string | no | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers with 429 Too Many Requests. |
-| `--retry-after <integer>` | `retryAfter` | body | integer | yes | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+| `--status <integer>` | `status` | body | integer | no | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
+| `--body <file>` | `body` | body | object | no | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `--header <name=value>` | `header` | body | object | no | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
+| `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers. |
+| `--retry-after <integer>` | `retryAfter` | body | integer | no | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default. |
-| `method` | string | The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method. |
+| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. Without it, graph. |
+| `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `count` | integer | How many matching requests the rule answers with 429 Too Many Requests. |
-| `remaining` | integer | How many more matching requests the rule answers with 429 Too Many Requests. |
-| `retryAfter` | integer | The number of seconds the 429 response's Retry-After header asks the client to wait. |
+| `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
+| `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
+| `count` | integer | How many matching requests the rule answers. |
+| `remaining` | integer | How many more matching requests the rule answers. |
+| `retryAfter` | integer | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
 ## `azure-double fault delete`
 
