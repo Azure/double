@@ -237,6 +237,41 @@ fn an_instant_that_is_not_utc_is_refused() {
     );
 }
 
+/// `set` takes at most three fraction digits, so it never drops part of the instant it's given.
+/// The earliest and latest instants it takes are set exactly.
+#[test]
+fn an_instant_finer_than_a_millisecond_is_refused() {
+    let server = Instance::start(BIN, &[]);
+    server.run_json(&["time", "stop"]);
+    let stopped = server.run_json(&["time", "show"]);
+
+    for instant in ["2030-01-02T03:04:05.1234Z", "10000-01-01T00:00:00Z"] {
+        let body = format!(r#"{{"instant":"{instant}"}}"#);
+        let answer = server.call("PUT", "/api/management/time", None, Some(&body));
+        assert_eq!(answer.status, 400, "{instant}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{instant}");
+    }
+    let output = server.run(&["time", "set", "--instant", "2030-01-02T03:04:05.0001Z"]);
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "the command line refuses it too: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let shown = server.run_json(&["time", "show"]);
+    assert_eq!(shown["instant"], stopped["instant"], "the clock is unchanged");
+    assert_eq!(shown["etag"], stopped["etag"]);
+
+    for (instant, set) in [
+        ("2030-01-02T03:04:05.123Z", "2030-01-02T03:04:05.123Z"),
+        ("1970-01-01T00:00:00Z", "1970-01-01T00:00:00.000Z"),
+        ("9999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999Z"),
+    ] {
+        let changed = server.run_json(&["time", "set", "--instant", instant]);
+        assert_eq!(changed["instant"], set, "{instant}");
+    }
+}
+
 /// A change can require the etag its caller last read, so two harnesses sharing an instance
 /// don't overwrite each other's clock unknowingly.
 #[test]

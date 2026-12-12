@@ -142,13 +142,21 @@ impl Provider for Time {
     }
 }
 
-/// Reads an instant written `YYYY-MM-DDTHH:MM:SS[.fff]Z`.
+/// Reads an instant written `YYYY-MM-DDTHH:MM:SS[.fff]Z`, from 1970-01-01T00:00:00Z through
+/// 9999-12-31T23:59:59.999Z. A fraction past the millisecond is refused rather than cut, so the
+/// clock is set to exactly the instant given.
 fn instant(text: &str) -> Result<SystemTime, ManagementError> {
-    utc::parse_millis(text)
+    let fraction_digits = text
+        .strip_suffix('Z')
+        .and_then(|time| time.split_once('.'))
+        .map_or(0, |(_, fraction)| fraction.len());
+    (fraction_digits <= 3)
+        .then(|| utc::parse_millis(text))
+        .flatten()
         .map(|millis| UNIX_EPOCH + Duration::from_millis(millis))
         .ok_or_else(|| {
             ManagementError::invalid_input(format!(
-                "The instant '{text}' isn't a UTC time Azure Double can set. Write it as YYYY-MM-DDTHH:MM:SSZ with up to three fraction digits, on or after 1970-01-01, such as 2030-01-02T03:04:05Z."
+                "The instant '{text}' isn't a UTC time Azure Double can set. Write it as YYYY-MM-DDTHH:MM:SSZ with up to three fraction digits, from 1970-01-01T00:00:00Z through 9999-12-31T23:59:59.999Z, such as 2030-01-02T03:04:05Z."
             ))
         })
 }
