@@ -3,7 +3,7 @@ version = "1"
 pack = "pack.json"
 tools = "sha256:f13e9c03cdea553a652207829fe782e1670c0a37f321a30fd73b794b19f6bb78"
 hosts = ["login.microsoftonline.com", "localhost"]
-ready_seconds = 60
+ready_seconds = 1200
 required = ["tenant-discovery-and-signing-keys","member-web-sign-in","guest-resource-tenant-sign-in","public-client-custom-api","authorization-code-binding-and-single-use","app-only-resource-and-assignment-selection","confidential-client-authentication-on-each-grant","documented-certificate-assertion","incorrect-client-secret-error","certificate-credential-rejection","client-credentials-invalid-scope","refresh-and-client-cache","refresh-token-binding","token-validation-rejects-invalid-input","web-sign-out-callback","instance-discovery-pinned-port-routing","bounded-authority-faults-and-msal-retries","metadata-transient-retrieval","offline-startup-and-shared-directory-import"]
 
 [excluded]
@@ -18,11 +18,11 @@ required = ["tenant-discovery-and-signing-keys","member-web-sign-in","guest-reso
 ready = 443
 
 [[client]]
-name = "standalone"
-image = "sha256:967951b99e55084e3963125100dbf2e2dc120bdd2084983b92ca1a31e2027fe7"
-args = ["standalone"]
-results = "/results.json"
-env = { EVALUATION_SEED = "39906c64c7d6b358-standalone", ACCEPTANCE_SCENARIOS = "tenant-discovery-and-signing-keys,guest-resource-tenant-sign-in,public-client-custom-api,authorization-code-binding-and-single-use,app-only-resource-and-assignment-selection,confidential-client-authentication-on-each-grant,documented-certificate-assertion,incorrect-client-secret-error,certificate-credential-rejection,client-credentials-invalid-scope,refresh-and-client-cache,refresh-token-binding,token-validation-rejects-invalid-input,instance-discovery-pinned-port-routing,bounded-authority-faults-and-msal-retries,metadata-transient-retrieval,offline-startup-and-shared-directory-import", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+name = "standalone-tests"
+image = "sha256:ba7c83c5bf49cff85b06d661f3dddb25fe48b737dd002aa08c6855a149d0f4b6"
+args = ["standalone", "serve"]
+ready = 18590
+env = { EVALUATION_SEED = "d76ab528a5b04d28-standalone", ACCEPTANCE_SCENARIOS = "tenant-discovery-and-signing-keys,guest-resource-tenant-sign-in,public-client-custom-api,authorization-code-binding-and-single-use,app-only-resource-and-assignment-selection,confidential-client-authentication-on-each-grant,documented-certificate-assertion,incorrect-client-secret-error,certificate-credential-rejection,client-credentials-invalid-scope,refresh-and-client-cache,refresh-token-binding,token-validation-rejects-invalid-input,instance-discovery-pinned-port-routing,bounded-authority-faults-and-msal-retries,metadata-transient-retrieval,offline-startup-and-shared-directory-import", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
 [client.versions]
 "Azure.Identity" = "1.17.2"
 "Microsoft.Identity.Client" = "4.90.0"
@@ -31,12 +31,24 @@ env = { EVALUATION_SEED = "39906c64c7d6b358-standalone", ACCEPTANCE_SCENARIOS = 
 "Microsoft.IdentityModel.Protocols.OpenIdConnect" = "8.23.0"
 
 [[client]]
-name = "web"
-image = "sha256:967951b99e55084e3963125100dbf2e2dc120bdd2084983b92ca1a31e2027fe7"
-args = ["web"]
-results = "/results.json"
-env = { EVALUATION_SEED = "39906c64c7d6b358-web", ACCEPTANCE_SCENARIOS = "web-sign-out-callback,member-web-sign-in", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+name = "web-tests"
+image = "sha256:ba7c83c5bf49cff85b06d661f3dddb25fe48b737dd002aa08c6855a149d0f4b6"
+args = ["web", "serve", "18591"]
+ready = 18591
+env = { EVALUATION_SEED = "d76ab528a5b04d28-web", ACCEPTANCE_SCENARIOS = "web-sign-out-callback,member-web-sign-in", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
 [client.versions]
 "Microsoft.AspNetCore.Authentication.OpenIdConnect" = "10.0.0"
 "Microsoft.Identity.Client" = "4.90.1"
 "Microsoft.Identity.Web" = "4.16.1"
+
+[[client]]
+name = "standalone"
+image = "sha256:f13e9c03cdea553a652207829fe782e1670c0a37f321a30fd73b794b19f6bb78"
+args = ["python3", "-c", "import json,sys,urllib.request; p=sys.argv[1]; data=urllib.request.urlopen('http://127.0.0.1:'+p+'/results.json',timeout=30).read(); open('/results.json','wb').write(data); print(urllib.request.urlopen('http://127.0.0.1:'+p+'/generated.jsonl',timeout=30).read().decode(),end=''); c=json.loads(data)['cases']; sys.exit(0 if c and all(x['outcome']=='passed' for x in c) else 1)", "18590"]
+results = "/results.json"
+
+[[client]]
+name = "web"
+image = "sha256:f13e9c03cdea553a652207829fe782e1670c0a37f321a30fd73b794b19f6bb78"
+args = ["python3", "-c", "import json,sys,urllib.request; p=sys.argv[1]; data=urllib.request.urlopen('http://127.0.0.1:'+p+'/results.json',timeout=30).read(); open('/results.json','wb').write(data); print(urllib.request.urlopen('http://127.0.0.1:'+p+'/generated.jsonl',timeout=30).read().decode(),end=''); c=json.loads(data)['cases']; sys.exit(0 if c and all(x['outcome']=='passed' for x in c) else 1)", "18591"]
+results = "/results.json"

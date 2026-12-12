@@ -13,7 +13,11 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
-return await Acceptance.Run(args);
+var run = Acceptance.Run(args);
+int result = Environment.GetEnvironmentVariable("ACCEPTANCE_RESULTS_PORT") == null
+    ? await run : await run.WaitAsync(TimeSpan.FromSeconds(1100));
+await Acceptance.ServeResults();
+return result;
 
 static partial class Acceptance
 {

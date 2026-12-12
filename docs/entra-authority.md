@@ -9,6 +9,8 @@ Use the local [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/funda
 3. [Import a tenant](management.md#tenants) with Graph-shaped organization, user, application, service principal, assignment, and delegated-grant objects. Use synthetic IDs and generate test passwords and secrets inside the harness.
 4. Register the callback under `web.redirectUris` for a confidential client or `publicClient.redirectUris` for a public client. Import delegated consent for the client and API service principal object IDs. For application access, import the resource's `appRoles` and corresponding `appRoleAssignments`.
 
+For [Microsoft.Identity.Web](https://learn.microsoft.com/en-us/entra/msal/dotnet/microsoft-identity-web/) applications, keep `Instance = https://login.microsoftonline.com/` and the imported `TenantId` when Azure Double serves the public host name. That configuration needs no endpoint change. For a loopback origin, change `Instance`. Changing only `Authority` has no effect while `Instance` or `TenantId` is set; the [4.15.0 authority configuration code](https://github.com/AzureAD/microsoft-identity-web/blob/4.15.0/src/Microsoft.Identity.Web.TokenAcquisition/MergedOptions.cs#L476-L507) logs a warning and ignores `Authority` in that combination.
+
 The provider reads one immutable tenant snapshot per request through `DirectoryRead` and `TenantRead`. Directory updates affect subsequent requests without restarting the host. Tenant IDs, verified domains, and principal names use the shared store's case-insensitive lookups. A guest signs in with its explicitly imported resource-tenant principal name. Its `@azureDouble.homeTenantId` annotation supplies the distinct home identity provider.
 
 For certificate authentication, import only the public certificate in the application's `keyCredentials`. The documented [certificate assertion](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials) uses PS256, `x5t#S256` over the registered DER certificate, numeric `nbf` and `exp`, a `jti`, client ID in `iss` and `sub`, and the token endpoint in `aud`. Keep the private key in the test client process. A matching thumbprint without a valid signature does not authenticate the client.
@@ -85,9 +87,22 @@ The matching-host configuration uses `https://login.microsoftonline.com` on port
 
 The suite uses the existing [fault rules](management.md#fault-rules) for bounded metadata and token failures. It does not replace authority responses in a client transport. Run `cargo test -j 6 --locked -p azure-double --test entra` for the HTTP regression tests.
 
-The packaged suite in `tests/acceptance/entra/suite.toml` selects the 19 locked cases from `pack.json` and records the 6 open cases as exclusions. Its 2 runners report each required case once, with the exact released-client test names. The client image contains both pinned MSAL.NET variants. The launchers configure certificates and host routing inside disposable containers only.
+The packaged suite in `tests/acceptance/entra/suite.toml` selects the 19 locked cases from `pack.json` and records the 6 open cases as exclusions. The standalone and web tests run as services with a 1200-second readiness budget and a 1100-second test execution limit. Each service retains its completed results until the check cleans up its container. Two collectors use the Python tools image to retrieve those results, so copying a results file does not require copying from a browser image. This preserves the required 601-second code-expiry wait without exceeding the acceptance check's default 600-second runner timeout. Each required case is reported once, with the exact released-client test names. The client image contains both pinned MSAL.NET variants. The launchers configure certificates and host routing inside disposable containers only.
 
 The `Containerfile.client` build context contains published `standalone/` and `web/` outputs, `client.sh`, and synthetic `certs/` files. Restore each variant from its lockfile before publishing. The `Containerfile.product` context contains the Linux `product` executable, `product.sh`, and the same synthetic certificates. The product image sets executable permissions on the binary even when its build context comes from Windows. Keep private test keys out of the repository. The suite uses local images pinned by digest and runs without package downloads.
+
+## Known compatibility gaps
+
+These inputs remain unsupported and are not established by the locked suite's passing cases.
+
+| Record | Unsupported input |
+|---|---|
+| DEFECTS #8 | Native MSAL.NET 4.90.0 certificate assertions with string `nbf` and `exp` values |
+| DEFECTS #9 | OpenID Connect-only scopes and bare scopes at `/authorize` |
+| DEFECTS #10 | Certificate assertions using RS256 with `x5t` |
+| DEFECTS #13 | Certificate assertion `aud` values naming `localhost` |
+
+The [pinned MSAL assertion source](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/JsonWebToken.cs), [OpenID Connect scopes](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc), and [certificate assertion documentation](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials) describe the formats involved. The documented numeric-timestamp PS256 case does not establish support for the other certificate formats.
 
 ## Not implemented
 

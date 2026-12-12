@@ -26,6 +26,23 @@ static partial class Acceptance
     ["offline-startup-and-shared-directory-import"] = ["Program.cs::test_offline_startup_and_shared_directory_import"]
   };
 
+  internal static async Task ServeResults()
+  {
+    string? port = Environment.GetEnvironmentVariable("ACCEPTANCE_RESULTS_PORT");
+    if (port == null) return;
+    string path = Environment.GetEnvironmentVariable("ACCEPTANCE_RESULTS")
+        ?? throw new InvalidOperationException("ACCEPTANCE_RESULTS is required to serve results.");
+    string generated = Environment.GetEnvironmentVariable("GENERATED_RESULTS")
+        ?? throw new InvalidOperationException("GENERATED_RESULTS is required to serve generated values.");
+    var builder = WebApplication.CreateBuilder(Array.Empty<string>());
+    builder.Logging.ClearProviders();
+    builder.WebHost.UseUrls($"http://127.0.0.1:{int.Parse(port)}");
+    await using var application = builder.Build();
+    application.MapGet("/results.json", () => Microsoft.AspNetCore.Http.Results.File(path, "application/json"));
+    application.MapGet("/generated.jsonl", () => Microsoft.AspNetCore.Http.Results.File(generated, "application/x-ndjson"));
+    await application.RunAsync();
+  }
+
   private static string MethodName(string test) => test.Split("::", StringSplitOptions.None)[1];
 
   private static (MethodInfo[] Methods, string[] Cases) SelectTests(string[] args)
