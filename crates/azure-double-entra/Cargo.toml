@@ -9,8 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+base64 = "0.23.1"
+ring = "0.17.14"
 serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["formatting"] }
 
 [lints]
 workspace = true

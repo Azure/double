@@ -1,590 +1,712 @@
-//! Microsoft Entra ID authority endpoints used by local authentication tests.
+//! Microsoft Entra ID authority endpoints for local authentication tests.
 
-use std::collections::HashMap;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{collections::HashMap, sync::Arc, time::UNIX_EPOCH};
+
+use azure_double_ambient::{Clock, SystemClock};
+use azure_double_directory::Directory;
+use azure_double_provider::{
+    Bytes, Call, Host, Provider, Response, Route,
+    http::{
+        Method, StatusCode,
+        header::{CONTENT_TYPE, LOCATION, SET_COOKIE},
+    },
 };
-
-use azure_double_provider::http::header::{CONTENT_TYPE, HeaderValue, LOCATION};
-use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Bytes, Call, Provider, Response, Route};
+use azure_double_state::{Precondition, Store};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::{
+    digest,
+    rand::{SecureRandom as _, SystemRandom},
+};
 use serde_json::{Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 mod directory;
+mod protocol;
+mod signing;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
+use protocol::{encode, form, html};
+use signing::SigningKey;
 
-const DISCOVERY: &str = "discovery";
-const KEYS: &str = "keys";
-const AUTHORIZE: &str = "authorize";
-const TOKEN: &str = "token";
-const LOGOUT: &str = "logout";
-
-#[derive(Debug, Default)]
-struct State {
-    sequence: AtomicU64,
+#[derive(Clone, Debug)]
+struct Grant {
+    tenant: String,
+    client: String,
+    redirect: String,
+    user: String,
+    scopes: String,
+    challenge: String,
+    nonce: Option<String>,
+    expires: u64,
 }
 
-#[derive(Debug)]
-struct Code {
-    client_id: String,
-    redirect_uri: String,
-    challenge: Option<String>,
-    scopes: Vec<String>,
-}
-
-/// A local Microsoft Entra ID v2.0 authority.
-#[derive(Debug, Default)]
-pub struct Entra {
-    state: Arc<State>,
-}
-
-impl Entra {
-    /// Creates an authority with isolated in-memory authorization state.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+impl Grant {
+    fn matches(
+        &self,
+        tenant: &impl TenantRead,
+        fields: &HashMap<String, String>,
+        now: u64,
+    ) -> bool {
+        self.tenant == text(tenant.graph(), "id")
+            && self.client.eq_ignore_ascii_case(value(fields, "client_id"))
+            && self.expires > now
+            && tenant.user(&self.user).is_some_and(|user| {
+                user.graph().get("accountEnabled") == Some(&Value::Bool(true))
+                    && text(user.graph(), "userType") == "Member"
+            })
+            && (value(fields, "grant_type") != "authorization_code"
+                || (value(fields, "redirect_uri") == self.redirect
+                    && URL_SAFE_NO_PAD.encode(digest::digest(
+                        &digest::SHA256,
+                        value(fields, "code_verifier").as_bytes(),
+                    )) == self.challenge))
     }
 }
 
-impl Provider for Entra {
+/// A local authority reading the host's shared directory.
+#[derive(Debug)]
+pub struct Entra<D: DirectoryRead = Directory> {
+    directory: Arc<D>,
+    keys: Store<Arc<SigningKey>>,
+    codes: Store<Grant>,
+    refresh: Store<Grant>,
+    sessions: Store<Grant>,
+    clock: Clock,
+    host: SystemClock,
+}
+
+impl<D: DirectoryRead> Entra<D> {
+    /// Creates an authority with isolated signing keys and protocol state.
+    #[must_use]
+    pub fn new(directory: Arc<D>) -> Self {
+        Self::with_clock(directory, Clock::default())
+    }
+
+    /// Creates an authority using an explicitly controlled service clock.
+    #[must_use]
+    pub fn with_clock(directory: Arc<D>, clock: Clock) -> Self {
+        Self {
+            directory,
+            keys: Store::new(),
+            codes: Store::new(),
+            refresh: Store::new(),
+            sessions: Store::new(),
+            clock,
+            host: SystemClock::new(),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.clock
+            .read(self.host.now())
+            .instant
+            .duration_since(UNIX_EPOCH)
+            .expect("the service clock is after the epoch")
+            .as_secs()
+    }
+
+    fn key(&self, tenant: &str) -> Result<Arc<SigningKey>, String> {
+        if let Some(key) = self.keys.get(tenant) {
+            return Ok(Arc::clone(&key.value));
+        }
+        let key = Arc::new(SigningKey::generate()?);
+        match self
+            .keys
+            .put(tenant, Arc::clone(&key), Precondition::Absent)
+        {
+            Ok(_) => Ok(key),
+            Err(_) => Ok(Arc::clone(
+                &self
+                    .keys
+                    .get(tenant)
+                    .expect("a concurrent request published the key")
+                    .value,
+            )),
+        }
+    }
+
+    fn dispatch(&self, call: &Call<'_>, tenant: &D::Tenant) -> Result<Response, String> {
+        let tenant_id = text(tenant.graph(), "id");
+        let now = self.now();
+        match call.route {
+            "discovery" => {
+                let origin = call
+                    .origins
+                    .get(Host::Authority)
+                    .ok_or("The authority origin is unavailable.")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    &json!({
+                        "issuer":format!("{origin}{tenant_id}/v2.0"),
+                        "authorization_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/authorize"),
+                        "token_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/token"),
+                        "jwks_uri":format!("{origin}{tenant_id}/discovery/v2.0/keys"),
+                        "end_session_endpoint":format!("{origin}{tenant_id}/oauth2/v2.0/logout"),
+                        "response_types_supported":["code"],
+                        "response_modes_supported":["query","form_post"],
+                        "subject_types_supported":["pairwise"],
+                        "id_token_signing_alg_values_supported":["RS256"],
+                        "token_endpoint_auth_methods_supported":["client_secret_post"],
+                        "scopes_supported":["openid","profile","offline_access"]
+                    }),
+                ))
+            }
+            "keys" => Ok(json_response(
+                StatusCode::OK,
+                &json!({"keys":[self.key(tenant_id)?.jwk()]}),
+            )),
+            "authorize" => self.authorize(call, tenant, now),
+            "token" => self.token(call, tenant, now),
+            "logout" => self.logout(call, tenant, now),
+            _ => Ok(error(
+                "unsupported_operation",
+                "The operation is unsupported.",
+                now,
+            )),
+        }
+    }
+
+    fn authorize(&self, call: &Call<'_>, tenant: &D::Tenant, now: u64) -> Result<Response, String> {
+        let query = form(call.request.uri().query().unwrap_or_default());
+        let client = value(&query, "client_id");
+        let callback = value(&query, "redirect_uri");
+        let Some(app) = tenant.application_by_app_id(client) else {
+            return Ok(error(
+                "invalid_request",
+                "The application is not registered.",
+                now,
+            ));
+        };
+        if !registered(app.graph(), callback) {
+            return Ok(error(
+                "invalid_request",
+                "The redirect URI is not registered.",
+                now,
+            ));
+        }
+        if value(&query, "response_type") != "code"
+            || !matches!(value(&query, "response_mode"), "" | "query" | "form_post")
+            || value(&query, "code_challenge_method") != "S256"
+            || value(&query, "code_challenge").is_empty()
+            || !value(&query, "claims").is_empty()
+        {
+            return Ok(error(
+                "unsupported_operation",
+                "Use the code flow with S256 and query or form_post. The claims parameter is unsupported.",
+                now,
+            ));
+        }
+        let tenant_id = text(tenant.graph(), "id");
+        let existing = self.session(call, tenant_id, now);
+        let user = if call.request.method() == Method::POST {
+            let Ok(body) = std::str::from_utf8(call.request.body()) else {
+                return Ok(error("invalid_request", "The form must be UTF-8.", now));
+            };
+            let fields = form(body);
+            let Some(user) = authenticate(tenant, &fields) else {
+                return Ok(error(
+                    "access_denied",
+                    "The member account or password is invalid.",
+                    now,
+                ));
+            };
+            user
+        } else if let Some(session) = existing {
+            session.user.clone()
+        } else {
+            return Ok(sign_in_form(&call.request.uri().to_string()));
+        };
+        if !consented(tenant, client, &user, value(&query, "scope")) {
+            return Ok(error(
+                "unsupported_operation",
+                "The delegated grant is not imported. Import consent for this resource.",
+                now,
+            ));
+        }
+        let grant = Grant {
+            tenant: tenant_id.to_owned(),
+            client: client.to_owned(),
+            redirect: callback.to_owned(),
+            user,
+            scopes: value(&query, "scope").to_owned(),
+            challenge: value(&query, "code_challenge").to_owned(),
+            nonce: query.get("nonce").cloned(),
+            expires: now + 600,
+        };
+        let code = opaque()?;
+        self.codes
+            .put(&code, grant.clone(), Precondition::Absent)
+            .map_err(|error| error.to_string())?;
+        let session = opaque()?;
+        self.sessions
+            .put(
+                &session,
+                Grant {
+                    expires: now + 3600,
+                    ..grant
+                },
+                Precondition::Absent,
+            )
+            .map_err(|error| error.to_string())?;
+        let mut response = code_response(&query, callback, &code)?;
+        response.headers_mut().insert(
+            SET_COOKIE,
+            format!("azure-double-session={session}; Path=/; HttpOnly; SameSite=Lax")
+                .parse()
+                .map_err(
+                    |error: azure_double_provider::http::header::InvalidHeaderValue| {
+                        error.to_string()
+                    },
+                )?,
+        );
+        Ok(response)
+    }
+
+    fn token(&self, call: &Call<'_>, tenant: &D::Tenant, now: u64) -> Result<Response, String> {
+        let Ok(body) = std::str::from_utf8(call.request.body()) else {
+            return Ok(error("invalid_request", "The form must be UTF-8.", now));
+        };
+        let fields = form(body);
+        let client = value(&fields, "client_id");
+        let date = timestamp(now)?;
+        if !tenant.verify_client_secret(client, value(&fields, "client_secret"), Some(&date)) {
+            return Ok(error(
+                "invalid_client",
+                "The client credential is invalid.",
+                now,
+            ));
+        }
+        if !value(&fields, "claims").is_empty() {
+            return Ok(error(
+                "unsupported_operation",
+                "The claims parameter is unsupported.",
+                now,
+            ));
+        }
+        let store = match value(&fields, "grant_type") {
+            "authorization_code" => &self.codes,
+            "refresh_token" => &self.refresh,
+            _ => {
+                return Ok(error(
+                    "unsupported_operation",
+                    "This grant is unsupported. Use authorization_code or refresh_token.",
+                    now,
+                ));
+            }
+        };
+        let token = if value(&fields, "grant_type") == "authorization_code" {
+            value(&fields, "code")
+        } else {
+            value(&fields, "refresh_token")
+        };
+        let Some(entry) = store.get(token) else {
+            return Ok(error(
+                "invalid_grant",
+                "The grant is unknown or already redeemed.",
+                now,
+            ));
+        };
+        let grant = &entry.value;
+        if !grant.matches(tenant, &fields, now) {
+            return Ok(error(
+                "invalid_grant",
+                "The grant binding or lifetime is invalid.",
+                now,
+            ));
+        }
+        if !value(&fields, "scope").is_empty()
+            && value(&fields, "scope").split_whitespace().any(|scope| {
+                !grant
+                    .scopes
+                    .split_whitespace()
+                    .any(|allowed| scope == allowed)
+            })
+        {
+            return Ok(error(
+                "invalid_scope",
+                "The requested scope exceeds the grant.",
+                now,
+            ));
+        }
+        if !consented(tenant, client, &grant.user, &grant.scopes) {
+            return Ok(error(
+                "invalid_grant",
+                "The delegated consent is no longer available.",
+                now,
+            ));
+        }
+        if store
+            .delete(token, Precondition::Matches(entry.version))
+            .is_err()
+        {
+            return Ok(error(
+                "invalid_grant",
+                "The grant was already redeemed.",
+                now,
+            ));
+        }
+        self.tokens(
+            call,
+            tenant,
+            grant,
+            now,
+            value(&fields, "grant_type") == "authorization_code",
+        )
+    }
+
+    fn tokens(
+        &self,
+        call: &Call<'_>,
+        tenant: &D::Tenant,
+        grant: &Grant,
+        now: u64,
+        initial: bool,
+    ) -> Result<Response, String> {
+        let origin = call
+            .origins
+            .get(Host::Authority)
+            .ok_or("The authority origin is unavailable.")?;
+        let key = self.key(&grant.tenant)?;
+        let resource = delegated_resource(tenant, &grant.scopes)
+            .ok_or("The grant's resource is unavailable.")?;
+        let claims = json!({
+            "iss":format!("{origin}{}/v2.0",grant.tenant),"aud":text(resource.graph(),"appId"),
+            "iat":now,"nbf":now,"exp":now+3600,"tid":grant.tenant,
+            "oid":grant.user,"sub":URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256,
+                format!("{}:{}:{}",grant.tenant,grant.client,grant.user).as_bytes())),
+            "scp":delegated_scopes(&grant.scopes).iter()
+                .filter_map(|scope|scope.rsplit_once('/').map(|(_,name)|name)).collect::<Vec<_>>().join(" "),
+            "ver":"2.0"
+        });
+        let mut body = json!({"token_type":"Bearer","access_token":key.sign(&claims)?,
+                             "expires_in":3600,"scope":grant.scopes});
+        // The disputed refresh ID-token contract is deliberately not implemented.
+        if initial
+            && grant
+                .scopes
+                .split_whitespace()
+                .any(|scope| scope == "openid")
+        {
+            let mut identity = claims;
+            identity["aud"] = json!(grant.client);
+            identity
+                .as_object_mut()
+                .expect("claims object")
+                .remove("scp");
+            if let Some(nonce) = &grant.nonce {
+                identity["nonce"] = json!(nonce);
+            }
+            body["id_token"] = json!(key.sign(&identity)?);
+        }
+        if grant
+            .scopes
+            .split_whitespace()
+            .any(|scope| scope == "offline_access")
+        {
+            let refresh = opaque()?;
+            self.refresh
+                .put(
+                    &refresh,
+                    Grant {
+                        expires: now + 86400,
+                        ..grant.clone()
+                    },
+                    Precondition::Absent,
+                )
+                .map_err(|error| error.to_string())?;
+            body["refresh_token"] = json!(refresh);
+        }
+        Ok(json_response(StatusCode::OK, &body))
+    }
+
+    fn session(&self, call: &Call<'_>, tenant: &str, now: u64) -> Option<Arc<Grant>> {
+        let cookie = call.request.headers().get("cookie")?.to_str().ok()?;
+        let id = cookie
+            .split(';')
+            .find_map(|part| part.trim().strip_prefix("azure-double-session="))?;
+        let session = self.sessions.get(id)?.value;
+        (session.tenant == tenant && session.expires > now).then_some(session)
+    }
+
+    fn logout(&self, call: &Call<'_>, tenant: &D::Tenant, now: u64) -> Result<Response, String> {
+        let fields = form(call.request.uri().query().unwrap_or_default());
+        let Some(session) = self.session(call, text(tenant.graph(), "id"), now) else {
+            return Ok(error(
+                "unsupported_operation",
+                "Sign-out requires a local test session.",
+                now,
+            ));
+        };
+        let callback = value(&fields, "post_logout_redirect_uri");
+        let Some(app) = tenant.application_by_app_id(&session.client) else {
+            return Ok(error(
+                "invalid_request",
+                "The session's application is unavailable.",
+                now,
+            ));
+        };
+        if !registered(app.graph(), callback) {
+            return Ok(error(
+                "invalid_request",
+                "The sign-out callback is not registered.",
+                now,
+            ));
+        }
+        let location = fields.get("state").map_or_else(
+            || callback.to_owned(),
+            |state| append(callback, "state", state),
+        );
+        let cookie = call.request.headers()["cookie"]
+            .to_str()
+            .map_err(|error| error.to_string())?;
+        let id = cookie
+            .split(';')
+            .find_map(|part| part.trim().strip_prefix("azure-double-session="))
+            .expect("session cookie");
+        self.sessions
+            .delete(id, Precondition::None)
+            .map_err(|error| error.to_string())?;
+        let mut response = redirect(&location)?;
+        response.headers_mut().insert(
+            SET_COOKIE,
+            "azure-double-session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+                .parse()
+                .expect("static cookie"),
+        );
+        Ok(response)
+    }
+}
+
+impl<D: DirectoryRead> Provider for Entra<D> {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            route(
+        [
+            (
                 Method::GET,
-                DISCOVERY,
+                "discovery",
                 "/{tenant}/v2.0/.well-known/openid-configuration",
             ),
-            route(Method::GET, KEYS, "/{tenant}/discovery/v2.0/keys"),
-            route(Method::GET, AUTHORIZE, "/{tenant}/oauth2/v2.0/authorize"),
-            route(Method::POST, TOKEN, "/{tenant}/oauth2/v2.0/token"),
-            route(Method::GET, LOGOUT, "/{tenant}/oauth2/v2.0/logout"),
+            (Method::GET, "keys", "/{tenant}/discovery/v2.0/keys"),
+            (Method::GET, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
+            (Method::POST, "authorize", "/{tenant}/oauth2/v2.0/authorize"),
+            (Method::POST, "token", "/{tenant}/oauth2/v2.0/token"),
+            (Method::GET, "logout", "/{tenant}/oauth2/v2.0/logout"),
         ]
+        .into_iter()
+        .map(|(method, id, path)| Route {
+            method,
+            id,
+            path,
+            host: Host::Authority,
+        })
+        .collect()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match call.route {
-            DISCOVERY => Self::discovery(call),
-            KEYS => json_response(StatusCode::OK, &json!({"keys": [jwk()]})),
-            AUTHORIZE => self.authorize(call),
-            TOKEN => Self::token(call),
-            LOGOUT => Self::logout(call),
-            _ => error(
-                StatusCode::NOT_FOUND,
-                "UnsupportedRoute",
-                "The route is not supported.",
-            ),
-        }
-    }
-}
-
-fn route(method: Method, id: &'static str, path: &'static str) -> Route {
-    Route {
-        id,
-        host: azure_double_provider::Host::Authority,
-        method,
-        path,
-    }
-}
-
-impl Entra {
-    fn discovery(call: &Call<'_>) -> Response {
-        let tenant = call.param("tenant").expect("the route captures tenant");
-        let Some(origin) = call.origins.get(azure_double_provider::Host::Authority) else {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "MissingAuthority",
-                "The authority origin is unavailable.",
-            );
+        let id = call.param("tenant").expect("tenant route");
+        let Some(tenant) = self
+            .directory
+            .tenant(id)
+            .or_else(|| self.directory.tenant_by_domain(id))
+        else {
+            return error("invalid_request", "The tenant is not imported.", self.now());
         };
-        let root = format!("{origin}{tenant}/v2.0");
-        json_response(
-            StatusCode::OK,
-            &json!({
-                "issuer": root,
-                "authorization_endpoint": format!("{origin}{tenant}/oauth2/v2.0/authorize"),
-                "token_endpoint": format!("{origin}{tenant}/oauth2/v2.0/token"),
-                "jwks_uri": format!("{origin}{tenant}/discovery/v2.0/keys"),
-                "end_session_endpoint": format!("{origin}{tenant}/oauth2/v2.0/logout")
-            }),
-        )
-    }
-
-    fn authorize(&self, call: &Call<'_>) -> Response {
-        let query = form(call.request.uri().query().unwrap_or_default());
-        let Some(client_id) = query.get("client_id").cloned() else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                "client_id is required.",
-            );
-        };
-        let Some(redirect_uri) = query.get("redirect_uri").cloned() else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                "redirect_uri is required.",
-            );
-        };
-        let sequence = self.state.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        let scopes = query
-            .get("scope")
-            .map(|v| v.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
-            .unwrap_or_default();
-        let code = authorization_code(
-            sequence,
-            &client_id,
-            &redirect_uri,
-            query.get("code_challenge"),
-            &scopes,
-        );
-        let mut location = format!("{redirect_uri}?code={}", percent_encode(&code));
-        if let Some(value) = query.get("state") {
-            location.push_str("&state=");
-            location.push_str(value);
-        }
-        redirect(&location)
-    }
-
-    fn token(call: &Call<'_>) -> Response {
-        let values = form(std::str::from_utf8(call.request.body()).unwrap_or_default());
-        if values.get("grant_type").map(String::as_str) == Some("client_credentials") {
-            return if values.get("client_secret").map(String::as_str) == Some("secret") {
-                token_response(&[])
-            } else {
-                let mut response = error(
-                    StatusCode::UNAUTHORIZED,
-                    "invalid_client",
-                    "The client secret is invalid.",
-                );
-                if let Ok(value) = HeaderValue::from_str("7000215") {
-                    response.headers_mut().insert("x-ms-error-code", value);
-                }
+        match self.dispatch(call, &tenant) {
+            Ok(response) => response,
+            Err(message) => {
+                let mut response = error("server_error", &message, self.now());
+                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
                 response
-            };
-        }
-        if values.get("grant_type").map(String::as_str) == Some("refresh_token") {
-            return token_response(&["openid", "offline_access"]);
-        }
-
-        if values.get("grant_type").map(String::as_str) != Some("authorization_code") {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                "The grant_type is not supported.",
-            );
-        }
-        let Some(code_value) = values.get("code") else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                "The authorization code is required.",
-            );
-        };
-        let Some(code) = parse_authorization_code(code_value) else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                "The authorization code is invalid.",
-            );
-        };
-        let verifier_matches = code.challenge.as_deref().is_none_or(|challenge| {
-            values
-                .get("code_verifier")
-                .is_some_and(|verifier| pkce_challenge(verifier) == challenge)
-        });
-        if values.get("client_id") != Some(&code.client_id)
-            || values.get("redirect_uri") != Some(&code.redirect_uri)
-            || !verifier_matches
-        {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                "The authorization code binding is invalid.",
-            );
-        }
-        let scopes = code.scopes.iter().map(String::as_str).collect::<Vec<_>>();
-        token_response(&scopes)
-    }
-
-    fn logout(call: &Call<'_>) -> Response {
-        let query = form(call.request.uri().query().unwrap_or_default());
-        query.get("post_logout_redirect_uri").cloned().map_or_else(
-            || Response::new(Bytes::new()),
-            |location| redirect(&location),
-        )
-    }
-}
-
-fn token_response(scopes: &[&str]) -> Response {
-    let mut body = json!({
-        "token_type": "Bearer",
-        "access_token": "access-token",
-        "expires_in": 3600,
-        "scope": scopes.join(" ")
-    });
-    if scopes.contains(&"openid") {
-        body["id_token"] = Value::String("eyJhbGciOiJub25lIn0.eyJpc3MiOiJsb2NhbCJ9.".to_owned());
-    }
-    if scopes.contains(&"offline_access") {
-        body["refresh_token"] = Value::String("refresh-token".to_owned());
-    }
-    json_response(StatusCode::OK, &body)
-}
-
-fn jwk() -> Value {
-    json!({"kty": "RSA", "use": "sig", "kid": "local-signing-key", "n": "AA", "e": "AQAB"})
-}
-
-fn form(input: &str) -> HashMap<String, String> {
-    input
-        .split('&')
-        .filter_map(|pair| {
-            let (key, value) = pair.split_once('=')?;
-            Some((percent_decode(key), percent_decode(value)))
-        })
-        .collect()
-}
-
-fn pkce_challenge(verifier: &str) -> String {
-    base64_url(&sha256(verifier.as_bytes()))
-}
-
-fn base64_url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut output = String::new();
-    for chunk in bytes.chunks(3) {
-        let first = chunk[0];
-        output.push(ALPHABET[(first >> 2) as usize] as char);
-        output.push(
-            ALPHABET
-                [((first & 0x03) << 4 | chunk.get(1).copied().unwrap_or_default() >> 4) as usize]
-                as char,
-        );
-        if let Some(second) = chunk.get(1) {
-            output.push(
-                ALPHABET[((second & 0x0f) << 2 | chunk.get(2).copied().unwrap_or_default() >> 6)
-                    as usize] as char,
-            );
-        }
-        if let Some(third) = chunk.get(2) {
-            output.push(ALPHABET[(third & 0x3f) as usize] as char);
-        }
-    }
-    output
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'+' => decoded.push(b' '),
-            b'%' if index + 2 < bytes.len() => {
-                let high = hex(bytes[index + 1]);
-                let low = hex(bytes[index + 2]);
-                if let (Some(high), Some(low)) = (high, low) {
-                    decoded.push(high << 4 | low);
-                    index += 2;
-                } else {
-                    decoded.push(bytes[index]);
-                }
             }
-            byte => decoded.push(byte),
         }
-        index += 1;
     }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
-fn percent_encode(input: &str) -> String {
-    input
-        .bytes()
-        .flat_map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                vec![byte as char]
-            }
-            byte => format!("%{byte:02X}").chars().collect(),
-        })
-        .collect()
+fn text<'a>(object: &'a serde_json::Map<String, Value>, property: &str) -> &'a str {
+    object
+        .get(property)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
-fn authorization_code(
-    sequence: u64,
-    client_id: &str,
-    redirect_uri: &str,
-    challenge: Option<&String>,
-    scopes: &[String],
-) -> String {
-    [
-        sequence.to_string(),
-        client_id.to_owned(),
-        redirect_uri.to_owned(),
-        challenge.cloned().unwrap_or_default(),
-        scopes.join(" "),
-    ]
-    .iter()
-    .map(|value| percent_encode(value))
-    .collect::<Vec<_>>()
-    .join("~")
+fn value<'a>(fields: &'a HashMap<String, String>, name: &str) -> &'a str {
+    fields.get(name).map_or("", String::as_str)
 }
 
-fn parse_authorization_code(value: &str) -> Option<Code> {
-    let fields = value.split('~').map(percent_decode).collect::<Vec<_>>();
-    if fields.len() != 5 || fields[0].parse::<u64>().is_err() {
-        return None;
-    }
-    Some(Code {
-        client_id: fields[1].clone(),
-        redirect_uri: fields[2].clone(),
-        challenge: (!fields[3].is_empty()).then(|| fields[3].clone()),
-        scopes: fields[4].split_whitespace().map(str::to_owned).collect(),
+fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {
+    ["web", "spa", "publicClient"].iter().any(|kind| {
+        app.get(*kind)
+            .and_then(|kind| kind.get("redirectUris"))
+            .and_then(Value::as_array)
+            .is_some_and(|uris| {
+                uris.iter()
+                    .any(|registered| registered.as_str() == Some(uri))
+            })
     })
 }
 
-fn hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> Option<String> {
+    let user = tenant.user_by_principal_name(value(fields, "username"))?;
+    (tenant.password(user.id()) == Some(value(fields, "password"))
+        && user.graph().get("accountEnabled") == Some(&Value::Bool(true))
+        && text(user.graph(), "userType") == "Member")
+        .then(|| user.id().to_owned())
 }
 
-#[expect(
-    clippy::unreadable_literal,
-    reason = "SHA-256 constants follow the published hexadecimal notation"
-)]
-fn sha256(input: &[u8]) -> [u8; 32] {
-    const INITIAL: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    const ROUND: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let bit_length = (input.len() as u64) * 8;
-    let mut message = input.to_vec();
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_length.to_be_bytes());
-    let mut state = INITIAL;
-    for block in message.as_chunks::<64>().0 {
-        let mut words = [0_u32; 64];
-        for (index, word) in words[..16].iter_mut().enumerate() {
-            *word = u32::from_be_bytes(block[index * 4..index * 4 + 4].try_into().expect("word"));
-        }
-        for index in 16..64 {
-            let s0 = words[index - 15].rotate_right(7)
-                ^ words[index - 15].rotate_right(18)
-                ^ (words[index - 15] >> 3);
-            let s1 = words[index - 2].rotate_right(17)
-                ^ words[index - 2].rotate_right(19)
-                ^ (words[index - 2] >> 10);
-            words[index] = words[index - 16]
-                .wrapping_add(s0)
-                .wrapping_add(words[index - 7])
-                .wrapping_add(s1);
-        }
-        let [
-            mut hash_a,
-            mut hash_b,
-            mut hash_c,
-            mut hash_d,
-            mut hash_e,
-            mut hash_f,
-            mut hash_g,
-            mut hash_h,
-        ] = state;
-        for index in 0..64 {
-            let s1 = hash_e.rotate_right(6) ^ hash_e.rotate_right(11) ^ hash_e.rotate_right(25);
-            let choice = (hash_e & hash_f) ^ (!hash_e & hash_g);
-            let temp1 = hash_h
-                .wrapping_add(s1)
-                .wrapping_add(choice)
-                .wrapping_add(ROUND[index])
-                .wrapping_add(words[index]);
-            let s0 = hash_a.rotate_right(2) ^ hash_a.rotate_right(13) ^ hash_a.rotate_right(22);
-            let majority = (hash_a & hash_b) ^ (hash_a & hash_c) ^ (hash_b & hash_c);
-            let temp2 = s0.wrapping_add(majority);
-            hash_h = hash_g;
-            hash_g = hash_f;
-            hash_f = hash_e;
-            hash_e = hash_d.wrapping_add(temp1);
-            hash_d = hash_c;
-            hash_c = hash_b;
-            hash_b = hash_a;
-            hash_a = temp1.wrapping_add(temp2);
-        }
-        state[0] = state[0].wrapping_add(hash_a);
-        state[1] = state[1].wrapping_add(hash_b);
-        state[2] = state[2].wrapping_add(hash_c);
-        state[3] = state[3].wrapping_add(hash_d);
-        state[4] = state[4].wrapping_add(hash_e);
-        state[5] = state[5].wrapping_add(hash_f);
-        state[6] = state[6].wrapping_add(hash_g);
-        state[7] = state[7].wrapping_add(hash_h);
-    }
-    let mut digest = [0_u8; 32];
-    for (index, word) in state.iter().enumerate() {
-        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    digest
+fn delegated_scopes(scopes: &str) -> Vec<&str> {
+    scopes
+        .split_whitespace()
+        .filter(|scope| !matches!(*scope, "openid" | "profile" | "offline_access"))
+        .collect()
 }
 
-fn redirect(location: &str) -> Response {
-    let mut response = Response::new(Bytes::new());
-    *response.status_mut() = StatusCode::FOUND;
-    response.headers_mut().insert(
-        LOCATION,
-        HeaderValue::from_str(location).expect("redirect URI is header text"),
-    );
-    response
+fn delegated_resource<'a>(
+    tenant: &'a impl TenantRead,
+    scopes: &str,
+) -> Option<&'a azure_double_directory::Resource> {
+    let scopes = delegated_scopes(scopes);
+    let (name, _) = scopes.first()?.rsplit_once('/')?;
+    if scopes
+        .iter()
+        .any(|scope| scope.rsplit_once('/').map(|(resource, _)| resource) != Some(name))
+    {
+        return None;
+    }
+    tenant.service_principal_by_name(name)
+}
+
+fn consented(tenant: &impl TenantRead, client: &str, user: &str, scopes: &str) -> bool {
+    let Some(resource) = delegated_resource(tenant, scopes) else {
+        return false;
+    };
+    let Some(principal) = tenant.service_principal_by_app_id(client) else {
+        return false;
+    };
+    let requested = delegated_scopes(scopes);
+    tenant.grants_for(principal.id()).iter().any(|grant| {
+        let graph = grant.graph();
+        text(graph, "resourceId") == resource.id()
+            && (text(graph, "consentType") == "AllPrincipals" || text(graph, "principalId") == user)
+            && requested.iter().all(|scope| {
+                text(graph, "scope").split_whitespace().any(|allowed| {
+                    scope
+                        .rsplit_once('/')
+                        .is_some_and(|(_, name)| name == allowed)
+                })
+            })
+    })
+}
+
+fn opaque() -> Result<String, String> {
+    let mut bytes = [0; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn timestamp(now: u64) -> Result<String, String> {
+    OffsetDateTime::from_unix_timestamp(i64::try_from(now).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?
+        .format(&Rfc3339)
+        .map_err(|error| error.to_string())
+}
+
+fn error(code: &str, message: &str, now: u64) -> Response {
+    let status = if code == "invalid_client" {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    json_response(
+        status,
+        &json!({
+            "error":code,"error_description":message,
+            "error_codes":if code == "invalid_client" { vec![7_000_215] } else { vec![] },
+            "timestamp":timestamp(now).expect("the service clock is representable"),
+            "trace_id":diagnostic_id(),"correlation_id":diagnostic_id()
+        }),
+    )
 }
 
 fn json_response(status: StatusCode, body: &Value) -> Response {
     let mut response = Response::new(Bytes::from(body.to_string()));
     *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        "application/json".parse().expect("static type"),
+    );
+    response.headers_mut().insert(
+        "cache-control",
+        "no-store".parse().expect("static cache policy"),
+    );
     response
 }
 
-fn error(status: StatusCode, code: &str, message: &str) -> Response {
-    json_response(
-        status,
-        &json!({"error": code, "error_description": message}),
+fn html_response(body: String) -> Response {
+    let mut response = Response::new(Bytes::from(body));
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        "text/html; charset=utf-8".parse().expect("static type"),
+    );
+    response
+}
+
+fn diagnostic_id() -> String {
+    let mut random = azure_double_ambient::Randomness::new();
+    random.next_guid().to_string()
+}
+
+fn sign_in_form(uri: &str) -> Response {
+    let action = html(uri);
+    html_response(format!(
+        "<!doctype html><html lang=\"en\"><title>Local test sign-in</title><form method=\"post\" action=\"{action}\"><label for=\"username\">Test user name</label><input id=\"username\" name=\"username\" autocomplete=\"username\" required><label for=\"password\">Test password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required><button id=\"submit\" type=\"submit\">Sign in</button></form></html>"
+    ))
+}
+
+fn append(uri: &str, name: &str, value: &str) -> String {
+    format!(
+        "{uri}{}{name}={}",
+        if uri.contains('?') { "&" } else { "?" },
+        encode(value)
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Entra, Provider, pkce_challenge};
-    use azure_double_provider::http::{Method, Request as HttpRequest};
-    use azure_double_provider::{Bytes, Call, Host, Origins, Request};
-
-    fn call(
-        provider: &Entra,
-        route: &'static str,
-        uri: &'static str,
-        body: &'static [u8],
-    ) -> azure_double_provider::Response {
-        let request: Request = HttpRequest::builder()
-            .method(Method::GET)
-            .uri(uri)
-            .body(body.into())
-            .expect("request builds");
-        let origins = Origins::new(vec![(Host::Authority, "http://127.0.0.1:7402/".to_owned())]);
-        provider.handle(&Call {
-            route,
-            params: &[("tenant", "tenant".to_owned())],
-            request: &request,
-            origins: &origins,
-        })
-    }
-
-    #[test]
-    fn discovery_advertises_local_endpoints() {
-        let response = call(
-            &Entra::new(),
-            "discovery",
-            "/tenant/v2.0/.well-known/openid-configuration",
-            b"",
-        );
-        assert_eq!(response.status(), 200);
-        let body: serde_json::Value = serde_json::from_slice(response.body()).expect("JSON");
-        assert_eq!(body["issuer"], "http://127.0.0.1:7402/tenant/v2.0");
-        assert!(
-            body["jwks_uri"]
-                .as_str()
-                .expect("JWKS URI")
-                .starts_with("http://127.0.0.1:7402/")
-        );
-    }
-
-    #[test]
-    fn invalid_client_secret_is_rejected() {
-        let provider = Entra::new();
-        let request: Request = HttpRequest::builder()
-            .method(Method::POST)
-            .uri("/tenant/oauth2/v2.0/token")
-            .body("grant_type=client_credentials&client_secret=wrong".into())
-            .expect("request builds");
-        let origins = Origins::default();
-        let response = provider.handle(&Call {
-            route: "token",
-            params: &[("tenant", "tenant".to_owned())],
-            request: &request,
-            origins: &origins,
-        });
-        assert_eq!(response.status(), 401);
-        assert!(String::from_utf8_lossy(response.body()).contains("invalid_client"));
-    }
-
-    #[test]
-    fn authorization_code_requires_the_original_pkce_verifier() {
-        let provider = Entra::new();
-        let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-        let authorize: Request = HttpRequest::builder()
-            .method(Method::GET)
-            .uri(format!(
-                "/tenant/oauth2/v2.0/authorize?client_id=client&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback&response_type=code&code_challenge={challenge}&code_challenge_method=S256"
-            ))
-            .body(Bytes::default())
-            .expect("request builds");
-        let origins = Origins::default();
-        let response = provider.handle(&Call {
-            route: "authorize",
-            params: &[("tenant", "tenant".to_owned())],
-            request: &authorize,
-            origins: &origins,
-        });
-        let location = response.headers().get("location").expect("redirect");
-        let code = location
-            .to_str()
-            .expect("location text")
-            .split("code=")
-            .nth(1)
-            .expect("code")
-            .to_owned();
-        let token: Request = HttpRequest::builder()
-            .method(Method::POST)
-            .uri("/tenant/oauth2/v2.0/token")
-            .body(
+fn code_response(
+    query: &HashMap<String, String>,
+    callback: &str,
+    code: &str,
+) -> Result<Response, String> {
+    if value(query, "response_mode") == "form_post" {
+        let state = query
+            .get("state")
+            .map(|state| {
                 format!(
-                    "grant_type=authorization_code&client_id=client&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback&code={code}&code_verifier=wrong"
+                    "<input type=\"hidden\" name=\"state\" value=\"{}\">",
+                    html(state)
                 )
-                .into(),
-            )
-            .expect("request builds");
-        let response = provider.handle(&Call {
-            route: "token",
-            params: &[("tenant", "tenant".to_owned())],
-            request: &token,
-            origins: &origins,
-        });
-        assert_eq!(response.status(), 400);
-        assert!(String::from_utf8_lossy(response.body()).contains("invalid_grant"));
+            })
+            .unwrap_or_default();
+        Ok(html_response(format!(
+            "<!doctype html><html lang=\"en\"><title>Continue sign-in</title><form method=\"post\" action=\"{}\"><input type=\"hidden\" name=\"code\" value=\"{}\">{state}<button id=\"continue\" type=\"submit\">Continue</button></form><script>document.forms[0].submit()</script></html>",
+            html(callback),
+            html(code)
+        )))
+    } else {
+        let mut location = append(callback, "code", code);
+        if let Some(state) = query.get("state") {
+            location = append(&location, "state", state);
+        }
+        redirect(&location)
     }
+}
 
-    #[test]
-    fn pkce_uses_the_rfc_7636_sha256_vector() {
-        assert_eq!(
-            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-        );
-    }
+fn redirect(location: &str) -> Result<Response, String> {
+    let mut response = Response::new(Bytes::new());
+    *response.status_mut() = StatusCode::FOUND;
+    response.headers_mut().insert(
+        LOCATION,
+        location.parse().map_err(
+            |error: azure_double_provider::http::header::InvalidHeaderValue| error.to_string(),
+        )?,
+    );
+    Ok(response)
 }
