@@ -33,8 +33,11 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 name = "azure-double"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
  "azure-double-directory",
  "azure-double-provider",
+ "azure-double-state",
+ "base64",
  "http-body-util",
  "hyper",
  "hyper-util",

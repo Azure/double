@@ -41,8 +41,9 @@ struct Step {
     body: Option<&'static str>,
 }
 
-/// Uses every example management operation at least once, and leaves one item behind.
-const STEPS: [Step; 7] = [
+/// Uses every management operation the example binary declares at least once: the example
+/// provider's and the built-in fault rules'. Leaves one item and no fault rule behind.
+const STEPS: [Step; 11] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -118,8 +119,46 @@ const STEPS: [Step; 7] = [
         if_match: None,
         body: None,
     },
+    Step {
+        args: &[
+            "fault",
+            "set",
+            "--name",
+            "users",
+            "--path",
+            "/v1.0/users",
+            "--count",
+            "2",
+            "--retry-after",
+            "1",
+        ],
+        method: "PUT",
+        path: "/api/management/faults/users",
+        if_match: None,
+        body: Some(r#"{"path":"/v1.0/users","count":2,"retryAfter":1}"#),
+    },
+    Step {
+        args: &["fault", "show", "--name", "users"],
+        method: "GET",
+        path: "/api/management/faults/users",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["fault", "list"],
+        method: "GET",
+        path: "/api/management/faults",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["fault", "delete", "--name", "users", "--if-match", "1"],
+        method: "DELETE",
+        path: "/api/management/faults/users",
+        if_match: Some("\"1\""),
+        body: Some("{}"),
+    },
 ];
-
 /// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
 /// the JSON the API returns.
 #[test]
@@ -808,7 +847,8 @@ fn loopback_only() {
     }
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    assert_eq!(operations(&server).len(), 5);
+    // The example provider's five operations and the four built-in fault rule operations.
+    assert_eq!(operations(&server).len(), 9);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
