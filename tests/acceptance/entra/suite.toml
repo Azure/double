@@ -22,7 +22,7 @@ name = "standalone"
 image = "sha256:9189f352ea55b2452c504e27b7e6ce9d1269979731bd612f72336a54de8a9681"
 args = ["standalone"]
 results = "/results.json"
-env = { EVALUATION_SEED = "1348faca13086657-standalone", ACCEPTANCE_SCENARIOS = "offline-startup-and-shared-directory-import,metadata-transient-retrieval,bounded-authority-faults-and-msal-retries,instance-discovery-pinned-port-routing,token-validation-rejects-invalid-input,refresh-token-binding,refresh-and-client-cache,client-credentials-invalid-scope,certificate-credential-rejection,incorrect-client-secret-error,documented-certificate-assertion,confidential-client-authentication-on-each-grant,app-only-resource-and-assignment-selection,authorization-code-binding-and-single-use,public-client-custom-api,guest-resource-tenant-sign-in,tenant-discovery-and-signing-keys", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+env = { EVALUATION_SEED = "8103b8856e8fbf6c-standalone", ACCEPTANCE_SCENARIOS = "offline-startup-and-shared-directory-import,metadata-transient-retrieval,bounded-authority-faults-and-msal-retries,instance-discovery-pinned-port-routing,token-validation-rejects-invalid-input,refresh-token-binding,refresh-and-client-cache,client-credentials-invalid-scope,certificate-credential-rejection,incorrect-client-secret-error,documented-certificate-assertion,confidential-client-authentication-on-each-grant,app-only-resource-and-assignment-selection,authorization-code-binding-and-single-use,public-client-custom-api,guest-resource-tenant-sign-in,tenant-discovery-and-signing-keys", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
 [client.versions]
 "Azure.Identity" = "1.17.2"
 "Microsoft.Identity.Client" = "4.90.0"
@@ -35,7 +35,7 @@ name = "web"
 image = "sha256:9189f352ea55b2452c504e27b7e6ce9d1269979731bd612f72336a54de8a9681"
 args = ["web"]
 results = "/results.json"
-env = { EVALUATION_SEED = "1348faca13086657-web", ACCEPTANCE_SCENARIOS = "member-web-sign-in,web-sign-out-callback", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
+env = { EVALUATION_SEED = "8103b8856e8fbf6c-web", ACCEPTANCE_SCENARIOS = "member-web-sign-in,web-sign-out-callback", ACCEPTANCE_RESULTS = "/results.json", GENERATED_RESULTS = "/generated.jsonl" }
 [client.versions]
 "Microsoft.AspNetCore.Authentication.OpenIdConnect" = "10.0.0"
 "Microsoft.Identity.Client" = "4.90.1"
