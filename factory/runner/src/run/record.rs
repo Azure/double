@@ -26,6 +26,44 @@ pub(crate) struct Record {
     pub(crate) results: Vec<StepResult>,
     pub(crate) transitions: Vec<Transition>,
     pub(crate) repairs: Vec<Repair>,
+    /// The commands that started the run and each that resumed it, in order.
+    #[serde(default)]
+    pub(crate) invocations: Vec<Invocation>,
+    /// What people did after the run ended, in order. Entries are only ever added.
+    #[serde(default)]
+    pub(crate) actions: Vec<Followup>,
+}
+
+/// A runner command that started or resumed the run, with every argument as it was given.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Invocation {
+    pub(crate) command: Vec<String>,
+}
+
+/// Something done after the run ended, such as a recovery or a service-specific addition.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Followup {
+    pub(crate) by: String,
+    pub(crate) action: String,
+    pub(crate) reason: String,
+    /// The full ID of the commit the action produced in the run's working directory.
+    pub(crate) commit: String,
+    /// The state the run had ended in when the action was recorded.
+    pub(crate) after: Ending,
+}
+
+/// The state a run ended in, as a reviewer reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Ending {
+    Completed,
+    /// A step's check failed with no way forward, or the step used all its attempts.
+    Failed,
+    StoppedOverBudget,
+    /// Waiting for an input, a result whose outcome is unknown, or a required check.
+    Blocked,
+    /// The runner stopped before the run completed or was blocked.
+    Interrupted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

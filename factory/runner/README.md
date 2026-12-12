@@ -140,6 +140,8 @@ runner submit --state STATE --run RUN --step STEP --output FILE --spent UNITS
 runner supply --state STATE --run RUN --input NAME=FILE
 runner authorize --state STATE --run RUN --amount UNITS
 runner status --state STATE --run RUN
+runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit COMMIT
+runner summary --state STATE --run RUN
 ```
 
 `start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Commands and validators run in `--workdir`, which defaults to the current directory. Each supplied input is copied into the run.
@@ -203,4 +205,41 @@ The runner keeps the program's standard output and error beside the work order, 
 
 To continue after `run` stops for any reason, run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` again. Completed steps are reused without another dispatch or charge. Work that was dispatched when the process stopped counts as interrupted, as for a command step: its reservation is spent, and its `after_interruption` rule decides what happens next. `run` treats any dispatched work it finds as abandoned, so don't resume a run while another `run`, or a manual `next` and `submit`, is still working on it. Stopping `run` doesn't stop a dispatch program it started; stop that program yourself, or it keeps working and its result is ignored.
 
-Run `cargo test --locked -p factory-runner --test run --test conductor` to check the record, the transitions, and `run`. The `conductor` tests use their own binary as a scripted dispatch program.
+### Show what happened in a pull request
+
+A pull request for a workflow's result shows how the workflow ran: the exact command, the state the run ended in, and each change made after it ended. The record keeps all three.
+
+- `start` and `run` record their whole command line, every argument as the runner received it, in `invocations`. The first entry started the run and each later one resumed it. Other commands, such as `next`, `supply`, and `authorize`, aren't listed.
+- The run's terminal state is `completed`; `failed`, when a step's check failed and its transition is `blocked`, or the step used its attempt limit; `stopped over budget`; `blocked`, for any other cause in the table above; or `interrupted`, when the runner stopped before the run completed or was blocked.
+- `act` adds an entry to `actions` for something done after the run ended, such as a recovery or a service-specific addition the workflow didn't anticipate: who did it, what they did, why, and the commit it produced in `--workdir`, which must be a Git repository. The runner keeps the commit's full ID and the state the run was in. Entries are only added, never changed.
+
+`summary` prints the three in Markdown for the pull request description:
+
+````markdown
+### Workflow run `RUN`
+
+Started with:
+
+```text
+runner run --state STATE --run RUN --workflow FILE --budget UNITS --input NAME=FILE -- PROGRAM
+```
+
+Resumed with:
+
+```text
+runner run --state STATE --run RUN -- PROGRAM
+```
+
+Terminal state: completed.
+
+Actions after the run ended:
+
+1. WHO, after the run failed:
+   - Action: WHAT
+   - Why: WHY
+   - Commit: FULL-COMMIT-ID
+````
+
+The summary prints each command exactly as given, including any absolute paths, so start runs with the paths you're willing to publish. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits.
+
+Run `cargo test --locked -p factory-runner --test run --test conductor` to check the record, the transitions, `run`, and the summary. The `conductor` tests use their own binary as a scripted dispatch program.

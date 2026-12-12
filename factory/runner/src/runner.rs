@@ -29,13 +29,16 @@ const USAGE: &str = "usage: runner validate --workflow <file>
        runner submit --state <dir> --run <id> --step <step> --output <file> --spent <units>
        runner supply --state <dir> --run <id> --input <name>=<file>
        runner authorize --state <dir> --run <id> --amount <units>
-       runner status --state <dir> --run <id>";
+       runner status --state <dir> --run <id>
+       runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <commit>
+       runner summary --state <dir> --run <id>";
 
 /// `runner run`'s exit status when the run stops at a block.
 const BLOCKED: u8 = 3;
 
 fn main() -> ExitCode {
-    let mut args: Vec<String> = env::args().skip(1).collect();
+    let line: Vec<String> = env::args().collect();
+    let mut args = line.get(1..).unwrap_or_default().to_vec();
     if let [command, flag, path] = args.as_slice()
         && command == "validate"
         && flag == "--workflow"
@@ -56,8 +59,8 @@ fn main() -> ExitCode {
         return report(&mut io::stderr().lock(), &[USAGE.to_owned()], 2);
     };
     let outcome = match (command, program) {
-        ("run", Some(program)) if !program.is_empty() => drive(&flags, &program),
-        (_, None) => execute(command, &flags).map(|line| line.map(|line| (line, 0))),
+        ("run", Some(program)) if !program.is_empty() => drive(&flags, &program, &line),
+        (_, None) => execute(command, &flags, &line).map(|out| out.map(|out| (out, 0))),
         _ => Ok(None),
     };
     match outcome {
@@ -69,18 +72,25 @@ fn main() -> ExitCode {
 
 /// Starts or resumes a run and dispatches its work to `program` until it completes or is
 /// blocked. Progress goes to standard error; the final line and status say where it stopped.
-fn drive(flags: &Flags, program: &[String]) -> Result<Option<(String, u8)>, String> {
+/// The record keeps line, the whole command line, as the command that started or resumed it.
+fn drive(
+    flags: &Flags,
+    program: &[String],
+    line: &[String],
+) -> Result<Option<(String, u8)>, String> {
     let (Some(state), Some(id)) = (flags.one("--state"), flags.one("--run")) else {
         return Ok(None);
     };
     let state = Path::new(state);
     let mut run = if flags.one("--workflow").is_some() {
-        match start(state, id, flags)? {
+        match start(state, id, flags, line)? {
             Some(run) => run,
             None => return Ok(None),
         }
     } else if flags.len() == 2 {
-        Run::open(state, id)?
+        let mut run = Run::open(state, id)?;
+        run.resumed(line.to_vec())?;
+        run
     } else {
         return Ok(None);
     };
@@ -96,7 +106,7 @@ fn drive(flags: &Flags, program: &[String]) -> Result<Option<(String, u8)>, Stri
 }
 
 /// Starts a run from the `start` flags. `Ok(None)` means a required flag is missing.
-fn start(state: &Path, id: &str, flags: &Flags) -> Result<Option<Run>, String> {
+fn start(state: &Path, id: &str, flags: &Flags, line: &[String]) -> Result<Option<Run>, String> {
     let (Some(workflow), Some(budget)) = (flags.one("--workflow"), flags.one("--budget")) else {
         return Ok(None);
     };
@@ -114,19 +124,20 @@ fn start(state: &Path, id: &str, flags: &Flags) -> Result<Option<Run>, String> {
         units(budget)?,
         &workdir,
         &inputs,
+        line.to_vec(),
     )
     .map(Some)
 }
 
 /// Runs one record command. `Ok(None)` means the command or its flags were not recognized.
-fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
+fn execute(command: &str, flags: &Flags, line: &[String]) -> Result<Option<String>, String> {
     let (Some(state), Some(id)) = (flags.one("--state"), flags.one("--run")) else {
         return Ok(None);
     };
     let state = Path::new(state);
     let line = match command {
         "start" => {
-            let Some(run) = start(state, id, flags)? else {
+            let Some(run) = start(state, id, flags, line)? else {
                 return Ok(None);
             };
             format!("run `{id}` started at step `{}`", run.record.current)
@@ -171,6 +182,19 @@ fn execute(command: &str, flags: &Flags) -> Result<Option<String>, String> {
         }
         "status" => serde_json::to_string_pretty(&Run::open(state, id)?.record)
             .map_err(|error| error.to_string())?,
+        "act" => {
+            let (Some(by), Some(action), Some(reason), Some(commit)) = (
+                flags.one("--by"),
+                flags.one("--action"),
+                flags.one("--reason"),
+                flags.one("--commit"),
+            ) else {
+                return Ok(None);
+            };
+            let action = Run::open(state, id)?.act(by, action, reason, commit)?;
+            serde_json::json!({ "action": action }).to_string()
+        }
+        "summary" => Run::open(state, id)?.summary(),
         _ => return Ok(None),
     };
     Ok(Some(line))
