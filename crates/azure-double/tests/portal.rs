@@ -1,7 +1,7 @@
 //! Starts the built CLI and exercises the live portal over loopback HTTP.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -11,6 +11,8 @@ use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const STEP: Duration = Duration::from_millis(20);
 
 struct Portal {
     child: Child,
@@ -133,10 +135,123 @@ fn built_cli_serves_portal_routes_and_live_status() {
     );
 
     assert_eq!(request(port, "GET", "/missing").0, 404);
-    assert_eq!(request(port, "POST", "/").0, 405);
+}
 
-    let (status, headers, body) = request(port, "HEAD", "/");
-    assert_eq!(status, 405);
-    assert!(headers.to_ascii_lowercase().contains("\r\nallow: get"));
-    assert_eq!(body, [] as [u8; 0]);
+#[test]
+fn head_answers_like_get_without_a_body() {
+    let portal = Portal::start();
+    let port = portal.port();
+
+    for path in ["/", "/about", "/api/status", "/shell.css"] {
+        let (get_status, get_headers, get_body) = request(port, "GET", path);
+        let (status, headers, body) = request(port, "HEAD", path);
+        assert_eq!(status, 200, "HEAD {path}");
+        assert_eq!(status, get_status, "HEAD {path}");
+        assert_eq!(body, [] as [u8; 0], "HEAD {path}");
+        assert_eq!(
+            header(&headers, "content-type"),
+            header(&get_headers, "content-type"),
+            "HEAD {path}"
+        );
+        assert_eq!(
+            header(&headers, "content-length"),
+            Some(get_body.len().to_string()),
+            "HEAD {path}"
+        );
+    }
+    assert_eq!(request(port, "HEAD", "/missing").0, 404);
+}
+
+#[test]
+fn other_methods_get_405_naming_get_and_head() {
+    let portal = Portal::start();
+    let port = portal.port();
+
+    for method in ["POST", "PUT", "DELETE", "OPTIONS"] {
+        let (status, headers, _) = request(port, method, "/");
+        assert_eq!(status, 405, "{method} /");
+        assert_eq!(
+            header(&headers, "allow").as_deref(),
+            Some("GET, HEAD"),
+            "{method} /"
+        );
+    }
+}
+
+#[test]
+fn port_in_use_exits_with_status_1_and_names_the_port() {
+    let taken = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port is free");
+    let port = taken.local_addr().expect("the port is known").port();
+
+    let output = Command::new(BIN)
+        .args(["portal", "start", "--port", &port.to_string()])
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double runs");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8(output.stderr).expect("the error is UTF-8");
+    assert!(
+        stderr.contains(&format!("Port {port} is already in use")),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sigint_stops_the_portal_with_status_0() {
+    stops_with_status_0("INT");
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_stops_the_portal_with_status_0() {
+    stops_with_status_0("TERM");
+}
+
+/// Sends `signal` to a started portal, then checks that the command exits with status 0 and
+/// that the port no longer accepts connections.
+#[cfg(unix)]
+fn stops_with_status_0(signal: &str) {
+    let mut portal = Portal::start();
+    let port = portal.port();
+    assert_eq!(request(port, "GET", "/").0, 200);
+
+    let sent = Command::new("kill")
+        .args([format!("-{signal}"), portal.child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(sent.success(), "kill -{signal} failed: {sent}");
+
+    // Polls in fixed steps for up to TIMEOUT, so the test reads no clock.
+    let mut waited = Duration::ZERO;
+    let status = loop {
+        if let Some(status) = portal
+            .child
+            .try_wait()
+            .expect("the exit status is readable")
+        {
+            break status;
+        }
+        assert!(
+            waited < TIMEOUT,
+            "the portal kept running after SIG{signal}"
+        );
+        thread::sleep(STEP);
+        waited += STEP;
+    };
+    assert_eq!(status.code(), Some(0), "SIG{signal}: {status}");
+    assert!(
+        TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "the port still accepts connections after SIG{signal}"
+    );
+}
+
+fn header(headers: &str, name: &str) -> Option<String> {
+    headers.split("\r\n").skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name)
+            .then(|| value.trim().to_owned())
+    })
 }
