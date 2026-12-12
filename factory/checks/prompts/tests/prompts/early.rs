@@ -137,6 +137,13 @@ pub(crate) fn locked_scenario_names_its_client() {
     scenario(&mut open, "rg-created-vs-existing")["case"]["client"] = json!(null);
     tree.check("write-and-validate-scenarios", &open)
         .passes("write-and-validate-scenarios");
+
+    // A raw-protocol case names the tool that sends the request, at its exact version.
+    let mut curl = fixture("write-and-validate-scenarios");
+    scenario(&mut curl, "rg-delete")["case"]["client"] =
+        json!({"name": "curl", "version": "8.5.0"});
+    tree.check("write-and-validate-scenarios", &curl)
+        .passes("write-and-validate-scenarios");
 }
 
 /// Without a reference authorization the scenarios lock from the contract and the run goes on;
