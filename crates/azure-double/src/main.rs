@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double_directory::{Directory, Management};
+use azure_double_entra::Entra;
 use azure_double_provider::Provider;
 
 /// The providers this build serves. Adding a provider adds one entry here.
@@ -12,7 +13,10 @@ use azure_double_provider::Provider;
 /// sign-in authority, gets a clone of the same `directory`, so they all see one tenant store.
 fn providers() -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    vec![Box::new(Management::new(directory))]
+    vec![
+        Box::new(Entra::new()),
+        Box::new(Management::new(directory)),
+    ]
 }
 
 fn main() -> ExitCode {
