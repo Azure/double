@@ -22,19 +22,20 @@ $ cargo xtask package
 ...
 ```
 
-Copy the three files to the machine that runs Azure Double. In the directory that holds them, check the files and run the installer with `sh`:
+Copy the three files to the machine that runs Azure Double. In the directory that holds them, check the files and run the installer with `sh`. After it installs `azure-double`, the installer can point Azure's built-in host names, such as `graph.microsoft.com`, at Azure Double on this machine. This guide reaches Azure Double at its own addresses on `127.0.0.1`, so `--name-resolution no` declines that change without a question, and the installer prints the command that makes it later. That command starts with `sudo` when the machine has `sudo`, so `[..]` stands for the words that differ:
 
 ```console runnable
 $ sha256sum --check SHA256SUMS
 azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh: OK
 azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
-$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh --name-resolution no
 Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+To point Azure's host names at Azure Double later, run[..] '/home/dev/.local/bin/azure-double' hosts apply
 $ azure-double --version
 azure-double 0.1.0
 ```
 
-[Install the CLI](cli.md#install-the-cli) describes where the installer puts `azure-double`, what it does when that directory isn't on `PATH`, and how to uninstall it.
+[Install the CLI](cli.md#install-the-cli) describes where the installer puts `azure-double`, what it does when that directory isn't on `PATH`, what it asks on a terminal, and how to uninstall it.
 
 ## 2. Start Azure Double
 
