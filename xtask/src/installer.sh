@@ -157,13 +157,17 @@ esac
 # The permission to listen on ports below 1024 is on the program file, so installing, which
 # replaces the file, takes it away. The installer reads it as azure-double does, with the first
 # getcap in these directories, and gives it back only by running 'hosts apply'. When it doesn't,
-# it keeps the program that has it.
+# it keeps the program that has it. getcap reads a symbolic link itself, which never has the
+# permission, while azure-double reads the file the link leads to, so where the program is a
+# link, the installer reads that file.
 held=
 if [ -f "$bin" ]; then
+  target=$bin
+  [ ! -L "$bin" ] || target=$(readlink -f "$bin" 2>/dev/null) || target=$bin
   for getcap in /usr/sbin/getcap /usr/bin/getcap /sbin/getcap /bin/getcap; do
     [ -x "$getcap" ] || continue
-    case "$("$getcap" "$bin" 2>/dev/null || true)" in
-      "$bin cap_net_bind_service=ep" | "$bin = cap_net_bind_service+ep") held=yes ;;
+    case "$("$getcap" "$target" 2>/dev/null || true)" in
+      "$target cap_net_bind_service=ep" | "$target = cap_net_bind_service+ep") held=yes ;;
     esac
     break
   done
