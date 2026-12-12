@@ -96,6 +96,74 @@ const TESTS: &[(&str, fn())] = &[
         "published_counts_match_acceptance",
         late::published_counts_match_acceptance,
     ),
+    ("output_not_json_is_named", early::output_not_json_is_named),
+    ("input_not_json_is_named", early::input_not_json_is_named),
+    (
+        "missing_field_is_missing_evidence",
+        early::missing_field_is_missing_evidence,
+    ),
+    (
+        "pinned_client_must_be_analyzed",
+        early::pinned_client_must_be_analyzed,
+    ),
+    (
+        "selected_operation_must_be_discovered",
+        early::selected_operation_must_be_discovered,
+    ),
+    (
+        "duplicate_scenario_is_named",
+        early::duplicate_scenario_is_named,
+    ),
+    (
+        "contract_validation_locks_the_case",
+        early::contract_validation_locks_the_case,
+    ),
+    (
+        "open_question_never_locks",
+        early::open_question_never_locks,
+    ),
+    (
+        "open_case_states_its_question",
+        early::open_case_states_its_question,
+    ),
+    ("unknown_scenario_is_named", late::unknown_scenario_is_named),
+    (
+        "build_lists_every_scenario",
+        late::build_lists_every_scenario,
+    ),
+    (
+        "unlocked_scenario_is_not_implemented",
+        late::unlocked_scenario_is_not_implemented,
+    ),
+    (
+        "implemented_scenario_is_tested",
+        late::implemented_scenario_is_tested,
+    ),
+    ("failed_package_is_named", late::failed_package_is_named),
+    (
+        "locked_required_scenario_is_evaluated",
+        late::locked_required_scenario_is_evaluated,
+    ),
+    (
+        "published_outcome_matches_acceptance",
+        late::published_outcome_matches_acceptance,
+    ),
+    (
+        "every_scenario_is_reported",
+        late::every_scenario_is_reported,
+    ),
+    (
+        "open_azure_validation_is_listed",
+        late::open_azure_validation_is_listed,
+    ),
+    (
+        "earned_azure_validation_is_published",
+        late::earned_azure_validation_is_published,
+    ),
+    (
+        "rejected_acceptance_flags_a_gap",
+        late::rejected_acceptance_flags_a_gap,
+    ),
     (
         "acceptance_runs_on_the_evaluated_package",
         adapter::acceptance_runs_on_the_evaluated_package,

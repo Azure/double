@@ -204,3 +204,108 @@ pub(crate) fn unrun_authorization_holds_instead_of_locking() {
     )
     .passes("write-and-validate-scenarios");
 }
+
+/// Output that isn't JSON is reported as such, before any other rule.
+pub(crate) fn output_not_json_is_named() {
+    let tree = Tree::new("output-not-json");
+    let output = tree.root.join("files").join("select-scope.json");
+    fs::write(&output, "{ \"service\": ").unwrap();
+    tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "select-scope",
+        "--output",
+        output.to_str().unwrap(),
+    ])
+    .names("select-scope: output-not-json: ");
+}
+
+/// An input that isn't JSON is named, and the output is still checked.
+pub(crate) fn input_not_json_is_named() {
+    let tree = Tree::new("input-not-json");
+    let output = tree.write("discover-behavior", &fixture("discover-behavior"));
+    let input = tree.root.join("files").join("input-select-scope.json");
+    fs::write(&input, "not JSON").unwrap();
+    tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "discover-behavior",
+        "--output",
+        output.to_str().unwrap(),
+        "--input",
+        "select-scope",
+        input.to_str().unwrap(),
+    ])
+    .names("discover-behavior: input-not-json: select-scope: ");
+}
+
+/// A required field the output leaves out is missing evidence.
+pub(crate) fn missing_field_is_missing_evidence() {
+    let tree = Tree::new("evidence-missing");
+    let mut scope = fixture("select-scope");
+    scope.as_object_mut().unwrap().remove("service");
+    let checked = tree.check("select-scope", &scope);
+    checked.names("select-scope: evidence-missing: /: ");
+    assert!(checked.stderr.contains("service"), "{}", checked.stderr);
+}
+
+/// Each client the scope pins is analyzed at the same version.
+pub(crate) fn pinned_client_must_be_analyzed() {
+    let tree = Tree::new("client-unanalyzed");
+    let mut discovery = fixture("discover-behavior");
+    discovery["clients"][0]["client"]["version"] = json!("23.2.0");
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: client-unanalyzed: azure-mgmt-resource 23.1.1");
+}
+
+/// Each operation the scope selects appears in the discovered contract.
+pub(crate) fn selected_operation_must_be_discovered() {
+    let tree = Tree::new("operation-undiscovered");
+    let mut discovery = fixture("discover-behavior");
+    discovery["contract"]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|operation| operation["operation_id"] != "ResourceGroups_List");
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: operation-undiscovered: ResourceGroups_List");
+}
+
+/// A case id appears once in the scenarios.
+pub(crate) fn duplicate_scenario_is_named() {
+    let tree = Tree::new("duplicate-scenario");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let copy = scenario(&mut scenarios, "rg-delete").clone();
+    scenarios["scenarios"].as_array_mut().unwrap().push(copy);
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: duplicate-scenario: rg-delete");
+}
+
+/// A case locked from the contract is marked locked.
+pub(crate) fn contract_validation_locks_the_case() {
+    let tree = Tree::new("lock-mismatch");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-delete")["locked"] = json!(false);
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: lock-mismatch: rg-delete");
+}
+
+/// A case whose expected result is still a question never locks.
+pub(crate) fn open_question_never_locks() {
+    let tree = Tree::new("question-locked");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-created-vs-existing")["locked"] = json!(true);
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: question-locked: rg-created-vs-existing");
+}
+
+/// An open case states its question; a guessed result in its place fails.
+pub(crate) fn open_case_states_its_question() {
+    let tree = Tree::new("open-guessed");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-created-vs-existing")["case"]["expected_result"] =
+        json!("Status 201 with the ResourceGroup body.");
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: open-guessed: rg-created-vs-existing");
+}
