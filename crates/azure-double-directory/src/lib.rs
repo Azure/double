@@ -183,10 +183,14 @@ pub const DOCUMENT_REFERENCE: &str =
 
 /// The Microsoft Graph v1.0 reference pages for the properties a problem names more precisely than
 /// its resource type, by property name.
-const PROPERTY_REFERENCES: [(&str, &str); 5] = [
+const PROPERTY_REFERENCES: [(&str, &str); 6] = [
     (
         "members@odata.bind",
         "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+    ),
+    (
+        "federatedIdentityCredentials",
+        "https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycredential",
     ),
     (
         "keyCredentials",
