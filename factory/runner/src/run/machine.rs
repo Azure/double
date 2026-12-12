@@ -14,14 +14,14 @@ pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store, Transition};
+use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store};
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
+    workflow::{Kind, Step, Workflow},
     yaml,
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -419,63 +419,6 @@ impl Run {
         let first = u32::try_from(self.location(&pending.step))
             .map_err(|error| format!("step `{}` has too many results: {error}", pending.step))?;
         self.store.keep_output(&pending.step, first, bytes)
-    }
-
-    /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
-    fn advance(
-        &mut self,
-        from: &str,
-        next: String,
-        passed: bool,
-        reused: bool,
-        unstarted: Option<String>,
-    ) -> Result<(), String> {
-        self.record.transitions.push(Transition {
-            from: from.to_owned(),
-            to: next.clone(),
-            passed,
-            reused,
-        });
-        if next == BLOCKED {
-            let when = unstarted.map_or_else(
-                || "a corrected input".to_owned(),
-                |reason| format!("a new run whose step programs start: {reason}"),
-            );
-            return self.block(from, Cause::FailureTransition, when, None);
-        }
-        if next == COMPLETE {
-            let missing = self.missing_checks();
-            if !missing.is_empty() {
-                let when = format!("passing results for {}", missing.join(", "));
-                return self.block(from, Cause::MissingChecks, when, None);
-            }
-            self.record.status = Status::Complete;
-        }
-        self.record.current = next;
-        self.save()
-    }
-
-    /// The required checks that no step with a passing result covers. A result that
-    /// `revalidate` turned into a failing one no longer covers its step's checks.
-    fn missing_checks(&self) -> Vec<String> {
-        let passed: BTreeSet<&String> = self
-            .workflow
-            .steps
-            .iter()
-            .filter(|step| {
-                self.record
-                    .results
-                    .iter()
-                    .any(|result| result.step == step.id && result.passed)
-            })
-            .flat_map(|step| &step.checks)
-            .collect();
-        self.workflow
-            .required_checks
-            .iter()
-            .filter(|check| !passed.contains(check))
-            .map(|check| format!("`{check}`"))
-            .collect()
     }
 }
 
