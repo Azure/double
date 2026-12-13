@@ -31,7 +31,7 @@
   ],
   "v1-v2-token-validation": [
     "tests/acceptance/key-vault/dotnet/Program.cs::test_version_one_access_token",
-    "tests/acceptance/key-vault/dotnet/Program.cs::test_secret_version_lifecycle_stable"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_version_two_access_token"
   ],
   "key-vault-audience-alias": [
     "tests/acceptance/key-vault/run.py::test_key_vault_audience_alias"

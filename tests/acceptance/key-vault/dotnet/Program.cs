@@ -99,6 +99,8 @@ static partial class Tests
       case "test_version_one_access_token":
         issuer.VersionOne = true;
         await test_version_one_access_token(client); break;
+      case "test_version_two_access_token":
+        await test_version_two_access_token(client); break;
       case "test_dotnet_refuses_http_authentication":
         await test_dotnet_refuses_http_authentication(server, credential, http); break;
       default: throw new ArgumentException($"Unknown test: {test}");

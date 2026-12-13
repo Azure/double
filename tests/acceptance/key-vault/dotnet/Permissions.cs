@@ -35,6 +35,15 @@ static partial class Tests
         "A signature-validated v1 access token authorizes the released client.");
   }
 
+  static async Task test_version_two_access_token(SecretClient client)
+  {
+    var name = $"version-two-{Guid.NewGuid():N}";
+    var secret = await client.SetSecretAsync(name, "synthetic-version-two");
+    var read = await client.GetSecretAsync(name, secret.Value.Properties.Version);
+    Check(read.GetRawResponse().Status == 200 && read.Value.Value == secret.Value.Value,
+        "A signature-validated v2 access token authorizes the released client.");
+  }
+
   static async Task ExpectForbidden(Func<Task> operation)
   {
     try
