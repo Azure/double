@@ -509,7 +509,7 @@ The Microsoft Graph origin https://graph.microsoft.com names a host Azure Double
 --authority-origin and --graph-port both choose port "18443". Run 'azure-double start --help' for usage.
 ```
 
-When the command can't create or read the installation root, or can't load a host certificate or a file `--trust-root` names, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
+When the command can't create or read the installation root, or can't load a host certificate or a file `--trust-root` names, including a file that holds a certificate that can't serve as a root, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
 
 ```console
 # azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem

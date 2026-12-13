@@ -399,6 +399,44 @@ fn a_trust_root_that_cant_be_read_stops_start() {
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }
 
+/// `start` checks that each certificate in a file `--trust-root` names can be a root before any
+/// listener binds, so a certificate that can't stops `start` with the file and its position named,
+/// instead of failing a provider's first HTTPS call.
+#[cfg(unix)]
+#[test]
+fn a_trust_root_that_cant_be_a_root_stops_start() {
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unusable-root");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    std::fs::create_dir_all(&state).expect("the test directory is created");
+    let root = state.join("unusable-root.pem");
+    // A PEM block labeled as a certificate whose contents aren't one: "not a certificate".
+    std::fs::write(
+        &root,
+        "-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n",
+    )
+    .expect("the file is written");
+    let (status, stdout, stderr) = run_start_in(
+        &state,
+        &[
+            "--authority-origin",
+            "https://localhost:0",
+            "--trust-root",
+            &root.display().to_string(),
+        ],
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    let expected = format!(
+        "Azure Double can't serve HTTPS: trust root {}: certificate 1 in the file can't be a \
+         root: ",
+        root.display()
+    );
+    assert!(stderr.starts_with(&expected), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}
+
 /// A host certificate is read when `start` sets up HTTPS, before any listener binds, so a file
 /// that can't be read stops `start` with the file named.
 #[cfg(unix)]
