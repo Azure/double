@@ -19,9 +19,52 @@ pub fn host_matches(pattern: &str, name: &str) -> bool {
     })
 }
 
+/// The candidate whose host name pattern a listener prefers for the DNS name `name`: one whose
+/// pattern is `name` itself, ignoring case, else the first whose wildcard matches it.
+///
+/// The HTTPS listener chooses the certificate it presents with this rule, so anything that must
+/// expect the same certificate uses it too.
+pub fn preferred_for<'a, T>(
+    candidates: &'a [T],
+    name: &str,
+    pattern: impl Fn(&T) -> &str,
+) -> Option<&'a T> {
+    candidates
+        .iter()
+        .find(|candidate| pattern(candidate).eq_ignore_ascii_case(name))
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|candidate| host_matches(pattern(candidate), name))
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::host_matches;
+    use super::{host_matches, preferred_for};
+
+    #[test]
+    fn an_exact_name_is_preferred_to_a_wildcard_in_either_order() {
+        for patterns in [
+            [VAULTS, "special.vault.azure.net"],
+            ["special.vault.azure.net", VAULTS],
+        ] {
+            let chosen = |name| preferred_for(&patterns, name, |pattern| pattern).copied();
+            assert_eq!(
+                chosen("Special.Vault.Azure.Net"),
+                Some("special.vault.azure.net")
+            );
+            assert_eq!(chosen("contoso.vault.azure.net"), Some(VAULTS));
+            assert_eq!(chosen("a.b.vault.azure.net"), None);
+        }
+    }
+
+    #[test]
+    fn the_first_matching_wildcard_is_preferred() {
+        let patterns = [VAULTS, "*.Vault.Azure.Net"];
+        let chosen = preferred_for(&patterns, "contoso.vault.azure.net", |pattern| pattern);
+        assert_eq!(chosen, Some(&VAULTS));
+    }
 
     const VAULTS: &str = "*.vault.azure.net";
 

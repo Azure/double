@@ -156,6 +156,63 @@ fn a_provider_fetches_over_https_from_a_name_with_an_operators_certificate() {
     );
 }
 
+/// Over HTTPS, with an operator's certificate for a wildcard and another for one name under it,
+/// the listener presents the exact name's certificate for that name, and the wildcard's for the
+/// others, whichever was given first. A provider's fetch expects the same certificate the listener
+/// presents for each name, so both calls succeed.
+#[test]
+fn a_provider_fetch_expects_the_certificate_the_listener_presents_for_an_exact_name() {
+    const VAULTS: &str = "*.vault.azure.net";
+    const SPECIAL: &str = "special.vault.azure.net";
+    let state = Scratch::new("fetch-exact-before-wildcard");
+    let operator = OperatorAuthority::new();
+    let vault_files = operator.issue_files(&state, VAULTS);
+    let special_files = operator.issue_files(&state, SPECIAL);
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-origin",
+            "https://*.vault.azure.net:0",
+            "--host-certificate",
+            &vault_files,
+            "--host-certificate",
+            &special_files,
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let endpoints = &server.ready["endpoints"];
+    let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
+    let vaults = https_port(&endpoints["keyVault"], VAULTS);
+    let trusts_root = client(&[&export_root(&state)]);
+    for name in [SPECIAL, "contoso.vault.azure.net"] {
+        let url = format!("https://{name}:{vaults}/example/v1.0/host");
+        let host = format!("localhost:{resource_manager}");
+        let (status, head, body) = https_request(
+            &trusts_root,
+            resource_manager,
+            "localhost",
+            &host,
+            &fetch_path(&url),
+        )
+        .expect("the Resource Manager listener answers over TLS");
+        let body = String::from_utf8(body).expect("a text body");
+        assert_eq!(status, 200, "{name}: {head}\n{body}");
+        assert!(body.contains(&format!("{name}:{vaults}")), "{name}: {body}");
+    }
+}
+
 /// Over plain HTTP, a provider fetches the sign-in authority's instance discovery document the
 /// same way, and gets an error that names the problem for an address that isn't one of Azure
 /// Double's listeners, without a connection to it.

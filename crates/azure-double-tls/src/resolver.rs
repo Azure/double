@@ -9,7 +9,7 @@ use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 
 use crate::host_certificate::{HostCertificate, HostCertificateError};
-use crate::host_name::host_matches;
+use crate::host_name::{host_matches, preferred_for};
 
 /// Picks the certificate for each TLS handshake from the client's server name indication (SNI).
 ///
@@ -91,16 +91,7 @@ impl HostResolver {
                     .iter()
                     .any(|served| host_matches(served, server_name))
             })
-            .and_then(|server_name| {
-                self.hosts
-                    .iter()
-                    .find(|host| host.name().eq_ignore_ascii_case(server_name))
-                    .or_else(|| {
-                        self.hosts
-                            .iter()
-                            .find(|host| host_matches(host.name(), server_name))
-                    })
-            })
+            .and_then(|server_name| preferred_for(&self.hosts, server_name, HostCertificate::name))
             .map_or(&self.authority, HostCertificate::certified_key)
     }
 }

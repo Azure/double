@@ -14,6 +14,7 @@ use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
+use azure_double_tls::{host_matches, preferred_for};
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, StatusCode};
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -177,12 +178,7 @@ impl Target<'_> {
         if origin.https != self.https || origin.port != self.port {
             return false;
         }
-        match origin.name.strip_prefix("*.") {
-            Some(suffix) => self.name.split_once('.').is_some_and(|(label, rest)| {
-                !label.is_empty() && rest.eq_ignore_ascii_case(suffix)
-            }),
-            None => origin.name.eq_ignore_ascii_case(self.name),
-        }
+        host_matches(origin.name, self.name)
     }
 }
 
@@ -260,10 +256,7 @@ impl Origins {
         let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
             .with_safe_default_protocol_versions()
             .map_err(Problem::Tls)?;
-        let pinned = self
-            .certificates
-            .iter()
-            .find(|(pattern, _)| covers(pattern, name));
+        let pinned = preferred_for(&self.certificates, name, |(pattern, _)| pattern);
         if let Some((_, certificate)) = pinned {
             let verifier = Pinned {
                 certificate: CertificateDer::from(certificate.clone()),
@@ -286,17 +279,6 @@ impl Origins {
         }
         let config = builder.with_root_certificates(store).with_no_client_auth();
         Ok(Arc::new(config))
-    }
-}
-
-/// Whether the certificate name `pattern`, such as `graph.microsoft.com` or `*.vault.azure.net`,
-/// covers the host `name`. A wildcard covers a name one label under it.
-fn covers(pattern: &str, name: &str) -> bool {
-    match pattern.strip_prefix("*.") {
-        Some(suffix) => name
-            .split_once('.')
-            .is_some_and(|(label, rest)| !label.is_empty() && rest.eq_ignore_ascii_case(suffix)),
-        None => pattern.eq_ignore_ascii_case(name),
     }
 }
 
