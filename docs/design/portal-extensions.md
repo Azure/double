@@ -18,6 +18,17 @@ A provider describes its contribution with a `PortalExtension`. The portal lists
 
 A module is a script. A declaration that gives a header action's, a page's, a tab's, or a search provider's module must point at one of the provider's own files, and the path must end in `.js` or `.mjs`. The extension is compared exactly, so `Tags.JS` and `tags.js.map` aren't scripts. A file that isn't a script is a supporting asset: a stylesheet, a data file, an image, or a source map. The crate gives it its own content type, and no declaration can use it as a module, because the host imports a module as a script.
 
+## Fluent UI and accessibility
+
+An extension page is part of the portal, so a person meets it in the same visual language and with the same keyboard and screen reader behavior as the rest of the portal. The crate doesn't draw or run a module, so the requirements below are what a provider's module must meet. The crate's tests don't check them.
+
+- **Components and tokens.** A module draws its controls with the [Fluent UI](https://github.com/microsoft/fluentui) web components that the portal bundles, and takes its colors, strokes, and sizes from the [Fluent 2](https://fluent2.microsoft.design/) design tokens the portal publishes as CSS custom properties. It doesn't ship its own copy of those components or tokens, and it doesn't hard-code a color that would not follow the theme.
+- **Both themes.** The page follows the operating system's light or dark setting, as [Appearance](../portal.md#appearance) describes, and text meets the contrast ratio that [WCAG 2.1 Level AA](https://www.w3.org/TR/WCAG21/) sets for its size. Contrast is measured, not judged by eye.
+- **Keyboard.** Every control is reached with the Tab key in the order it appears on screen, works with the keyboard alone, and shows a visible focus indicator. A tab, a page, or the header action doesn't trap focus.
+- **Names.** Each control has a name that assistive technology reads. The header action's `label` is that name, and a page's or tab's `title` names its region.
+- **Motion.** A module that animates honors the operating system's reduced-motion setting and stops or shortens the animation when it is set.
+- **Checks.** The portal's own checks cover the pages it draws: the portal's [README](../../portal/README.md) describes the automated accessibility scan, which reports a rule it can't decide as needing review, and the manual review of keyboard use, focus order, and screen reader output that the same page names. An extension page passes the same automated scan and the same manual review before it ships. The automated scan is partial evidence: it does not replace the manual review.
+
 ## Check a declaration
 
 The registry checks each declaration before it lists or serves anything. It refuses a declaration that breaks one of these rules:
@@ -40,7 +51,7 @@ There are two ways to build the registry from the providers the executable insta
 
 ## Failure containment
 
-One provider's declaration that breaks a rule never stops the executable or the portal. The executable builds the registry with `gather`, writes each refusal to standard error before it starts listening, and sends the same refusals to the portal in the descriptor's `refused` list. The portal shows a person which services were left out and why, and every other provider keeps working.
+One provider's declaration that breaks a rule never stops the executable or the portal. Once the executable registers extensions as the [registration steps](#register-extensions-in-the-executable) describe, it builds the registry with `gather`, writes each refusal to standard error before it starts listening, and sends the same refusals to the portal in the descriptor's `refused` list. The portal shows a person which services were left out and why, and every other provider keeps working.
 
 The executable doesn't build the registry with `new`, which stops at the first refusal. A refused declaration would stop every provider and the portal because of one provider's mistake, and a person who opens the portal would see nothing about it. With `gather`, the cost of a bad declaration is limited to that provider's own tabs, pages, header action, search providers, and files.
 
@@ -109,4 +120,4 @@ Run the crate's tests from the repository root:
 cargo test -p azure-double-portal-extension
 ```
 
-The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused, whichever part breaks it, and a provider that isn't installed has no entry and no file. They check what the registry returns, which is `None` for a path that matches no installed provider's file. The server's 404 for that case is checked with the server routes.
+The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused, whichever part breaks it, and a provider that isn't installed has no entry and no file. They check what the registry returns, which is `None` for a path that matches no installed provider's file. This change doesn't include the server's 404 for that case, because the server has no `/extensions/` route yet. The change that adds the route adds that 404 and a test for it, as the [registration steps](#register-extensions-in-the-executable) describe.
