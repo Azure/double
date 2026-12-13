@@ -14,10 +14,12 @@
 // for byte, the files committed under dist. It lists each file that differs, is missing, or is not
 // made by the build, and exits 1.
 
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { generate } from "./catalog/generate.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
 const committed = join(root, "dist");
@@ -25,7 +27,7 @@ const base = { absWorkingDir: root, bundle: true, minify: true, legalComments: "
 
 // A provider's modules, by the path under its folder. A file a module imports, such as mail/api.js,
 // is bundled into each module that uses it.
-export const MODULES = [];
+export const MODULES = ["catalog/catalog.js"];
 
 /** Builds every output file in memory: a map of the path under dist to the file's bytes. */
 export async function buildFiles() {
@@ -39,7 +41,16 @@ export async function buildFiles() {
   // Every built text file has LF line endings, whatever the checkout uses.
   files.set("host.css", Buffer.from((await readFile(join(root, "host.css"), "utf8")).replaceAll("\r\n", "\n")));
   if (MODULES.length > 0) {
-    collect(await build({ ...base, format: "esm", entryPoints: MODULES, outdir: "dist" }));
+    collect(await build({ ...base, format: "esm", entryPoints: MODULES, outdir: "dist", outbase: "." }));
+  }
+  // The service catalog's styles and the data files it reads, generated from the services' documentation.
+  files.set("catalog/catalog.css", Buffer.from((await readFile(join(root, "catalog/catalog.css"), "utf8")).replaceAll("\r\n", "\n")));
+  const scratch = await mkdtemp(join(tmpdir(), "catalog-"));
+  try {
+    await generate({ out: scratch });
+    for (const [name, bytes] of await filesIn(scratch)) files.set(`catalog/data/${name}`, bytes);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
   return files;
 }

@@ -1,0 +1,8 @@
+{
+  "graph": {
+    "rules": [
+      { "pattern": "throttl", "surface": "external-trigger" },
+      { "pattern": "sign-in authority|signs in|authentication", "surface": "cross-cutting" }
+    ]
+  }
+}

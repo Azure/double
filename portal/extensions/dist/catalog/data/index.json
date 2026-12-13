@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "services": [
+    {
+      "id": "graph",
+      "title": "Microsoft Graph",
+      "file": "graph.json"
+    },
+    {
+      "id": "entra-authority",
+      "title": "Microsoft Entra sign-in authority",
+      "file": null
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "services": [
+    { "id": "graph", "title": "Microsoft Graph", "doc": "docs/services/graph.md", "suite": "tests/acceptance/graph/suite.toml" },
+    { "id": "entra-authority", "title": "Microsoft Entra sign-in authority", "doc": "docs/entra-authority.md", "suite": "tests/acceptance/entra/suite.toml" }
+  ]
+}
