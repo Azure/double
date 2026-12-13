@@ -197,10 +197,20 @@ impl CertificateKey {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("epoch")
             .as_secs();
-        let header = json!({"alg":"PS256","typ":"JWT",
-            "x5t#S256":URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, &self.certificate))});
-        let claims = json!({"aud":audience,"iss":client,"sub":client,"jti":random(),
-            "nbf":now - 5,"exp":now + 300});
+        self.signed(
+            &json!({"alg":"PS256","typ":"JWT","x5t#S256":self.thumbprint()}),
+            &json!({"aud":audience,"iss":client,"sub":client,"jti":random(),
+                "nbf":now - 5,"exp":now + 300}),
+        )
+    }
+
+    /// The certificate's base64url SHA-256 thumbprint, for the `x5t#S256` header.
+    pub fn thumbprint(&self) -> String {
+        URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, &self.certificate))
+    }
+
+    /// A JWT with `header` and `claims`, signed with this key using PSS padding and SHA-256.
+    pub fn signed(&self, header: &Value, claims: &Value) -> String {
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header.to_string()),
