@@ -393,6 +393,11 @@ impl KeyVault {
             .last()
             .expect("a secret has a version");
         let mut item = Self::item(call, &deleted.secret, version, include_value);
+        item["id"] = Value::String(format!(
+            "{}deletedsecrets/{}",
+            Self::origin(call),
+            deleted.secret.name
+        ));
         item["recoveryId"] = json!(deleted.recovery_id);
         item["deletedDate"] = json!(deleted.deleted_date);
         item["scheduledPurgeDate"] = json!(deleted.scheduled_purge_date);
@@ -668,6 +673,12 @@ impl Provider for KeyVault {
                 host: Host::KeyVault,
                 method: Method::PATCH,
                 path: "/secrets/{name}/{version}",
+            },
+            Route {
+                id: "update-secret",
+                host: Host::KeyVault,
+                method: Method::PATCH,
+                path: "/secrets/{name}/",
             },
             Route {
                 id: "list-secrets",

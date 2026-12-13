@@ -25,4 +25,10 @@ fn declares_secret_lifecycle_routes() {
     ] {
         assert!(routes.iter().any(|candidate| candidate.id == route));
     }
+
+    assert!(
+        routes
+            .iter()
+            .any(|route| { route.id == "update-secret" && route.path == "/secrets/{name}/" })
+    );
 }
