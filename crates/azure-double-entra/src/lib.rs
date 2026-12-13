@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::UNIX_EPOCH};
 
-use azure_double_ambient::{Clock, SystemClock};
+use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
 use azure_double_provider::{
     Call, Host, Provider, Response, Route,
@@ -83,20 +83,22 @@ pub struct Entra<D: DirectoryRead = Directory> {
     codes: Store<Grant>,
     refresh: Store<Grant>,
     sessions: Store<Grant>,
-    clock: Clock,
-    host: SystemClock,
+    clock: ServiceClock,
 }
 
 impl<D: DirectoryRead> Entra<D> {
-    /// Creates an authority with isolated signing keys and protocol state.
+    /// Creates an authority with isolated signing keys and protocol state, on its own service
+    /// clock that follows the host.
     #[must_use]
     pub fn new(directory: Arc<D>) -> Self {
-        Self::with_clock(directory, Clock::default())
+        Self::with_clock(directory, ServiceClock::new())
     }
 
-    /// Creates an authority using an explicitly controlled service clock.
+    /// Creates an authority that reads clock, the service clock the instance's other providers
+    /// share, so a test that sets the service time moves credential dates, grant expiry, token
+    /// times and error timestamps with it.
     #[must_use]
-    pub fn with_clock(directory: Arc<D>, clock: Clock) -> Self {
+    pub fn with_clock(directory: Arc<D>, clock: ServiceClock) -> Self {
         Self {
             directory,
             keys: Store::new(),
@@ -104,14 +106,12 @@ impl<D: DirectoryRead> Entra<D> {
             refresh: Store::new(),
             sessions: Store::new(),
             clock,
-            host: SystemClock::new(),
         }
     }
 
     fn now(&self) -> u64 {
         self.clock
-            .read(self.host.now())
-            .instant
+            .now()
             .duration_since(UNIX_EPOCH)
             .expect("the service clock is after the epoch")
             .as_secs()

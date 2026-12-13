@@ -53,11 +53,12 @@ fn authorization_code_expires_after_one_minute() {
         .import(document.as_object().expect("tenant document"), None)
         .expect("import");
     let issued = UNIX_EPOCH + Duration::from_hours(500_000);
-    let host = SystemClock::new().now();
-    let mut clock = Clock::default();
-    clock.set(issued, host);
-    clock.stop(host);
-    let mut entra = Entra::with_clock(directory, clock);
+    let clock = ServiceClock::new();
+    clock.stop(None).expect("an unversioned change applies");
+    clock
+        .set(issued, None)
+        .expect("an unversioned change applies");
+    let entra = Entra::with_clock(directory, clock.clone());
     let challenge = URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, VERIFIER.as_bytes()));
     let uri = format!(
         "/{TENANT}/oauth2/v2.0/authorize?client_id={CLIENT}&redirect_uri={}&response_type=code&scope={}&code_challenge={challenge}&code_challenge_method=S256",
@@ -81,7 +82,9 @@ fn authorization_code_expires_after_one_minute() {
         })
         .collect();
     for (seconds, code) in [59, 61].into_iter().zip(codes) {
-        entra.clock.set(issued + Duration::from_secs(seconds), host);
+        clock
+            .set(issued + Duration::from_secs(seconds), None)
+            .expect("an unversioned change applies");
         let response = post(
             &entra,
             "token",
