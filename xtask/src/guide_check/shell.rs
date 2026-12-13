@@ -487,16 +487,36 @@ mod tests {
         running_with(id, launch)
     }
 
-    /// Whether process `id` runs, as the `bash` that `launch` starts sees it.
+    /// The launches of `bash` that `running` makes before it gives up on an answer. Under load,
+    /// WSL's `bash` launcher can fail before the script runs: with the WSL machine's load at 10 to
+    /// 14, 1 in 60 `bash -c` launches waited 32.4 seconds, printed `Bash/Service/WSAETIMEDOUT` on
+    /// standard output, and exited with status 1.
+    const LAUNCHES: u32 = 3;
+
+    /// Whether process `id` runs, as the `bash` that `launch` starts sees it. A launch that fails
+    /// without an answer is tried again, up to `LAUNCHES` launches in all, and each retry is
+    /// reported on standard error. A "yes" or "no" is final.
     fn running_with(id: &str, mut launch: impl FnMut(&str) -> (bool, String)) -> bool {
         let script = format!(
             r#"if read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]; then echo yes; else echo no; fi"#
         );
-        let (success, answer) = launch(&script);
-        match (success, answer.trim()) {
-            (true, "yes") => true,
-            (true, "no") => false,
-            _ => panic!("bash couldn't tell whether {id} runs: {answer}"),
+        let mut launches = 1;
+        loop {
+            let (success, answer) = launch(&script);
+            match (success, answer.trim()) {
+                (true, "yes") => return true,
+                (true, "no") => return false,
+                (false, printed) if printed != "yes" && printed != "no" && launches < LAUNCHES => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "bash couldn't tell whether {id} runs, launch {launches} of {LAUNCHES}; \
+                         launching it again: {answer}"
+                    );
+                    thread::sleep(Duration::from_millis(500));
+                    launches += 1;
+                }
+                _ => panic!("bash couldn't tell whether {id} runs: {answer}"),
+            }
         }
     }
 
