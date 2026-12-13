@@ -36,7 +36,9 @@ This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-When every step passes, the last line is `all 8 steps passed` and the task exits with status 0. This run is shortened after the first step:
+The `service-catalog` step runs `cargo run --locked --package factory-prompts-check --bin prompts -- --check-service-catalog docs/services`. It rejects invalid coverage records, service pages whose matrices differ from their records, and stale README or service-index summaries. The [service delivery guide](design/workflows/service-build.md#service-catalog) describes generation and recovery.
+
+When every step passes, the task prints the number of passed steps and exits with status 0. This run is shortened after the first step and before its final status:
 
 ```console
 $ cargo xtask ci
@@ -51,7 +53,7 @@ ok fmt
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-all 8 steps passed
+...
 $ echo "exit $?"
 exit 0
 ```
@@ -79,7 +81,7 @@ FAILED fmt: exit status: 1
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-1 of 8 steps failed: fmt
+...
 $ echo "exit $?"
 exit 1
 ```

@@ -1,0 +1,63 @@
+name: Refresh Azure service inventory
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: azure-inventory
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Prepare the existing browser tooling
+        run: |
+          npm ci --prefix portal
+          node portal/node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Test and refresh the full known-service inventory
+        run: |
+          node --test factory/inventory/refresh.test.mjs
+          node factory/inventory/refresh.mjs
+          cargo run --locked -p factory-prompts-check --bin prompts -- --service-catalog docs/services
+          cargo run --locked -p factory-prompts-check --bin prompts -- --check-service-catalog docs/services
+          cargo test --locked -p factory-prompts-check --test prompts -- catalog_
+          git diff --check
+      - name: Propose the dated baseline update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if git diff --quiet -- docs/services/azure-inventory.json docs/services/README.md README.md; then
+            exit 0
+          fi
+          date=$(node -p "JSON.parse(require('fs').readFileSync('docs/services/azure-inventory.json')).as_of")
+          branch="automation/azure-inventory-$date"
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "An inventory proposal for $date already exists."
+            exit 0
+          fi
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- docs/services/azure-inventory.json docs/services/README.md README.md
+          git commit -m "Update the Azure service inventory to $date" \
+            -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+          gh auth setup-git
+          git push --set-upstream origin "$branch"
+          gh pr create --base "$DEFAULT_BRANCH" --head "$branch" \
+            --title "Update the Azure service inventory to $date" \
+            --body "Automated inventory refresh reconciling Microsoft's Azure product and documentation directories, with reviewed name mappings and supplemental services. Updates the dated denominator and generated summaries, not implementation claims. Parser tests, catalog regression tests, and freshness checks ran in the refresh job. Review additions, removals, renames, source changes, and separately documented Azure services before merging."

@@ -1,0 +1,68 @@
+{
+  "https://learn.microsoft.com/en-us/azure/networking": {
+    "exclude": "This links to a category of services, not a separate service."
+  },
+  "https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates": {
+    "id": "https://azure.microsoft.com/en-us/products/arm-templates",
+    "reason": "ARM templates and Azure Resource Manager templates are the same directory entry."
+  },
+  "https://learn.microsoft.com/en-us/azure/ai-services/computer-vision": {
+    "id": "https://azure.microsoft.com/en-us/products/ai-foundry/tools/vision",
+    "reason": "Vision is published as Azure Vision in Foundry Tools in the products directory."
+  },
+  "https://learn.microsoft.com/en-us/azure/ai-services/content-safety": {
+    "id": "https://azure.microsoft.com/en-us/products/ai-services/ai-content-safety",
+    "reason": "The Content Safety product URL is listed as Foundry Safety."
+  },
+  "https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence": {
+    "id": "https://azure.microsoft.com/en-us/products/ai-foundry/tools/document-intelligence",
+    "reason": "The documentation and product directory use different Foundry branding for Document Intelligence."
+  },
+  "https://learn.microsoft.com/en-us/azure/ai-services/openai": {
+    "id": "https://azure.microsoft.com/en-us/products/ai-services/openai-service",
+    "reason": "Azure OpenAI Service is listed as Azure OpenAI in Foundry Models."
+  },
+  "https://learn.microsoft.com/en-us/azure/ai-services/speech-service": {
+    "id": "https://azure.microsoft.com/en-us/products/ai-foundry/tools/speech",
+    "reason": "Speech is listed as Azure Speech in Foundry Tools."
+  },
+  "https://learn.microsoft.com/en-us/azure/ai-services/translator": {
+    "id": "https://azure.microsoft.com/en-us/products/ai-foundry/tools/translator",
+    "reason": "Translator is listed as Azure Translator in Foundry Tools."
+  },
+  "https://learn.microsoft.com/en-us/azure/azure-sql/virtual-machines/windows/sql-server-on-azure-vm-iaas-what-is-overview": {
+    "id": "https://azure.microsoft.com/en-us/products/virtual-machines/sql-server",
+    "reason": "Both entries describe SQL Server on Azure Virtual Machines."
+  },
+  "https://learn.microsoft.com/en-us/azure/energy-data-services": {
+    "id": "https://azure.microsoft.com/en-us/products/data-manager-for-energy",
+    "reason": "The energy data service uses different display names in the two directories."
+  },
+  "https://learn.microsoft.com/en-us/azure/external-attack-surface-management/overview": {
+    "id": "https://azure.microsoft.com/en-us/products/defender-external-attack-surface-management",
+    "reason": "Both entries describe Defender External Attack Surface Management."
+  },
+  "https://learn.microsoft.com/en-us/azure/update-manager": {
+    "id": "https://azure.microsoft.com/en-us/products/azure-update-management-center",
+    "reason": "Azure Update Manager was named Update management center."
+  },
+  "https://learn.microsoft.com/en-us/azure/storage": {
+    "id": "https://azure.microsoft.com/en-us/products/category/storage",
+    "reason": "The products directory lists the Storage entry as Storage Accounts."
+  },
+  "https://learn.microsoft.com/en-us/azure/iot": {
+    "exclude": "This links to a collection of IoT services, not a separate service."
+  },
+  "https://learn.microsoft.com/en-us/azure/media-services/latest/drm-content-protection-concept": {
+    "exclude": "Content protection is a capability of the separately inventoried Azure Media Services."
+  },
+  "https://learn.microsoft.com/en-us/azure/media-services/latest/encode-concept": {
+    "exclude": "Encoding is a capability of the separately inventoried Azure Media Services."
+  },
+  "https://learn.microsoft.com/en-us/azure/media-services/latest/player-media-players-concept": {
+    "exclude": "Azure Media Player is client software for the separately inventoried Azure Media Services."
+  },
+  "https://learn.microsoft.com/en-us/azure/media-services/latest/stream-live-tutorial-with-api": {
+    "exclude": "Live and on-demand streaming is a capability of the separately inventoried Azure Media Services."
+  }
+}

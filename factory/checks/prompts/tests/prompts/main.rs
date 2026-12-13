@@ -13,6 +13,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod adapter;
+mod catalog;
 mod contract;
 mod coverage;
 #[path = "../../../../runner/src/run/digest.rs"]
@@ -37,6 +38,30 @@ use std::{env, panic, process::ExitCode};
 
 /// Each test, by name.
 const TESTS: &[(&str, fn())] = &[
+    (
+        "catalog_uses_the_dated_full_inventory",
+        catalog::catalog_uses_the_dated_full_inventory,
+    ),
+    (
+        "catalog_is_generated_and_checked",
+        catalog::catalog_is_generated_and_checked,
+    ),
+    (
+        "catalog_requires_acceptance_evidence",
+        catalog::catalog_requires_acceptance_evidence,
+    ),
+    (
+        "catalog_is_a_delivery_gate",
+        catalog::catalog_is_a_delivery_gate,
+    ),
+    (
+        "catalog_preserves_existing_coverage",
+        catalog::catalog_preserves_existing_coverage,
+    ),
+    (
+        "catalog_checks_both_directions_of_the_matrix",
+        catalog::catalog_checks_both_directions_of_the_matrix,
+    ),
     (
         "every_step_fixture_passes",
         early::every_step_fixture_passes,

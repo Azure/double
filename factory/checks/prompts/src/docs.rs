@@ -176,7 +176,7 @@ fn provider_cell(registry: &Registry, given: &str) -> Option<(String, String)> {
 /// the scope's `provided_by` or discovery's `external_operations` or `dependencies` assigns to
 /// another service, then each operation discovery records there that no scope operation
 /// matches.
-fn provided(scope: &Value, discovery: &Value) -> Vec<(String, String)> {
+pub(crate) fn provided(scope: &Value, discovery: &Value) -> Vec<(String, String)> {
     let operations = items(scope, "operations");
     let recorded: Vec<&Value> = ["external_operations", "dependencies"]
         .into_iter()
@@ -778,7 +778,9 @@ pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
     pages.sort();
     for page in pages {
         let short = Path::new(&page).file_stem().and_then(|stem| stem.to_str());
-        if !short.is_some_and(|short| registry.has_short(short)) {
+        if !matches!(page.as_str(), "README.md" | "inventory.md")
+            && !short.is_some_and(|short| registry.has_short(short))
+        {
             defects.push(defect("page-unregistered", page.clone()));
         }
         let text = fs::read_to_string(dir.join(&page))

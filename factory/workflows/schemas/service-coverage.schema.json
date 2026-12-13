@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Generated released-client coverage for one service's current tested scope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "scope", "api_versions", "clients", "product", "required", "scenarios", "matrix_sha256"],
+  "properties": {
+    "service": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "scope": { "type": "string", "minLength": 1 },
+    "api_versions": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "clients": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "product": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "required": { "type": "integer", "minimum": 0 },
+    "matrix_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "required", "azure_validated", "tests", "control_outcome"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "required": { "type": "boolean" },
+          "azure_validated": { "type": "boolean" },
+          "tests": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^\\S+::\\S+$" } },
+          "control_outcome": { "enum": ["failed", "error"] }
+        }
+      }
+    }
+  }
+}

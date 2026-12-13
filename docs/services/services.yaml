@@ -1,4 +1,9 @@
-# The services Azure Double emulates, one entry each. A service's page is
+# Registered providers, not the scope or denominator of Azure support.
+# azure-inventory.json is the dated full inventory of known Azure services.
+# Each provider maps to exactly one inventory entry by its stable source URL.
+# Registration and listener infrastructure do not establish tested API coverage.
+# Accepted coverage is generated in <short>.coverage.json by the docs delivery gate.
+# A service's page is
 # docs/services/<short>.md. Wherever a step output names another service, as in `provided_by`,
 # it uses the service's `short`. A check accepts `short`, `name`, or an alias, trimmed and
 # compared without regard to case, and nothing else: a name that isn't listed here is
@@ -9,19 +14,24 @@ services:
     name: Microsoft Entra ID
     source: https://learn.microsoft.com/en-us/entra/fundamentals/what-is-entra
     aliases: [Microsoft Entra ID authority emulator]
+    inventory: https://www.microsoft.com/en-us/security/business/identity-access/microsoft-entra-id
   - short: graph
     name: Microsoft Graph
     source: https://learn.microsoft.com/en-us/graph/overview
     aliases: [Microsoft Graph emulator]
+    inventory: https://learn.microsoft.com/en-us/graph/overview
   - short: arm
     name: Azure Resource Manager
     source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview
     aliases: []
+    inventory: https://azure.microsoft.com/en-us/get-started/azure-portal/resource-manager
   - short: key-vault
     name: Azure Key Vault
     source: https://learn.microsoft.com/en-us/azure/key-vault/general/overview
     aliases: [Azure Key Vault emulator]
+    inventory: https://azure.microsoft.com/en-us/products/key-vault
   - short: managed-identity
     name: Managed identities for Azure resources
     source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview
     aliases: []
+    inventory: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview

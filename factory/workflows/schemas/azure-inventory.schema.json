@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dated inventory reconciled from Microsoft's Azure product and documentation directories",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["as_of", "directory", "documentation", "services"],
+  "properties": {
+    "as_of": { "type": "string", "format": "date" },
+    "directory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256", "count"],
+      "properties": {
+        "url": { "const": "https://azure.microsoft.com/en-us/products/" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "count": { "type": "integer", "minimum": 100 }
+      }
+    },
+    "documentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256", "count", "excluded"],
+      "properties": {
+        "url": { "const": "https://learn.microsoft.com/en-us/azure/" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "count": { "type": "integer", "minimum": 100 },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "reason"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^https://" },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "services": {
+      "type": "array",
+      "minItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "source"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^https://" },
+          "name": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "pattern": "^https://" },
+          "aliases": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "documentation": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^https://" } },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

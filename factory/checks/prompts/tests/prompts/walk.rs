@@ -66,6 +66,9 @@ impl Walk {
     /// Agents answer with each step's fixture unless `answers` lists other outputs for it.
     fn new(test: &str, references: &Value, answers: &[(&str, Vec<Value>)]) -> Self {
         let tree = Tree::new(test);
+        crate::catalog::prepare(&tree);
+        let catalog = crate::catalog::generate(&tree, &[]);
+        assert_eq!(catalog.code, Some(0), "{}", catalog.stderr);
         let bin = tree.root.join("bin");
         install_runner(&bin);
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
@@ -164,7 +167,7 @@ impl Walk {
 
 /// Commits everything in `dir`, making it a Git repository first if needed, and returns the
 /// commit's full ID. The identity is set here, so no Git configuration is read or written.
-fn commit_all(dir: &Path, message: &str) -> String {
+pub(crate) fn commit_all(dir: &Path, message: &str) -> String {
     if !dir.join(".git").exists() {
         git(dir, &["init", "--quiet"]);
     }
@@ -321,6 +324,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
         .replace(", --contract, \"4\"", "")
+        .replace(", --contract, \"5\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");

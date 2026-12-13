@@ -3,8 +3,14 @@
   "title": "The emulated service's user documentation and Portal screenshots",
   "type": "object",
   "additionalProperties": false,
-  "required": ["doc", "matrix_sha256", "screenshots", "commands", "links"],
+  "required": ["doc", "matrix_sha256", "screenshots", "commands", "links", "catalog"],
+  "x-required-from-contract": { "5": ["catalog"] },
   "properties": {
+    "catalog": {
+      "description": "The generated service coverage record, validated against the same accepted inputs as the page.",
+      "type": "string",
+      "pattern": "^docs/services/[a-z0-9]+(-[a-z0-9]+)*\\.coverage\\.json$"
+    },
     "doc": {
       "description": "The service's root page, relative to the repository root.",
       "type": "string",

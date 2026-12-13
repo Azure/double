@@ -12,6 +12,12 @@
 
 **Local test doubles for Azure applications.**
 
+<!-- service-coverage:start -->
+**Azure service coverage (2026-12-12):** `[--------------------]` **0 / 219 known services (0.0%)**.
+
+The target is 100% Azure parity against a dated service inventory. The bar counts services with tested partial coverage, not complete API parity. [Coverage, tested clients, and limitations](docs/services/README.md).
+<!-- service-coverage:end -->
+
 Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints.
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
@@ -37,7 +43,7 @@ The project's plan has two parts:
 
 The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access. The [factory design](docs/design/factory.md) describes how the factory builds an emulator and proves it with real clients.
 
-The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
+The scope is every known Azure service. The goal is 100% parity with Azure at a known date and an Azure Double release that matches that baseline. The [dated inventory](docs/services/inventory.md) records the full service list; the [coverage catalog](docs/services/README.md) records which parts have passed released-client acceptance. A service build can cover a small subset without narrowing the project's overall scope.
 
 When Microsoft provides an emulator or local runtime, the factory is designed to [integrate it](docs/design/workflows/official-integration.md). Examples include [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage and the local host for Azure Functions.
 

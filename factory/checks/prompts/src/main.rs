@@ -8,7 +8,8 @@
 //!   2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The current workflow passes `--contract 4`. A run keeps the contract its workflow named
+//!   The docs gate passes `--contract 5`; the other steps pass `--contract 4`. A run keeps the
+//!   contract its workflow named
 //!   when it started; one pinned to a workflow from before contracts were numbered passes none
 //!   and is checked under contract 1. The fields and rules a later contract adds don't fail
 //!   steps that ran under the prompts of their time.
@@ -29,11 +30,17 @@
 //!   at the top of a published stack: the registry `DIR/services.yaml` names no service twice,
 //!   each page is a registered service's, and every relative link resolves. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
+//! - `prompts --service-catalog DIR [--input NAME FILE]...` updates the current service's
+//!   accepted coverage record and regenerates the index and README progress. Without inputs,
+//!   it refreshes only the summaries. `DIR` is the repository's `docs/services`.
+//! - `prompts --check-service-catalog DIR` checks the same artifacts without writing them.
+mod catalog;
 mod coverage;
 #[path = "../../../runner/src/run/digest.rs"]
 mod digest;
 mod docs;
 mod external;
+mod inventory;
 mod late;
 mod markdown;
 mod proof;
@@ -62,7 +69,9 @@ const USAGE: &str =
        prompts --run-acceptance --evaluation FILE
        prompts --pull-request FILE --state DIR --run ID
        prompts --coverage-matrix --input NAME FILE...
-       prompts --service-links DIR";
+       prompts --service-links DIR
+       prompts --service-catalog DIR [--input NAME FILE]...
+       prompts --check-service-catalog DIR";
 
 /// One defect in a step's output: a stable code and what it concerns.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,7 +89,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 4;
+const CURRENT: u8 = 5;
 
 /// What the command line asks for.
 enum Mode {
@@ -105,6 +114,11 @@ enum Mode {
     ServiceLinks {
         dir: PathBuf,
     },
+    Catalog {
+        dir: PathBuf,
+        inputs: Vec<(String, PathBuf)>,
+        check: bool,
+    },
 }
 
 fn arguments() -> Result<Mode, String> {
@@ -122,8 +136,17 @@ fn arguments() -> Result<Mode, String> {
                 let path = args.next().ok_or("`--input` needs a name and a file")?;
                 inputs.push((name, PathBuf::from(path)));
             }
-            "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
-            | "--pull-request" | "--state" | "--run" | "--service-links" => {
+            "--workflow"
+            | "--step"
+            | "--output"
+            | "--contract"
+            | "--evaluation"
+            | "--pull-request"
+            | "--state"
+            | "--run"
+            | "--service-links"
+            | "--service-catalog"
+            | "--check-service-catalog" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -134,7 +157,9 @@ fn arguments() -> Result<Mode, String> {
     }
     let pull_request = flags.contains_key("--pull-request");
     let links = flags.contains_key("--service-links");
-    let contract = if acceptance || pull_request || links {
+    let catalog = flags.contains_key("--service-catalog");
+    let check_catalog = flags.contains_key("--check-service-catalog");
+    let contract = if acceptance || pull_request || links || catalog || check_catalog {
         None
     } else {
         flags.remove("--contract")
@@ -150,7 +175,18 @@ fn arguments() -> Result<Mode, String> {
             ))?,
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
-    let mode = if matrix {
+    let mode = if catalog || check_catalog {
+        Mode::Catalog {
+            dir: take(if check_catalog {
+                "--check-service-catalog"
+            } else {
+                "--service-catalog"
+            })?
+            .into(),
+            inputs,
+            check: check_catalog,
+        }
+    } else if matrix {
         Mode::Matrix { inputs }
     } else if links {
         Mode::ServiceLinks {
@@ -263,6 +299,22 @@ fn check_step(
         "write-service-docs" => {
             let registry = Registry::load(workflow)?;
             defects.extend(docs::check(&registry, &output, workflow, input));
+            if contract >= 5
+                && let [
+                    Some(scope),
+                    Some(discovery),
+                    Some(scenarios),
+                    Some(build),
+                    Some(acceptance),
+                ] = docs::INPUTS.map(input)
+            {
+                defects.extend(catalog::check(
+                    &workflow::root(workflow),
+                    &registry,
+                    &output,
+                    [scope, discovery, scenarios, build, acceptance],
+                ));
+            }
         }
         "publish-results" => defects.extend(late::publish(
             &output,
@@ -324,20 +376,9 @@ fn accepted<'v>(
 
 /// Prints the coverage matrix generated from the five inputs [`docs::INPUTS`] names.
 fn coverage_matrix(inputs: &[(String, PathBuf)]) -> Result<ExitCode, String> {
-    let mut read = Vec::new();
-    for name in docs::INPUTS {
-        let (_, path) = inputs
-            .iter()
-            .find(|(given, _)| given == name)
-            .ok_or(format!("`--coverage-matrix` needs `--input {name} FILE`"))?;
-        read.push(read_json(path)?.map_err(|error| format!("{name}: {error}"))?);
-    }
-    let [scope, discovery, scenarios, build, acceptance] = read.as_slice() else {
-        return Err("`--coverage-matrix` needs five inputs".to_owned());
-    };
+    let read = documentation_inputs(inputs)?;
     let registry = Registry::read(Path::new(registry::PATH))?;
-    let (table, unregistered) =
-        docs::matrix(&registry, [scope, discovery, scenarios, build, acceptance]);
+    let (table, unregistered) = docs::matrix(&registry, read.each_ref());
     if !unregistered.is_empty() {
         return Ok(report("write-service-docs", unregistered, ""));
     }
@@ -346,6 +387,45 @@ fn coverage_matrix(inputs: &[(String, PathBuf)]) -> Result<ExitCode, String> {
         .write_all(table.as_bytes())
         .map_err(|error| format!("cannot write the matrix: {error}"))?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn documentation_inputs(inputs: &[(String, PathBuf)]) -> Result<[Value; 5], String> {
+    let mut read = Vec::new();
+    for name in docs::INPUTS {
+        let (_, path) = inputs
+            .iter()
+            .find(|(given, _)| given == name)
+            .ok_or(format!("needs `--input {name} FILE`"))?;
+        read.push(read_json(path)?.map_err(|error| format!("{name}: {error}"))?);
+    }
+    read.try_into()
+        .map_err(|_values: Vec<Value>| "needs five inputs".to_owned())
+}
+
+fn service_catalog(
+    dir: &Path,
+    inputs: &[(String, PathBuf)],
+    check: bool,
+) -> Result<ExitCode, String> {
+    if check && !inputs.is_empty() {
+        return Err("`--check-service-catalog` takes no inputs".to_owned());
+    }
+    let replacement = if inputs.is_empty() {
+        None
+    } else {
+        let read = documentation_inputs(inputs)?;
+        let registry = Registry::read(&dir.join("services.yaml"))?;
+        match catalog::entry(&registry, read.each_ref()) {
+            Ok(entry) => Some(entry),
+            Err(defects) => return Ok(report("service-catalog", defects, "")),
+        }
+    };
+    let defects = catalog::run(dir, replacement.as_ref(), check)?;
+    Ok(report(
+        "service-catalog",
+        defects,
+        "service catalog and summaries are current",
+    ))
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status.
@@ -378,6 +458,7 @@ fn main() -> ExitCode {
         }),
         Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
         Mode::Matrix { inputs } => coverage_matrix(&inputs),
+        Mode::Catalog { dir, inputs, check } => service_catalog(&dir, &inputs, check),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());
             report("service-links", defects, &passed)

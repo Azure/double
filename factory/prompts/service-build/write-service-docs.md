@@ -26,7 +26,15 @@ You are Iris. You write user documentation from evidence. This step writes the e
 6. **Differences from Azure.** Build this list from the generated matrix: one item for each Unsupported row, quoting its behavior as the matrix writes it, and one for each Not implemented row, naming its scenario ID in backticks, each followed by what the emulator does instead in plain words. List any other difference only with a link to the source that shows it.
 7. Link the page from `docs/overview.md`, the documentation's entry point. Add the link to the overview's list of services, and start that list if the overview has none.
 8. Capture the Portal pages. See below.
-9. List every link in the page in `links`, external and relative, with each relative link checked to resolve inside the repository.
+9. Update the service catalog and the public summaries. After the page contains its generated matrix, run:
+
+   ```console
+   prompts --service-catalog docs/services --input select-scope <file> --input discover-behavior <file> --input write-and-validate-scenarios <file> --input build-the-fake <file> --input run-acceptance <file>
+   ```
+
+   The command generates `docs/services/<service>.coverage.json`, `docs/services/README.md`, and the progress block between the `service-coverage` markers near the top of `README.md`. Record the coverage file's path in `catalog`. Never edit these generated records or counts by hand. The record describes this service's current tested scope and replaces its previous record; when extending a service, retain its existing supported scenarios in the scope and acceptance suite. The command rejects unaccepted or untested claims and checks the page's matrix. A service counts once, regardless of how many operations or scenarios it implements, and operations provided by another service do not add that service to the count. Registered services without accepted coverage records do not count. The denominator is every known Azure service in the dated `docs/services/azure-inventory.json`, not the registered providers. Each provider's `inventory` field maps to one ID in that snapshot. If the service is missing, establish its Microsoft source and add it through the [inventory procedure](../../../docs/services/inventory.md); never narrow the inventory to the current build. The target is full parity at the baseline date, not just partial coverage of each service.
+10. Run `prompts --check-service-catalog docs/services`. Fix stale or missing artifacts before returning. Include the coverage file, the generated index, the README change, and the service page and images in the same delivery change. Do not copy support claims from another branch.
+11. List every link in the page in `links`, external and relative, with each relative link checked to resolve inside the repository.
 
 Follow `.github/instructions/documentation.instructions.md` and `.github/instructions/evidence.md`. Write in present tense for a test author who hasn't read the factory's records.
 
@@ -58,3 +66,4 @@ Return one JSON object that matches `factory/workflows/schemas/docs.schema.json`
 - every relative link resolves, every link is listed, and `docs/overview.md` links the page;
 - every operation has a Microsoft Learn link or a link to the REST specifications pinned to a commit, and every pinned client is named with its version beside a link to its documentation;
 - Differences from Azure names every Unsupported and Not implemented row, and every other item there links its source.
+- `catalog` matches the generated coverage record from the same five inputs, its page contains the recorded matrix, and the service index and README progress block match the coverage records in this checkout.

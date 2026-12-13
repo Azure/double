@@ -23,7 +23,7 @@ struct Step {
     args: &'static [&'static str],
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
@@ -52,6 +52,20 @@ const STEPS: [Step; 8] = [
     Step {
         name: "doc",
         args: &["doc", "--workspace", "--no-deps", "--locked"],
+    },
+    Step {
+        name: "service-catalog",
+        args: &[
+            "run",
+            "--locked",
+            "--package",
+            "factory-prompts-check",
+            "--bin",
+            "prompts",
+            "--",
+            "--check-service-catalog",
+            "docs/services",
+        ],
     },
     Step {
         name: "lint-fixtures",
