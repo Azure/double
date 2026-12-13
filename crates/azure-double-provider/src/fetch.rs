@@ -189,12 +189,16 @@ impl Origins {
     /// Sends `GET url` to the running Azure Double listener whose origin has the URL's scheme,
     /// host, and port, and returns its response with the body read in full.
     ///
-    /// Over HTTPS it trusts what [`Origins::tls_client_config`] trusts: the roots Azure Double
-    /// recorded, which `azure-double start` sets to the installation root and each root an operator
-    /// names with `--trust-root`, and each certificate an operator gave for the names it lists. So the listener's
-    /// certificate needs no entry in a system trust store and the provider needs no setting of its
-    /// own. Over plain HTTP it sends the request as it is. Either way it connects to the address the host
-    /// recorded for the listener, so the URL's host needs no hosts file entry.
+    /// Over HTTPS it trusts what the listener presents for the URL's host. For a name an operator
+    /// gave a certificate with `--host-certificate`, it trusts exactly that certificate and no
+    /// root; when the operator gave one for the exact name and one for a wildcard that covers it,
+    /// it expects the exact name's, as the listener does. For any other name it trusts the roots
+    /// Azure Double recorded, which `azure-double start` sets to the installation root and each
+    /// root an operator names with `--trust-root`, and no operator's certificate. So the
+    /// listener's certificate needs no entry in a system trust store and the provider needs no
+    /// setting of its own. Over plain HTTP it sends the request as it is. Either way it connects
+    /// to the address the host recorded for the listener, so the URL's host needs no hosts file
+    /// entry.
     ///
     /// It blocks the calling thread for up to [`FETCH_TIMEOUT`] for each step. The server runs
     /// [`Provider::handle`](crate::Provider::handle) off its network thread, so a provider can call
@@ -225,7 +229,7 @@ impl Origins {
         // The TLS client comes first, so a fetch that can't trust the listener never connects.
         let tls = if target.https {
             let config = self
-                .tls_client_config()
+                .fetch_config(target.name)
                 .map_err(|error| failed(Problem::Trust(error)))?;
             let name = server_name(target.name).map_err(|problem| failed(Problem::Url(problem)))?;
             let connection =
