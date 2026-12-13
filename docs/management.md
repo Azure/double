@@ -326,7 +326,7 @@ etag     "5"
 
 The clock is one item that always exists, so its commands don't need `--if-match`, unlike the other changes on this page. A harness that shares an instance with others can still send `--if-match` with the etag of its last read, and the change applies only if no one changed the clock since; otherwise it answers `412 PreconditionFailed`, as [Versions and If-Match](#versions-and-if-match) describes.
 
-The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. So a scenario whose client must accept the tokens it gets runs with the clock synchronized, or synchronizes it before the client signs in again.
+The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
 
 ### Reproduce token expiry without waiting
 
@@ -335,9 +335,9 @@ A test that checks how a provider refuses an expired token, code, or session doe
 1. Get the token, code, or session from the provider while the clock follows the host.
 2. Run `azure-double time stop`, then `azure-double time set --instant <later>` with an instant at or after the expiry. A token whose `exp` is that instant is already expired, as [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4) defines.
 3. Send the token. The provider reads the service time and refuses it with the error it documents for an expired token.
-4. Run `azure-double time synchronize`. New tokens carry `iat` and `nbf` near the host's time again, so a released client that checks them with its own clock accepts them.
+4. Run `azure-double time synchronize`. The issuer's clock offset goes away: new tokens carry `iat` and `nbf` near the host's time again.
 
-The [example provider](../crates/azure-double-provider-example/tests/token_lifetime.rs) checks these steps through the CLI: its managed identity token is refused with `401` and `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired"` once the service time reaches its `exp`, and accepted again after `time synchronize`. A test that needs host time to run on, such as one that also uses a released client, can set a running clock instead of a stopped one: `time set` keeps the mode it finds.
+The [example provider](../crates/azure-double-provider-example/tests/token_lifetime.rs) checks these steps through the CLI as a lifetime check: its managed identity token is refused with `401` and `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired"` once the service time reaches its `exp`, and after `time synchronize` a new token carries `iat` and `nbf` between the host times read before and after and passes the example's lifetime check. No released client signs in, so the example checks lifetimes only. A test that needs host time to run on, such as one that also uses a released client, can set a running clock instead of a stopped one: `time set` keeps the mode it finds.
 
 A provider that issues or checks anything with a lifetime takes the shared clock as a `ServiceClock` and reads `clock.now()` wherever it would read the time, as [Providers](providers.md) and the example's `Example::with_clock` show.
 
