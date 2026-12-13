@@ -7,6 +7,131 @@ use serde_json::{Value, json};
 const CLIENT_BLOB: &str =
     "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/";
 
+fn non_http_clients() -> (Value, Value) {
+    let mut scope = fixture("select-scope");
+    let mut discovery = fixture("discover-behavior");
+    for (package, version, kind, operation, source) in [
+        (
+            "azure-devops-extension-sdk",
+            "5.0.0",
+            "frame-rpc",
+            "initialHandshake",
+            "src/SDK.ts",
+        ),
+        (
+            "tfx-cli",
+            "0.24.2",
+            "command",
+            "tfx extension create",
+            "app/exec/extension/create.ts",
+        ),
+    ] {
+        let client = json!({ "language": "JavaScript", "package": package, "version": version });
+        scope["clients"]
+            .as_array_mut()
+            .unwrap()
+            .push(client.clone());
+        let mut analyzed = discovery["clients"][0].clone();
+        analyzed["client"] = client;
+        if kind == "frame-rpc" {
+            analyzed["dependencies"] = json!([]);
+        }
+        analyzed["call_shapes"] = json!([{
+            "kind": kind,
+            "operation": operation,
+            "arguments": [],
+            "source": source,
+        }]);
+        discovery["clients"].as_array_mut().unwrap().push(analyzed);
+    }
+    (scope, discovery)
+}
+
+/// Frame RPC and local commands satisfy client analysis without invented HTTP requests;
+/// omitting either pinned client still fails.
+pub(crate) fn non_http_clients_are_analyzed() {
+    let tree = Tree::new("non-http-clients");
+    let (scope, mut discovery) = non_http_clients();
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+    discovery["clients"].as_array_mut().unwrap().pop();
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .names("discover-behavior: client-unanalyzed: tfx-cli 0.24.2");
+}
+
+/// Every call has evidence for its own protocol. Empty, incomplete, unknown, and mixed
+/// protocol shapes fail rather than allowing a client to bypass discovery.
+pub(crate) fn call_shapes_require_protocol_evidence() {
+    let tree = Tree::new("call-shapes");
+    let (scope, discovery) = non_http_clients();
+    for field in ["kind", "operation", "arguments", "source"] {
+        let mut missing = discovery.clone();
+        missing["clients"][1]["call_shapes"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert_eq!(
+            tree.check_with("discover-behavior", &missing, &[("select-scope", &scope)])
+                .code,
+            Some(1),
+            "expected missing non-HTTP call evidence for {field}"
+        );
+    }
+    for field in ["method", "path", "query", "headers", "source"] {
+        let mut missing = discovery.clone();
+        missing["clients"][0]["call_shapes"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert_eq!(
+            tree.check_with("discover-behavior", &missing, &[("select-scope", &scope)])
+                .code,
+            Some(1),
+            "expected missing HTTP call evidence for {field}"
+        );
+    }
+    for (field, value) in [
+        ("kind", json!("unknown")),
+        ("source", json!("")),
+        ("method", json!("POST")),
+    ] {
+        let mut invalid = discovery.clone();
+        invalid["clients"][1]["call_shapes"][0][field] = value;
+        tree.check_with("discover-behavior", &invalid, &[("select-scope", &scope)])
+            .names("discover-behavior: schema-invalid: ");
+    }
+    for index in [0, 1, 2] {
+        let mut empty = discovery.clone();
+        empty["clients"][index]["call_shapes"] = json!([]);
+        tree.check_with("discover-behavior", &empty, &[("select-scope", &scope)])
+            .names("discover-behavior: schema-invalid: ");
+    }
+}
+
+/// Scenario citations compose a non-HTTP call's relative source with its analyzed client's
+/// repository and commit, and reject a source discovery did not read.
+pub(crate) fn non_http_client_sources_trace() {
+    let tree = Tree::new("non-http-sources");
+    let (_, discovery) = non_http_clients();
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let source = &mut scenarios["scenarios"][0]["case"]["source"]["location"];
+    *source = json!(format!("{CLIENT_BLOB}src/SDK.ts"));
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &scenarios,
+        &[("discover-behavior", &discovery)],
+    )
+    .passes("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["case"]["source"]["location"] =
+        json!(format!("{CLIENT_BLOB}src/unread.ts"));
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &scenarios,
+        &[("discover-behavior", &discovery)],
+    )
+    .names("write-and-validate-scenarios: untraced-source: ");
+}
+
 /// A scope operation joins discovery by method and path, so a protocol with no `OpenAPI`
 /// operation IDs is still discovered; a route discovery never recorded is not.
 pub(crate) fn operations_join_on_method_and_path() {

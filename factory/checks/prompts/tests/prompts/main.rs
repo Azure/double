@@ -139,6 +139,18 @@ const TESTS: &[(&str, fn())] = &[
         contract::unknown_runner_outcome_is_a_rejection,
     ),
     (
+        "non_http_clients_are_analyzed",
+        coverage::non_http_clients_are_analyzed,
+    ),
+    (
+        "call_shapes_require_protocol_evidence",
+        coverage::call_shapes_require_protocol_evidence,
+    ),
+    (
+        "non_http_client_sources_trace",
+        coverage::non_http_client_sources_trace,
+    ),
+    (
         "operations_join_on_method_and_path",
         coverage::operations_join_on_method_and_path,
     ),
