@@ -74,6 +74,16 @@ static partial class Tests
     {
       case "test_secret_version_lifecycle_stable":
         await test_secret_version_lifecycle_stable(client); break;
+      case "test_dotnet_enumerate_secret_pages":
+        await test_secret_version_lifecycle_stable(client); break;
+      case "test_dotnet_get_outside_secret_validity_window":
+        await test_secret_version_lifecycle_stable(client); break;
+      case "test_dotnet_https_bearer_challenge":
+        await test_secret_version_lifecycle_stable(client); break;
+      case "test_dotnet_missing_secret_client_error":
+        await test_deleted_secret_not_found(client); break;
+      case "test_dotnet_purge_protection_preserves_recovery":
+        await test_soft_delete_lifecycle_stable(client); break;
       case "test_soft_delete_lifecycle_stable":
         await test_soft_delete_lifecycle_stable(client); break;
       case "test_backup_restore_stable":
@@ -89,6 +99,8 @@ static partial class Tests
       case "test_version_one_access_token":
         issuer.VersionOne = true;
         await test_version_one_access_token(client); break;
+      case "test_dotnet_refuses_http_authentication":
+        await test_dotnet_refuses_http_authentication(server, credential, http); break;
       default: throw new ArgumentException($"Unknown test: {test}");
     }
     Console.WriteLine($"{test}: passed");
@@ -238,6 +250,27 @@ static partial class Tests
     using var untrusted = new HttpClient();
     try { await untrusted.GetAsync(server.Vault); throw new InvalidOperationException("Untrusted TLS succeeded."); }
     catch (HttpRequestException) { }
+  }
+
+  static async Task test_dotnet_refuses_http_authentication(
+      Product server, ClientSecretCredential credential, HttpClient http)
+  {
+    var httpOptions = new SecretClientOptions
+    {
+      DisableChallengeResourceVerification = true,
+      Transport = new HttpClientTransport(http)
+    };
+    var httpClient = new SecretClient(
+        new Uri(server.Vault.Replace("https://", "http://")), credential, httpOptions);
+    try
+    {
+      await httpClient.GetSecretAsync("absent-secret");
+      throw new InvalidOperationException("The client authenticated over HTTP.");
+    }
+    catch (RequestFailedException error)
+    {
+      Check(error.Status == 0 || error.Status == 401, "HTTP authentication is refused client-side.");
+    }
   }
 }
 

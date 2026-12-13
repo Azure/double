@@ -213,6 +213,9 @@ class Cases(unittest.TestCase):
         deleted = [item.name for item in self.client.list_deleted_secrets(max_page_size=2)]
         self.assertCountEqual(deleted, [f"deleted-{index}" for index in range(30)])
 
+    def test_python_enumerate_secret_pages(self):
+        self.test_enumerate_secret_pages()
+
     def soft_delete(self, version):
         self.assertEqual(secrets_version, "4.7.0" if version == "7.4" else "4.12.0")
         with self.make_client(version) as client:
@@ -354,6 +357,30 @@ class Cases(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["value"], "synthetic-v1")
 
+    def test_key_vault_audience_alias(self):
+        self.client.set_secret("sample-secret", "synthetic-audience")
+        for audience in [
+            "https://vault.azure.net",
+            "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
+        ]:
+            response = self.call(
+                "GET", "/secrets/sample-secret", token=self.mint(aud=audience)
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["value"], "synthetic-audience")
+        rejected = self.call(
+            "GET", "/secrets/sample-secret", token=self.mint(aud="https://invalid.example")
+        )
+        self.assertEqual(rejected.status_code, 401)
+        self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-audience")
+
+    def test_malformed_backup_error(self):
+        with self.assertRaises(HttpResponseError) as error:
+            self.client.restore_secret_backup(b"synthetic-not-a-backup")
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertEqual(error.exception.error.code, "Malformed backup blob")
+        self.assertEqual(list(self.client.list_properties_of_secrets()), [])
+
     def operation_requests(self):
         token = self.mint()
         active = self.call("PUT", "/secrets/sample-secret", {"value": "synthetic-permissions"}, token)
@@ -491,6 +518,20 @@ class Cases(unittest.TestCase):
             self.assertFalse(worker.is_alive())
             self.assertEqual(result[0].value, "synthetic-retries")
             self.assertTrue(any(call["status"] == 200 for call in self.observer.calls))
+
+    def test_python_retry_read_without_mutation(self):
+        self.test_python_retries_transient_reads()
+
+    def test_python_https_and_http_authentication(self):
+        self.test_https_challenge_restores_write_content()
+        http_client = SecretClient(
+            self.vault.replace("https://", "http://"),
+            self.credential,
+            verify_challenge_resource=False,
+        )
+        self.addCleanup(http_client.close)
+        with self.assertRaises(Exception):
+            http_client.get_secret("sample-secret")
 
     def test_python_delete_recover_polling(self):
         for status in [404, 403]:

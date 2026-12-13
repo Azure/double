@@ -473,13 +473,13 @@ impl KeyVault {
         let Ok(bytes) = URL_SAFE_NO_PAD.decode(encoded) else {
             return Self::response(
                 StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"Malformed backup blob","message":"The backup blob is malformed."}}),
             );
         };
         let Some(secret) = Self::read_backup(&bytes) else {
             return Self::response(
                 StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"Malformed backup blob","message":"The backup blob is malformed."}}),
             );
         };
         let name = secret.name.clone();

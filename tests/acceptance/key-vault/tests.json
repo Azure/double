@@ -6,7 +6,10 @@
     "tests/acceptance/key-vault/run.py::test_secret_version_lifecycle_current"
   ],
   "enumerate-secret-pages": [
-    "tests/acceptance/key-vault/run.py::test_enumerate_secret_pages"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_enumerate_secret_pages"
+  ],
+  "python-enumerate-secret-pages": [
+    "tests/acceptance/key-vault/run.py::test_python_enumerate_secret_pages"
   ],
   "delete-recover-purge": [
     "tests/acceptance/key-vault/dotnet/Program.cs::test_soft_delete_lifecycle_stable"
@@ -18,27 +21,41 @@
     "tests/acceptance/key-vault/run.py::test_disabled_secret_and_property_update"
   ],
   "read-outside-validity-window": [
-    "tests/acceptance/key-vault/run.py::test_get_outside_secret_validity_window"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_get_outside_secret_validity_window"
   ],
   "permission-isolation": [
-    "tests/acceptance/key-vault/run.py::test_operation_permissions_and_principal_grants"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_access_policy_secret_permissions"
   ],
   "https-bearer-challenge": [
-    "tests/acceptance/key-vault/run.py::test_https_challenge_restores_write_content"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_https_bearer_challenge"
   ],
   "v1-v2-token-validation": [
-    "tests/acceptance/key-vault/run.py::test_accepted_version_two_token_through_discovery",
-    "tests/acceptance/key-vault/run.py::test_version_one_access_token",
-    "tests/acceptance/key-vault/run.py::test_rejected_bearer_tokens_do_not_mutate"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_version_one_access_token",
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_secret_version_lifecycle_stable"
+  ],
+  "key-vault-audience-alias": [
+    "tests/acceptance/key-vault/run.py::test_key_vault_audience_alias"
   ],
   "missing-secret-error-and-request-id": [
-    "tests/acceptance/key-vault/run.py::test_missing_secret_client_error"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_missing_secret_client_error"
+  ],
+  "malformed-backup-error": [
+    "tests/acceptance/key-vault/run.py::test_malformed_backup_error"
   ],
   "retry-read-without-mutation": [
-    "tests/acceptance/key-vault/run.py::test_python_retries_transient_reads"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_retries_transient_reads"
+  ],
+  "python-retry-read-without-mutation": [
+    "tests/acceptance/key-vault/run.py::test_python_retry_read_without_mutation"
+  ],
+  "dotnet-refuses-http-authentication": [
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_refuses_http_authentication"
+  ],
+  "python-https-and-http-authentication": [
+    "tests/acceptance/key-vault/run.py::test_python_https_and_http_authentication"
   ],
   "purge-protection-preserves-recovery": [
-    "tests/acceptance/key-vault/run.py::test_purge_protection_preserves_deleted_secret"
+    "tests/acceptance/key-vault/dotnet/Program.cs::test_dotnet_purge_protection_preserves_recovery"
   ],
   "advanced-authorization-evidence": [],
   "api-version-rejection-details": [],

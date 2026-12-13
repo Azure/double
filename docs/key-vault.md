@@ -24,9 +24,13 @@ The provider implements the request and response fields in the pinned [secrets c
 
 Disabled versions deny retrieval. Secret `exp` and `nbf` properties alone do not deny retrieval, following [About Azure Key Vault secrets](https://learn.microsoft.com/en-us/azure/key-vault/secrets/about-secrets). Deletion retains every version and returns recovery metadata using service time. Recovery restores those versions. Purge removes the deleted name. Backup bytes use an opaque local emulator format; restoring them into the same vault preserves version identifiers, values and properties. Azure backup interoperability is not implemented.
 
+The provider accepts the documented Key Vault resource URI and application ID audience in signed v1 and v2 bearer tokens. Invalid signatures, issuers, tenants, audiences and lifetimes receive `401` without changing secret state. Restore rejects bytes that do not use the local backup format with `400` and `Malformed backup blob`.
+
 The tests under `tests/acceptance/key-vault/` target `azure-keyvault-secrets` `4.7.0` and `4.12.0`, and `Azure.Security.KeyVault.Secrets` `4.12.0`. Their issuer generates RSA keys in memory, serves discovery and signing keys over HTTP, and serves the SDK's token endpoint over HTTPS. The issuer validates its SDK tokens with `Microsoft.IdentityModel.JsonWebTokens` `8.23.0`, fetching discovery and its `jwks_uri` before checking signatures, issuer, audience and lifetime. The tests keep token validity within host-time bounds and set service time explicitly. HTTPS tests export the product's installation root and keep certificate validation enabled. The public HTTP backup regressions also need the .NET 10 SDK for their test issuer.
 
 The .NET permission test uses separate application principals for the caller and an observer. For each secret operation it seeds independent state, checks the denied request, compares every active version and deleted-secret response through the observer, then grants the required permission and checks the result. The deleted-secret error test deletes 2 versions before checking `RequestFailedException`. Retry tests create rules through `azure-double fault set` with `Retry-After: 0` and check 4 status attempts without imposing a delay.
+
+The released Python and .NET clients refuse bearer authentication over an HTTP vault origin. Successful client scenarios use the local HTTPS listener with certificate validation enabled.
 
 ## Client settings
 
