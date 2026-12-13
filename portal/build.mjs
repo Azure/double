@@ -63,3 +63,5 @@ for (const [file, title, content, script] of pages) {
     .replace("{{content}}", content);
   await write(file, html);
 }
+// The extension host and the modules providers contribute build into portal/extensions/dist.
+await import("./extensions/build.mjs");

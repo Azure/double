@@ -5,7 +5,9 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:management": "node --test --test-concurrency=1 tests/management/*.test.mjs"
+    "test:management": "node --test --test-concurrency=1 tests/management/*.test.mjs",
+    "test:extensions": "node --test --test-concurrency=1 extensions/tests/*.test.mjs",
+    "check:extensions-dist": "node extensions/build.mjs --check"
   },
   "dependencies": {
     "@fluentui/tokens": "1.0.0-alpha.25",

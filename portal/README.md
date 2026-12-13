@@ -47,6 +47,8 @@ The `azure-double portal start` command serves these same files from the executa
 
 The portal uses `@fluentui/web-components` for link behavior and styling instead of maintaining its own implementation of the Fluent component. At build time, `esbuild` bundles the link and its imports into one local script without shipping the whole component library. The test driver, `playwright-core`, sends real keystrokes and reads the browser's accessibility tree without installing another browser. Neither build tool ships in the portal.
 
+What installed providers add to the portal lives in [`extensions`](extensions), apart from the pages. `npm run build` also builds its host script and styles into `extensions/dist`, `npm run check:extensions-dist` checks that `extensions/dist` matches its sources, and `npm run test:extensions` runs its tests in a real browser. The [portal extension host design](../docs/design/portal-extension-host.md) describes the contract.
+
 Each page that manages a service has its script in [`pages`](pages), such as `pages/directory.js`. The build bundles each one, with the shared request code in `pages/api.js`, into a single file of the same name in `dist`. `pages/api.js` sends every request with the method, path, headers, and body that the matching `azure-double` command sends, which [Portal actions and their commands](../docs/portal.md#portal-actions-and-their-commands) lists.
 
 ## Check accessibility with AI-Scan

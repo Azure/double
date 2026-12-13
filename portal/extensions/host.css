@@ -1,0 +1,79 @@
+/* Styles for the portal's extension host and the modules providers contribute. Every color, size,
+   and shadow is a Fluent 2 theme token the shell defines for the light and dark themes. */
+
+.ext-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ext-overlays { display: contents; }
+.ext-icon { display: inline-flex; align-items: center; justify-content: center; }
+.ext-icon svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The header tools sit at the end of the brand bar. The Fluent buttons inside use the neutral
+   foreground tokens, which are dark in the light theme, so the tools re-point them at the
+   on-brand tokens. The drawers are not inside this element, so they keep the theme's own. */
+header:has(.ext-header-tools) { align-items: center; flex-wrap: wrap; padding-block: var(--spacingVerticalS); }
+header .ext-header-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--spacingHorizontalS);
+  margin-inline-start: auto;
+  --colorNeutralForeground2: var(--colorNeutralForegroundOnBrand);
+  --colorNeutralForeground2Hover: var(--colorNeutralForegroundOnBrand);
+  --colorNeutralForeground2Pressed: var(--colorNeutralForegroundOnBrand);
+  --colorNeutralForeground2BrandHover: var(--colorNeutralForegroundOnBrand);
+  --colorNeutralForeground2BrandPressed: var(--colorNeutralForegroundOnBrand);
+  --colorSubtleBackgroundHover: var(--colorBrandBackgroundHover);
+  --colorSubtleBackgroundPressed: var(--colorBrandBackgroundPressed);
+}
+header .ext-header-tools fluent-button:focus-visible { outline: 3px solid var(--colorNeutralForegroundOnBrand); outline-offset: 1px; }
+.ext-slot { position: relative; display: inline-flex; align-items: center; }
+.ext-unavailable {
+  padding: var(--spacingVerticalXS) var(--spacingHorizontalS);
+  border: var(--strokeWidthThin) dashed currentColor;
+  border-radius: var(--borderRadiusMedium);
+  font-size: var(--fontSizeBase200);
+}
+
+/* The resource panel and its tabs. */
+.ext-panel { display: grid; gap: var(--spacingVerticalL); align-content: start; }
+/* A wide panel on a wide window, and never wider than the window. Fluent caps the panel at the
+   window's width less a margin only when no size attribute fixes its width. */
+fluent-drawer[data-surface] { --drawer-width: 720px; }
+.ext-panel-title { margin: 0; font-size: var(--fontSizeBase500); line-height: var(--lineHeightBase500); font-weight: var(--fontWeightSemibold); }
+.ext-type { margin: 0 0 var(--spacingVerticalM); color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); overflow-wrap: anywhere; }
+.ext-lede, .ext-blade-summary { margin: 0; max-inline-size: 60ch; color: var(--colorNeutralForeground2); }
+.ext-tabpanel { display: grid; gap: var(--spacingVerticalM); }
+.ext-blade-region { min-block-size: 6rem; }
+.ext-loading { display: flex; align-items: center; gap: var(--spacingHorizontalS); margin: 0; color: var(--colorNeutralForeground2); }
+.ext-empty {
+  padding: var(--spacingVerticalXXL) var(--spacingHorizontalXL);
+  text-align: center;
+  background: var(--colorNeutralBackground2);
+  border-radius: var(--borderRadiusLarge);
+}
+.ext-empty p { margin: var(--spacingVerticalXS) 0; }
+.ext-empty .ext-empty-title { font-size: var(--fontSizeBase400); font-weight: var(--fontWeightSemibold); color: var(--colorNeutralForeground1); }
+
+/* The notice that lists the services the server left out. It sits under the test-double notice,
+   and its text keeps the neutral foreground so it reads the same in the light and dark themes. */
+[data-extension-notice] { margin-block-end: var(--spacingVerticalM); }
+[data-extension-notice] [slot="icon"] { color: var(--colorNeutralForeground1); }
+.ext-refused { display: grid; gap: var(--spacingVerticalXS); color: var(--colorNeutralForeground1); font-size: var(--fontSizeBase300); line-height: var(--lineHeightBase300); }
+.ext-refused-title { font-weight: var(--fontWeightSemibold); }
+.ext-refused-explain { margin: 0; max-inline-size: 70ch; }
+.ext-refused-list { margin: 0; padding-inline-start: var(--spacingHorizontalXL); }
+.ext-refused-list li { overflow-wrap: anywhere; }
+.ext-refused-list code { font-weight: var(--fontWeightSemibold); }
+
+@media (forced-colors: active) {
+  .ext-empty { border: var(--strokeWidthThin) solid CanvasText; }
+  header .ext-header-tools fluent-button:focus-visible { outline-color: Highlight; }
+}
+@media (max-width: 38rem) {
+  header .ext-header-tools { margin-inline-start: 0; }
+}

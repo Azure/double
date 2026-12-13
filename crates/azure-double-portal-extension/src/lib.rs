@@ -9,11 +9,15 @@
 //! [`PortalExtensions::file`]. A provider that is not installed has no entry, so none of its
 //! parts is listed and none of its files is served.
 //!
+//! The portal's own extension host, the script and the styles that read the descriptor and mount
+//! the modules, is served by the same lookup, under `host.js` and `host.css`.
+//!
 //! One provider's bad declaration does not stop the others. [`PortalExtensions::gather`] leaves a
 //! refused provider out, and the descriptor's `refused` list tells the portal which providers
 //! were left out and why, so a person sees the problem and the portal keeps working.
 
 mod declaration;
+mod host;
 mod registry;
 
 pub use declaration::{

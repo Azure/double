@@ -16,6 +16,7 @@ Cargo.lock text eol=lf
 *.cmd text eol=crlf
 # The executable embeds the portal build byte for byte, so checkouts keep its line endings.
 portal/dist/** -text whitespace=cr-at-eol
+portal/extensions/dist/** -text whitespace=cr-at-eol
 
 # Byte-for-byte copies of advisories from rustsec/advisory-db at commit
 # 9af89d8dc6de67777f9d58b78106c8add835ea2b, trailing whitespace included.

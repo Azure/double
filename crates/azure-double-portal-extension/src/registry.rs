@@ -6,6 +6,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::declaration::{AppliesTo, File, PortalExtension};
+use crate::host::HOST_FILES;
 
 /// The extensions of the providers that are installed, validated, ready to list and serve, and the
 /// providers whose declarations were refused.
@@ -429,11 +430,15 @@ impl PortalExtensions {
         json!({ "extensions": extensions, "refused": refused })
     }
 
-    /// The file the server answers `GET /extensions/{path}` with, if the path names one: a file of
-    /// an installed provider. The match is exact on the decoded path, so a path that climbs out of
-    /// a folder, repeats a separator, or names a provider that is not installed finds nothing.
+    /// The file the server answers `GET /extensions/{path}` with, if the path names one: the host
+    /// script or styles, or a file of an installed provider. The match is exact on the decoded
+    /// path, so a path that climbs out of a folder, repeats a separator, or names a provider that
+    /// is not installed finds nothing.
     #[must_use]
     pub fn file(&self, path: &str) -> Option<File> {
+        if let Some(host) = HOST_FILES.iter().find(|file| file.path == path) {
+            return Some(*host);
+        }
         let (provider, rest) = path.split_once('/')?;
         let (_, extension) = self.installed.iter().find(|(name, _)| name == provider)?;
         extension
