@@ -24,12 +24,12 @@ The emulator serves Microsoft Graph API version `v1.0` on the listener that `azu
 | `users.user.getMemberGroups` | `POST /v1.0/users/{user-id}/getMemberGroups` | Served by the Microsoft Graph listener | [Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0) |
 | `directoryObjects.directoryObject.getMemberGroups` | `POST /v1.0/directoryObjects/{directoryObject-id}/getMemberGroups` | Served by the Microsoft Graph listener | [Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0) |
 | `groups.group.getMemberGroups` | `POST /v1.0/groups/{group-id}/getMemberGroups` | Served by the Microsoft Graph listener | [Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0) |
-| `OpenID Connect discovery` | `GET /{tenant}/v2.0/.well-known/openid-configuration` | Not served: a sign-in authority request | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document) |
-| `Fetch signing keys from the discovery document's jwks_uri` | `GET /{tenant}/discovery/v2.0/keys` | Not served: a sign-in authority request | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
-| `OAuth authorization request` | `GET /{tenant}/oauth2/v2.0/authorize` | Not served: a sign-in authority request | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
-| `OAuth token request: client_credentials and authorization_code` | `POST /{tenant}/oauth2/v2.0/token` | Not served: a sign-in authority request | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
-| `OpenID Connect sign-out` | `GET /{tenant}/oauth2/v2.0/logout` | Not served: a sign-in authority request | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
-| `MSAL instance discovery` | `GET /common/discovery/instance` | Not served: a sign-in authority request | [Microsoft documentation](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs) |
+| `OpenID Connect discovery` | `GET /{tenant}/v2.0/.well-known/openid-configuration` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document) |
+| `Fetch signing keys from the discovery document's jwks_uri` | `GET /{tenant}/discovery/v2.0/keys` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
+| `OAuth authorization request` | `GET /{tenant}/oauth2/v2.0/authorize` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
+| `OAuth token request: client_credentials and authorization_code` | `POST /{tenant}/oauth2/v2.0/token` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
+| `OpenID Connect sign-out` | `GET /{tenant}/oauth2/v2.0/logout` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) |
+| `MSAL instance discovery` | `GET /common/discovery/instance` | Served by the Microsoft Entra authority listener | [Microsoft documentation](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs) |
 
 ## Point a client at the emulator
 
@@ -45,7 +45,7 @@ Microsoft.Graph 5.99.0 sends requests to its default base URL, `https://graph.mi
 | Microsoft.Graph | 5.99.0 | The `HttpClient` passed to the `GraphServiceClient` constructor, with the default base URL and `graph.microsoft.com` resolved to the listener. |
 | Microsoft.Kiota.Abstractions | 1.22.0 | None of its own. It builds the requests that Microsoft.Graph sends. |
 | Microsoft.Kiota.Http.HttpClientLibrary | 1.17.1 | None of its own. It sends Microsoft.Graph's requests over the same `HttpClient` and retries throttled requests. |
-| Microsoft.Identity.Client | 4.90.0 | None. It requests tokens from a sign-in authority, and Azure Double's authority listener serves no sign-in requests. |
+| Microsoft.Identity.Client | 4.90.0 | None. It requests tokens from a sign-in authority, which the Microsoft Entra authority listener serves rather than the Graph listener. |
 | Microsoft.Identity.Client | 4.90.1 | None, for the same reason. |
 | Azure.Identity | 1.17.2 | None, for the same reason. |
 | Azure.Identity | 1.21.0 | None, for the same reason. |
@@ -53,7 +53,7 @@ Microsoft.Graph 5.99.0 sends requests to its default base URL, `https://graph.mi
 | Microsoft.Identity.Web.TokenCache | 4.16.1 | None. It caches tokens that a sign-in authority issued. |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.0 | None. It signs users in through a sign-in authority. |
 
-No Azure Double listener issues tokens, so a test signs its own tokens with a test issuer that serves OpenID Connect discovery and signing keys over HTTPS, and sets `AZURE_DOUBLE_GRAPH_AUTHORITY` to that issuer's origin. The [acceptance tests](../../tests/acceptance/graph/Program.cs) do this without patching or wrapping any client.
+The Microsoft Entra authority listener issues tokens. The Graph acceptance suite uses a test issuer instead: a test signs its own tokens with a test issuer that serves OpenID Connect discovery and signing keys over HTTPS, and sets `AZURE_DOUBLE_GRAPH_AUTHORITY` to that issuer's origin. The [acceptance tests](../../tests/acceptance/graph/Program.cs) do this without patching or wrapping any client.
 
 ## Coverage
 
@@ -177,7 +177,7 @@ A change made through the management API, such as `azure-double tenant resource 
 
 ## Differences from Azure
 
-- The emulator doesn't sign users in or issue tokens. Discovery, signing key, authorization, token, sign-out, and instance discovery requests go to a sign-in authority, and Azure Double's authority listener doesn't serve them. A test supplies its own test issuer.
+- The emulator doesn't sign users in or issue tokens. Discovery, signing key, authorization, token, sign-out, and instance discovery requests go to a sign-in authority, which the Microsoft Entra authority listener serves. The Graph acceptance suite supplies its own test issuer.
 - Token validation follows emulator-only rules. Microsoft states that real Microsoft Graph tokens use proprietary validation, so don't use these rules as production guidance.
 - Only the reads and membership actions in the operations table are served. Graph write requests aren't served; a test changes data through the management API.
 - Collection filters accept string equality joined by `or` on `displayName`, `mailNickname`, `mail`, `userPrincipalName`, and `onPremisesUserPrincipalName`, with `$select`, `$top`, and `$count`. Filter case rules and malformed-filter errors aren't emulated.
