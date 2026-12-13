@@ -181,7 +181,7 @@
           "retrieved_on": "2026-12-12",
           "content": "Group memberships for the signed-in user or other users. POST /me/getMemberGroups POST /users/{id | userPrincipalName}/getMemberGroups. Calling the /me endpoint requires a signed-in user and therefore a delegated permission. Application permissions aren't supported when using the /me endpoint. https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0 document POST /me/checkMemberGroups and GET /me/memberOf the same way."
         },
-        "comparison_rules": "Compare returned GUID sets exactly and ignore ordering. Check the metadata context on the action results. For the application-only requests, require the same non-success status as GET /me with that token. Learn's permission tables say only that application permissions are not supported, so the exact status, code and message are not locked.",
+        "comparison_rules": "Compare returned GUID sets exactly and ignore ordering. Check the metadata context on the action results. For the application-only requests, require the same non-success status as GET /me with that token. Inferred: the published observations of the application-only rejection (https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163 for GET /me, https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1681 for POST /me/sendMail) show one 400 BadRequest for /me request forms, so the three membership forms are expected to answer as GET /me does; no source records these three forms directly.",
         "api_version": "v1.0",
         "conditions": "The /me forms resolve the signed-in user from the delegated token's oid, as documented for /me/getMemberGroups and /me/checkMemberGroups in https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 and for /me/memberOf in https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0. Use stable tenant state, trusted HTTPS and no faults.",
         "client": {
@@ -537,19 +537,17 @@
         "id": "app-only-own-profile-exact-error",
         "kind": "negative",
         "initial_state": "A valid locally issued application-only token is available. Signature, issuer, audience and lifetime checks pass.",
-        "action": "GET /me and determine the exact application-only rejection status, code and message.",
-        "expected_result": {
-          "status": "undetermined",
-          "investigation": "app-only-me-error-envelope"
-        },
+        "action": "Using Microsoft.Graph 5.99.0, call Me.GetAsync (GET /me) with the application-only token.",
+        "expected_result": "The request returns 400. The SDK throws ODataError with error code BadRequest and message \"/me request is only valid with delegated authentication flow.\" The error body carries an innerError request-id.",
         "source": {
-          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs",
-          "license": "MIT",
-          "version": "5.99.0"
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163",
+          "license": "GitHub Terms of Service; short quotation for reference",
+          "retrieved_on": "2026-12-13",
+          "content": "Client error: `GET https://graph.microsoft.com/v1.0/me` resulted in a `400 Bad Request` response: {\"error\":{\"code\":\"BadRequest\",\"message\":\"/me request is only valid with delegated authentication flow.\",\"innerError\":.. Corroborated for the .NET v5 client by https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1681, where Me.SendMail.PostAsync with application authorization threw ODataError and MainError.Code returned \"BadRequest\" and MainError.Message returned \"/me request is only valid with delegated authentication flow.\""
         },
-        "comparison_rules": "No exact rejection status, code or message is locked. The separate locked case still requires application-only authorization to be rejected.",
+        "comparison_rules": "Compare the status, error code and message exactly. Require a non-null innerError request-id. Do not compare innerError date or request-id values.",
         "api_version": "v1.0",
-        "conditions": "No faults or other token failures. This exact-wire case remains not implemented; it does not defer the locked rejection requirement.",
+        "conditions": "Valid signature, issuer, audience and lifetime isolate the delegated-versus-application distinction. No faults or other token failures. Use trusted HTTPS.",
         "client": {
           "name": "Microsoft.Graph",
           "version": "5.99.0"

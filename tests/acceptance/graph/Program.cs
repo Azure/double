@@ -447,6 +447,19 @@ static class Scenarios
     catch (ApiException error) { Check(error.ResponseStatusCode >= 400, "Not rejected"); }
   }
 
+  public static async Task test_app_only_own_profile_exact_error(Fixture f)
+  {
+    f.Bearer = f.Token(appOnly: true);
+    try { await f.Graph.Me.GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("App-only me succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 400 && error.Error?.Code == "BadRequest"
+          && error.Error.Message == "/me request is only valid with delegated authentication flow."
+          && error.Error.InnerError?.RequestId != null,
+          $"App-only /me answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
+    }
+  }
+
   public static async Task test_injected_throttling_envelope(Fixture f)
   {
     await f.Read(); await f.Fault(1, 10);

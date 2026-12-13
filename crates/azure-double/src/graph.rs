@@ -96,13 +96,16 @@ fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> 
 }
 
 /// The signed-in user of a `/me` request. Learn's `/me` forms take delegated
-/// permissions only, so an app-only token is refused, and a delegated token
-/// whose `oid` isn't a tenant user is unauthorized.
+/// permissions only, so an app-only token gets Graph's observed `400 BadRequest`
+/// (msgraph-sdk-php#1163, msgraph-sdk-dotnet#1681), and a delegated token whose
+/// `oid` isn't a tenant user is unauthorized.
 fn signed_in<'a>(call: &Call<'_>, identity: &'a auth::Identity) -> Result<&'a Resource, Failure> {
     if !identity.delegated {
-        return Err(unsupported(
+        return Err(error(
             call,
-            "Application permissions cannot read /me.",
+            StatusCode::BAD_REQUEST,
+            "BadRequest",
+            "/me request is only valid with delegated authentication flow.",
         ));
     }
     identity
@@ -110,6 +113,7 @@ fn signed_in<'a>(call: &Call<'_>, identity: &'a auth::Identity) -> Result<&'a Re
         .user(&identity.oid)
         .ok_or_else(|| auth::unauthorized(call))
 }
+
 fn object<'a>(tenant: &'a Tenant, id: &str) -> Option<(&'a Resource, Collection)> {
     tenant.user(id).map(|r| (r, Collection::Users)).or_else(|| {
         tenant
@@ -703,6 +707,33 @@ mod tests {
             assert_eq!(body["error"]["code"], me_body["error"]["code"], "{route}");
             assert_eq!(
                 body["error"]["message"], me_body["error"]["message"],
+                "{route}"
+            );
+        }
+    }
+
+    /// Graph answers an app-only `GET https://graph.microsoft.com/v1.0/me` with `400 Bad Request`
+    /// and `{"error":{"code":"BadRequest","message":"/me request is only valid with delegated
+    /// authentication flow.",...}}`, as quoted in
+    /// <https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163>, and Microsoft.Graph v5
+    /// reads the same code and message in
+    /// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1681>. The `/me` membership
+    /// forms give the same answer (inferred: the message names `/me`, not one path).
+    #[test]
+    fn application_tokens_on_me_get_the_documented_bad_request() {
+        let mut app = identity();
+        app.delegated = false;
+        let forms =
+            std::iter::once(("me", Method::GET, "/v1.0/me".to_owned())).chain(ME_FORMS.iter().map(
+                |(route, _, suffix)| (*route, method_of(route), format!("/v1.0/me/{suffix}")),
+            ));
+        for (route, method, path) in forms {
+            let (status, body) = call_as(&app, route, method, &path, None);
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {body}");
+            assert_eq!(body["error"]["code"], "BadRequest", "{route}");
+            assert_eq!(
+                body["error"]["message"],
+                "/me request is only valid with delegated authentication flow.",
                 "{route}"
             );
         }
