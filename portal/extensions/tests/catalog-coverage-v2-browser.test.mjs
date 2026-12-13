@@ -98,7 +98,7 @@ describe("grouping and the three columns", () => {
     assert.match(await role.locator("td.cat2-target").innerText(), /control plane and data plane/);
     assert.equal(await role.locator("td.cat2-built .cat2-icon").getAttribute("data-icon"), "partial");
     await role.locator("td.cat2-built a.cat2-icon").click();
-    assert.match(await page.locator("details[id$='role-a001']").innerText(), /Role definition ID: 00000000-0000-0000-0000-00000000a001[\s\S]*Enforcement evidence: Not recorded/);
+    assert.match(await page.locator("details[id$='role-a001']").innerText(), /Role definition ID: 00000000-0000-0000-0000-00000000a001[\s\S]*Description: Reads secrets in an example vault[\s\S]*Enforcement: Listed, not enforced[\s\S]*Control plane: not enforced[\s\S]*Data plane: not enforced/);
   });
 
   test("the summary counts known target rows, and says it is not a count of icons or of support", async (t) => {

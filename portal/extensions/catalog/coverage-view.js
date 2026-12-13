@@ -6,7 +6,7 @@
 // This file only draws what coverage-v2.js read. It never works out an icon or a level; a cell the
 // record does not carry is shown as missing evidence, with the reason, never as support.
 
-import { CONCEPTS, ICONS, LEVELS, domainsOf, rowView, sdkChoices, selectRows } from "./coverage-v2.js";
+import { CONCEPTS, ICONS, LEVELS, describeRole, domainsOf, rowView, sdkChoices, selectRows } from "./coverage-v2.js";
 import { skippedSentence } from "./model.js";
 
 const API_HINT = "Choose the API release to see what it contains for this part of the service. Rows that do not depend on a release stay in view, and rows whose release is not recorded are listed under their own choice, never mixed into a release.";
@@ -96,11 +96,16 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
       field("Test", line.test), field("Product build", line.productDigest),
       field("Negative control", line.negativeControl?.reference ? `${line.negativeControl.reference}${line.negativeControl.result ? ` (${line.negativeControl.result})` : ""}` : null),
       field("Source", link(line.source)), field("Retained result", link(line.resultRef))));
-    const blocks = row.role ? [h("div", { class: "cat2-evidence" }, h("h5", {}, "Pinned role definition"),
-      field("Role definition ID", row.ref), field("Definition source", link(row.role.source)), field("Assignable scopes", row.role.scopes.join(", ")),
+    const described = row.role ? describeRole(row) : null;
+    const evidenceOf = (evidence) => (/^https?:\/\//.test(evidence) ? link(evidence) : evidence);
+    const blocks = described ? [h("div", { class: "cat2-evidence" }, h("h5", {}, "Pinned role definition"),
+      field("Role definition ID", row.ref), field("Description", described.description),
+      field("Definition source", link(row.role.source)), field("Assignable scopes", row.role.scopes.join(", ")),
       row.role.permissions.map((block, index) => field(`Permission block ${index + 1}`,
         `actions ${block.actions.length}, not actions ${block.notActions.length}, data actions ${block.dataActions.length}, not data actions ${block.notDataActions.length}`)),
-      field("Enforcement evidence", row.role.enforcement.length > 0 ? row.role.enforcement.map((item) => `${item.plane} at ${item.scope}: ${item.evidence}`).join("; ") : null))] : [];
+      field("Enforcement", described.label),
+      described.enforcement.map((item) => field(`${item.plane === "control" ? "Control" : "Data"} plane${item.scope ? ` at ${item.scope}` : ""}`,
+        item.state === "enforced" ? ["enforced, evidence: ", evidenceOf(item.evidence)] : "not enforced")))] : [];
     return h("details", { class: "cat2-detail", ...(row.anchor ? { id: `cov-${row.anchor}` } : {}) },
       h("summary", {}, row.name, row.request ? h("code", { class: "cat-request" }, row.request) : null),
       field("Target source", link(view.target.source)),

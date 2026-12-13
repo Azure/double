@@ -387,16 +387,53 @@ describe("built-in roles", () => {
     assert.match(full.problems.join(" "), /does not prove enforcement/i);
     const enforced = read((raw) => {
       raw.rows[5].cells[0].built.icon = "full";
-      raw.rows[5].enforcement = [{ plane: "control", scope: "/", evidence: "a" }, { plane: "data", scope: "/", evidence: "b" }];
+      raw.rows[5].enforcement = [
+        { plane: "control", scope: "/", state: "enforced", evidence: "a" },
+        { plane: "data", scope: "/", state: "enforced", evidence: "b" },
+      ];
     });
     assert.deepEqual(enforced.problems, []);
   });
 
-  test("roles are listed for assignment by ID, with enforcement shown separately by plane and scope", () => {
+  test("roles are listed for assignment by ID, with description, intact permissions and enforcement by plane and scope", () => {
     const [listed] = roleDefinitions(record);
     assert.equal(listed.id, "00000000-0000-0000-0000-00000000a001");
+    assert.equal(listed.description, "Reads secrets in an example vault. Synthetic.");
     assert.deepEqual(listed.planes, ["control", "data"]);
-    assert.deepEqual(listed.enforcement, [{ plane: "control", evidenced: [] }, { plane: "data", evidenced: [] }]);
+    assert.equal(listed.permissions.length, 2);
+    assert.deepEqual(listed.assignableScopes, ["/"]);
+    assert.deepEqual(listed.enforcement, [
+      { plane: "control", scope: null, state: "not-enforced", evidence: null },
+      { plane: "data", scope: null, state: "not-enforced", evidence: null },
+    ]);
+  });
+
+  test("a role with no enforced entry is labelled listed, not enforced; inventory never counts as enforcement", () => {
+    assert.equal(roleDefinitions(record)[0].label, "Listed, not enforced");
+    const some = read((raw) => { raw.rows[5].enforcement = [{ plane: "control", scope: "/", state: "enforced", evidence: "a" }]; });
+    const [partly] = roleDefinitions(some);
+    assert.equal(partly.label, "Enforced on the control plane only");
+    assert.deepEqual(partly.enforcement.map((item) => [item.plane, item.state]), [["control", "enforced"], ["data", "not-enforced"]]);
+    const explicit = read((raw) => { raw.rows[5].enforcement = [{ plane: "data", scope: "/", state: "not-enforced" }]; });
+    assert.equal(roleDefinitions(explicit)[0].label, "Listed, not enforced");
+  });
+
+  test("an enforced entry without evidence, or an entry without a known state, is diagnosed and not counted", () => {
+    const bad = read((raw) => {
+      raw.rows[5].enforcement = [{ plane: "control", scope: "/", state: "enforced" }, { plane: "data", scope: "/", evidence: "b" }];
+    });
+    assert.equal(bad.status, "rejected");
+    assert.equal(bad.problems.filter((problem) => /enforcement/i.test(problem)).length, 2);
+    assert.equal(roleDefinitions(bad)[0].label, "Listed, not enforced");
+  });
+
+  test("enforcement on one scope does not cover another", () => {
+    const one = read((raw) => {
+      raw.rows[5].definition.assignable_scopes = ["/", "/example"];
+      raw.rows[5].enforcement = [{ plane: "control", scope: "/", state: "enforced", evidence: "a" }];
+    });
+    const entries = roleDefinitions(one)[0].enforcement.filter((item) => item.plane === "control");
+    assert.deepEqual(entries.map((item) => [item.scope, item.state]), [["/", "enforced"], ["/example", "not-enforced"]]);
   });
 
   test("a role is its own domain, listed without any API version, since its definition is pinned instead", () => {

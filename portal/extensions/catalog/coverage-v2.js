@@ -156,7 +156,7 @@ function readTuples(rawTarget, apiVersions, independent, problems, name) {
 
 const blockHas = (blocks, ...fields) => blocks.some((block) => fields.some((field) => list(block?.[field]).length > 0));
 
-function readRole(raw) {
+function readRole(raw, problems, name) {
   const definition = raw.definition;
   if (!isObject(definition) || !Array.isArray(definition.permissions) || !safeLink(definition.source) || list(definition.assignable_scopes).length === 0) {
     return { problem: "A built-in role needs its pinned definition: a source link, its permission blocks and its assignable scopes." };
@@ -171,8 +171,18 @@ function readRole(raw) {
       permissions: blocks.map((block) => ({
         actions: list(block?.actions), notActions: list(block?.notActions), dataActions: list(block?.dataActions), notDataActions: list(block?.notDataActions),
       })),
-      enforcement: list(raw.enforcement).filter((item) => isObject(item) && isText(item.plane) && isText(item.scope) && isText(item.evidence))
-        .map((item) => ({ plane: item.plane, scope: item.scope, evidence: item.evidence })),
+      enforcement: list(raw.enforcement).flatMap((item) => {
+        if (!isObject(item) || !isText(item.plane) || !isText(item.scope) || !["enforced", "not-enforced"].includes(item.state)) {
+          problems.push(`${name}: an enforcement entry needs a plane, a scope and a state of enforced or not-enforced.`);
+          return [];
+        }
+        if (item.state === "enforced" && !isText(item.evidence)) {
+          problems.push(`${name}: an enforcement entry for the ${item.plane} plane says enforced but names no evidence, so it is not counted.`);
+          return [];
+        }
+        return [{ plane: item.plane, scope: item.scope, state: item.state, evidence: item.state === "enforced" ? item.evidence : null }];
+      }),
+      description: text(raw.description),
     },
   };
 }
@@ -193,7 +203,7 @@ function readRow(raw, problems) {
   const rawTarget = isObject(raw.target) ? raw.target : {};
   let role = null;
   if (isRole) {
-    const result = readRole(raw);
+    const result = readRole(raw, problems, label);
     if (result.problem) return { label, problem: result.problem };
     role = result.role;
   }
@@ -244,7 +254,7 @@ function readRow(raw, problems) {
     else if (icons.includes("full") && owner.evidence_level !== "released-client passed") problems.push(`${label}: a shared-service join alone cannot earn a full icon until the owner's evidence qualifies.`);
   }
   // A role is listed from its inventory; full needs enforcement evidence on every plane it names.
-  if (role && icons.includes("full") && !role.planes.every((plane) => role.enforcement.some((item) => item.plane === plane))) {
+  if (role && icons.includes("full") && !role.planes.every((plane) => role.enforcement.some((item) => item.plane === plane && item.state === "enforced"))) {
     problems.push(`${label}: a role inventory alone does not prove enforcement, so it cannot be full.`);
   }
 
@@ -302,15 +312,30 @@ export function readCoverageV2(raw) {
   };
 }
 
+/** One role as a picker lists it: the pinned definition, enforcement per plane and scope, and a label. */
+export function describeRole(row) {
+  const { role } = row;
+  // Each plane lists what was recorded, plus a not-enforced entry for every assignable scope nothing
+  // was recorded for: enforcement on one plane or scope never covers another, and silence is not support.
+  const enforcement = role.planes.flatMap((plane) => {
+    const recorded = role.enforcement.filter((item) => item.plane === plane);
+    if (recorded.length === 0) return [{ plane, scope: null, state: "not-enforced", evidence: null }];
+    const missing = role.scopes.filter((scope) => !recorded.some((item) => item.scope === scope))
+      .map((scope) => ({ plane, scope, state: "not-enforced", evidence: null }));
+    return [...recorded, ...missing];
+  });
+  const enforced = role.planes.filter((plane) => enforcement.some((item) => item.plane === plane && item.state === "enforced"));
+  const label = enforced.length === 0 ? "Listed, not enforced"
+    : enforced.length === role.planes.length ? "Enforced" : `Enforced on the ${enforced.join(" and ")} plane only`;
+  return {
+    id: role.id, name: row.name, description: role.description, planes: role.planes, permissions: role.permissions,
+    assignableScopes: role.scopes, source: role.source, enforcement, label,
+  };
+}
+
 /** The built-in roles a role-assignment picker can list, with enforcement shown separately. */
 export function roleDefinitions(record) {
-  return record.rows.filter((row) => row.kind === "role").map((row) => ({
-    id: row.role.id, name: row.name, planes: row.role.planes, assignableScopes: row.role.scopes, source: row.role.source,
-    enforcement: row.role.planes.map((plane) => ({
-      plane,
-      evidenced: row.role.enforcement.filter((item) => item.plane === plane).map((item) => ({ scope: item.scope, evidence: item.evidence })),
-    })),
-  }));
+  return record.rows.filter((row) => row.kind === "role").map(describeRole);
 }
 
 const parts = (version) => version.split(/[^0-9]+/).filter(Boolean).map(Number);

@@ -173,6 +173,7 @@
       "service": "example-secrets",
       "role_id": "00000000-0000-0000-0000-00000000a001",
       "name": "Example Secrets Reader (synthetic role)",
+      "description": "Reads secrets in an example vault. Synthetic.",
       "concept": "Shared platform",
       "surface": "cross-cutting",
       "anchor": "example-secrets-role-a001",
