@@ -301,9 +301,9 @@ impl Origins {
     }
 
     /// Records the root certificates, each DER encoded, that Azure Double trusts: the roots the
-    /// HTTPS listeners' certificates chain to and any an operator names. [`Origins::fetch`] and
-    /// [`Origins::tls_client_config`] trust these roots and the recorded certificates, and no
-    /// others.
+    /// HTTPS listeners' certificates chain to and any an operator names.
+    /// [`Origins::tls_client_config`] trusts these roots and the recorded certificates, and no
+    /// others. [`Origins::fetch`] trusts these roots for a name with no recorded certificate.
     #[must_use]
     pub fn with_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
         self.roots = roots;
@@ -312,8 +312,9 @@ impl Origins {
 
     /// Records the certificates, each DER encoded, that an operator gave the HTTPS listeners for
     /// host names, each with its name, such as `graph.microsoft.com` or `*.vault.azure.net`.
-    /// [`Origins::fetch`] and [`Origins::tls_client_config`] trust exactly these certificates,
-    /// each for the names it lists, as well as the roots.
+    /// [`Origins::tls_client_config`] trusts exactly these certificates, each for the names it
+    /// lists, as well as the roots. [`Origins::fetch`] trusts the certificate recorded for the
+    /// name it calls, chosen as the listener chooses it, and nothing else for that name.
     #[must_use]
     pub fn with_certificates(mut self, certificates: Vec<(String, Vec<u8>)>) -> Self {
         self.certificates = certificates;

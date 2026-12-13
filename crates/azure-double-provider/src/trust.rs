@@ -6,7 +6,11 @@
 //! and exactly the certificates an operator gave with
 //! `--host-certificate`, for the names each lists. A provider that calls an issuer outside Azure
 //! Double, such as a test issuer that an override names, builds its client from this
-//! configuration, so it trusts the same things as [`Origins::fetch`] with no setting of its own.
+//! configuration, so it needs no setting of its own.
+//!
+//! [`Origins::fetch`] calls only Azure Double's own listeners, so it trusts less: for each name,
+//! what the listener presents for it. That is the operator's certificate for a name an operator
+//! gave one, and otherwise a certificate that chains to a recorded root.
 
 use std::error::Error;
 use std::fmt::{self, Display};
@@ -21,6 +25,8 @@ use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
 
+use azure_double_tls::preferred_for;
+
 use crate::Origins;
 
 /// Why [`Origins::tls_client_config`] returned no configuration.
@@ -31,6 +37,8 @@ pub struct TrustError(Problem);
 enum Problem {
     /// Azure Double recorded no root and no certificate, as in plain-HTTP mode.
     Nothing,
+    /// Azure Double recorded no root, and no operator's certificate for the name.
+    NothingFor(String),
     /// The TLS setup failed, such as for a recorded root that isn't a certificate.
     Tls(rustls::Error),
 }
@@ -41,6 +49,10 @@ impl Display for TrustError {
             Problem::Nothing => {
                 f.write_str("Azure Double recorded no root or certificate to trust")
             }
+            Problem::NothingFor(name) => write!(
+                f,
+                "Azure Double recorded no root, and no operator's certificate for {name}"
+            ),
             Problem::Tls(error) => write!(f, "TLS: {error}"),
         }
     }
@@ -49,7 +61,7 @@ impl Display for TrustError {
 impl Error for TrustError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match &self.0 {
-            Problem::Nothing => None,
+            Problem::Nothing | Problem::NothingFor(_) => None,
             Problem::Tls(error) => Some(error),
         }
     }
@@ -75,24 +87,6 @@ impl Origins {
         if self.roots.is_empty() && self.certificates.is_empty() {
             return Err(TrustError(Problem::Nothing));
         }
-        let provider = Arc::new(ring_provider());
-        let mut store = RootCertStore::empty();
-        for root in &self.roots {
-            store
-                .add(CertificateDer::from(root.clone()))
-                .map_err(|error| TrustError(Problem::Tls(error)))?;
-        }
-        let roots = if store.is_empty() {
-            None
-        } else {
-            let verifier =
-                WebPkiServerVerifier::builder_with_provider(Arc::new(store), Arc::clone(&provider))
-                    .build()
-                    .map_err(|error| {
-                        TrustError(Problem::Tls(rustls::Error::General(error.to_string())))
-                    })?;
-            Some(verifier)
-        };
         let mut certificates: Vec<CertificateDer<'static>> = Vec::new();
         for (_, certificate) in &self.certificates {
             if !certificates
@@ -102,21 +96,67 @@ impl Origins {
                 certificates.push(CertificateDer::from(certificate.clone()));
             }
         }
-        let verifier = Trusted {
-            certificates,
-            roots,
-            provider: Arc::clone(&provider),
-        };
-        let config = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|error| TrustError(Problem::Tls(error)))?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(verifier))
-            .with_no_client_auth();
-        Ok(Arc::new(config))
+        client_config(certificates, &self.roots)
+    }
+
+    /// The TLS client configuration [`Origins::fetch`] uses for `name`, which trusts what the
+    /// listener presents for it. For a name an operator gave a certificate, chosen as the
+    /// listener chooses it, it trusts exactly that certificate and no root. For any other name it
+    /// trusts the recorded roots and no operator's certificate.
+    pub(crate) fn fetch_config(&self, name: &str) -> Result<Arc<ClientConfig>, TrustError> {
+        if let Some((_, certificate)) =
+            preferred_for(&self.certificates, name, |(pattern, _)| pattern)
+        {
+            return client_config(vec![CertificateDer::from(certificate.clone())], &[]);
+        }
+        if self.roots.is_empty() {
+            return Err(TrustError(if self.certificates.is_empty() {
+                Problem::Nothing
+            } else {
+                Problem::NothingFor(name.to_owned())
+            }));
+        }
+        client_config(Vec::new(), &self.roots)
     }
 }
 
+/// A client configuration that accepts a server presenting one of `certificates` for a name it
+/// lists, or a certificate that chains to one of `roots`.
+fn client_config(
+    certificates: Vec<CertificateDer<'static>>,
+    roots: &[Vec<u8>],
+) -> Result<Arc<ClientConfig>, TrustError> {
+    let provider = Arc::new(ring_provider());
+    let mut store = RootCertStore::empty();
+    for root in roots {
+        store
+            .add(CertificateDer::from(root.clone()))
+            .map_err(|error| TrustError(Problem::Tls(error)))?;
+    }
+    let roots = if store.is_empty() {
+        None
+    } else {
+        let verifier =
+            WebPkiServerVerifier::builder_with_provider(Arc::new(store), Arc::clone(&provider))
+                .build()
+                .map_err(|error| {
+                    TrustError(Problem::Tls(rustls::Error::General(error.to_string())))
+                })?;
+        Some(verifier)
+    };
+    let verifier = Trusted {
+        certificates,
+        roots,
+        provider: Arc::clone(&provider),
+    };
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| TrustError(Problem::Tls(error)))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
 /// Accepts a server whose certificate is one an operator gave, byte for byte, when it lists the
 /// name the client connects to, or whose certificate chains to a recorded root. It refuses any
 /// other, and checks either way that the server holds the certificate's key.
