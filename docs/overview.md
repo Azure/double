@@ -2,6 +2,8 @@
 
 Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who use Azure Double, people who contribute to it, and coding agents. It says what each part is and links to the pages that describe it.
 
+[Supported functionality](supported-functionality.md) lists each emulated service and its status.
+
 The [README](../README.md) states the project's purpose, scope, and tech stack, and the warning that Azure Double is for development and testing only.
 
 ## The emulators
@@ -30,6 +32,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 Each emulated service has a page for test authors. It lists the operations the emulator serves, the released clients that reach it, the scenarios the acceptance run passed, and the differences from Azure.
 
 - [Microsoft Graph](services/graph.md)
+- [Azure Key Vault](providers/key-vault/README.md)
 
 ## The factory
 
