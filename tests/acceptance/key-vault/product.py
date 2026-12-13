@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import subprocess
 import tempfile
@@ -25,7 +26,9 @@ class Product:
 
   def start(self):
     self.stop()
-    self.state = tempfile.TemporaryDirectory(prefix="key-vault-acceptance-")
+    scratch = Path.cwd() / "target"
+    scratch.mkdir(exist_ok=True)
+    self.state = tempfile.TemporaryDirectory(prefix="key-vault-acceptance-", dir=scratch)
     env = dict(os.environ, XDG_STATE_HOME=self.state.name)
     self.process = subprocess.Popen([
       "/usr/local/bin/azure-double", "start", "--portal-port", "0",

@@ -29,7 +29,10 @@ for scenario in pack["scenarios"]:
   failures = []
   for test in selected:
     method = test.split("::")[1]
-    command = (["dotnet", str(root / "dotnet" / "KeyVaultAcceptance.dll"), method]
+    assembly = root / "dotnet" / "KeyVaultAcceptance.dll"
+    if not assembly.exists():
+      assembly = root / "dotnet" / "bin" / "Debug" / "net10.0" / "KeyVaultAcceptance.dll"
+    command = (["dotnet", str(assembly), method]
           if args.client == "dotnet" else
           [sys.executable, "-m", "unittest", "run.Cases." + method])
     ran.append(test)

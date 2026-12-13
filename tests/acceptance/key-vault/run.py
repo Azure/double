@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 import uuid
 
 from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
@@ -38,6 +38,7 @@ class Observe(RequestsTransport):
     def send(self, request, **kwargs):
         call = {
             "method": request.method, "path": urlparse(request.url).path,
+            "query": parse_qs(urlparse(request.url).query),
             "authenticated": "Authorization" in request.headers,
             "content": bool(request.body),
         }
@@ -54,12 +55,16 @@ class Observe(RequestsTransport):
             items = document.get("value")
             if isinstance(items, list):
                 call["list_values"] = any("value" in item for item in items)
+                call["page_count"] = len(items)
+                call["next"] = document.get("nextLink")
         return response
 
 
 class Cases(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="key-vault-test-")
+        scratch = Path.cwd() / "target"
+        scratch.mkdir(exist_ok=True)
+        self.scratch = tempfile.TemporaryDirectory(prefix="key-vault-test-", dir=scratch)
         self.addCleanup(self.scratch.cleanup)
         binary = os.environ.get("AZURE_DOUBLE_BIN", "azure-double")
         issuer = os.environ.get("KEY_VAULT_ISSUER_DLL", str(
@@ -124,7 +129,7 @@ class Cases(unittest.TestCase):
 
     def make_client(self, version=None):
         kwargs = {"verify_challenge_resource": False, "connection_verify": self.trust,
-                  "transport": self.observer}
+                  "transport": self.observer, "retry_total": 3, "retry_status": 3}
         if version:
             kwargs["api_version"] = version
         return SecretClient(self.vault, self.credential, **kwargs)
@@ -196,6 +201,27 @@ class Cases(unittest.TestCase):
     def test_secret_version_lifecycle_current(self):
         self.lifecycle(None)
 
+    def test_python_latest_property_update(self):
+        first, second = self.seed()
+        self.assertEqual(self.client.get_secret("sample-secret").value, second.value)
+        self.client.update_secret_properties("sample-secret", tags={"purpose": "changed"})
+        latest = self.client.get_secret("sample-secret")
+        older = self.client.get_secret("sample-secret", first.properties.version)
+        self.assertEqual((latest.value, latest.properties.version, latest.properties.tags),
+                         (second.value, second.properties.version, {"purpose": "changed"}))
+        self.assertEqual((older.value, older.properties.tags, older.properties.content_type),
+                         (first.value, first.properties.tags, first.properties.content_type))
+        self.assertCountEqual(
+            [item.version for item in self.client.list_properties_of_secret_versions("sample-secret")],
+            [first.properties.version, second.properties.version])
+        patches = [call for call in self.observer.calls if call["method"] == "PATCH"]
+        self.assertTrue(patches)
+        self.assertTrue(all(call["path"] == "/secrets/sample-secret/"
+                            and call["status"] == 200 for call in patches))
+        latest_reads = [call for call in self.observer.calls
+                        if call["method"] == "GET" and call["path"] == "/secrets/sample-secret/"]
+        self.assertTrue(latest_reads)
+
     def test_enumerate_secret_pages(self):
         for index in range(30):
             self.client.set_secret(f"active-{index}", f"synthetic-active-{index}")
@@ -216,7 +242,40 @@ class Cases(unittest.TestCase):
         self.assertCountEqual(deleted, [f"deleted-{index}" for index in range(30)])
 
     def test_python_enumerate_secret_pages(self):
-        self.test_enumerate_secret_pages()
+        expected_versions = []
+        for index in range(5):
+            if index < 4:
+                self.client.set_secret(f"active-{index}", f"synthetic-active-{index}")
+            expected_versions.append(self.client.set_secret(
+                "versioned-secret", f"synthetic-version-{index}").properties.version)
+            self.client.set_secret(f"deleted-{index}", f"synthetic-deleted-{index}")
+            self.client.begin_delete_secret(f"deleted-{index}").wait()
+        self.observer.calls.clear()
+        for collection, attribute, expected in [
+            (self.client.list_properties_of_secrets(max_page_size=2), "name",
+             [f"active-{index}" for index in range(4)] + ["versioned-secret"]),
+            (self.client.list_properties_of_secret_versions("versioned-secret", max_page_size=2),
+             "version", expected_versions),
+            (self.client.list_deleted_secrets(max_page_size=2), "name",
+             [f"deleted-{index}" for index in range(5)]),
+        ]:
+            identities = []
+            start = len(self.observer.calls)
+            for page in collection.by_page():
+                items = list(page)
+                self.assertLessEqual(len(items), 2)
+                identities.extend(getattr(item, attribute) for item in items)
+            self.assertCountEqual(identities, expected)
+            calls = self.observer.calls[start:]
+            self.assertTrue(calls)
+            for call in calls:
+                self.assertEqual(call["query"]["maxresults"], ["2"])
+                self.assertEqual(call["status"], 200)
+                self.assertLessEqual(call["page_count"], 2)
+                self.assertFalse(call["list_values"])
+                if call["next"]:
+                    self.assertEqual(urlparse(call["next"]).netloc, urlparse(self.vault).netloc)
+            self.assertFalse(calls[-1]["next"])
 
     def soft_delete(self, version):
         self.assertEqual(secrets_version, "4.7.0" if version == "7.4" else "4.12.0")
@@ -483,7 +542,7 @@ class Cases(unittest.TestCase):
         subprocess.run([
             os.environ.get("AZURE_DOUBLE_BIN", "azure-double"), "fault", "set",
             "--name", name, "--host", "keyVault", "--path", path, "--method", "GET",
-            "--status", str(status), "--count", "1000", "--retry-after", "0",
+            "--status", str(status), "--count", "1000", "--retry-after", "1",
             "--body", '{"error":{"code":"SyntheticFault","message":"Injected test fault."}}',
             "--portal", self.portal, "--output", "json",
         ], check=True, capture_output=True, text=True, timeout=30)
@@ -500,25 +559,40 @@ class Cases(unittest.TestCase):
         self.assertEqual(response.status_code, 204)
 
     def test_python_retries_transient_reads(self):
-        self.client.set_secret("sample-secret", "synthetic-retries")
+        original = self.client.set_secret("sample-secret", "synthetic-retries",
+                                         content_type="text/plain", tags={"purpose": "retry"})
         self.client.get_secret("sample-secret")
         for status in [429, 503]:
             rule = self.fault(status, "/secrets/sample-secret/")
             self.observer.calls.clear()
             result = []
-            worker = threading.Thread(
-                target=lambda: result.append(self.client.get_secret("sample-secret"))
-            )
+            failures = []
+            def read():
+                try:
+                    result.append(self.client.get_secret("sample-secret"))
+                except Exception as error:
+                    failures.append(error)
+            worker = threading.Thread(target=read)
             worker.start()
             deadline = time.monotonic() + 10
-            while not self.observer.calls and time.monotonic() < deadline:
+            while not any("status" in call for call in self.observer.calls) and time.monotonic() < deadline:
                 time.sleep(0.01)
-            self.assertTrue(self.observer.calls)
-            self.assertEqual(self.observer.calls[0]["status"], status)
-            self.remove_fault(rule)
+            try:
+                self.assertTrue(self.observer.calls)
+                self.assertEqual(self.observer.calls[0]["status"], status)
+                self.assertEqual(self.observer.calls[0]["retry_after"], "1")
+            finally:
+                self.remove_fault(rule)
             worker.join(timeout=30)
             self.assertFalse(worker.is_alive())
+            self.assertEqual(failures, [])
             self.assertEqual(result[0].value, "synthetic-retries")
+            self.assertEqual((result[0].properties.version, result[0].properties.tags,
+                              result[0].properties.content_type),
+                             (original.properties.version, original.properties.tags,
+                              original.properties.content_type))
+            self.assertEqual([item.version for item in self.client.list_properties_of_secret_versions(
+                original.name)], [original.properties.version])
             self.assertTrue(any(call["status"] == 200 for call in self.observer.calls))
 
     def test_python_retry_read_without_mutation(self):
@@ -526,14 +600,17 @@ class Cases(unittest.TestCase):
 
     def test_python_https_and_http_authentication(self):
         self.test_https_challenge_restores_write_content()
+        self.assertEqual(self.http.get(self.portal, timeout=10).url, self.portal)
+        self.observer.calls.clear()
         http_client = SecretClient(
-            self.vault.replace("https://", "http://"),
+            self.portal,
             self.credential,
-            verify_challenge_resource=False,
+            transport=self.observer,
         )
         self.addCleanup(http_client.close)
         with self.assertRaises(Exception):
             http_client.get_secret("sample-secret")
+        self.assertFalse(any(call["authenticated"] for call in self.observer.calls))
 
     def test_python_delete_recover_polling(self):
         for status in [404, 403]:

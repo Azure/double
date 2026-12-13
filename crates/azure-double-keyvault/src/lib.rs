@@ -35,6 +35,8 @@ struct SecretVersion {
     enabled: bool,
     not_before: Option<i64>,
     expires: Option<i64>,
+    created: i64,
+    updated: i64,
     tags: BTreeMap<String, String>,
 }
 
@@ -149,6 +151,8 @@ impl KeyVault {
             "id": Self::uri(call, &secret.name, &version.version),
             "attributes": {
                 "enabled": version.enabled,
+                "created": version.created,
+                "updated": version.updated,
                 "nbf": version.not_before,
                 "exp": version.expires
             },
@@ -176,15 +180,17 @@ impl KeyVault {
             .unwrap_or(0);
         let max = Self::query(call, "maxresults")
             .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(items.len())
+            .unwrap_or(25)
             .max(1);
         let total = items.len();
         let page = items.into_iter().skip(offset).take(max).collect::<Vec<_>>();
         let has_next = offset.saturating_add(page.len()) < total;
         let mut body = json!({"value": page});
         if has_next {
+            let page_size = Self::query(call, "maxresults")
+                .map_or_else(String::new, |size| format!("&maxresults={size}"));
             body["nextLink"] = Value::String(format!(
-                "{}{}?api-version={}&maxresults={max}&continuation={}",
+                "{}{}?api-version={}{page_size}&continuation={}",
                 Self::origin(call),
                 call.request.uri().path().trim_start_matches('/'),
                 Self::query(call, "api-version").unwrap_or_default(),
@@ -224,6 +230,7 @@ impl KeyVault {
             .map_or(1, |entry| entry.version.get() + 1);
         let mut versions = current.map_or_else(Vec::new, |secret| secret.versions);
         let attributes = input.get("attributes");
+        let now = self.now();
         versions.push(SecretVersion {
             version: version.to_string(),
             value: value.to_owned(),
@@ -241,6 +248,8 @@ impl KeyVault {
             expires: attributes
                 .and_then(|v| v.get("exp"))
                 .and_then(Value::as_i64),
+            created: now,
+            updated: now,
             tags: Self::tags(input.get("tags")),
         });
         let secret = Secret {
@@ -333,6 +342,7 @@ impl KeyVault {
         if let Some(expires) = input["attributes"]["exp"].as_i64() {
             item.expires = Some(expires);
         }
+        item.updated = self.now();
         let result = item.clone();
         self.secrets
             .put(name, secret.clone(), Precondition::None)
@@ -393,11 +403,6 @@ impl KeyVault {
             .last()
             .expect("a secret has a version");
         let mut item = Self::item(call, &deleted.secret, version, include_value);
-        item["id"] = Value::String(format!(
-            "{}deletedsecrets/{}",
-            Self::origin(call),
-            deleted.secret.name
-        ));
         item["recoveryId"] = json!(deleted.recovery_id);
         item["deletedDate"] = json!(deleted.deleted_date);
         item["scheduledPurgeDate"] = json!(deleted.scheduled_purge_date);
@@ -448,6 +453,8 @@ impl KeyVault {
                     "enabled": version.enabled,
                     "not_before": version.not_before,
                     "expires": version.expires,
+                    "created": version.created,
+                    "updated": version.updated,
                     "tags": version.tags
                 })
             })
@@ -525,6 +532,8 @@ impl KeyVault {
                     enabled: item.get("enabled")?.as_bool()?,
                     not_before: optional_integer("not_before")?,
                     expires: optional_integer("expires")?,
+                    created: item.get("created")?.as_i64()?,
+                    updated: item.get("updated")?.as_i64()?,
                     tags,
                 })
             })

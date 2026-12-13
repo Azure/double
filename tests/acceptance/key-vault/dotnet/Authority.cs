@@ -29,9 +29,14 @@ sealed class Authority : IDisposable
   readonly ConcurrentDictionary<string, int> requests = new();
   readonly ConcurrentQueue<string> scopes = new();
   internal string Origin { get; }
-  internal string MetadataOrigin { get; }
+  readonly string httpMetadataOrigin;
+  internal string MetadataOrigin => HttpsMetadata ? Origin : httpMetadataOrigin;
   internal string Root { get; }
   internal bool VersionOne { get; set; }
+  internal bool HttpsMetadata { get; set; }
+  internal bool UserCaller { get; set; }
+  internal string? Variant { get; set; }
+  internal string Audience { get; set; } = "https://vault.azure.net";
 
   internal Authority(bool secure = true)
   {
@@ -58,7 +63,7 @@ sealed class Authority : IDisposable
     listener.Start();
     Origin = $"{(secure ? "https" : "http")}://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}/";
     metadataListener.Start();
-    MetadataOrigin = $"http://localhost:{((IPEndPoint)metadataListener.LocalEndpoint).Port}/";
+    httpMetadataOrigin = $"http://localhost:{((IPEndPoint)metadataListener.LocalEndpoint).Port}/";
     _ = Listen(listener, secure);
     _ = Listen(metadataListener, false);
   }
@@ -74,10 +79,10 @@ sealed class Authority : IDisposable
       ["tid"] = Tenant,
       ["oid"] = Principal,
       ["azp"] = Application,
-      ["iss"] = $"{Origin}{Tenant}/v2.0",
-      ["aud"] = "https://vault.azure.net",
+      ["iss"] = $"https://login.microsoftonline.com/{Tenant}/v2.0",
+      ["aud"] = Audience,
       ["nbf"] = Time - 600,
-      ["exp"] = Time + 600,
+      ["exp"] = Time + 172800,
       ["iat"] = Time - 600
     };
     if (VersionOne)
@@ -90,9 +95,25 @@ sealed class Authority : IDisposable
     if (changes is not null)
       foreach (var pair in changes)
         claims[pair.Key] = pair.Value?.DeepClone();
+    var observer = claims["oid"]?.GetValue<string>() == ObserverPrincipal;
+    if (!observer)
+    {
+      switch (Variant)
+      {
+        case "issuer": claims["iss"] = "https://invalid.example/"; break;
+        case "tenant": claims["tid"] = "88888888-8888-4888-8888-888888888888"; break;
+        case "audience": claims["aud"] = "https://invalid.example"; break;
+        case "expired": claims["exp"] = Time - 1; break;
+      }
+    }
     var header = Encode(Encoding.UTF8.GetBytes("""{"alg":"RS256","kid":"test-signing-key","typ":"JWT"}"""));
     var payload = Encode(Encoding.UTF8.GetBytes(claims.ToJsonString()));
     var content = $"{header}.{payload}";
+    if (!observer && Variant == "signature")
+    {
+      using var unrelated = RSA.Create(2048);
+      return $"{content}.{Encode(unrelated.SignData(Encoding.ASCII.GetBytes(content), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))}";
+    }
     return $"{content}.{Encode(signing.SignData(Encoding.ASCII.GetBytes(content), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))}";
   }
 
@@ -105,9 +126,19 @@ sealed class Authority : IDisposable
 
   internal async Task Verify(string token, bool versionOne = false)
   {
-    using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+    var policy = new X509ChainPolicy
+    {
+      TrustMode = X509ChainTrustMode.CustomRootTrust,
+      RevocationMode = X509RevocationMode.NoCheck
+    };
+    policy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(Root));
+    using var http = new HttpClient(new SocketsHttpHandler
+    {
+      UseProxy = false,
+      SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = policy }
+    });
     var discovery = JsonNode.Parse(await http.GetStringAsync(
-        $"{MetadataOrigin}{Tenant}/v2.0/.well-known/openid-configuration"))!;
+        $"{httpMetadataOrigin}{Tenant}/v2.0/.well-known/openid-configuration"))!;
     var keys = new JsonWebKeySet(await http.GetStringAsync(discovery["jwks_uri"]!.GetValue<string>()));
     var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, new TokenValidationParameters
     {
@@ -173,7 +204,7 @@ sealed class Authority : IDisposable
       if (path.EndsWith("/.well-known/openid-configuration"))
         response = new JsonObject
         {
-          ["issuer"] = $"{Origin}{Tenant}/v2.0",
+          ["issuer"] = $"https://login.microsoftonline.com/{Tenant}/v2.0",
           ["jwks_uri"] = $"{MetadataOrigin}{Tenant}/discovery/v2.0/keys",
           ["authorization_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/authorize",
           ["token_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/token"
@@ -203,10 +234,10 @@ sealed class Authority : IDisposable
         var caller = form["client_id"];
         var token = Mint(new JsonObject
         {
-          ["oid"] = caller == ObserverApplication ? ObserverPrincipal : Principal,
+          ["oid"] = caller == ObserverApplication ? ObserverPrincipal : UserCaller ? User : Principal,
           [VersionOne ? "appid" : "azp"] = caller
         });
-        await Verify(token, VersionOne);
+        if (Variant is null || caller == ObserverApplication) await Verify(token, VersionOne);
         response = new JsonObject
         {
           ["access_token"] = token,

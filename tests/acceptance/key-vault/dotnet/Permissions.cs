@@ -96,131 +96,152 @@ static partial class Tests
     var credential = new ClientSecretCredential(Authority.Tenant, Authority.ObserverApplication,
         Guid.NewGuid().ToString(), new ClientSecretCredentialOptions
         {
-          AuthorityHost = new Uri(issuer.Origin), DisableInstanceDiscovery = true,
+          AuthorityHost = new Uri(issuer.Origin),
+          DisableInstanceDiscovery = true,
           Transport = new HttpClientTransport(http)
         });
     var observer = new SecretClient(new Uri(server.Vault), credential, new SecretClientOptions
     {
-      DisableChallengeResourceVerification = true, Transport = new HttpClientTransport(http)
+      DisableChallengeResourceVerification = true,
+      Transport = new HttpClientTransport(http)
     });
     var permissions = new[] { "set", "get", "list", "delete", "recover", "purge", "backup", "restore" };
-    foreach (var operation in new[]
+    foreach (var user in new[] { false, true })
     {
+      issuer.UserCaller = user;
+      server.GrantPrincipal = user ? Authority.User : Authority.Principal;
+      client = FreshClient(server, http, issuer);
+      foreach (var operation in new[]
+      {
       "set", "get", "update", "list", "versions", "delete", "deleted-get", "deleted-list",
       "recover", "purge", "backup", "restore"
     })
-    {
-      var name = $"permission-{Guid.NewGuid():N}";
-      var removed = $"removed-{Guid.NewGuid():N}";
-      var first = await observer.SetSecretAsync(name, "synthetic-value-first");
-      var latest = await observer.SetSecretAsync(name, "synthetic-value-second");
-      await observer.SetSecretAsync(removed, "synthetic-value-deleted");
-      await (await observer.StartDeleteSecretAsync(removed)).WaitForCompletionAsync();
-      var backup = await observer.BackupSecretAsync(name);
-      if (operation == "restore")
       {
-        await (await observer.StartDeleteSecretAsync(name)).WaitForCompletionAsync();
-        await observer.PurgeDeletedSecretAsync(name);
-      }
-      var permission = operation switch
-      {
-        "update" => "set",
-        "versions" or "deleted-list" => "list",
-        "deleted-get" => "get",
-        _ => operation
-      };
-      async Task Invoke()
-      {
-        switch (operation)
+        var name = $"permission-{Guid.NewGuid():N}";
+        var removed = $"removed-{Guid.NewGuid():N}";
+        var first = await observer.SetSecretAsync(name, "synthetic-value-first");
+        var latest = await observer.SetSecretAsync(name, "synthetic-value-second");
+        await observer.SetSecretAsync(removed, "synthetic-value-deleted");
+        await (await observer.StartDeleteSecretAsync(removed)).WaitForCompletionAsync();
+        var backup = await observer.BackupSecretAsync(name);
+        if (operation == "restore")
         {
-          case "set":
-            Check((await client.SetSecretAsync(name, "synthetic-value-third")).GetRawResponse().Status == 200,
-                "A permitted set succeeds.");
-            Check((await observer.GetSecretAsync(name)).Value.Value == "synthetic-value-third",
-                "The permitted set stores the supplied value."); break;
-          case "get":
-            var read = await client.GetSecretAsync(name);
-            Check(read.GetRawResponse().Status == 200 && read.Value.Value == latest.Value.Value,
-                "A permitted get returns the stored value."); break;
-          case "update":
-            latest.Value.Properties.ContentType = "text/plain";
-            Check((await client.UpdateSecretPropertiesAsync(latest.Value.Properties)).GetRawResponse().Status == 200,
-                "A permitted property update succeeds.");
-            var updated = (await observer.GetSecretAsync(name)).Value;
-            Check(updated.Properties.ContentType == "text/plain" && updated.Value == latest.Value.Value,
-                "The permitted property update preserves the value."); break;
-          case "list":
-            var names = new List<string>();
-            await foreach (var page in client.GetPropertiesOfSecretsAsync().AsPages())
-            {
-              Check(page.GetRawResponse().Status == 200, "A permitted list succeeds.");
-              names.AddRange(page.Values.Select(item => item.Name));
-            }
-            Check(names.SequenceEqual([name]), "The permitted list returns the active fixture."); break;
-          case "versions":
-            var versions = new List<string>();
-            await foreach (var page in client.GetPropertiesOfSecretVersionsAsync(name).AsPages())
-            {
-              Check(page.GetRawResponse().Status == 200, "A permitted version list succeeds.");
-              versions.AddRange(page.Values.Select(item => item.Version));
-            }
-            Check(versions.Count == 2 && versions.ToHashSet().SetEquals(
-                [first.Value.Properties.Version, latest.Value.Properties.Version]),
-                "The permitted version list returns both versions."); break;
-          case "delete":
-            var deletion = await client.StartDeleteSecretAsync(name);
-            Check(deletion.GetRawResponse().Status == 200, "A permitted deletion succeeds."); break;
-          case "deleted-get":
-            var deleted = await client.GetDeletedSecretAsync(removed);
-            Check(deleted.GetRawResponse().Status == 200 && deleted.Value.Value == "synthetic-value-deleted",
-                "A permitted deleted-secret get returns the fixture."); break;
-          case "deleted-list":
-            var deletedNames = new List<string>();
-            await foreach (var page in client.GetDeletedSecretsAsync().AsPages())
-            {
-              Check(page.GetRawResponse().Status == 200, "A permitted deleted-secret list succeeds.");
-              deletedNames.AddRange(page.Values.Select(item => item.Name));
-            }
-            Check(deletedNames.SequenceEqual([removed]), "The permitted deleted list returns the fixture."); break;
-          case "recover":
-            var recovery = await client.StartRecoverDeletedSecretAsync(removed);
-            Check(recovery.GetRawResponse().Status == 200, "A permitted recovery succeeds.");
-            Check((await observer.GetSecretAsync(removed)).Value.Value == "synthetic-value-deleted",
-                "The permitted recovery restores the value."); break;
-          case "purge":
-            Check((await client.PurgeDeletedSecretAsync(removed)).Status == 204, "A permitted purge succeeds."); break;
-          case "backup":
-            var bytes = await client.BackupSecretAsync(name);
-            Check(bytes.GetRawResponse().Status == 200 && bytes.Value.Length > 0, "A permitted backup returns bytes.");
-            await (await observer.StartDeleteSecretAsync(name)).WaitForCompletionAsync();
-            await observer.PurgeDeletedSecretAsync(name);
-            await observer.RestoreSecretBackupAsync(bytes.Value);
-            Check((await observer.GetSecretAsync(name, first.Value.Properties.Version)).Value.Value == first.Value.Value
-                && (await observer.GetSecretAsync(name)).Value.Value == latest.Value.Value,
-                "The permitted backup preserves both versions."); break;
-          case "restore":
-            Check((await client.RestoreSecretBackupAsync(backup.Value)).GetRawResponse().Status == 200,
-                "A permitted restoration succeeds.");
-            Check((await observer.GetSecretAsync(name, first.Value.Properties.Version)).Value.Value == first.Value.Value,
-                "Restoration preserves the first version.");
-            Check((await observer.GetSecretAsync(name)).Value.Value == latest.Value.Value,
-                "Restoration preserves the latest version."); break;
+          await (await observer.StartDeleteSecretAsync(name)).WaitForCompletionAsync();
+          await observer.PurgeDeletedSecretAsync(name);
         }
+        var permission = operation switch
+        {
+          "update" => "set",
+          "versions" or "deleted-list" => "list",
+          "deleted-get" => "get",
+          _ => operation
+        };
+        async Task Invoke()
+        {
+          switch (operation)
+          {
+            case "set":
+              Check((await client.SetSecretAsync(name, "synthetic-value-third")).GetRawResponse().Status == 200,
+                  "A permitted set succeeds.");
+              Check((await observer.GetSecretAsync(name)).Value.Value == "synthetic-value-third",
+                  "The permitted set stores the supplied value."); break;
+            case "get":
+              var read = await client.GetSecretAsync(name);
+              Check(read.GetRawResponse().Status == 200 && read.Value.Value == latest.Value.Value,
+                  "A permitted get returns the stored value."); break;
+            case "update":
+              latest.Value.Properties.ContentType = "text/plain";
+              Check((await client.UpdateSecretPropertiesAsync(latest.Value.Properties)).GetRawResponse().Status == 200,
+                  "A permitted property update succeeds.");
+              var updated = (await observer.GetSecretAsync(name)).Value;
+              Check(updated.Properties.ContentType == "text/plain" && updated.Value == latest.Value.Value,
+                  "The permitted property update preserves the value."); break;
+            case "list":
+              var names = new List<string>();
+              await foreach (var page in client.GetPropertiesOfSecretsAsync().AsPages())
+              {
+                Check(page.GetRawResponse().Status == 200, "A permitted list succeeds.");
+                names.AddRange(page.Values.Select(item => item.Name));
+              }
+              Check(names.SequenceEqual([name]), "The permitted list returns the active fixture."); break;
+            case "versions":
+              var versions = new List<string>();
+              await foreach (var page in client.GetPropertiesOfSecretVersionsAsync(name).AsPages())
+              {
+                Check(page.GetRawResponse().Status == 200, "A permitted version list succeeds.");
+                versions.AddRange(page.Values.Select(item => item.Version));
+              }
+              Check(versions.Count == 2 && versions.ToHashSet().SetEquals(
+                  [first.Value.Properties.Version, latest.Value.Properties.Version]),
+                  "The permitted version list returns both versions."); break;
+            case "delete":
+              var deletion = await client.StartDeleteSecretAsync(name);
+              Check(deletion.GetRawResponse().Status == 200, "A permitted deletion succeeds."); break;
+            case "deleted-get":
+              var deleted = await client.GetDeletedSecretAsync(removed);
+              Check(deleted.GetRawResponse().Status == 200 && deleted.Value.Value == "synthetic-value-deleted",
+                  "A permitted deleted-secret get returns the fixture."); break;
+            case "deleted-list":
+              var deletedNames = new List<string>();
+              await foreach (var page in client.GetDeletedSecretsAsync().AsPages())
+              {
+                Check(page.GetRawResponse().Status == 200, "A permitted deleted-secret list succeeds.");
+                deletedNames.AddRange(page.Values.Select(item => item.Name));
+              }
+              Check(deletedNames.SequenceEqual([removed]), "The permitted deleted list returns the fixture."); break;
+            case "recover":
+              var recovery = await client.StartRecoverDeletedSecretAsync(removed);
+              Check(recovery.GetRawResponse().Status == 200, "A permitted recovery succeeds.");
+              Check((await observer.GetSecretAsync(removed)).Value.Value == "synthetic-value-deleted",
+                  "The permitted recovery restores the value."); break;
+            case "purge":
+              Check((await client.PurgeDeletedSecretAsync(removed)).Status == 204, "A permitted purge succeeds."); break;
+            case "backup":
+              var bytes = await client.BackupSecretAsync(name);
+              Check(bytes.GetRawResponse().Status == 200 && bytes.Value.Length > 0, "A permitted backup returns bytes.");
+              await (await observer.StartDeleteSecretAsync(name)).WaitForCompletionAsync();
+              await observer.PurgeDeletedSecretAsync(name);
+              await observer.RestoreSecretBackupAsync(bytes.Value);
+              Check((await observer.GetSecretAsync(name, first.Value.Properties.Version)).Value.Value == first.Value.Value
+                  && (await observer.GetSecretAsync(name)).Value.Value == latest.Value.Value,
+                  "The permitted backup preserves both versions."); break;
+            case "restore":
+              Check((await client.RestoreSecretBackupAsync(backup.Value)).GetRawResponse().Status == 200,
+                  "A permitted restoration succeeds.");
+              Check((await observer.GetSecretAsync(name, first.Value.Properties.Version)).Value.Value == first.Value.Value,
+                  "Restoration preserves the first version.");
+              Check((await observer.GetSecretAsync(name)).Value.Value == latest.Value.Value,
+                  "Restoration preserves the latest version."); break;
+          }
+        }
+        await server.Permissions(http);
+        var before = await Snapshot(observer);
+        ErrorResponses.Clear();
+        await ExpectForbidden(Invoke);
+        Check(ErrorResponses.Any(response => response.Status == 403 && response.Envelope),
+            "Denied operations return a JSON error envelope.");
+        Check(await Snapshot(observer) == before, "Denied operations preserve all observable secret state.");
+        await server.Permissions(http, permission);
+        await Invoke();
+        await Reset(observer);
       }
+      await server.Permissions(http, "get");
+      var final = await observer.SetSecretAsync($"get-only-{Guid.NewGuid():N}", "synthetic-value-get-only");
+      Check((await client.GetSecretAsync(final.Value.Name)).Value.Value == final.Value.Value, "A get-only caller can read.");
+      await ExpectForbidden(async () => { await foreach (var _ in client.GetPropertiesOfSecretsAsync()) { } });
+      await ExpectForbidden(async () => { await client.SetSecretAsync(final.Value.Name, "synthetic-value-denied"); });
+      Check((await observer.GetSecretAsync(final.Value.Name)).Value.Value == final.Value.Value, "A denied set preserves the value.");
+      await server.Permissions(http, permissions);
       await server.Permissions(http);
-      var before = await Snapshot(observer);
-      await ExpectForbidden(Invoke);
-      Check(await Snapshot(observer) == before, "Denied operations preserve all observable secret state.");
-      await server.Permissions(http, permission);
-      await Invoke();
       await Reset(observer);
     }
-    await server.Permissions(http, "get");
-    var final = await observer.SetSecretAsync($"get-only-{Guid.NewGuid():N}", "synthetic-value-get-only");
-    Check((await client.GetSecretAsync(final.Value.Name)).Value.Value == final.Value.Value, "A get-only caller can read.");
-    await ExpectForbidden(async () => { await foreach (var _ in client.GetPropertiesOfSecretsAsync()) { } });
-    await ExpectForbidden(async () => { await client.SetSecretAsync(final.Value.Name, "synthetic-value-denied"); });
-    Check((await observer.GetSecretAsync(final.Value.Name)).Value.Value == final.Value.Value, "A denied set preserves the value.");
-    await server.Permissions(http, permissions);
+    issuer.UserCaller = true;
+    client = FreshClient(server, http, issuer);
+    var grouped = await observer.SetSecretAsync("group-secret", "synthetic-group");
+    await ExpectForbidden(() => client.GetSecretAsync(grouped.Value.Name));
+    await server.ChangeConfiguration(http, document =>
+        document["grants"]![Authority.Group] = new JsonArray("get"));
+    Check((await client.GetSecretAsync(grouped.Value.Name)).Value.Value == grouped.Value.Value,
+        "A direct group member receives GET access through its group grant.");
   }
 }

@@ -13,7 +13,9 @@ if (args.Length == 1 && args[0] == "issuer")
   using var issuer = new Authority();
   Console.WriteLine(new JsonObject
   {
-    ["origin"] = issuer.Origin, ["metadata"] = issuer.MetadataOrigin, ["root"] = issuer.Root
+    ["origin"] = issuer.Origin,
+    ["metadata"] = issuer.MetadataOrigin,
+    ["root"] = issuer.Root
   }.ToJsonString());
   await Task.Delay(Timeout.Infinite);
   return;
@@ -30,6 +32,8 @@ static partial class Tests
 {
   internal static readonly List<Uri> Requests = [];
   internal static readonly List<(int Status, string? RetryAfter, bool DisclosesValue)> FaultResponses = [];
+  internal static readonly List<(Uri Uri, string Method, bool Authenticated, int Status, string? Challenge)> Responses = [];
+  internal static readonly List<(int Status, bool Envelope)> ErrorResponses = [];
   internal static void Check(bool condition, string message)
   {
     if (!condition) throw new InvalidOperationException(message);
@@ -64,30 +68,55 @@ static partial class Tests
           DisableInstanceDiscovery = true,
           Transport = new HttpClientTransport(http)
         });
-    var options = test.EndsWith("_stable", StringComparison.Ordinal)
-        ? new SecretClientOptions(SecretClientOptions.ServiceVersion.V7_5)
-        : new SecretClientOptions();
+    var options = new SecretClientOptions();
     options.DisableChallengeResourceVerification = true;
     options.Transport = new HttpClientTransport(http);
+    options.Retry.MaxRetries = 3;
     var client = new SecretClient(new Uri(server.Vault), credential, options);
+    if (test is "test_secret_version_lifecycle_stable" or "test_soft_delete_lifecycle_stable"
+        or "test_backup_restore_stable" or "test_dotnet_enumerate_secret_pages")
+    {
+      foreach (var version in new[] { SecretClientOptions.ServiceVersion.V7_4,
+          SecretClientOptions.ServiceVersion.V7_5, SecretClientOptions.ServiceVersion.V2026_04_01 })
+      {
+        await Reset(client);
+        var versionOptions = new SecretClientOptions(version)
+        {
+          DisableChallengeResourceVerification = true,
+          Transport = new HttpClientTransport(http)
+        };
+        var versionClient = new SecretClient(new Uri(server.Vault), credential, versionOptions);
+        switch (test)
+        {
+          case "test_secret_version_lifecycle_stable": await test_secret_version_lifecycle_stable(versionClient); break;
+          case "test_soft_delete_lifecycle_stable": await test_soft_delete_lifecycle_stable(versionClient); break;
+          case "test_backup_restore_stable": await test_backup_restore_stable(versionClient); break;
+          case "test_dotnet_enumerate_secret_pages": await test_dotnet_enumerate_secret_pages(versionClient); break;
+        }
+      }
+      Console.WriteLine($"{test}: passed");
+      return;
+    }
     switch (test)
     {
-      case "test_secret_version_lifecycle_stable":
-        await test_secret_version_lifecycle_stable(client); break;
-      case "test_dotnet_enumerate_secret_pages":
-        await test_secret_version_lifecycle_stable(client); break;
       case "test_dotnet_get_outside_secret_validity_window":
-        await test_secret_version_lifecycle_stable(client); break;
+        await test_dotnet_get_outside_secret_validity_window(client); break;
       case "test_dotnet_https_bearer_challenge":
-        await test_secret_version_lifecycle_stable(client); break;
+        await test_dotnet_https_bearer_challenge(client, issuer); break;
       case "test_dotnet_missing_secret_client_error":
-        await test_deleted_secret_not_found(client); break;
+        await test_dotnet_missing_secret_client_error(client); break;
       case "test_dotnet_purge_protection_preserves_recovery":
-        await test_soft_delete_lifecycle_stable(client); break;
-      case "test_soft_delete_lifecycle_stable":
-        await test_soft_delete_lifecycle_stable(client); break;
-      case "test_backup_restore_stable":
-        await test_backup_restore_stable(client); break;
+        await test_dotnet_purge_protection_preserves_recovery(client, server, http); break;
+      case "test_dotnet_disabled_secret_transition":
+        await test_dotnet_disabled_secret_transition(client); break;
+      case "test_dotnet_malformed_backup_error":
+        await test_dotnet_malformed_backup_error(client); break;
+      case "test_dotnet_key_vault_audience_alias":
+        await test_dotnet_key_vault_audience_alias(client, server, http, issuer); break;
+      case "test_dotnet_token_validation":
+        await test_dotnet_token_validation(client, server, http, issuer); break;
+      case "test_https_authority_certificate":
+        await test_https_authority_certificate(server, http, issuer); break;
       case "test_dotnet_retries_transient_reads":
         await test_dotnet_retries_transient_reads(client, server, http); break;
       case "test_local_application_https_origin":
@@ -110,14 +139,30 @@ static partial class Tests
 
   static async Task<(KeyVaultSecret First, KeyVaultSecret Second)> Seed(SecretClient client)
   {
-    var first = (await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-first")
+    var firstResponse = await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-one")
     {
       Properties = { ContentType = "text/plain", Tags = { ["purpose"] = "test" } }
-    })).Value;
-    var second = (await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-second")
+    });
+    var secondResponse = await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-two")
     {
       Properties = { ContentType = "text/plain", Tags = { ["purpose"] = "test" } }
-    })).Value;
+    });
+    Check(firstResponse.GetRawResponse().Status == 200 && secondResponse.GetRawResponse().Status == 200,
+        "Both SET requests return 200.");
+    var first = firstResponse.Value;
+    var second = secondResponse.Value;
+    foreach (var response in new[] { firstResponse, secondResponse })
+    {
+      var attributes = JsonNode.Parse(response.GetRawResponse().Content.ToString())!["attributes"];
+      Check(attributes?["created"] is JsonValue created && created.TryGetValue<long>(out var creationTime)
+          && creationTime == Authority.Time
+          && attributes?["updated"] is JsonValue updated && updated.TryGetValue<long>(out var updateTime)
+          && updateTime == Authority.Time
+          && response.Value.Id.IsLoopback
+          && response.Value.Id.GetLeftPart(UriPartial.Authority) == client.VaultUri.GetLeftPart(UriPartial.Authority)
+          && response.Value.Properties.Name == "sample-secret",
+          "Generated identities stay local and dates use controlled service time.");
+    }
     Check(first.Properties.Version != second.Properties.Version, "Sets create distinct versions.");
     return (first, second);
   }
@@ -125,31 +170,24 @@ static partial class Tests
   static async Task test_secret_version_lifecycle_stable(SecretClient client)
   {
     var (first, second) = await Seed(client);
-    Check((await client.GetSecretAsync("sample-secret")).Value.Value == second.Value, "Latest selects second.");
-    var changed = second.Properties;
-    changed.Tags.Clear();
-    changed.Tags["purpose"] = "changed";
+    var latestResponse = await client.GetSecretAsync("sample-secret");
+    Check(latestResponse.GetRawResponse().Status == 200 && latestResponse.Value.Value == second.Value,
+        "Latest GET returns 200 and selects second.");
+    var changed = new SecretProperties(first.Id) { ContentType = "application/json" };
     Check((await client.UpdateSecretPropertiesAsync(changed)).GetRawResponse().Status == 200, "PATCH returns 200.");
-    var read = (await client.GetSecretAsync("sample-secret", second.Properties.Version)).Value;
-    Check(read.Value == second.Value && read.Properties.ContentType == "text/plain"
-        && read.Properties.Tags["purpose"] == "changed", "PATCH preserves omitted properties.");
-    Check((await client.GetSecretAsync("sample-secret", first.Properties.Version)).Value.Properties.Tags["purpose"] == "test",
-        "PATCH preserves the first version.");
-    await client.SetSecretAsync("other-secret", "synthetic-other");
-    var names = new List<string>();
-    await foreach (var page in client.GetPropertiesOfSecretsAsync().AsPages(pageSizeHint: 1))
-    {
-      Check(page.GetRawResponse().Status == 200 && page.Values.Count <= 1,
-          $"List pages respect maxresults (status={page.GetRawResponse().Status}, count={page.Values.Count}, request={Requests.Last()}).");
-      names.AddRange(page.Values.Select(item => item.Name));
-      Check(!Encoding.UTF8.GetString(page.GetRawResponse().Content.ToArray()).Contains("\"value\":\"synthetic"),
-          "List items expose no secret values.");
-    }
-    Check(names.Count == 2 && names.ToHashSet().SetEquals(["sample-secret", "other-secret"]), "Lists are complete.");
+    var read = await client.GetSecretAsync("sample-secret", first.Properties.Version);
+    Check(read.GetRawResponse().Status == 200 && read.Value.Value == first.Value
+        && read.Value.Properties.ContentType == "application/json"
+        && read.Value.Properties.Tags["purpose"] == "test"
+        && read.Value.Properties.Enabled == first.Properties.Enabled, "PATCH preserves omitted properties and value.");
+    var selectedResponse = await client.GetSecretAsync("sample-secret", second.Properties.Version);
+    var latest = selectedResponse.Value;
+    Check(selectedResponse.GetRawResponse().Status == 200 && latest.Value == second.Value && latest.Properties.ContentType == "text/plain"
+        && latest.Properties.Tags["purpose"] == "test", "PATCH preserves the second version.");
     var versions = new List<string>();
-    await foreach (var page in client.GetPropertiesOfSecretVersionsAsync("sample-secret").AsPages(pageSizeHint: 1))
+    await foreach (var page in client.GetPropertiesOfSecretVersionsAsync("sample-secret").AsPages())
     {
-      Check(page.Values.Count <= 1, "Version pages respect maxresults.");
+      Check(page.GetRawResponse().Status == 200, "Version list returns 200.");
       versions.AddRange(page.Values.Select(item => item.Version));
     }
     Check(versions.Count == 2 && versions.ToHashSet().SetEquals([first.Properties.Version, second.Properties.Version]),
@@ -162,6 +200,16 @@ static partial class Tests
     {
       Tests.Requests.Add(request.RequestUri!);
       var response = await base.SendAsync(request, cancellationToken);
+      Responses.Add((request.RequestUri!, request.Method.Method,
+          request.Headers.Contains("Authorization"), (int)response.StatusCode,
+          response.Headers.TryGetValues("WWW-Authenticate", out var challenges) ? string.Join(", ", challenges) : null));
+      if ((int)response.StatusCode is 401 or 403)
+      {
+        var document = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        ErrorResponses.Add(((int)response.StatusCode,
+            document?["error"]?["code"] is JsonValue code && code.TryGetValue<string>(out _)
+            && document?["error"]?["message"] is JsonValue message && message.TryGetValue<string>(out _)));
+      }
       if ((int)response.StatusCode is 429 or 503)
       {
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -176,40 +224,54 @@ static partial class Tests
   static async Task test_soft_delete_lifecycle_stable(SecretClient client)
   {
     var (first, second) = await Seed(client);
-    await client.SetSecretAsync("other-secret", "synthetic-other");
     var deleted = await client.StartDeleteSecretAsync("sample-secret");
     Check(deleted.GetRawResponse().Status == 200, "Delete returns 200.");
-    await deleted.WaitForCompletionAsync();
-    await (await client.StartDeleteSecretAsync("other-secret")).WaitForCompletionAsync();
-    Check((await client.GetDeletedSecretAsync("sample-secret")).Value.RecoveryId is not null, "Recovery metadata exists.");
+    await deleted.WaitForCompletionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
+    var representation = (await client.GetDeletedSecretAsync("sample-secret")).Value;
+    Check(representation.RecoveryId is not null && representation.RecoveryId.IsLoopback
+        && representation.DeletedOn.HasValue && representation.ScheduledPurgeDate > representation.DeletedOn,
+        "Deletion returns local recovery metadata and ordered dates.");
+    foreach (var original in new[] { first, second })
+      await ExpectStatus(() => client.GetSecretAsync(original.Name, original.Properties.Version), 404);
     var names = new List<string>();
-    await foreach (var page in client.GetDeletedSecretsAsync().AsPages(pageSizeHint: 1))
+    await foreach (var page in client.GetDeletedSecretsAsync().AsPages())
     {
-      Check(page.Values.Count <= 1, "Deleted pagination respects maxresults.");
+      Check(page.GetRawResponse().Status == 200, "Deleted enumeration returns 200.");
       names.AddRange(page.Values.Select(item => item.Name));
     }
-    Check(names.Count == 2 && names.ToHashSet().SetEquals(["sample-secret", "other-secret"]), "Deleted collection is complete.");
+    Check(names.SequenceEqual(["sample-secret"]), "Deleted collection contains the deleted name.");
     var recovered = await client.StartRecoverDeletedSecretAsync("sample-secret");
     Check(recovered.GetRawResponse().Status == 200, "Recover returns 200.");
-    await recovered.WaitForCompletionAsync();
+    await recovered.WaitForCompletionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     foreach (var original in new[] { first, second })
       Check((await client.GetSecretAsync(original.Name, original.Properties.Version)).Value.Value == original.Value,
           "Recovery preserves both versions.");
-    await (await client.StartDeleteSecretAsync("sample-secret")).WaitForCompletionAsync();
+    await (await client.StartDeleteSecretAsync("sample-secret")).WaitForCompletionAsync(
+        new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     Check((await client.PurgeDeletedSecretAsync("sample-secret")).Status == 204, "Purge returns 204.");
+    await ExpectStatus(() => client.GetDeletedSecretAsync("sample-secret"), 404);
+    await ExpectStatus(() => client.GetSecretAsync("sample-secret", first.Properties.Version), 404);
+    Check(Requests.Any(uri => uri.AbsolutePath == "/deletedsecrets/sample-secret")
+        && Requests.All(uri => !uri.AbsolutePath.Contains("/operations/")), "Polling uses resource GET routes.");
     var active = new List<string>();
     await foreach (var item in client.GetPropertiesOfSecretsAsync()) active.Add(item.Name);
     var remaining = new List<string>();
     await foreach (var item in client.GetDeletedSecretsAsync()) remaining.Add(item.Name);
-    Check(active.Count == 0 && remaining.SequenceEqual(["other-secret"]), "Purged names disappear.");
+    Check(active.Count == 0 && remaining.Count == 0, "Purged names disappear.");
   }
 
   static async Task test_backup_restore_stable(SecretClient client)
   {
     var (first, second) = await Seed(client);
+    first.Properties.Tags["purpose"] = "backup-first";
+    second.Properties.Tags["purpose"] = "backup-second";
+    foreach (var original in new[] { first, second })
+      Check((await client.UpdateSecretPropertiesAsync(original.Properties)).GetRawResponse().Status == 200,
+          "Backup fixtures have distinct version tags.");
     var backup = await client.BackupSecretAsync("sample-secret");
     Check(backup.GetRawResponse().Status == 200 && backup.Value.Length > 0, "Backup returns opaque bytes.");
-    await (await client.StartDeleteSecretAsync("sample-secret")).WaitForCompletionAsync();
+    await (await client.StartDeleteSecretAsync("sample-secret")).WaitForCompletionAsync(
+        new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     Check((await client.PurgeDeletedSecretAsync("sample-secret")).Status == 204, "Purge returns 204.");
     Check((await client.RestoreSecretBackupAsync(backup.Value)).GetRawResponse().Status == 200, "Restore returns 200.");
     foreach (var original in new[] { first, second })
@@ -218,26 +280,37 @@ static partial class Tests
       Check(read.Value == original.Value && read.Properties.ContentType == original.Properties.ContentType
           && read.Properties.Tags["purpose"] == original.Properties.Tags["purpose"], "Restore preserves all version properties.");
     }
+    Check((await VersionSet(client, first.Name)).SetEquals([first.Properties.Version, second.Properties.Version]),
+        "Restore preserves the exact version set.");
   }
 
   static async Task test_dotnet_retries_transient_reads(SecretClient client, Product server, HttpClient http)
   {
-    await client.SetSecretAsync("sample-secret", "synthetic-retry");
-    await client.GetSecretAsync("sample-secret");
+    var original = (await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-retry")
+    { Properties = { ContentType = "text/plain", Tags = { ["purpose"] = "retry" } } })).Value;
+    await client.GetSecretAsync(original.Name);
     foreach (var status in new[] { 429, 503 })
     {
       var rule = await server.Fault(http, status, "/secrets/sample-secret");
       Requests.Clear();
       FaultResponses.Clear();
-      try { await client.GetSecretAsync("sample-secret"); throw new InvalidOperationException("Persistent fault succeeded."); }
-      catch (RequestFailedException error) { Check(error.Status == status, "The injected status reaches the client."); }
-      Check(Requests.Count(uri => uri.AbsolutePath == "/secrets/sample-secret") == 4,
-          "Each persistent fault causes the initial attempt and 3 retries.");
-      Check(FaultResponses.Count == 4 && FaultResponses.All(
-          response => response.Status == status && response.RetryAfter == "0" && !response.DisclosesValue),
-          "Every fault preserves the injected status and Retry-After without returning a secret value.");
-      await server.RemoveFault(http, rule);
-      Check((await client.GetSecretAsync("sample-secret")).Value.Value == "synthetic-retry", "Removing a fault preserves state.");
+      var pending = client.GetSecretAsync(original.Name,
+          cancellationToken: new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
+      try
+      {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (FaultResponses.Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        Check(FaultResponses.Count > 0 && FaultResponses[0].Status == status
+            && FaultResponses[0].RetryAfter == "1", "The pending call observes Retry-After: 1.");
+      }
+      finally { await server.RemoveFault(http, rule); }
+      var read = (await pending).Value;
+      Check(read.Value == original.Value && read.Properties.Version == original.Properties.Version
+          && read.Properties.ContentType == original.Properties.ContentType
+          && read.Properties.Tags["purpose"] == "retry", "The retry preserves values and properties.");
+      var versions = new List<string>();
+      await foreach (var item in client.GetPropertiesOfSecretVersionsAsync(original.Name)) versions.Add(item.Version);
+      Check(versions.SequenceEqual([original.Properties.Version]), "Retried GET creates no version.");
     }
 
   }
@@ -257,21 +330,26 @@ static partial class Tests
   static async Task test_dotnet_refuses_http_authentication(
       Product server, ClientSecretCredential credential, HttpClient http)
   {
+    using var probe = await http.GetAsync(server.HttpVault);
+    Check(probe.RequestMessage!.RequestUri!.Scheme == "http", "The negative subcase has a responding plain HTTP listener.");
     var httpOptions = new SecretClientOptions
     {
       DisableChallengeResourceVerification = true,
       Transport = new HttpClientTransport(http)
     };
     var httpClient = new SecretClient(
-        new Uri(server.Vault.Replace("https://", "http://")), credential, httpOptions);
+        new Uri(server.HttpVault), credential, httpOptions);
+    Responses.Clear();
     try
     {
       await httpClient.GetSecretAsync("absent-secret");
       throw new InvalidOperationException("The client authenticated over HTTP.");
     }
-    catch (RequestFailedException error)
+    catch (Exception error) when (error is RequestFailedException or InvalidOperationException
+        && error.Message != "The client authenticated over HTTP.")
     {
-      Check(error.Status == 0 || error.Status == 401, "HTTP authentication is refused client-side.");
+      Check(!Responses.Any(response => response.Uri.Scheme == "http" && response.Authenticated),
+          "No authenticated HTTP request reaches the plain listener.");
     }
   }
 }
@@ -279,10 +357,12 @@ static partial class Tests
 sealed class Product : IDisposable
 {
   readonly Process process;
-  readonly string state = Path.Combine(Path.GetTempPath(), $"key-vault-{Guid.NewGuid():N}");
+  readonly string state = Path.Combine(Environment.CurrentDirectory, "target", $"key-vault-{Guid.NewGuid():N}");
   internal string Vault { get; }
   internal string Portal { get; }
+  internal string HttpVault => Portal;
   internal string Root { get; }
+  internal string GrantPrincipal { get; set; } = Authority.Principal;
   internal string Binary => Environment.GetEnvironmentVariable("AZURE_DOUBLE_BIN") ?? "azure-double";
 
   internal Product()
@@ -319,15 +399,33 @@ sealed class Product : IDisposable
         ["displayName"] = "Synthetic Tenant",
         ["verifiedDomains"] = new JsonArray(new JsonObject { ["name"] = "synthetic.example", ["isDefault"] = true })
       },
+      ["users"] = new JsonArray(new JsonObject
+      {
+        ["id"] = Authority.User,
+        ["displayName"] = "Synthetic User",
+        ["accountEnabled"] = true,
+        ["userPrincipalName"] = "caller@synthetic.example"
+      }),
+      ["groups"] = new JsonArray(new JsonObject
+      {
+        ["id"] = Authority.Group,
+        ["displayName"] = "Synthetic Group",
+        ["securityEnabled"] = true,
+        ["mailEnabled"] = false,
+        ["groupTypes"] = new JsonArray(),
+        ["members@odata.bind"] = new JsonArray($"https://graph.microsoft.com/v1.0/users/{Authority.User}")
+      }),
       ["servicePrincipals"] = new JsonArray(
         new JsonObject
         {
-          ["id"] = Authority.Principal, ["appId"] = Authority.Application,
+          ["id"] = Authority.Principal,
+          ["appId"] = Authority.Application,
           ["displayName"] = "Synthetic Application"
         },
         new JsonObject
         {
-          ["id"] = Authority.ObserverPrincipal, ["appId"] = Authority.ObserverApplication,
+          ["id"] = Authority.ObserverPrincipal,
+          ["appId"] = Authority.ObserverApplication,
           ["displayName"] = "Synthetic Observer"
         })
     };
@@ -343,6 +441,7 @@ sealed class Product : IDisposable
       {
         [Authority.Principal] =
             new JsonArray("set", "get", "list", "delete", "recover", "purge", "backup", "restore"),
+        [Authority.User] = new JsonArray(),
         [Authority.ObserverPrincipal] =
             new JsonArray("set", "get", "list", "delete", "recover", "purge", "backup", "restore")
       }
@@ -361,7 +460,7 @@ sealed class Product : IDisposable
     {
       "fault", "set", "--name", name, "--host", "keyVault", "--method", "GET",
       "--path", path, "--status", status.ToString(), "--count", "1000",
-      "--retry-after", "0", "--body",
+      "--retry-after", "1", "--body",
       """{"error":{"code":"SyntheticFault","message":"Injected test fault."}}""",
       "--portal", Portal, "--output", "json"
     }) command.ArgumentList.Add(argument);
@@ -377,13 +476,17 @@ sealed class Product : IDisposable
   }
 
   internal async Task Permissions(HttpClient http, params string[] permissions)
+    => await ChangeConfiguration(http, document =>
+        document["grants"]![GrantPrincipal] = new JsonArray(
+            permissions.Select(permission => (JsonNode?)JsonValue.Create(permission)).ToArray()));
+
+  internal async Task ChangeConfiguration(HttpClient http, Action<JsonNode> change)
   {
     using var current = await http.GetAsync($"{Portal}api/management/key-vault/configuration");
     Tests.Check(current.IsSuccessStatusCode, "The test reads its vault configuration.");
     var record = JsonNode.Parse(await current.Content.ReadAsStringAsync())!;
     var document = record["document"]!.DeepClone();
-    document["grants"]![Authority.Principal] = new JsonArray(
-        permissions.Select(permission => (JsonNode?)JsonValue.Create(permission)).ToArray());
+    change(document);
     using var request = new HttpRequestMessage(HttpMethod.Put, $"{Portal}api/management/key-vault/configuration");
     request.Headers.TryAddWithoutValidation("If-Match", current.Headers.ETag!.ToString());
     request.Content = Json(new JsonObject { ["document"] = document });
