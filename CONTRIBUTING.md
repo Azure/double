@@ -56,7 +56,7 @@ The tests in the following table check the [certificate commands](docs/cli.md#ma
 |---|---|---|---|
 | [`certificate_env_curl`](crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
 | [`certificate_env_dotnet`](crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
-| [`trust_store`](crates/azure-double/tests/trust_store.rs) | `trust-store` | A Debian, Ubuntu, Fedora, or Azure Linux container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
+| [`trust_store`](crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
 
 Run the first two from the repository root:
 
