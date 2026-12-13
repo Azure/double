@@ -3,12 +3,14 @@
 //! read items in the example provider's store at once, race to create one shared item, and list
 //! the items through a management operation while they do, as clients of a service create a
 //! resource and read it back. Every item is kept, exactly one of the racing creates wins, and the
-//! item it created is the one everyone then reads.
+//! item it created is the one everyone then reads. A call held in the provider doesn't hold up a
+//! management operation.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Barrier};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -50,12 +52,7 @@ fn concurrent_creates_and_reads_keep_every_item_and_let_one_create_win() {
         .as_str()
         .expect("the portal has an origin")
         .to_owned();
-    let port = endpoints["resourceManager"]
-        .as_str()
-        .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
-        .and_then(|rest| rest.strip_suffix('/'))
-        .and_then(|port| port.parse().ok())
-        .expect("the Resource Manager origin is http://127.0.0.1:<port>/");
+    let port = resource_manager_port(endpoints);
 
     let start = Arc::new(Barrier::new(CLIENTS + 1));
     let clients: Vec<_> = (0..CLIENTS)
@@ -97,24 +94,107 @@ fn concurrent_creates_and_reads_keep_every_item_and_let_one_create_win() {
     assert_eq!(contested["value"], format!("from-{}", winners[0]));
 
     let listed = manage(&state, &portal, &["example", "item", "list"]);
-    let names: Vec<&str> = listed
+    assert_eq!(names(&listed).len(), CLIENTS * ITEMS_EACH + 1, "{listed}");
+}
+
+/// A management operation finishes while a provider call is held in `handle`, and the call answers
+/// only once the test releases it. The wait route holds the call until an item exists; the test
+/// sees the call start through a management list, checks that the call is still held, and then
+/// releases it with a management set.
+#[test]
+fn a_management_operation_finishes_while_a_provider_call_is_held() {
+    let state = Scratch::new("concurrent-held");
+    let server = Server::start(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--output",
+            "json",
+        ],
+    );
+    let endpoints = &server.ready["endpoints"];
+    let portal = endpoints["portal"]
+        .as_str()
+        .expect("the portal has an origin")
+        .to_owned();
+    let port = resource_manager_port(endpoints);
+
+    let held = thread::spawn(move || send_to(port, "POST", "/example/v1.0/stored/gate/wait", ""));
+    // The call is in `handle` once it has created its waiting item. Each look is a management
+    // operation that finishes while the call is held.
+    let started = (0..100).any(|_| {
+        let listed = manage(&state, &portal, &["example", "item", "list"]);
+        let started = names(&listed).contains(&"waiting-gate");
+        if !started {
+            thread::sleep(Duration::from_millis(50));
+        }
+        started
+    });
+    assert!(started, "the held call never started");
+    assert!(
+        !held.is_finished(),
+        "the held call answered before the test released it: {:?}",
+        held.join()
+    );
+
+    let opened = manage(
+        &state,
+        &portal,
+        &[
+            "example", "item", "set", "--name", "gate", "--value", "open",
+        ],
+    );
+    assert_eq!(opened["name"], "gate", "{opened}");
+    let (status, body) = held.join().expect("the held call finishes");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({ "name": "gate", "value": "open" }));
+}
+
+/// The names of the items in a management list.
+fn names(listed: &Value) -> Vec<&str> {
+    listed
         .as_array()
         .expect("the list is an array")
         .iter()
         .filter_map(|item| item["name"].as_str())
-        .collect();
-    assert_eq!(names.len(), CLIENTS * ITEMS_EACH + 1, "{listed}");
+        .collect()
+}
+
+/// The port of the plain-HTTP Resource Manager listener that `start` reported.
+fn resource_manager_port(endpoints: &Value) -> u16 {
+    endpoints["resourceManager"]
+        .as_str()
+        .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
+        .and_then(|rest| rest.strip_suffix('/'))
+        .and_then(|port| port.parse().ok())
+        .expect("the Resource Manager origin is http://127.0.0.1:<port>/")
 }
 
 /// Sends `method` to the item `name` with `body`, on a connection of its own, and returns the
 /// status code and the JSON body.
 fn send(port: u16, method: &str, name: &str, body: &str) -> (u16, Value) {
+    send_to(port, method, &format!("/example/v1.0/stored/{name}"), body)
+}
+
+/// Sends `method` to `path` with `body`, on a connection of its own, and returns the status code
+/// and the JSON body.
+fn send_to(port: u16, method: &str, path: &str, body: &str) -> (u16, Value) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
     stream
         .set_read_timeout(Some(HANG_LIMIT))
         .expect("the timeout is valid");
     let head = format!(
-        "{method} /example/v1.0/stored/{name} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

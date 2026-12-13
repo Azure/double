@@ -2,7 +2,11 @@
 //! read items in the store the management operations keep, the way a service's create and read
 //! requests change and read its data. Azure Double can run calls to them at the same time, so a
 //! test can see that concurrent creates and reads keep every item and that a create can't
-//! overwrite an item another create made first.
+//! overwrite an item another create made first. The `/example/v1.0/stored/{name}/wait` route
+//! holds a call until an item exists, so a test can see what runs while a call is held.
+
+use std::thread;
+use std::time::Duration;
 
 use azure_double_provider::http::Method;
 use azure_double_provider::http::StatusCode;
@@ -20,13 +24,22 @@ pub(crate) const CREATE: &str = "stored-create";
 /// The route that reads an item.
 pub(crate) const READ: &str = "stored-read";
 
-/// The path both routes share.
+/// The route that waits for an item to exist.
+pub(crate) const WAIT: &str = "stored-wait";
+
+/// The path the create and read routes share.
 const PATH: &str = "/example/v1.0/stored/{name}";
+
+/// How long the wait route waits between looks for its item.
+const WAIT_STEP: Duration = Duration::from_millis(10);
+
+/// How many times the wait route looks for its item, 10 seconds in all, before it answers `504`.
+const WAIT_LOOKS: u32 = 1000;
 
 /// The routes, on Resource Manager, that create and read items in the store the management
 /// operations keep, so a test can send calls that change and read the provider's data at the same
 /// time.
-pub(crate) fn routes() -> [Route; 2] {
+pub(crate) fn routes() -> [Route; 3] {
     [
         Route {
             id: CREATE,
@@ -39,6 +52,12 @@ pub(crate) fn routes() -> [Route; 2] {
             host: Host::ResourceManager,
             method: Method::GET,
             path: PATH,
+        },
+        Route {
+            id: WAIT,
+            host: Host::ResourceManager,
+            method: Method::POST,
+            path: "/example/v1.0/stored/{name}/wait",
         },
     ]
 }
@@ -79,6 +98,39 @@ pub(crate) fn read(items: &Store<String>, call: &Call<'_>) -> Response {
             &format!("Item '{name}' doesn't exist."),
         ),
     }
+}
+
+/// Creates the item `waiting-<name>`, then holds the call until the item named in the path
+/// exists: `200` with that item, or `504` after [`WAIT_LOOKS`] looks. A test holds a call in the
+/// provider this way, sees from the first item that the call has started, and releases it by
+/// creating the second, so it can check what else runs while a call is held.
+pub(crate) fn wait(items: &Store<String>, call: &Call<'_>) -> Response {
+    let name = name(call);
+    let waiting = format!("waiting-{name}");
+    if !valid_name(name) || !valid_name(&waiting) {
+        return invalid(name);
+    }
+    if items
+        .put(&waiting, String::new(), Precondition::Absent)
+        .is_err()
+    {
+        return error(
+            StatusCode::CONFLICT,
+            "Conflict",
+            &format!("Item '{waiting}' exists already."),
+        );
+    }
+    for _ in 0..WAIT_LOOKS {
+        if let Some(found) = items.get(name) {
+            return item(StatusCode::OK, name, &found.value, found.version);
+        }
+        thread::sleep(WAIT_STEP);
+    }
+    error(
+        StatusCode::GATEWAY_TIMEOUT,
+        "Timeout",
+        &format!("Item '{name}' didn't appear."),
+    )
 }
 
 fn name<'c>(call: &'c Call<'_>) -> &'c str {
