@@ -1,0 +1,160 @@
+{
+  "data_version": 2,
+  "fixture_note": "Written by hand from the examples in the coverage format document (the SetSecret row, partial, and the Vaults_CreateOrUpdate row, none). Operation names, methods, paths and package names are the document's; API versions, digests, the invented example rows and every other value are illustrative and describe no real build.",
+  "provider": "example-secrets",
+  "title": "Example Secrets (illustrative)",
+  "inventory": { "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "sources": [{ "id": "spec", "url": "https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d" }] },
+  "product": { "identity": "example-build-0" },
+  "rows": [
+    {
+      "kind": "operation",
+      "service": "example-secrets",
+      "plane": "data",
+      "operation_id": "SetSecret",
+      "method": "PUT",
+      "path": "/secrets/{secret-name}",
+      "name": "Set a secret",
+      "concept": "Service surfaces",
+      "surface": "data-plane",
+      "anchor": "example-secrets-data-setsecret",
+      "target": {
+        "api_versions": ["7.5", "7.6"],
+        "sdks": [
+          { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" },
+          { "ecosystem": "python", "package": "azure-keyvault-secrets", "release": "4.12.0" }
+        ],
+        "source": "https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d"
+      },
+      "scope": { "disposition": "emulate", "reason": "" },
+      "cells": [
+        {
+          "api_version": "7.6",
+          "built": { "icon": "full", "level": "implemented", "reason": "The packaged build declares and answers the route." },
+          "verified": [
+            {
+              "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" },
+              "icon": "partial",
+              "level": "released-client passed",
+              "assertion": "set-secret-returns-created-version",
+              "case": "secret-version-lifecycle",
+              "result": "passed",
+              "exception": "The case disables challenge-resource verification, so it cannot earn a full result.",
+              "test": "tests/acceptance/secrets/run.py::test_set_secret",
+              "product_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "source": "https://github.com/Azure/azure-sdk-for-net/tree/254a1b693af968afee40958e77d0762b44a1b13c/sdk/keyvault"
+            },
+            {
+              "sdk": { "ecosystem": "python", "package": "azure-keyvault-secrets", "release": "4.12.0" },
+              "icon": "partial",
+              "level": "undetermined",
+              "reason": "No named assertion is recorded for this API and SDK pair."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "operation",
+      "service": "example-secrets",
+      "plane": "control",
+      "operation_id": "Vaults_CreateOrUpdate",
+      "method": "PUT",
+      "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+      "name": "Create or update a vault",
+      "concept": "Service surfaces",
+      "surface": "control-plane",
+      "anchor": "example-secrets-control-vaults-createorupdate",
+      "target": {
+        "api_versions": ["2024-11-01"],
+        "sdks": [{ "ecosystem": "dotnet", "package": "Azure.ResourceManager.KeyVault", "release": "1.5.0" }],
+        "source": "https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d"
+      },
+      "scope": { "disposition": "not-emulated", "reason": "Known and outside the secrets unit; the separate vaults provider documents it." },
+      "cells": [
+        {
+          "api_version": "2024-11-01",
+          "built": { "icon": "none", "level": "inventoried", "reason": "Known and not implemented for this unit." },
+          "verified": [
+            { "sdk": { "ecosystem": "dotnet", "package": "Azure.ResourceManager.KeyVault", "release": "1.5.0" }, "icon": "none", "level": "inventoried", "reason": "Not implemented here, so nothing is verified." }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "operation",
+      "service": "example-secrets",
+      "plane": "data",
+      "operation_id": "ExampleGet",
+      "method": "GET",
+      "path": "/examples/{name}",
+      "name": "Get an example (invented row)",
+      "concept": "Service surfaces",
+      "surface": "data-plane",
+      "anchor": "example-secrets-data-exampleget",
+      "target": {
+        "api_versions": ["7.6"],
+        "sdks": [{ "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" }],
+        "source": "https://example.test/spec/ExampleGet"
+      },
+      "scope": { "disposition": "emulate", "reason": "" },
+      "cells": [
+        {
+          "api_version": "7.6",
+          "built": { "icon": "full", "level": "implemented", "reason": "The packaged build declares and answers the route." },
+          "verified": [
+            {
+              "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" },
+              "icon": "full",
+              "level": "released-client passed",
+              "assertion": "get-example-returns-body",
+              "case": "example-lifecycle",
+              "result": "passed",
+              "test": "tests/acceptance/examples/run.py::test_get",
+              "product_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "source": "https://example.test/evidence/example-get"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "capability",
+      "service": "example-secrets",
+      "namespace": "Microsoft.Example",
+      "key": "soft-delete-retention",
+      "name": "Soft-delete retention window (invented row)",
+      "concept": "Service surfaces",
+      "surface": "cross-cutting",
+      "anchor": "example-secrets-capability-soft-delete-retention",
+      "target": {
+        "api_versions": [],
+        "version_independent": { "reason": "The retention window does not depend on the API version." },
+        "sdks": [],
+        "source": "https://example.test/learn/soft-delete"
+      },
+      "scope": { "disposition": "emulate", "reason": "" },
+      "cells": [
+        {
+          "api_version": null,
+          "built": { "icon": "partial", "level": "implemented", "reason": "The window is stored but not enforced." },
+          "verified": [
+            { "sdk": null, "icon": "partial", "level": "disputed", "reason": "Two sources disagree about the default window.", "case": "retention-window", "result": "failed" }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "capability",
+      "service": "example-secrets",
+      "namespace": "Microsoft.Example",
+      "key": "private-endpoint-resolution",
+      "name": "Private endpoint name resolution (invented row)",
+      "concept": "Shared platform",
+      "surface": "side-effect",
+      "anchor": "example-secrets-capability-private-endpoint-resolution",
+      "target": { "api_versions": [], "sdks": [], "source": "https://example.test/learn/private-endpoints" },
+      "scope": { "disposition": "not-emulated", "reason": "No run has set this concern up yet." },
+      "cells": []
+    }
+  ]
+}

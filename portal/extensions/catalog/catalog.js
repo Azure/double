@@ -5,6 +5,8 @@
 // its own service; the rest of the portal never depends on any of this.
 
 import { STATES, SURFACES, acceptanceSummary, countRows, emptyGroupText, latestOption, selectRows, skippedSentence, validateCatalog, versionOptions } from "./model.js";
+import { readCoverageV2 } from "./coverage-v2.js";
+import { coveragePanel } from "./coverage-view.js";
 
 const DATA = new URL("./data/", import.meta.url);
 const STYLES = new URL("./catalog.css", import.meta.url);
@@ -101,6 +103,7 @@ export function mount(root, context) {
       return h("div", props, h("h3", {}, entry.title),
         h("fluent-message-bar", { intent: "error", role: "alert" }, `The records for ${entry.title} could not be read. ${state.error}`));
     }
+    if (state.v2) return coveragePanel({ h, uniqueId, hint }, entry, state.v2, panelProps);
     const rows = selectRows(state.catalog, option);
     const otherRows = state.catalog.entries.filter((row) => !rows.includes(row));
     const counts = countRows(rows);
@@ -173,7 +176,7 @@ export function mount(root, context) {
       });
       selectInitial = () => { dropdown.value = option.key; };
       controls.push(h("div", { class: "cat-controls" }, h("span", { class: "cat-label" }, "API or SDK version"), versionHint.toggle, dropdown, versionHint.note));
-    } else {
+    } else if (!Object.values(data.services).some((state) => state.v2)) {
       controls.push(h("p", { class: "cat-scope" }, "No versions are recorded yet, so every record is shown."));
     }
     body.replaceChildren(
@@ -195,6 +198,7 @@ export function mount(root, context) {
     for (const entry of entries.filter((item) => typeof item.file === "string")) {
       try {
         if (!(entry.id in records)) throw new Error("The bundle has no record for this service.");
+        if (records[entry.id]?.data_version === 2) { services[entry.id] = { v2: readCoverageV2(records[entry.id]) }; continue; }
         const { catalog, skipped } = validateCatalog(records[entry.id]);
         services[entry.id] = { catalog, skipped };
       } catch (error) {

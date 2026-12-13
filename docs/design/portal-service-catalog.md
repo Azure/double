@@ -155,3 +155,35 @@ tested ones.
   The existing table layouts read exactly as before.
 
 Screenshots: `docs/images/portal-catalog-key-vault-{light,dark}-1280.png`, from that pinned excerpt.
+
+## Version 2 coverage records (reader behind the existing readers)
+
+`portal/extensions/catalog/coverage-v2.js` reads the version 2 coverage format (`data_version: 2`, one record per
+provider with rows, each row carrying a target, a scope decision and cells per API release). It is a separate
+reader with its own view (`coverage-view.js`). Nothing in the build produces such a record yet, so no published
+output changes: a bundle record that carries `data_version: 2` is drawn by the new view, and every other record is
+read exactly as before. A version 1 file is refused by the new reader and a version 2 file is refused by the version 1
+readers, so neither reads the other.
+
+What it shows for the chosen API version and SDK, as three separate columns: **Target** (known, with its pinned source
+and why a row is not tied to a release), **Built** (icon, level, reason, and the scope decision) and **Verified**
+(one line per SDK pair: icon, evidence level, the exception that kept it from full, and a link to details).
+Icons are `full`, `none` and `partial`, each with a visible word, a glyph that is hidden from assistive technology
+and an accessible name that says which row, SDK and API release it is for. Each icon links to the details section for
+its row; details name every missing item as "Not recorded". The portal never works out an icon or level.
+
+Fixture: `tests/fixtures/provider-record-v2.json`, written by hand from the format document's own examples (the SetSecret
+row, partial, and the Vaults_CreateOrUpdate row, none). Every other value is illustrative.
+
+Screenshots: `docs/images/portal-catalog-coverage-v2-{light,dark}-1280.png` and
+`docs/images/portal-catalog-coverage-v2-details-{light,dark}-1280.png`.
+
+### Choices made where the format is silent
+
+1. Record field names (the format names concepts, not fields): `rows[]`, `target`, `scope`, `cells[]` with `built` and `verified[]`.
+2. Icons are recorded per cell and per SDK line, not computed; a cell with no icon leaves the row out.
+3. A row with no cell for the chosen API version shows a Partial missing-evidence icon, not nothing.
+4. The two version schemes (dates and dotted numbers) are ordered separately; the scheme most rows use comes first.
+5. API and SDK are two selects inside a version 2 service panel; the global selector still drives version 1 services.
+6. No counts of icons are shown, to avoid a roll-up above the cell.
+7. A row with an unknown surface stays visible under "Not yet placed in a surface".

@@ -81,6 +81,21 @@ const openKeyVault = async (scheme) => {
 };
 
 try {
+  // The version 2 view, from the hand-written fixture the tests read: the three columns, and the
+  // details an icon links to.
+  const v2 = JSON.parse(await readFile(new URL("../tests/fixtures/provider-record-v2.json", import.meta.url), "utf8"));
+  const v2Bundle = { schema: 1, index: { schema: 1, services: [{ id: "example-secrets", title: "Example Secrets (illustrative)", file: "example-secrets.json" }] }, records: { "example-secrets": v2 } };
+  for (const scheme of ["light", "dark"]) {
+    const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), scheme, reducedMotion: "reduce", width: 1280, height: 900,
+      routes: { "GET /extensions/catalog/data/all.json": () => [200, v2Bundle] } });
+    await page.locator("[data-extension-slot='catalog/catalog'] fluent-button").click();
+    await page.waitForFunction(() => document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog?.open === true);
+    await page.locator(".cat2 tr[data-id]").first().waitFor();
+    await shoot(page, `portal-catalog-coverage-v2-${scheme}-1280`, [".cat2 .cat-label:not(.cat2-gap)", ".cat2-gap", ".cat2-legend", ".cat2 section[data-surface='data-plane'] thead th:nth-child(2)", ".cat2 tr[data-id$='SetSecret'] .cat2-built .cat2-icon", ".cat2 tr[data-id$='SetSecret'] .cat2-verified .cat2-icon"]);
+    await page.evaluate(() => document.querySelectorAll("body > div[popover]").forEach((marker) => marker.remove()));
+    await page.locator(".cat2 tr[data-id$='SetSecret'] .cat2-verified a.cat2-icon").first().click();
+    await shoot(page, `portal-catalog-coverage-v2-details-${scheme}-1280`, [".cat2-detail[open] summary", ".cat2-detail[open] .cat2-evidence"]);
+  }
   for (const scheme of ["light", "dark"]) {
     const vault = await openKeyVault(scheme);
     await shoot(vault, `portal-catalog-key-vault-${scheme}-1280`, ["[data-extension-slot='catalog/catalog'] fluent-button", ".cat-version", ".cat-count", ".cat-acceptance", ".cat-service section[data-surface] h4"]);
