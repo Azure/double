@@ -6,8 +6,9 @@ Azure Double runs local fakes of Azure services on one machine, so an applicatio
 
 You need:
 
-- A Linux machine on x86-64 to run Azure Double. Every listener accepts connections only from programs on that machine.
+- An Azure Linux 4 machine on x86-64 to run Azure Double. Every listener accepts connections only from programs on that machine.
 - The Rust toolchain on the machine that builds the release, as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes.
+- The .NET 10 SDK if you build and run .NET clients.
 - [curl](https://curl.se/) for the requests in this guide, and the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux) to register Azure Double as a cloud.
 
 In the runs shown here, Azure Double runs as an account named `dev`, whose home directory is `/home/dev`.
