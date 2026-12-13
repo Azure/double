@@ -262,6 +262,52 @@ fn a_providers_own_client_over_plain_http_trusts_nothing() {
     assert_eq!(outside.answered(), 0);
 }
 
+/// The provider's own client reaches only this machine: it connects to `localhost`, a name under
+/// it, or a loopback address, and refuses any other host without resolving it.
+#[test]
+fn a_providers_own_client_refuses_a_host_that_isnt_local_without_resolving_it() {
+    let state = Scratch::new("trust-local-only");
+    let server = Server::start(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--output",
+            "json",
+        ],
+    );
+    let resource_manager = server.ready["endpoints"]["resourceManager"]
+        .as_str()
+        .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
+        .and_then(|rest| rest.strip_suffix('/'))
+        .and_then(|port| port.parse().ok())
+        .expect("the Resource Manager endpoint is http://127.0.0.1:<port>/");
+    for url in [
+        "http://example.invalid:1/keys",
+        "http://192.0.2.1:1/keys",
+        "https://example.invalid/keys",
+    ] {
+        let (status, body) = plain_get(resource_manager, &own_client_path(url));
+        assert_eq!(status, 502, "{body}");
+        assert_eq!(
+            body,
+            format!(
+                "can't read {url}: its host isn't localhost, a name under localhost, or a \
+                 loopback address"
+            )
+        );
+    }
+}
+
 /// Sends one plain-HTTP `GET` and returns the status code and the body.
 fn plain_get(port: u16, path: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
