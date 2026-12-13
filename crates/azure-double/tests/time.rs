@@ -284,7 +284,10 @@ fn an_instant_finer_than_a_millisecond_is_refused() {
         String::from_utf8_lossy(&output.stdout)
     );
     let shown = server.run_json(&["time", "show"]);
-    assert_eq!(shown["instant"], stopped["instant"], "the clock is unchanged");
+    assert_eq!(
+        shown["instant"], stopped["instant"],
+        "the clock is unchanged"
+    );
     assert_eq!(shown["etag"], stopped["etag"]);
 
     for (instant, set) in [
