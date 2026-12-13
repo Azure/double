@@ -18,8 +18,13 @@ pub(super) enum Authentication {
     Authenticated,
     /// A registered confidential client presented no credential.
     Missing,
-    /// The client isn't registered, or its credential didn't verify.
+    /// The client isn't registered, its secret didn't verify, or its assertion has a defect the
+    /// error code reference gives no number of its own.
     Refused,
+    /// No registered certificate that the assertion names verifies its signature.
+    UnverifiedSignature,
+    /// The assertion's `sub` differs from its `iss`.
+    SubjectMismatchesIssuer,
 }
 
 impl Authentication {
@@ -38,6 +43,18 @@ impl Authentication {
                 "The client credential is invalid.",
                 now,
             )),
+            Self::UnverifiedSignature => Some(coded_error(
+                "invalid_client",
+                "Client assertion failed signature validation.",
+                &[700_027],
+                now,
+            )),
+            Self::SubjectMismatchesIssuer => Some(coded_error(
+                "invalid_client",
+                "Subject mismatches Issuer claim in the client assertion.",
+                &[50_048],
+                now,
+            )),
         }
     }
 }
@@ -52,9 +69,10 @@ pub(super) fn authenticate(
     let Some(app) = tenant.application_by_app_id(client) else {
         return Ok(Authentication::Refused);
     };
-    let verified = if fields.contains_key("client_assertion") {
-        verify(tenant, fields, call, now)
-    } else if fields.contains_key("client_secret") {
+    if fields.contains_key("client_assertion") {
+        return Ok(verify(tenant, fields, call, now));
+    }
+    let verified = if fields.contains_key("client_secret") {
         tenant.verify_client_secret(
             client,
             value(fields, "client_secret"),
@@ -78,21 +96,23 @@ pub(super) fn authenticate(
     })
 }
 
+/// Verifies a client assertion's signature, then its claims. RFC 7523 section 3 requires `exp`
+/// and makes `nbf` optional; MSAL for Python 1.39.0 sends no `nbf`.
 fn verify(
     tenant: &impl TenantRead,
     fields: &HashMap<String, String>,
     call: &Call<'_>,
     now: u64,
-) -> bool {
+) -> Authentication {
     if value(fields, "client_assertion_type")
         != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
     {
-        return false;
+        return Authentication::Refused;
     }
     let assertion = value(fields, "client_assertion");
     let parts: Vec<_> = assertion.split('.').collect();
     if parts.len() != 3 {
-        return false;
+        return Authentication::Refused;
     }
     let decode = |part| {
         URL_SAFE_NO_PAD
@@ -105,11 +125,11 @@ fn verify(
         decode(parts[1]),
         URL_SAFE_NO_PAD.decode(parts[2]),
     ) else {
-        return false;
+        return Authentication::Refused;
     };
     let client = value(fields, "client_id");
     let Some(origin) = call.origins.get(Host::Authority) else {
-        return false;
+        return Authentication::Refused;
     };
     // The certificate-credentials page names the token endpoint as the audience, and MSAL.NET
     // signs the endpoint it called. A listener bound at `127.0.0.1` is also called as `localhost`,
@@ -144,19 +164,10 @@ fn verify(
     let algorithm: &'static dyn signature::VerificationAlgorithm = match header["alg"].as_str() {
         Some("PS256") if header.get("x5t#S256").is_some() => &signature::RSA_PSS_2048_8192_SHA256,
         Some("RS256") if header.get("x5t").is_some() => &signature::RSA_PKCS1_2048_8192_SHA256,
-        _ => return false,
+        _ => return Authentication::Refused,
     };
-    if claims["iss"] != client
-        || claims["sub"] != client
-        || !audience(&claims["aud"])
-        || claims["jti"].as_str().is_none_or(str::is_empty)
-        || numeric_date(&claims["nbf"]).is_none_or(|nbf| nbf > now)
-        || numeric_date(&claims["exp"]).is_none_or(|exp| exp <= now)
-    {
-        return false;
-    }
     let input = format!("{}.{}", parts[0], parts[1]);
-    tenant.key_credentials(client).iter().any(|credential| {
+    let signed = tenant.key_credentials(client).iter().any(|credential| {
         credential.usage == "Verify"
             && identifies(&header, &credential.der)
             && public_key(&credential.der).is_some_and(|key| {
@@ -164,7 +175,24 @@ fn verify(
                     .verify(input.as_bytes(), &signature)
                     .is_ok()
             })
-    })
+    });
+    if !signed {
+        return Authentication::UnverifiedSignature;
+    }
+    if claims["sub"] != claims["iss"] {
+        return Authentication::SubjectMismatchesIssuer;
+    }
+    if claims["iss"] != client
+        || !audience(&claims["aud"])
+        || claims["jti"].as_str().is_none_or(str::is_empty)
+        || claims
+            .get("nbf")
+            .is_some_and(|nbf| numeric_date(nbf).is_none_or(|nbf| nbf > now))
+        || numeric_date(&claims["exp"]).is_none_or(|exp| exp <= now)
+    {
+        return Authentication::Refused;
+    }
+    Authentication::Authenticated
 }
 
 /// Whether every certificate thumbprint in the assertion header names this certificate.
@@ -182,8 +210,15 @@ fn identifies(header: &Value, certificate: &[u8]) -> bool {
     })
 }
 
-/// A `NumericDate` claim. MSAL.NET 4.90 writes `nbf` and `exp` as strings of digits, and later
-/// versions write JSON numbers.
+/// A `NumericDate` claim in whole seconds. MSAL.NET 4.90 writes `nbf` and `exp` as strings of
+/// digits, later versions write JSON integers, and MSAL for Python 1.39.0 writes the fractional
+/// seconds of `time.time()`, which RFC 7519 section 2 allows. A fraction counts as the second it
+/// falls in.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the floored value is checked to be in u64's range first"
+)]
 fn numeric_date(claim: &Value) -> Option<u64> {
     match claim {
         Value::String(text)
@@ -191,7 +226,13 @@ fn numeric_date(claim: &Value) -> Option<u64> {
         {
             text.parse().ok()
         }
-        claim => claim.as_u64(),
+        Value::Number(number) => number.as_u64().or_else(|| {
+            number
+                .as_f64()
+                .filter(|seconds| (0.0..18_446_744_073_709_551_616.0).contains(seconds))
+                .map(|seconds| seconds.floor() as u64)
+        }),
+        _ => None,
     }
 }
 
@@ -331,6 +372,16 @@ mod tests {
         assert_eq!(numeric_date(&json!("1700000000")), Some(1_700_000_000));
     }
 
+    /// MSAL for Python 1.39.0 writes `time.time()` floats, which count in whole seconds.
+    #[test]
+    fn fractional_numeric_dates_count_in_whole_seconds() {
+        assert_eq!(
+            numeric_date(&json!(1_700_000_000.999_9)),
+            Some(1_700_000_000)
+        );
+        assert_eq!(numeric_date(&json!(0.5)), Some(0));
+    }
+
     #[test]
     fn other_values_are_not_numeric_dates() {
         for claim in [
@@ -341,7 +392,8 @@ mod tests {
             json!("1.5"),
             json!("99999999999999999999999"),
             json!(-1),
-            json!(1.5),
+            json!(-0.5),
+            json!(1e23),
             Value::Null,
         ] {
             assert_eq!(numeric_date(&claim), None, "{claim}");

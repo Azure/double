@@ -837,23 +837,7 @@ fn tenant_independent_metadata_validates_each_tenants_tokens() {
 fn client_assertions_name_the_token_endpoint_the_client_called() {
     let server = Server::start();
     let key = CertificateKey::generate();
-    let path = format!("/api/management/tenants/{TENANT}/applications/{CLIENT}");
-    let read = send(&server.portal, "GET", &path, "", &[]);
-    assert_eq!(read.status, 200);
-    let mut application = read.json()["document"].clone();
-    application["keyCredentials"] = json!([{"keyId":"12121212-1212-4212-8212-121212121212",
-        "type":"AsymmetricX509Cert","usage":"Verify","key":STANDARD.encode(&key.certificate)}]);
-    let update = send(
-        &server.portal,
-        "PUT",
-        &path,
-        &json!({"resource":application}).to_string(),
-        &[(
-            "If-Match",
-            read.header("etag").expect("application version"),
-        )],
-    );
-    assert_eq!(update.status, 200, "{}", update.body);
+    register_certificate(&server, &key);
 
     let bound = server
         .authority
@@ -914,4 +898,144 @@ fn client_assertions_name_the_token_endpoint_the_client_called() {
         assert_eq!(body["error"], "invalid_client");
         no_tokens(&body);
     }
+}
+
+/// MSAL for Python 1.39.0 signs a PS256 assertion with `x5c` and `x5t#S256` headers, `iat` and
+/// `exp` in fractional seconds from `time.time()`, and no `nbf`
+/// (`JwtAssertionCreator.create_normal_assertion` in `msal/oauth2cli/assertion.py`). RFC 7523
+/// section 3 requires `exp` and makes `nbf` optional, and RFC 7519 section 2 allows a
+/// `NumericDate` that isn't an integer.
+#[test]
+fn an_assertion_without_nbf_and_with_fractional_dates_authenticates_until_it_expires() {
+    let server = Server::start();
+    let key = CertificateKey::generate();
+    register_certificate(&server, &key);
+    let now = azure_double_ambient::SystemClock::new()
+        .now()
+        .system
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("epoch")
+        .as_secs_f64();
+    let audience = format!("{}{TENANT}/oauth2/v2.0/token", server.authority);
+    let claims = |exp: f64| json!({"aud":audience,"iss":CLIENT,"sub":CLIENT,"exp":exp,"iat":now,"jti":random()});
+    let token = |claims: &Value| {
+        present(
+            &server,
+            &key.signed(
+                &json!({"typ":"JWT","alg":"PS256","x5c":[STANDARD.encode(&key.certificate)],
+                    "x5t#S256":key.thumbprint()}),
+                claims,
+            ),
+        )
+    };
+
+    let answer = token(&claims(now + 600.0));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let discovery = server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration"));
+    let issued = server.signed(
+        answer.json()["access_token"].as_str().expect("access"),
+        &discovery,
+    );
+    assert_eq!(issued["aud"], RESOURCE);
+    assert_eq!(issued["azp"], CLIENT);
+
+    let mut early = claims(now + 600.0);
+    early["nbf"] = json!(now + 300.5);
+    for refused in [claims(now - 0.5), early] {
+        let answer = token(&refused);
+        assert_eq!(answer.status, 401, "{refused}: {}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "invalid_client");
+        no_tokens(&body);
+    }
+}
+
+/// The error code reference describes AADSTS700027 as "Client assertion failed signature
+/// validation." and AADSTS50048 as "Subject mismatches Issuer claim in the client assertion."
+#[test]
+fn signature_and_subject_defects_in_an_assertion_carry_their_documented_codes() {
+    let server = Server::start();
+    let key = CertificateKey::generate();
+    register_certificate(&server, &key);
+    let unregistered = CertificateKey::generate();
+    let now = azure_double_ambient::SystemClock::new()
+        .now()
+        .system
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("epoch")
+        .as_secs();
+    let audience = format!("{}{TENANT}/oauth2/v2.0/token", server.authority);
+    let claims = |subject: &str| {
+        json!({"aud":audience,"iss":CLIENT,"sub":subject,"jti":random(),
+            "nbf":now - 5,"exp":now + 300})
+    };
+    let registered = json!({"alg":"PS256","typ":"JWT","x5t#S256":key.thumbprint()});
+    for (defect, assertion, code) in [
+        (
+            "signed by another key",
+            unregistered.signed(&registered, &claims(CLIENT)),
+            700_027,
+        ),
+        (
+            "names an unregistered certificate",
+            unregistered.assertion(CLIENT, &audience),
+            700_027,
+        ),
+        (
+            "names another subject",
+            key.signed(&registered, &claims(CLIENT_SP)),
+            50_048,
+        ),
+    ] {
+        let answer = present(&server, &assertion);
+        assert_eq!(answer.status, 401, "{defect}: {}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "invalid_client", "{defect}");
+        assert_eq!(body["error_codes"], json!([code]), "{defect}");
+        no_tokens(&body);
+    }
+    let answer = present(&server, &key.signed(&registered, &claims(CLIENT)));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+}
+
+/// A client credentials request for `api://synthetic/.default` that authenticates with
+/// `assertion`.
+fn present(server: &Server, assertion: &str) -> Answer {
+    send(
+        &server.authority,
+        "POST",
+        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", CLIENT),
+            ("scope", "api://synthetic/.default"),
+            (
+                "client_assertion_type",
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ),
+            ("client_assertion", assertion),
+        ]),
+        &[],
+    )
+}
+
+/// Registers `key`'s certificate as the client's only key credential.
+fn register_certificate(server: &Server, key: &CertificateKey) {
+    let path = format!("/api/management/tenants/{TENANT}/applications/{CLIENT}");
+    let read = send(&server.portal, "GET", &path, "", &[]);
+    assert_eq!(read.status, 200);
+    let mut application = read.json()["document"].clone();
+    application["keyCredentials"] = json!([{"keyId":"12121212-1212-4212-8212-121212121212",
+        "type":"AsymmetricX509Cert","usage":"Verify","key":STANDARD.encode(&key.certificate)}]);
+    let update = send(
+        &server.portal,
+        "PUT",
+        &path,
+        &json!({"resource":application}).to_string(),
+        &[(
+            "If-Match",
+            read.header("etag").expect("application version"),
+        )],
+    );
+    assert_eq!(update.status, 200, "{}", update.body);
 }
