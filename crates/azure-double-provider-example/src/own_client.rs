@@ -2,14 +2,15 @@
 //! the provider's own HTTP client, as a provider reads the signing keys of an issuer that an
 //! override names, such as a test issuer outside Azure Double, which [`Origins::fetch`] doesn't
 //! reach. Over HTTPS the client uses [`Origins::tls_client_config`], so it trusts what Azure
-//! Double trusts, with no setting of its own. It connects only to this machine's loopback
-//! addresses.
+//! Double trusts, with no setting of its own. It connects only to this machine: to `localhost`, a
+//! name under it, or a loopback address, which it maps to loopback addresses itself. It refuses
+//! any other host without asking a resolver.
 //!
 //! [`Origins::fetch`]: azure_double_provider::Origins::fetch
 //! [`Origins::tls_client_config`]: azure_double_provider::Origins::tls_client_config
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 use azure_double_provider::http::header::{CONTENT_TYPE, HeaderValue};
@@ -63,7 +64,15 @@ fn get(call: &Call<'_>, url: &str) -> Result<(StatusCode, Vec<u8>), String> {
         .rsplit_once(':')
         .and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)))
         .unwrap_or((authority, if https { 443 } else { 80 }));
-    // The TLS client comes first, so a client that trusts nothing never connects.
+    let host = host
+        .strip_prefix('[')
+        .and_then(|bracketed| bracketed.strip_suffix(']'))
+        .unwrap_or(host);
+    // The host decides the addresses before anything else, and no resolver is asked.
+    let addresses = local_addresses(host, port).ok_or_else(|| {
+        failed(&"its host isn't localhost, a name under localhost, or a loopback address")
+    })?;
+    // The TLS client comes next, so a client that trusts nothing never connects.
     let tls = if https {
         let config = call
             .origins
@@ -74,12 +83,9 @@ fn get(call: &Call<'_>, url: &str) -> Result<(StatusCode, Vec<u8>), String> {
     } else {
         None
     };
-    let mut addresses = (host, port)
-        .to_socket_addrs()
-        .map_err(|error| failed(&error))?
-        .filter(|address| address.ip().is_loopback());
     let socket = addresses
-        .find_map(|address| TcpStream::connect_timeout(&address, TIMEOUT).ok())
+        .iter()
+        .find_map(|address| TcpStream::connect_timeout(address, TIMEOUT).ok())
         .ok_or_else(|| failed(&"nothing answers at a loopback address"))?;
     socket
         .set_read_timeout(Some(TIMEOUT))
@@ -102,6 +108,24 @@ fn get(call: &Call<'_>, url: &str) -> Result<(StatusCode, Vec<u8>), String> {
         .and_then(|code| StatusCode::from_u16(code).ok())
         .ok_or_else(|| failed(&"the response has no status"))?;
     Ok((status, received[end + 4..].to_vec()))
+}
+
+/// The loopback addresses for `host`: the address itself for a loopback IP address, and both
+/// loopback addresses for `localhost` or a name under it, which resolve only to this machine
+/// (RFC 6761, section 6.3). `None` for any other host.
+fn local_addresses(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    if let Ok(address) = host.parse::<IpAddr>() {
+        return address
+            .is_loopback()
+            .then(|| vec![SocketAddr::new(address, port)]);
+    }
+    let name = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    (name == "localhost" || name.ends_with(".localhost")).then(|| {
+        vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
+        ]
+    })
 }
 
 /// Sends `head` and reads until the server closes the connection.
