@@ -1,9 +1,12 @@
 //! The released client's discovery and API-version negotiation.
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
 use azure_double_provider::{Bytes, Call, Host, Response};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 pub(crate) fn json_response(status: StatusCode, body: &Value) -> Response {
     let mut response = Response::new(Bytes::from(body.to_string()));
@@ -58,10 +61,68 @@ pub(crate) fn query<'a>(call: &'a Call<'_>, name: &str) -> Option<&'a str> {
     })
 }
 
+pub(crate) fn decoded_query(call: &Call<'_>, name: &str) -> Result<Option<String>, Response> {
+    query(call, name)
+        .map(|value| {
+            percent_encoding::percent_decode_str(&value.replace('+', " "))
+                .decode_utf8()
+                .map(std::borrow::Cow::into_owned)
+                .map_err(|_invalid| {
+                    error(
+                        StatusCode::BAD_REQUEST,
+                        "InvalidQuery",
+                        "Query parameters must contain UTF-8.",
+                    )
+                })
+        })
+        .transpose()
+}
+
+pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>) -> Result<T, Response> {
+    let value: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
+        error(
+            StatusCode::BAD_REQUEST,
+            "InvalidJson",
+            "The request body must be JSON.",
+        )
+    })?;
+    serde_json::from_value(value)
+        .map_err(|why| unsupported(&format!("{} request: {why}", call.route)))
+}
+
+pub(crate) fn service_time(clock: &ServiceClock) -> Result<(String, i64), Response> {
+    let now = OffsetDateTime::from(clock.now());
+    let date = now.format(&Rfc3339).map_err(|_invalid| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "InvalidServiceTime",
+            "The service clock cannot be formatted as RFC3339.",
+        )
+    })?;
+    Ok((date, now.unix_timestamp()))
+}
+
+pub(crate) fn identifier(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+}
+
 pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
     let allowed: &[&str] = match call.route {
         "devops.projects.get" => &["api-version", "includeCapabilities", "includeHistory"],
         "devops.operations.get" => &["api-version", "pluginId"],
+        "devops.refs.list" => &["api-version", "filter"],
+        "devops.pullRequests.list" => &["api-version", "searchCriteria"],
+        "devops.pushes.get" => &["api-version", "includeCommits", "includeRefUpdates"],
+        "devops.items.get" => &[
+            "api-version",
+            "path",
+            "includeContent",
+            "versionDescriptor.version",
+            "versionDescriptor.versionType",
+        ],
         _ => &["api-version"],
     };
     let mut seen = Vec::new();
@@ -78,6 +139,7 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
                 "Unknown or repeated query parameters are outside this experimental scenario.",
             ));
         }
+
         seen.push(name);
     }
     let header_version = call
@@ -99,6 +161,61 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn git_locations() -> Response {
+    let resources = [
+        (
+            "225f7195-f9c7-4d14-ab28-a83f7ff77e1f",
+            "repositories",
+            "{project}/_apis/git/{resource}/{repositoryId}",
+            2,
+        ),
+        (
+            "ea98d07b-3c87-4971-8ede-a613694ffb55",
+            "pushes",
+            "{project}/_apis/git/repositories/{repositoryId}/{resource}/{pushId}",
+            3,
+        ),
+        (
+            "c2570c3b-5b3f-41b8-98bf-5407bfde8d58",
+            "commits",
+            "{project}/_apis/git/repositories/{repositoryId}/{resource}/{commitId}",
+            2,
+        ),
+        (
+            "2d874a60-a811-4f62-9c9f-963a6ea0a55b",
+            "refs",
+            "{project}/_apis/git/repositories/{repositoryId}/{resource}",
+            2,
+        ),
+        (
+            "fb93c0db-47ed-4a31-8c20-47552878fb44",
+            "items",
+            "{project}/_apis/git/repositories/{repositoryId}/{resource}",
+            1,
+        ),
+        (
+            "9946fd70-0d40-406e-b686-b4744cbbcc37",
+            "pullRequests",
+            "{project}/_apis/git/repositories/{repositoryId}/{resource}/{pullRequestId}",
+            2,
+        ),
+        (
+            "4b6702c7-aa35-4b89-9c96-b9abf6d3e540",
+            "reviewers",
+            "{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/{resource}/{reviewerId}",
+            1,
+        ),
+    ];
+    let values: Vec<_> = resources.into_iter().map(|(id, name, template, version)| json!({
+        "id": id, "area": "git", "resourceName": name, "routeTemplate": template,
+        "resourceVersion": version, "minVersion": "7.1", "maxVersion": "7.1", "releasedVersion": "7.1",
+    })).collect();
+    json_response(
+        StatusCode::OK,
+        &json!({ "count": values.len(), "value": values }),
+    )
 }
 
 pub(crate) fn locations(core: bool) -> Response {

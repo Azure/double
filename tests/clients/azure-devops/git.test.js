@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import types from "azure-devops-node-api/interfaces/GitInterfaces.js";
+import { client, createProject, instant, marker, push, start, zero } from "./scenario-client.js";
+
+const main = "refs/heads/main";
+const feature = "refs/heads/review-demo";
+const reviewer = { id: "30000000-0000-4000-8000-000000000001", displayName: "Avery Green" };
+const hash = (type, body) => createHash("sha1").update(`${type} ${Buffer.byteLength(body)}\0`).update(body).digest("hex");
+const entry = (mode, name, id) => Buffer.concat([Buffer.from(`${mode} ${name}\0`), Buffer.from(id, "hex")]);
+const identity = `Local Author <author@example.test> ${Date.parse(instant) / 1000} +0000`;
+const commitHash = (tree, parents, comment) =>
+  hash("commit", `tree ${tree}\n${parents.map(id => `parent ${id}\n`).join("")}author ${identity}\ncommitter ${identity}\n\n${comment}`);
+
+async function setup(t) {
+  const endpoints = await start(t);
+  const api = client(endpoints.devOps);
+  const core = await api.getCoreApi();
+  const project = await createProject(core);
+  const git = await api.getGitApi();
+  const repository = await git.createRepository({ name: "review-demo", project: { id: project } }, project);
+  return { ...endpoints, api, core, project, git, repository, id: repository.id };
+}
+
+async function history(git, id, project) {
+  const initial = await git.createPush(push(main, zero, "Initialize", "/README.md", "Initial content\n"), id, project);
+  const commit = initial.commits[0].commitId;
+  const [branch] = await git.updateRefs([{ name: feature, oldObjectId: zero, newObjectId: commit }], id, project);
+  assert.equal(branch.success, true);
+  assert.equal(branch.updateStatus, types.GitRefUpdateStatus.Succeeded);
+  return { initial, commit };
+}
+
+const item = (git, id, project, version, path = "/README.md") =>
+  git.getItem(id, path, project, undefined, undefined, undefined, undefined, undefined,
+    { version, versionType: types.GitVersionType.Commit }, true);
+
+test("the released Git SDK stores isolated repositories, canonical commits and immutable file versions", { timeout: 30000 }, async (t) => {
+  const { git, id, project, repository, core, devOps } = await setup(t);
+  assert.equal(repository.name, "review-demo");
+  assert.equal(repository.project.id, project);
+  assert.deepEqual((await git.getRepositories(project)).map(({ id }) => id), [id]);
+  assert.equal((await git.getRepository(id, project)).id, id);
+  const other = await createProject(core, "Another project");
+  assert.deepEqual(await git.getRepositories(other), []);
+  assert.equal(await git.getRepository(id, other), null);
+  assert.equal(await (await client(devOps, "contoso").getGitApi()).getRepository(id, project), null);
+  await assert.rejects(git.createRepository({ name: "REVIEW-DEMO" }, project), { statusCode: 409 });
+
+  const { initial, commit } = await history(git, id, project);
+  assert.match(commit, /^[0-9a-f]{40}$/);
+  assert.equal(initial.date.toISOString(), new Date(instant).toISOString());
+  const stored = await git.getCommit(commit, id, project);
+  assert.equal(stored.comment, "Initialize");
+  assert.deepEqual(stored.parents, []);
+  const blob = hash("blob", "Initial content\n");
+  const tree = hash("tree", Buffer.concat([Buffer.from("100644 README.md\0"), Buffer.from(blob, "hex")]));
+  assert.equal(stored.treeId, tree, "tree IDs use the Git object format, not random hexadecimal identifiers");
+  assert.equal(commit, hash("commit", `tree ${tree}\nauthor ${identity}\ncommitter ${identity}\n\nInitialize`));
+  assert.equal((await item(git, id, project, commit)).content, "Initial content\n");
+
+  const changed = await git.createPush(push(feature, commit, "Review changes", "/README.md", "Updated content\n", 2), id, project);
+  const head = changed.commits[0].commitId;
+  assert.deepEqual((await git.getCommit(head, id, project)).parents, [commit]);
+  assert.equal((await item(git, id, project, commit)).content, "Initial content\n");
+  assert.equal((await item(git, id, project, head)).content, "Updated content\n");
+  const nestedInput = push(feature, head, "Add nested file", "/src/review notes.txt", "Review caf\u00e9\n");
+  nestedInput.commits[0].changes.push(
+    { changeType: 1, item: { path: "/src.txt" }, newContent: { content: "Before directory", contentType: 0 } },
+    { changeType: 1, item: { path: "/src0.txt" }, newContent: { content: "After directory", contentType: 0 } },
+  );
+  const nested = await git.createPush(nestedInput, id, project);
+  const latest = nested.commits[0].commitId;
+  assert.equal((await item(git, id, project, latest, "/src/review notes.txt")).content, "Review caf\u00e9\n");
+  const directory = hash("tree", entry("100644", "review notes.txt", hash("blob", "Review caf\u00e9\n")));
+  const nestedTree = hash("tree", Buffer.concat([
+    entry("100644", "README.md", hash("blob", "Updated content\n")),
+    entry("100644", "src.txt", hash("blob", "Before directory")),
+    entry("40000", "src", directory),
+    entry("100644", "src0.txt", hash("blob", "After directory")),
+  ]));
+  assert.equal((await git.getCommit(latest, id, project)).treeId, nestedTree);
+  assert.equal(latest, commitHash(nestedTree, [head], "Add nested file"), "parent headers and Git directory ordering affect the expected object ID");
+  const refs = await git.getRefs(id, project, "heads/");
+  assert.deepEqual(refs.map(({ name, objectId }) => [name, objectId]), [[main, commit], [feature, latest]]);
+  assert.equal((await git.getRepository(id, project)).defaultBranch, main);
+  const fetched = await git.getPush(id, changed.pushId, project, 1, true);
+  assert.equal(fetched.commits[0].commitId, head);
+  assert.equal(fetched.refUpdates[0].newObjectId, head);
+  for (const value of [repository.url, stored.url, fetched.url]) {
+    assert.equal(new URL(value).origin, new URL(devOps).origin);
+  }
+});
+
+test("Git compare-and-swap and validation reject stale or partial writes without corrupting history", { timeout: 30000 }, async (t) => {
+  const { git, id, project } = await setup(t);
+  const { commit } = await history(git, id, project);
+  const outcomes = await Promise.allSettled(["Left", "Right"].map(text =>
+    git.createPush(push(feature, commit, text, "/README.md", text, 2), id, project)));
+  assert.equal(outcomes.filter(({ status }) => status === "fulfilled").length, 1);
+  assert.equal(outcomes.find(({ status }) => status === "rejected").reason.statusCode, 409);
+  const winner = outcomes.find(({ status }) => status === "fulfilled").value;
+  const head = winner.commits[0].commitId;
+  const lost = winner.commits[0].comment === "Left" ? "Right" : "Left";
+  const lostTree = hash("tree", entry("100644", "README.md", hash("blob", lost)));
+  assert.equal(await git.getCommit(commitHash(lostTree, [commit], lost), id, project), null,
+    "a stale push must not publish its losing commit as an orphan");
+  const before = await git.getRefs(id, project);
+  const invalid = push(feature, head, "Never stored", "/new.txt", "Must not survive");
+  invalid.commits.push({ comment: "Invalid second commit", changes: [
+    { changeType: 2, item: { path: "/missing.txt" }, newContent: { content: "Invalid", contentType: 0 } },
+  ] });
+  await assert.rejects(git.createPush(invalid, id, project), { statusCode: 400 });
+  assert.deepEqual(await git.getRefs(id, project), before);
+  assert.equal(await item(git, id, project, head, "/new.txt"), null);
+  const unpublishedTree = hash("tree", Buffer.concat([
+    entry("100644", "README.md", hash("blob", winner.commits[0].comment)),
+    entry("100644", "new.txt", hash("blob", "Must not survive")),
+  ]));
+  assert.equal(await git.getCommit(commitHash(unpublishedTree, [head], "Never stored"), id, project), null,
+    "a failed later commit must not publish its earlier valid commit as an orphan");
+  const [stale] = await git.updateRefs([{ name: feature, oldObjectId: commit, newObjectId: head }], id, project);
+  assert.equal(stale.success, false);
+  assert.equal(stale.updateStatus, types.GitRefUpdateStatus.StaleOldObjectId);
+  const [missing] = await git.updateRefs([{ name: "refs/heads/missing", oldObjectId: zero, newObjectId: "f".repeat(40) }], id, project);
+  assert.equal(missing.success, false);
+  assert.equal(missing.updateStatus, types.GitRefUpdateStatus.UnresolvableToCommit);
+  const bad = push(feature, head, "Unsupported", "/README.md", "No change", 2);
+  bad.commits[0].author = { name: "Ignored metadata would be a bug" };
+  await assert.rejects(git.createPush(bad, id, project), { statusCode: 501 });
+  const final = await git.createPush(push(feature, head, "Valid follow-up", "/README.md", "Final", 2), id, project);
+  assert.equal(final.pushId, winner.pushId + 1, "failed writes do not consume push IDs");
+  const duplicate = await Promise.allSettled([1, 2].map(() => git.createRepository({ name: "simultaneous" }, project)));
+  assert.equal(duplicate.filter(({ status }) => status === "fulfilled").length, 1);
+  assert.equal(duplicate.find(({ status }) => status === "rejected").reason.statusCode, 409);
+});
+
+test("SDK-created pull requests and reviewer votes share state with the extension's existing REST operations", { timeout: 30000 }, async (t) => {
+  const { git, id, project, devOps, portal } = await setup(t);
+  await history(git, id, project);
+  const body = { title: "Review SDK-created changes", description: "Created without importing a PR fixture", sourceRefName: feature, targetRefName: main };
+  const pr = await git.createPullRequest(body, id, project);
+  assert.equal(pr.status, types.PullRequestStatus.Active);
+  assert.equal(pr.repository.id, id);
+  assert.equal(pr.creationDate.toISOString(), new Date(instant).toISOString());
+  assert.deepEqual(pr.reviewers, []);
+  await assert.rejects(git.createPullRequest(body, id, project), { statusCode: 409 });
+  await assert.rejects(git.createPullRequest({ ...body, targetRefName: feature }, id, project), { statusCode: 400 });
+  assert.deepEqual((await git.getPullRequests(id, {}, project)).map(({ pullRequestId }) => pullRequestId), [pr.pullRequestId]);
+
+  const added = await git.createPullRequestReviewer({ ...reviewer, vote: 0 }, id, pr.pullRequestId, reviewer.id, project);
+  assert.equal(added.displayName, reviewer.displayName);
+  await git.createPullRequestReviewer({ vote: 10 }, id, pr.pullRequestId, reviewer.id, project);
+  const second = { id: "30000000-0000-4000-8000-000000000002", displayName: "Casey Reed" };
+  await git.createPullRequestReviewers([second], id, pr.pullRequestId, project);
+  await git.createPullRequestReviewer({ vote: -5 }, id, pr.pullRequestId, second.id, project);
+  const before = await git.getPullRequestReviewers(id, pr.pullRequestId, project);
+  assert.deepEqual(before.map(({ vote }) => vote), [10, -5]);
+  await assert.rejects(git.createPullRequestReviewer({ vote: 6 }, id, pr.pullRequestId, reviewer.id, project), { statusCode: 400 });
+  await assert.rejects(git.createPullRequestReviewers([{ id: "never-added" }, { id: "" }], id, pr.pullRequestId, project), { statusCode: 400 });
+  assert.deepEqual(await git.getPullRequestReviewers(id, pr.pullRequestId, project), before);
+  await git.deletePullRequestReviewer(id, pr.pullRequestId, second.id, project);
+  assert.equal((await git.getPullRequestReviewers(id, pr.pullRequestId, project)).length, 1);
+  assert.equal((await git.getPullRequestReviewer(id, pr.pullRequestId, reviewer.id, project)).vote, 10);
+
+  const root = new URL(`fabrikam/${project}/_apis/git/repositories/${id}/pullRequests/${pr.pullRequestId}`, devOps);
+  const reset = await fetch(`${root}/reviewers?api-version=7.1`, {
+    method: "PATCH", headers: { authorization: `Bearer ${marker}`, "content-type": "application/json" },
+    body: JSON.stringify([{ id: reviewer.id }]),
+  });
+  assert.equal(reset.status, 200);
+  assert.equal((await git.getPullRequest(id, pr.pullRequestId, project)).reviewers[0].vote, 0);
+  const context = await (await fetch(new URL(`api/devops/context/fabrikam/${project}/${id}/${pr.pullRequestId}`, portal))).json();
+  assert.equal(context.pullRequest.title, body.title);
+  assert.equal(context.actor.displayName, "Local Author");
+  assert.equal((await fetch(root, { headers: { authorization: `Bearer ${marker}` } })).status, 501);
+  assert.equal((await fetch(`${root}?api-version=7.1`)).status, 401);
+});
+
+test("base64 text and deletion preserve historical files while invalid binary and file-directory collisions leave refs unchanged", { timeout: 30000 }, async (t) => {
+  const { git, id, project } = await setup(t);
+  const path = "/src/caf\u00e9 notes.txt";
+  const text = "Review caf\u00e9\n";
+  const initial = push(main, zero, "Base64 text", path, Buffer.from(text).toString("base64"));
+  initial.commits[0].changes[0].newContent.contentType = types.ItemContentType.Base64Encoded;
+  const created = await git.createPush(initial, id, project);
+  const head = created.commits[0].commitId;
+  const file = await item(git, id, project, head, path);
+  assert.equal(file.content, text);
+  assert.equal(file.objectId, hash("blob", text));
+  assert.equal((await git.getItem(id, path, project, undefined, undefined, undefined, undefined, undefined, undefined, true)).content, text);
+  await assert.rejects(git.createPush(push(main, head, "Invalid collision", "/src", "Not a directory"), id, project), { statusCode: 400 });
+  const binary = push(main, head, "Unsupported binary", "/binary.dat", "/w==");
+  binary.commits[0].changes[0].newContent.contentType = types.ItemContentType.Base64Encoded;
+  await assert.rejects(git.createPush(binary, id, project), { statusCode: 501 });
+  assert.equal((await git.getRefs(id, project))[0].objectId, head);
+  const deleted = await git.createPush({
+    refUpdates: [{ name: main, oldObjectId: head }],
+    commits: [{ comment: "Delete text", changes: [{ changeType: types.VersionControlChangeType.Delete, item: { path } }] }],
+  }, id, project);
+  const after = deleted.commits[0].commitId;
+  assert.equal(await item(git, id, project, after, path), null);
+  assert.equal((await item(git, id, project, head, path)).content, text);
+  assert.equal((await git.getCommit(after, id, project)).treeId, hash("tree", Buffer.alloc(0)));
+});

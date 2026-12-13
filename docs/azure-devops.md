@@ -1,6 +1,6 @@
 # Azure DevOps experiments
 
-The experimental [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider exercises project metadata through `azure-devops-node-api` 17.0.2 and runs the unmodified [Request Review extension](https://github.com/dblock/ado-request-review) against explicit local PR fixtures. The DevOps listener runs only when selected. These are local client-compatibility experiments, not reference-validated Azure DevOps support or a replacement for Azure DevOps Server.
+The experimental [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider exercises project and Git REST workflows through `azure-devops-node-api` 17.0.2 and runs the unmodified [Request Review extension](https://github.com/dblock/ado-request-review) against stored local PRs. The DevOps listener runs only when selected. These are local client-compatibility experiments, not reference-validated Azure DevOps support or a replacement for Azure DevOps Server.
 
 ## Run the experiment
 
@@ -19,7 +19,7 @@ The [provider](../crates/azure-double-devops/src/lib.rs) registers the following
 | Method and organization-relative path | Behavior |
 |---|---|
 | `OPTIONS /_apis/Location` | Advertise the resource-area discovery route |
-| `GET /_apis/resourceAreas` | Return the Core resource area at this instance's local organization URL |
+| `GET /_apis/resourceAreas` | Return the Core and Git resource areas at this instance's local organization URL |
 | `OPTIONS /_apis/core` | Advertise the projects route |
 | `POST /_apis/projects` | Store private project metadata and a completed operation atomically; return a `202` queued operation reference |
 | `GET /_apis/operations/{operationId}` | Return the completed operation and a local project-result URL |
@@ -78,6 +78,82 @@ cargo test --locked -p azure-double --features engine --test devops_node
 The test starts and stops only its own child processes. Node.js is required, and `AZURE_DOUBLE_BIN` can select an executable when running `npm test` directly from the client project. For acceptance evidence, restore dependencies during the networked preparation phase, then run the test in its own [acceptance container](design/factory.md#acceptance-environment) with external networking disabled. A native test run alone does not establish that isolation.
 
 Live-service reference validation and isolated-container acceptance are separate requirements before promoting these experiments to the support matrix. They do not establish project-name validation, duplicate-name error semantics, real authentication or authorization, provisioning side effects, timing, failed operations, Git transport, pipelines, Marketplace installation, or delivery of review notifications.
+
+## Create repositories and pull requests through the SDK
+
+The Git client discovers its resource area and negotiates API version `7.1` through `OPTIONS /_apis/git`. The following paths are relative to `/{organization}/{projectId}/_apis/git`; project and repository path arguments are IDs. The same fictional bearer marker applies.
+
+| Method and suffix | Behavior |
+|---|---|
+| `POST /repositories` | Create an empty, named repository in an existing project |
+| `GET /repositories` and `/repositories/{repositoryId}` | List this project's repositories or retrieve one |
+| `POST /repositories/{repositoryId}/pushes` | Atomically create linear commits and update one branch using its expected old object ID |
+| `GET /repositories/{repositoryId}/pushes/{pushId}` | Read a stored push, with optional `includeCommits` from 0 to 16 and boolean `includeRefUpdates` |
+| `GET /repositories/{repositoryId}/commits/{commitId}` | Read immutable commit metadata and parent/tree IDs |
+| `GET /repositories/{repositoryId}/refs` | Read branch heads, optionally filtered by an encoded `filter` such as `heads/` |
+| `POST /repositories/{repositoryId}/refs` | Create or fast-forward one branch to an existing commit |
+| `GET /repositories/{repositoryId}/items` | Retrieve a UTF-8 file by `path`, with optional `includeContent=true` and branch or commit version descriptor |
+| `POST /repositories/{repositoryId}/pullRequests` | Create an active PR between two existing, distinct branches |
+| `GET /repositories/{repositoryId}/pullRequests` | List active PRs with empty search criteria |
+| `GET` or `POST /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers` | List reviewers or assign a batch of identity references |
+| `GET`, `PUT` or `DELETE /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}` | Read, assign/vote or remove one reviewer |
+
+Repository names are unique within a project, compared without ASCII case. Creation accepts `name` and an optional matching `project: {id}`; other fields fail explicitly. A push accepts one `refUpdates` entry with `name` and `oldObjectId`, and 1 to 16 `commits`. Each commit has a nonempty `comment` up to 4096 bytes and 1 to 256 file `changes`. The supported change types are add, edit and delete. Add/edit supply `newContent` with raw text or base64-encoded UTF-8 text. Files are limited to 1 MiB each; a snapshot holds at most 1024 files and 16 MiB. Paths are absolute repository paths without traversal segments or `.git` directories.
+
+Commits contain immutable file snapshots, a canonical Git tree ID, and a canonical SHA-1 Git commit ID. Nested trees use Git's directory ordering and file modes. Hashing reuses `ring`, already used for TLS, rather than a custom hash implementation; SDK query strings use `percent-encoding` for UTF-8 paths. All commit authors and pushers use the fictional `Local Author <author@example.test>` identity, and timestamps come from the shared service clock. The objects stay in memory; these REST operations do not start a Git process, create files on disk or provide clone/fetch/push transport.
+
+The zero object ID, `"0".repeat(40)`, creates a branch. A normal push must supply its current head; a stale head returns `409` without storing any commits, files or push IDs. Ref-update responses instead carry the SDK's per-ref `success` and `updateStatus`, including `staleOldObjectId` and `unresolvableToCommit`. Non-fast-forward updates, branch deletion and multi-ref updates fail explicitly. A push validates its entire commit sequence before publishing one version-checked state change, so a failed later commit cannot leave an earlier one behind.
+
+The released SDK can build the review scenario without a PR import:
+
+```javascript
+const git = await api.getGitApi(); // api is WebApi configured with the local organization URL
+const repository = await git.createRepository({ name: "review-demo" }, projectId);
+const zero = "0".repeat(40);
+const initial = await git.createPush({
+  refUpdates: [{ name: "refs/heads/main", oldObjectId: zero }],
+  commits: [{
+    comment: "Initialize",
+    changes: [{
+      changeType: 1,
+      item: { path: "/README.md" },
+      newContent: { content: "Review demo\n", contentType: 0 },
+    }],
+  }],
+}, repository.id, projectId);
+await git.updateRefs([{
+  name: "refs/heads/review-demo",
+  oldObjectId: zero,
+  newObjectId: initial.commits[0].commitId,
+}], repository.id, projectId);
+await git.createPush({
+  refUpdates: [{ name: "refs/heads/review-demo", oldObjectId: initial.commits[0].commitId }],
+  commits: [{
+    comment: "Update the checklist",
+    changes: [{
+      changeType: 2,
+      item: { path: "/README.md" },
+      newContent: { content: "Updated review checklist\n", contentType: 0 },
+    }],
+  }],
+}, repository.id, projectId);
+const pr = await git.createPullRequest({
+  title: "Review the checklist",
+  sourceRefName: "refs/heads/review-demo",
+  targetRefName: "refs/heads/main",
+}, repository.id, projectId);
+await git.createPullRequestReviewer({
+  id: "30000000-0000-4000-8000-000000000001",
+  displayName: "Avery Green",
+  vote: 10,
+}, repository.id, pr.pullRequestId, "30000000-0000-4000-8000-000000000001", projectId);
+```
+
+PR creation accepts `title`, optional `description`, `sourceRefName` and `targetRefName`. PR numbers increase within each repository; duplicate active source/target pairs return `409`. Reviewer assignment accepts `id`, optional `displayName`/`uniqueName`, and, for individual `PUT`, `vote`. Votes are `-10`, `-5`, `0`, `5` or `10`. Names are supplied local identity metadata, not a directory lookup or permission check. Existing reviewer names and flags survive vote-only writes. Invalid batch assignments commit nothing. The original reviewer-reset, thread and flag APIs read and modify this same PR state, and the Portal context can open SDK-created PRs.
+
+The [Git scenarios](../tests/clients/azure-devops/git.test.js) run the built product through the unmodified released SDK. They independently recompute Git object IDs with Node's crypto library, check historical file contents and nested/encoded paths, race stale pushes and duplicate names, reject partial multi-commit writes, exercise reviewer assignment/voting/removal, and read the resulting PR through the Portal context. The SDK serializes empty PR search criteria as `searchCriteria=[object Object]`; this exact empty-filter representation is accepted. Other search filters and unrelated query options fail explicitly. Run `npm test` from the client directory after building and restoring its pinned dependencies.
+
+This slice follows [Stay on the machine](design/principles.md#p1-stay-on-the-machine) and [No telemetry leaves the machine](design/principles.md#p2-no-telemetry-leaves-the-machine): every URL is local and requests change only process state. The scenarios use the published SDK unchanged ([Work with the clients customers ship](design/principles.md#p4-work-with-the-clients-customers-ship)), stop the service clock ([Tests control every input](design/principles.md#p7-tests-control-every-input)), exercise optimistic writes ([No locks](design/principles.md#p9-no-locks)), and assert actual returned state ([Evidence decides](design/principles.md#p13-evidence-decides)). These checks establish the listed local scenario, not live-service fidelity or container isolation.
 
 ## Import a local pull request
 
