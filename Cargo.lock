@@ -78,6 +78,7 @@ dependencies = [
 name = "azure-double-provider"
 version = "0.1.0"
 dependencies = [
+ "azure-double-tls",
  "bytes",
  "http",
  "httparse",
