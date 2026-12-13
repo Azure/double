@@ -5,11 +5,19 @@
 //! held in memory. An entry has the time the request arrived, the listener's host, the method,
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
 //! long the answer took, and what answered it. An entry never holds a header, a body, or any
-//! other part of a request, so tokens and credentials never reach it.
+//! other part of a request, so tokens and credentials never reach it. The one value taken from a
+//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a 128-bit number and
+//! shown only by the monitor.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operation for any generated page. `azure-double start
 //! --request-log <path>` also appends each entry to a file as one line of JSON.
+//!
+//! A request whose connection ends before the server has a status for it, such as a client that
+//! leaves while its request is in flight, is not an answered request. The log keeps it in a second
+//! ring of its own, with the same size, that only the monitor reads: the listing, the API, and the
+//! file hold answered requests alone, and a burst of aborted requests can't push an answered one
+//! out. Both rings number their entries from one sequence.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -17,10 +25,11 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwapOption;
 use azure_double_ambient::HostTime;
+use azure_double_monitor::{self as monitor, Capture};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
@@ -31,8 +40,8 @@ use serde_json::{Map, Value, json};
 use crate::faults::host_names;
 use crate::utc;
 
-/// How many entries the ring keeps by default. A new entry replaces the oldest once the ring is
-/// full.
+/// How many entries each ring keeps by default, one for the requests that were answered and one
+/// for those that weren't. A new entry replaces the oldest in its ring once the ring is full.
 pub(crate) const RING_SIZE: usize = 1000;
 
 /// The query parameter whose value an entry keeps.
@@ -172,18 +181,22 @@ pub(crate) struct Arrival {
 /// One answered request.
 #[derive(Debug)]
 struct Entry {
-    /// The order in which requests were answered, starting at 0.
+    /// The order in which requests ended, starting at 0.
     sequence: u64,
     /// Milliseconds since the Unix epoch when the request arrived.
     time: u64,
+    /// The service time when the request was answered, which the monitor shows.
+    service_time: SystemTime,
     host: Host,
     method: Method,
     path: String,
     /// The redacted query.
     query: String,
-    status: u16,
+    status: StatusCode,
     duration_ms: u64,
     answered_by: String,
+    /// The GUID in the answer's correlation header, as a number, if it had one.
+    correlation_id: Option<u128>,
 }
 
 impl Entry {
@@ -194,25 +207,112 @@ impl Entry {
             ("method".to_owned(), json!(self.method.as_str())),
             ("path".to_owned(), json!(self.path)),
             ("query".to_owned(), json!(self.query)),
-            ("status".to_owned(), json!(self.status)),
+            ("status".to_owned(), json!(self.status.as_u16())),
             ("durationMs".to_owned(), json!(self.duration_ms)),
             ("answeredBy".to_owned(), json!(self.answered_by)),
         ])
     }
 }
 
+/// One request whose connection ended before the server had a status for it. Nothing lists it but
+/// the monitor, so it can't reach the request list, the API, or the file.
+#[derive(Debug)]
+struct Aborted {
+    /// The order in which requests ended, from the same sequence as answered requests.
+    sequence: u64,
+    /// The service time when the connection ended.
+    service_time: SystemTime,
+    host: Host,
+    method: Method,
+    path: String,
+}
+
+/// An entry with a place in the order requests ended.
+trait Numbered {
+    fn sequence(&self) -> u64;
+}
+
+impl Numbered for Entry {
+    fn sequence(&self) -> u64 {
+        self.sequence
+    }
+}
+
+impl Numbered for Aborted {
+    fn sequence(&self) -> u64 {
+        self.sequence
+    }
+}
+
+/// How an answered request ended, beyond its status.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ending {
+    /// The host's clocks when the answer was ready.
+    pub(crate) done: HostTime,
+    /// The service time then.
+    pub(crate) service_time: SystemTime,
+    /// The GUID in the answer's correlation header, as a number, if it had one.
+    pub(crate) correlation_id: Option<u128>,
+}
+
+/// A ring of the last entries of one kind. Each new entry takes the next slot in turn and
+/// replaces what the slot held, so the ring never grows.
+#[derive(Debug)]
+struct Lane<T> {
+    slots: Box<[ArcSwapOption<T>]>,
+    /// How many entries the lane has taken, which names the next slot.
+    taken: AtomicU64,
+}
+
+impl<T: Numbered> Lane<T> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            slots: (0..capacity.max(1))
+                .map(|_| ArcSwapOption::empty())
+                .collect(),
+            taken: AtomicU64::new(0),
+        }
+    }
+
+    /// Puts `entry` in the next slot, keeping a newer entry that got there first.
+    fn place(&self, entry: &Arc<T>) {
+        let slot =
+            &self.slots[slot_index(self.taken.fetch_add(1, Ordering::Relaxed), self.slots.len())];
+        slot.rcu(|current| match current {
+            Some(newer) if newer.sequence() > entry.sequence() => Some(Arc::clone(newer)),
+            _ => Some(Arc::clone(entry)),
+        });
+    }
+
+    /// The entries in the ring, in the order their requests ended.
+    fn entries(&self) -> Vec<Arc<T>> {
+        let mut entries: Vec<Arc<T>> = self
+            .slots
+            .iter()
+            .filter_map(ArcSwapOption::load_full)
+            .collect();
+        entries.sort_by_key(|entry| entry.sequence());
+        entries
+    }
+}
+
 /// The request log of one instance.
 ///
 /// Recording takes no lock. Each entry claims the next sequence number from a counter and swaps
-/// itself into the slot the number names, keeping a newer entry that got there first, so racing
-/// listeners lose no entry while fewer than the ring's size are in flight.
+/// itself into a slot of its ring, keeping a newer entry that got there first, so racing listeners
+/// lose no entry while fewer than the ring's size are in flight.
 ///
 /// An entry writes its file line right after it claims its number, with nothing between them that
 /// yields. The server records every request on its one thread, so the file holds entries in the
-/// order the ring lists them.
+/// order the ring lists them. A request that ended without a status writes no line.
 #[derive(Debug)]
 pub(crate) struct Requests {
-    slots: Box<[ArcSwapOption<Entry>]>,
+    /// The requests the server answered with a status.
+    answered: Lane<Entry>,
+    /// The requests whose connection ended before the server had a status. They fill only this
+    /// ring, so no number of them pushes an answered request out of the other.
+    aborted: Lane<Aborted>,
+    /// The next sequence number, shared by both rings.
     next: AtomicU64,
     /// The file `--request-log` names, if any.
     file: ArcSwapOption<File>,
@@ -225,12 +325,12 @@ impl Default for Requests {
 }
 
 impl Requests {
-    /// A log that keeps the last `capacity` entries, at least one, in memory only.
+    /// A log whose two rings each keep the last `capacity` entries, at least one, in memory
+    /// only.
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
-            slots: (0..capacity.max(1))
-                .map(|_| ArcSwapOption::empty())
-                .collect(),
+            answered: Lane::new(capacity),
+            aborted: Lane::new(capacity),
             next: AtomicU64::new(0),
             file: ArcSwapOption::empty(),
         }
@@ -241,12 +341,12 @@ impl Requests {
         self.file.store(Some(Arc::new(file)));
     }
 
-    /// Records a request that arrived as `arrival` and was answered at `done` with `status` by
-    /// `by`.
+    /// Records a request that arrived as `arrival` and was answered with `status` by `by`, and
+    /// ended as `ending` says.
     pub(crate) fn record(
         &self,
         arrival: Arrival,
-        done: HostTime,
+        ending: Ending,
         status: StatusCode,
         by: &Answerer,
     ) {
@@ -258,7 +358,9 @@ impl Requests {
                 u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
             });
         let duration_ms = u64::try_from(
-            done.monotonic
+            ending
+                .done
+                .monotonic
                 .saturating_sub(arrival.at.monotonic)
                 .as_millis(),
         )
@@ -267,22 +369,36 @@ impl Requests {
         let entry = Arc::new(Entry {
             sequence,
             time,
+            service_time: ending.service_time,
             host: arrival.host,
             method: arrival.method,
             path: arrival.path,
             query: arrival.query.as_deref().map(redact).unwrap_or_default(),
-            status: status.as_u16(),
+            status,
             duration_ms,
             answered_by: by.to_string(),
+            correlation_id: ending.correlation_id,
         });
         if let Some(file) = self.file.load().as_deref() {
             self.append(file, &entry);
         }
-        let slot = &self.slots[slot_index(sequence, self.slots.len())];
-        slot.rcu(|current| match current {
-            Some(newer) if newer.sequence > sequence => Some(Arc::clone(newer)),
-            _ => Some(Arc::clone(&entry)),
-        });
+        self.answered.place(&entry);
+    }
+
+    /// Records a request that arrived as `arrival` and whose connection ended at the service time
+    /// `at`, before the server had a status for it.
+    ///
+    /// It allocates one entry and takes no lock. It reads no clock, writes no file, and calls
+    /// nothing else, so it is safe to call as a request's future is dropped.
+    pub(crate) fn record_aborted(&self, arrival: Arrival, at: SystemTime) {
+        let sequence = self.next.fetch_add(1, Ordering::Relaxed);
+        self.aborted.place(&Arc::new(Aborted {
+            sequence,
+            service_time: at,
+            host: arrival.host,
+            method: arrival.method,
+            path: arrival.path,
+        }));
     }
 
     /// Writes `entry` to `file` as one line of JSON. The first write that fails detaches the file
@@ -299,17 +415,6 @@ impl Requests {
                 "warning: the request log file can't be written, so it stops recording here; the API still lists requests: {error}"
             );
         }
-    }
-
-    /// The entries in the ring, in the order their requests were answered.
-    fn entries(&self) -> Vec<Arc<Entry>> {
-        let mut entries: Vec<Arc<Entry>> = self
-            .slots
-            .iter()
-            .filter_map(ArcSwapOption::load_full)
-            .collect();
-        entries.sort_by_key(|entry| entry.sequence);
-        entries
     }
 
     fn list(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
@@ -361,10 +466,11 @@ impl Requests {
             })
             .transpose()?;
         let mut entries: Vec<Arc<Entry>> = self
+            .answered
             .entries()
             .into_iter()
             .filter(|entry| host.is_none_or(|host| entry.host == host))
-            .filter(|entry| status.is_none_or(|status| entry.status == status))
+            .filter(|entry| status.is_none_or(|status| entry.status.as_u16() == status))
             .filter(|entry| since.is_none_or(|since| entry.time >= since))
             .collect();
         if let Some(limit) = limit {
@@ -443,6 +549,29 @@ fn plain(text: &str, extra: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
+/// The header whose value ties an answer to the rest of one operation.
+pub(crate) const CORRELATION_ID: &str = "x-ms-correlation-request-id";
+
+/// The number a GUID names, when `text` is a GUID: 32 hexadecimal digits in groups of 8, 4, 4, 4,
+/// and 12, separated by hyphens. Any other text is `None`, so the log keeps no part of it.
+pub(crate) fn guid(text: &str) -> Option<u128> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    let mut number = 0_u128;
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(at, 8 | 13 | 18 | 23) {
+            if *byte != b'-' {
+                return None;
+            }
+        } else {
+            number = (number << 4) | u128::from(char::from(*byte).to_digit(16)?);
+        }
+    }
+    Some(number)
+}
+
 impl Provider for Requests {
     fn routes(&self) -> Vec<Route> {
         Vec::new()
@@ -473,10 +602,43 @@ impl Provider for Requests {
     }
 }
 
+impl Capture for Requests {
+    /// The answered and the aborted requests as the monitor reads them, oldest first. The
+    /// monitor numbers requests from 1, so each sequence is the log's plus one.
+    fn entries(&self) -> Vec<monitor::Entry> {
+        let answered = self.answered.entries().into_iter().map(|entry| {
+            let seen = monitor::Entry::new(
+                entry.sequence + 1,
+                entry.service_time,
+                entry.host,
+                entry.method.as_str(),
+                &entry.path,
+                monitor::Outcome::Status(entry.status),
+            )
+            .answered(&entry.answered_by, Duration::from_millis(entry.duration_ms));
+            match entry.correlation_id {
+                Some(id) => seen.correlated(id),
+                None => seen,
+            }
+        });
+        let aborted = self.aborted.entries().into_iter().map(|entry| {
+            monitor::Entry::new(
+                entry.sequence + 1,
+                entry.service_time,
+                entry.host,
+                entry.method.as_str(),
+                &entry.path,
+                monitor::Outcome::Aborted,
+            )
+        });
+        let mut entries: Vec<monitor::Entry> = answered.chain(aborted).collect();
+        entries.sort_by_key(monitor::Entry::sequence);
+        entries
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
-
     use azure_double_provider::Origins;
 
     use super::*;
@@ -496,6 +658,42 @@ mod tests {
             query: None,
             at: at(millis),
         }
+    }
+
+    /// An ending at `done`, on the same service time as the host's, with no correlation ID.
+    fn ending(done: HostTime) -> Ending {
+        Ending {
+            done,
+            service_time: done.system,
+            correlation_id: None,
+        }
+    }
+
+    /// What the monitor reads: each request's sequence, path, and status, oldest first.
+    fn seen(requests: &Requests) -> Vec<(u64, String, Option<u16>)> {
+        Capture::entries(requests)
+            .iter()
+            .map(|entry| {
+                (
+                    entry.sequence(),
+                    entry.path().to_owned(),
+                    entry.status().map(|status| status.as_u16()),
+                )
+            })
+            .collect()
+    }
+
+    fn answer(requests: &Requests, path: &str) {
+        requests.record(
+            arrival(path, 0),
+            ending(at(0)),
+            StatusCode::OK,
+            &Answerer::Unrouted,
+        );
+    }
+
+    fn abort(requests: &Requests, path: &str) {
+        requests.record_aborted(arrival(path, 0), SystemTime::UNIX_EPOCH);
     }
 
     fn list(requests: &Requests, input: &Map<String, Value>) -> Vec<Map<String, Value>> {
@@ -543,7 +741,7 @@ mod tests {
         for index in 0..5 {
             requests.record(
                 arrival(&format!("/{index}"), index),
-                at(index + 7),
+                ending(at(index + 7)),
                 StatusCode::NOT_FOUND,
                 &Answerer::Unrouted,
             );
@@ -566,7 +764,7 @@ mod tests {
                     for index in 0..50 {
                         requests.record(
                             arrival(&format!("/{thread}/{index}"), 0),
-                            at(0),
+                            ending(at(0)),
                             StatusCode::OK,
                             &Answerer::Route("example"),
                         );
@@ -583,6 +781,131 @@ mod tests {
         paths.sort_unstable();
         paths.dedup();
         assert_eq!(paths.len(), 400);
+    }
+
+    #[test]
+    fn an_aborted_request_is_not_in_the_request_list() {
+        let requests = Requests::new(3);
+        answer(&requests, "/answered");
+
+        abort(&requests, "/aborted");
+
+        let entries = list(&requests, &Map::new());
+        let paths: Vec<&Value> = entries.iter().map(|entry| &entry["path"]).collect();
+        assert_eq!(paths, ["/answered"]);
+        assert_eq!(
+            seen(&requests),
+            [
+                (1, "/answered".to_owned(), Some(200)),
+                (2, "/aborted".to_owned(), None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_burst_of_aborted_requests_pushes_out_no_answered_request() {
+        let requests = Requests::new(3);
+        for index in 0..3 {
+            answer(&requests, &format!("/answered/{index}"));
+        }
+
+        for index in 0..10 {
+            abort(&requests, &format!("/aborted/{index}"));
+        }
+
+        let entries = list(&requests, &Map::new());
+        let paths: Vec<&Value> = entries.iter().map(|entry| &entry["path"]).collect();
+        assert_eq!(paths, ["/answered/0", "/answered/1", "/answered/2"]);
+        let aborted: Vec<String> = seen(&requests)
+            .into_iter()
+            .filter_map(|(_, path, status)| status.is_none().then_some(path))
+            .collect();
+        assert_eq!(
+            aborted,
+            ["/aborted/7", "/aborted/8", "/aborted/9"],
+            "a full ring of aborted requests drops its own oldest"
+        );
+    }
+
+    #[test]
+    fn a_full_ring_of_answered_requests_drops_only_its_own_oldest() {
+        let requests = Requests::new(2);
+
+        answer(&requests, "/a0");
+        abort(&requests, "/x1");
+        answer(&requests, "/a2");
+        abort(&requests, "/x3");
+        answer(&requests, "/a4");
+
+        assert_eq!(
+            seen(&requests),
+            [
+                (2, "/x1".to_owned(), None),
+                (3, "/a2".to_owned(), Some(200)),
+                (4, "/x3".to_owned(), None),
+                (5, "/a4".to_owned(), Some(200)),
+            ],
+            "one sequence numbers both rings, and only the first answered request is gone"
+        );
+    }
+
+    #[test]
+    fn a_correlation_id_is_kept_as_a_number_only_when_it_is_a_guid() {
+        assert_eq!(
+            guid("9b2d6c52-0000-4000-8000-000000000042"),
+            Some(0x9b2d_6c52_0000_4000_8000_0000_0000_0042)
+        );
+        assert_eq!(
+            guid("9B2D6C52-0000-4000-8000-00000000004F"),
+            Some(0x9b2d_6c52_0000_4000_8000_0000_0000_004f)
+        );
+        for text in [
+            "",
+            "not-a-guid",
+            "9b2d6c5200004000800000000000004",
+            "9b2d6c52-0000-4000-8000-00000000004",
+            "9b2d6c52-0000-4000-8000-0000000000420",
+            "9b2d6c520-000-4000-8000-000000000042",
+            "9b2d6c52-0000-4000-8000-00000000004g",
+            "+b2d6c52-0000-4000-8000-000000000042",
+            "{9b2d6c52-0000-4000-8000-000000000042}",
+            "9b2d6c52-0000-4000-8000-000000000042 ",
+            "ébé6c52-0000-4000-8000-00000000004",
+        ] {
+            assert_eq!(guid(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_monitor_reads_the_service_time_and_the_correlation_id_of_an_answer() {
+        let requests = Requests::new(3);
+        let service_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_893_553_445);
+
+        requests.record(
+            arrival("/answered", 0),
+            Ending {
+                done: at(9),
+                service_time,
+                correlation_id: guid("9b2d6c52-0000-4000-8000-000000000042"),
+            },
+            StatusCode::OK,
+            &Answerer::Route("example"),
+        );
+
+        let entries = Capture::entries(&requests);
+        assert_eq!(entries[0].at(), service_time);
+        assert_eq!(
+            entries[0].correlation_id().as_deref(),
+            Some("9b2d6c52-0000-4000-8000-000000000042")
+        );
+        assert_eq!(entries[0].answered_by(), Some("route:example"));
+        assert_eq!(entries[0].took(), Some(Duration::from_millis(9)));
+        let listed = list(&requests, &Map::new());
+        assert_eq!(listed[0]["time"], "1970-01-01T00:00:00.000Z");
+        assert!(
+            listed[0].get("correlationId").is_none(),
+            "the request list shows the fields it always has"
+        );
     }
 
     #[test]

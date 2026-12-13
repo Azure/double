@@ -32,13 +32,17 @@ mod dispatch;
 mod hosts;
 mod manage;
 #[cfg(test)]
+mod observed;
+#[cfg(test)]
 mod overlap;
+mod pending;
 mod query;
 mod respond;
 mod routes;
 mod stop;
 
 use hosts::{choose, normalize, refused_by, target_name};
+use pending::Pending;
 pub(crate) use respond::BODY_LIMIT;
 use respond::Served;
 use routes::Routes;
@@ -481,10 +485,14 @@ async fn serve_connection<I>(
         let target = target_name(&request);
         let host = choose(&hosts, server_name.as_deref(), target.as_deref())
             .ok_or_else(|| refused_by(&hosts, server_name.as_deref()));
+        // The place the request holds in the request log lives as long as this future, so a
+        // request that never gets a status is recorded when the future drops.
+        let (Ok(row_host) | Err(row_host)) = host;
+        let pending = Pending::begin(&served, row_host, &request);
         async move {
             Ok::<_, Infallible>(match host {
-                Ok(host) => served.respond(host, request).await,
-                Err(refused) => served.misdirected(refused, request).await,
+                Ok(host) => served.respond(host, pending, request).await,
+                Err(_) => served.misdirected(pending, request).await,
             })
         }
     });

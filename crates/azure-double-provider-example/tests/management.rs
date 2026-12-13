@@ -42,8 +42,9 @@ struct Step {
 }
 
 /// Uses every management operation the example binary declares at least once: the example
-/// provider's and the built-in fault rules'. Leaves one item and no fault rule behind.
-const STEPS: [Step; 18] = [
+/// provider's and the built-in fault rules', service clock's, request log's, and monitor's.
+/// Leaves one item and no fault rule behind.
+const STEPS: [Step; 21] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -165,6 +166,21 @@ const STEPS: [Step; 18] = [
         if_match: None,
         body: None,
     },
+    // The monitor lists the same empty Graph log, and no Resource Manager write has happened.
+    Step {
+        args: &["monitor", "list", "--listener", "graph"],
+        method: "GET",
+        path: "/api/management/monitor/requests?listener=graph",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["monitor", "activity-log", "list"],
+        method: "GET",
+        path: "/api/management/monitor/activity-log",
+        if_match: None,
+        body: None,
+    },
     // Each instance keeps its own service clock, which `steady_time` compares.
     Step {
         args: &["time", "stop"],
@@ -209,6 +225,15 @@ const STEPS: [Step; 18] = [
         if_match: None,
         body: None,
     },
+    // Both instances answered the same first request, the operation listing, so request 1 reads
+    // the same on both once `without_timing` leaves its times out.
+    Step {
+        args: &["monitor", "show", "--sequence", "1"],
+        method: "GET",
+        path: "/api/management/monitor/requests/1",
+        if_match: None,
+        body: None,
+    },
 ];
 /// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
 /// the JSON the API returns.
@@ -217,6 +242,13 @@ fn api_without_portal_or_cli() {
     let api = Server::start();
     let cli = Server::start();
     let declared = declared_commands(&api);
+    // Reading the listing is the first request each instance answers, which the monitor step
+    // relies on.
+    assert_eq!(
+        declared_commands(&cli),
+        declared,
+        "both instances declare the same"
+    );
     let mut exercised = BTreeSet::new();
     for step in &STEPS {
         let answer = api.call(step.method, step.path, step.if_match, step.body);
@@ -241,6 +273,8 @@ fn api_without_portal_or_cli() {
                 (own_ports(&cli, printed), own_ports(&api, answer.json()))
             } else if step.path.starts_with("/api/management/time") {
                 (steady_time(step, printed), steady_time(step, answer.json()))
+            } else if step.path.starts_with("/api/management/monitor/requests/") {
+                (without_timing(printed), without_timing(answer.json()))
             } else {
                 (printed, answer.json())
             };
@@ -263,6 +297,15 @@ fn steady_time(step: &Step, mut reading: Value) -> Value {
         reading["instant"] = Value::Null;
     }
     reading
+}
+
+/// A monitor row without its time and duration, which differ between two instances that answered
+/// the same request at different moments.
+fn without_timing(mut row: Value) -> Value {
+    let fields = row.as_object_mut().expect("a request row");
+    fields.remove("time").expect("the row's time");
+    fields.remove("durationMs").expect("the row's duration");
+    row
 }
 
 /// Checks that each entry of a `host name list` answer names `server`'s port for the entry's
@@ -1059,8 +1102,9 @@ fn loopback_only() {
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
     // The example provider's five operations, the five service clock operations, the four
-    // built-in fault rule operations, the request log's one, and the built-in host name list.
-    assert_eq!(operations(&server).len(), 16);
+    // built-in fault rule operations, the request log's one, the monitor's three, and the
+    // built-in host name list.
+    assert_eq!(operations(&server).len(), 19);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

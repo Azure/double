@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_monitor::{Capture, Monitor};
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
@@ -75,7 +76,7 @@ pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io:
     let faults = Arc::new(Faults::new(clock.clone()));
     let requests = Arc::new(Requests::default());
     // The service clock, fault rules, and the request log are part of every instance, and their
-    // operations list after the providers'.
+    // operations list after the providers'. The monitor reads the request log and lists after it.
     let mut providers: Vec<Arc<dyn Provider>> = providers
         .into_iter()
         .map(Arc::from)
@@ -83,6 +84,7 @@ pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io:
             Arc::new(Time::new(clock)) as Arc<dyn Provider>,
             Arc::clone(&faults) as Arc<dyn Provider>,
             Arc::clone(&requests) as Arc<dyn Provider>,
+            Arc::new(Monitor::new(Arc::clone(&requests) as Arc<dyn Capture>)) as Arc<dyn Provider>,
         ])
         .collect();
     // So are host names, which ask every other provider for its names, and list last.
