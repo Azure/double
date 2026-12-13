@@ -10,7 +10,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 | Page | What it covers |
 |---|---|
-| [Get started](getting-started.md) | Install Azure Double, start it over HTTP and HTTPS, seed a tenant, register it with the Azure CLI, and inspect it. `cargo xtask guide-check` runs every command on the page |
+| [Get started](getting-started.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
 | [CLI guide](cli.md) | The `azure-double` command: [install it](cli.md#install-the-cli) from a release with one command, build it, show help, the banner, and the version, the `directory`, `certificate`, and `hosts` command groups, [reaching Azure Double at public host names](cli.md#reach-azure-double-at-public-host-names), the `start` and `portal start` commands, HTTPS listeners, the management commands, usage errors, and exit status |
 | [Providers](providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Microsoft Entra ID authority](entra-authority.md) | HTTPS sign-in, application tokens, shared tenant inputs, browser selectors, signing keys, and released-client tests |

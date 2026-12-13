@@ -203,56 +203,67 @@ This task checks every crate in `Cargo.lock` against the [dependency policy](dep
 
 This task runs the commands in a guide the way a reader runs them, and fails when a command fails or prints other output than the guide shows, so the guide can't drift from the product. Without an argument, it checks the [getting-started guide](getting-started.md). To check another guide, give its path relative to the repository root. The task needs Podman, so `cargo xtask ci` doesn't run it.
 
-The task reads each fenced block whose info string has the word `runnable` after the language. Each line that starts with `$ ` is a command, and a command line that ends with `\` continues on the next line. The lines up to the next command are the output that the guide shows. A `...` line stands for any number of lines, as in shortened output, and `[..]` within a line stands for any text, such as a time that differs on every run. Every other line and character must match exactly. A command must exit with status 0, unless the next command is `echo "exit $?"`, whose output shows the status. The task stops at the first command that fails, because later steps build on earlier ones.
+The task reads each fenced block whose info string has the word `runnable` after the language. Such a block holds one command, without a `$ ` prompt, so a reader can copy the block as it is, and a line that ends with `\` continues the command on the next line. A block whose info string is `console output`, right after it, holds the output that the guide shows. A `...` line stands for any number of lines, as in shortened output, and `[..]` within a line stands for any text, such as a time that differs on every run. Every other line and character must match exactly. A command without an output block must print nothing. Every command must exit with status 0. The task stops at the first command that fails, because later steps build on earlier ones.
 
-One more word in the info string chooses where a block's commands run:
+A block may be indented, as it is in a numbered step. The task then reads each line of the block without the fence's indentation, as Markdown does. A guide must have at least one `runnable` block, so a guide whose blocks the task can't read fails instead of passing without running anything.
 
-| Word | Where the commands run |
+This guide step passes when `azure-double --version` prints exactly `azure-double 0.1.0`:
+
+````markdown
+```bash runnable
+azure-double --version
+```
+
+```console output
+azure-double 0.1.0
+```
+````
+
+One more word in the info string chooses where a block's command runs:
+
+| Word | Where the command runs |
 |---|---|
-| None | On the *machine*: a container of the pinned Azure Linux 4 core image with no network. The commands run as a `dev` account, with the home directory a new account gets, in one Bash login shell, so variables and the working directory carry over from block to block, as in a terminal. |
-| `build` | On this computer, in the repository root, in one Bash shell without `CARGO_TARGET_DIR`. With `copy=<directory>`, the task then copies each file in that directory into the machine's home directory. |
+| None | On the *machine*: a container of the pinned Azure Linux 4 core image with no network. The commands run as a `dev` account, with the home directory a new account gets, in one Bash login shell that starts in `/home/dev/double`, the folder where a reader keeps the repository. Variables and the working directory carry over from block to block, as in a terminal. |
+| `build` | On this computer, in the repository root, in one Bash shell without `CARGO_TARGET_DIR`. With `copy=<directory>`, the task then copies each file in that directory to the same directory under the machine's `/home/dev/double`. |
 | `azure-cli` | In a container of the pinned Azure CLI image that shares the machine's network, so `127.0.0.1` reaches the same listeners. |
-| `background` | On the machine, for one command that keeps running, such as `azure-double start`. The task waits about 30 seconds at most for the command to print the output that the guide shows, then runs the next blocks, as a reader does in a second terminal. Before the next `background` block, and after the last block, it sends SIGINT, as Ctrl+C does, and expects exit status 0. |
+| `background` | On the machine, for one command that keeps running, such as `azure-double start`. Its output block is required. The task waits about 30 seconds at most for the command to print that output, then runs the next blocks, as a reader does in a second terminal. Before the next `background` block, and after the last block, it sends SIGINT, as Ctrl+C does, and expects exit status 0. |
 
-A block with `file=<name>` and no `runnable` in its info string, such as `json file=seed.json`, is written to that file in the machine's home directory. The task doesn't run a block with only a language. Every other word must be one this section names, and a block with words after its language must have `runnable` or `file=`. The task stops with an error otherwise, so a misspelled word, such as `console runable`, can't skip a check. GitHub reads only the first word of an info string, so the other words don't change how the page looks.
+A block with `file=<name>` and no other word in its info string, such as `json file=seed.json`, is written to that file in the machine's `/home/dev/double`. A block with the word `windows`, such as `powershell windows`, holds a command for Windows: the task doesn't run it, prints `skip` with its guide line, and accepts an output block after it. The task doesn't act on a block with only a language, and such a block has no output block. Every other word must be one this section names, and a block with words after its language must have `runnable`, `file=`, or `windows`. The task stops with an error otherwise, so a misspelled word, such as `bash runable`, can't skip a check. GitHub reads only the first word of an info string, so the other words don't change how the page looks.
 
 The containers belong to a [hermetic run](hermetic-runs.md), and the task removes them when it finishes, whether or not the guide passes. It prints the run ID first; if the task is interrupted, `cargo xtask run --runtime podman cleanup <ID>` removes them, as [Recover after interruption](hermetic-runs.md#recover-after-interruption) describes. The task pulls each image by digest only when Podman doesn't have it. [xtask/src/guide_check.rs](../xtask/src/guide_check.rs) holds both image digests.
 
-The task prints `ok` with the guide line of each command it runs. When every command passes, it exits with status 0. This run is shortened after the install:
+The task prints `ok` with the guide line of each command it runs and each file it writes, and `skip` with the guide line of each `windows` block. When every command passes, it exits with status 0. This run is shortened after the start:
 
 ```console
 $ cargo xtask guide-check
    Compiling xtask v0.1.0 (/work/xtask)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.77s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.51s
      Running `target/debug/xtask guide-check`
-run 1f92008dc8753ba3-1c15800d66cb00bb
+run 1f92008dc8753ba3-aa7ea2835cae9f9e
 guide docs/getting-started.md
 image mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
-image mcr.microsoft.com/azure-cli:2.94.1@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a
-ok docs/getting-started.md:20 $ cargo xtask package
+ok docs/getting-started.md:108 $ cargo xtask package
 ok copy target/package: SHA256SUMS azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-ok docs/getting-started.md:27 $ sha256sum --check SHA256SUMS
-ok docs/getting-started.md:30 $ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
-ok docs/getting-started.md:32 $ azure-double --version
+ok docs/getting-started.md:122 $ sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh --name-resolution no
+skip docs/getting-started.md:136 windows
+ok docs/getting-started.md:151 $ azure-double --version
+ok docs/getting-started.md:163 $ azure-double start (running)
 ...
-ok docs/getting-started.md:74 stopped with status 0
-$ echo "exit $?"
-exit 0
+ok docs/getting-started.md:163 stopped with status 0
 ```
 
-When a command fails, or prints other output than the guide shows, the task prints `FAILED`, the guide line, and the reason, removes the containers, and exits with status 1. In this run, the guide leaves out the `tenant import` step, so the next tenant gets the first version, `"1"`:
+When a command fails, or prints other output than the guide shows, the task prints `FAILED`, the guide line, and the reason, removes the containers, and exits with status 1. In this run, a copy of the guide shows the version `"2"` for the Testers group, but the group has version `"3"`:
 
 ```console
-$ cargo xtask guide-check
+$ cargo xtask guide-check docs/guide-mismatch.md
 ...
-ok docs/getting-started.md:116 file seed.json
-FAILED docs/getting-started.md:176 $ curl -sS -X POST http://127.0.0.1:7400/api/management/tenants \: the guide shows
-    {"appRoleAssignments":0,"applications":0,"displayName":"Fabrikam","etag":"\"2\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"subscriptions":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
+ok docs/guide-mismatch.md:290 $ azure-double tenant import --document seed.json
+FAILED docs/guide-mismatch.md:314 $ azure-double tenant resource list --tenant 975b7a10-c962-476d-89ce-5bbafa8c8941 --collection groups: the guide shows
+    ID                                    DISPLAY-NAME  ETAG
+    902b6599-9375-4980-b410-a52ae1d34de9  Testers       "2"
 but the command printed
-    {"appRoleAssignments":0,"applications":0,"displayName":"Fabrikam","etag":"\"1\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"subscriptions":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
-
-$ echo "exit $?"
-exit 1
+    ID                                    DISPLAY-NAME  ETAG
+    902b6599-9375-4980-b410-a52ae1d34de9  Testers       "3"
 ```
 ## cargo xtask lint-fixtures
 The [lint policy](architecture.md#lint-policy) works only while each lint in it still fires. This task proves that it does. It runs Clippy with the workspace lint configuration on the [lint fixtures](../tests/lint-fixtures), a crate of deliberately incorrect code outside the workspace. Each fixture file names every lint it expects on its own `// expect-lint:` line. The task fails when Clippy reports a different set for any file, so a missing lint is a failure even when another file produces the same lint.
