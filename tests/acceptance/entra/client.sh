@@ -17,4 +17,9 @@ export AUTHORITY_KEY=/certs/authority.key
 export CHROMIUM_EXECUTABLE=/ms-playwright/chromium-1255/chrome-linux64/chrome
 export PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 export PLAYWRIGHT_NODEJS_PATH=/clients/$variant/.playwright/node/linux-x64/node
-exec dotnet /clients/$variant/Entra.Acceptance.dll
+status=0
+dotnet /clients/$variant/Entra.Acceptance.dll || status=$?
+if [ -n "${GENERATED_RESULTS:-}" ] && [ -f "$GENERATED_RESULTS" ]; then
+  cat "$GENERATED_RESULTS"
+fi
+exit "$status"

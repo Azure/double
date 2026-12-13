@@ -12,6 +12,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.Playwright;
 
 return await Acceptance.Run(args);
 
@@ -36,6 +37,7 @@ static partial class Acceptance
   internal static string Callback = "http://localhost:18581/callback";
   internal static JsonObject Document = null!;
   internal static string Phase = "";
+  internal static IBrowser Browser = null!;
 
   internal static async Task<int> Run(string[] args)
   {
@@ -50,6 +52,13 @@ static partial class Acceptance
       return 2;
     }
     WriteResults(cases, completed);
+    using var playwright = await Playwright.CreateAsync();
+    await using var browser = await playwright.Chromium.LaunchAsync(new()
+    {
+      Headless = true,
+      ExecutablePath = Environment.GetEnvironmentVariable("CHROMIUM_EXECUTABLE")
+    });
+    Browser = browser;
     int failures = 0;
     foreach (var test in tests)
     {
