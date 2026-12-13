@@ -44,7 +44,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault.",
+    summary: "Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity.",
 };
 
 const STATUS: Field = Field {

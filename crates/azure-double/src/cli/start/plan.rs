@@ -26,8 +26,8 @@ pub(super) struct Plan {
     pub(super) listeners: Vec<ListenerPlan>,
     /// Each service's HTTPS origin, or `None` for a service on plain HTTP, in [`SERVICES`] order.
     pub(super) origins: Vec<Option<HttpsOrigin>>,
-    /// The index in `listeners` of each service's listener, in [`SERVICES`] order.
-    pub(super) listener_of: Vec<usize>,
+    /// The index of each service's listener, or `None` for an unselected optional service.
+    pub(super) listener_of: Vec<Option<usize>>,
     /// The option that chose each service's port, for messages, in [`SERVICES`] order.
     pub(super) chosen_by: Vec<&'static str>,
     pub(super) host_certificates: Vec<HostCertificateFiles>,
@@ -111,12 +111,16 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let mut listener_of = Vec::with_capacity(SERVICES.len());
     for (index, (service, port)) in SERVICES.iter().zip(ports).enumerate() {
         let origin = origins[index].as_ref();
+        if service.host == Host::DevOps && port.is_none() && origin.is_none() {
+            listener_of.push(None);
+            continue;
+        }
         let port = origin.map_or(port.unwrap_or(service.port), |origin| origin.port);
         let shared = listeners
             .iter()
             .position(|listener| port != 0 && listener.port == port);
         let Some(at) = shared else {
-            listener_of.push(listeners.len());
+            listener_of.push(Some(listeners.len()));
             listeners.push(ListenerPlan {
                 port,
                 services: vec![index],
@@ -147,7 +151,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
             return Err(usage_error(&problem, &port, HELP_COMMAND));
         }
         listeners[at].services.push(index);
-        listener_of.push(at);
+        listener_of.push(Some(at));
     }
     if let Some(problem) = overlap(&binds) {
         return Err(usage_problem(&problem));

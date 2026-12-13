@@ -64,7 +64,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: true,
-    summary: "The listener that answers at the name, as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault.",
+    summary: "The listener that answers at the name, as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity.",
 };
 
 const ENTRY: &[Field] = &[NAME, ADDRESS, PORT, HOST];
