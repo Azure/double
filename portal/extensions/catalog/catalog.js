@@ -115,6 +115,9 @@ export function mount(root, context) {
         acceptance.required === 0
           ? "No required scenarios are recorded for this service. "
           : `${acceptance.passed} of ${acceptance.required} required scenarios have a recorded pass${clients}. `,
+        acceptance.unattributed > 0
+          ? `${acceptance.unattributed} ${acceptance.unattributed === 1 ? "row has" : "rows have"} a scenario pass with no recorded API version and client, so ${acceptance.unattributed === 1 ? "it is" : "they are"} not counted as a pass. `
+          : "",
         "This is evidence about released clients and is not part of the counts above."),
       skippedReport(state.skipped),
       state.catalog.classifiedBy === "hand"
@@ -163,7 +166,7 @@ export function mount(root, context) {
     if (options.length > 0) {
       const dropdown = h("select", { class: "cat-version", "aria-label": "API or SDK version", "aria-describedby": versionHint.textId },
         options.map((item) => h("option", { value: item.key, ...(item === option ? { selected: true } : {}) },
-          item === option ? `${item.label} (latest)` : item.label)));
+          item === option && item.kind === "api" ? `${item.label} (latest)` : item.label)));
       dropdown.addEventListener("change", () => {
         option = options.find((item) => item.key === dropdown.value) ?? option;
         showService(current, tabIds.get(current), panelId);

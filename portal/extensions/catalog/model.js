@@ -20,7 +20,7 @@ export const STATES = Object.freeze({
 });
 
 const SURFACE_IDS = new Set(SURFACES.map((surface) => surface.id));
-const RESULTS = new Set(["passed", "not-recorded", "none"]);
+const RESULTS = new Set(["passed", "scenario-only", "not-recorded", "none"]);
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
 function safeLink(value) {
@@ -115,8 +115,10 @@ export function versionOptions(catalogs) {
       for (const client of entry.acceptance?.clients ?? []) sdk.add(client);
     }
   }
+  const unknown = catalogs.some((catalog) => catalog.entries.some((entry) => entry.apiVersion === null));
   return [
     ...[...api].sort(byRelease).map((value) => ({ key: `api:${value}`, kind: "api", value, label: `API version ${value}` })),
+    ...(unknown ? [{ key: "api:unknown", kind: "api-unknown", value: null, label: "API version not recorded" }] : []),
     ...[...sdk].sort(newest).map((value) => ({ key: `sdk:${value}`, kind: "sdk", value, label: `SDK ${value}` })),
   ];
 }
@@ -135,7 +137,8 @@ export function latestOption(options) {
 export function selectRows(catalog, option) {
   const rows = catalog.entries.filter((entry) => {
     if (!option) return true;
-    if (option.kind === "api") return entry.apiVersion === null || entry.apiVersion === option.value;
+    if (option.kind === "api") return entry.apiVersion === option.value;
+    if (option.kind === "api-unknown") return entry.apiVersion === null;
     return entry.state === "discovered" || entry.acceptance.clients.includes(option.value);
   });
   const rank = (entry) => SURFACES.findIndex((surface) => surface.id === entry.surface);
@@ -158,12 +161,14 @@ export function countRows(rows) {
  * how many of the rows for this version have a recorded pass, and the clients that passed.
  */
 export function acceptanceSummary(catalog, option) {
-  const rows = selectRows(catalog, option).filter((row) => row.acceptance.result === "passed");
+  const selected = selectRows(catalog, option);
+  const rows = selected.filter((row) => row.acceptance.result === "passed");
+  const unattributed = selected.filter((row) => row.acceptance.result === "scenario-only").length;
   const clients = [];
   for (const row of rows) {
     for (const client of row.acceptance.clients) if (!clients.includes(client)) clients.push(client);
   }
-  return { required: catalog.acceptance.requiredScenarios, passed: rows.length, clients };
+  return { required: catalog.acceptance.requiredScenarios, passed: rows.length, unattributed, clients };
 }
 
 /**

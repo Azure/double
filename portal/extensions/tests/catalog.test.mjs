@@ -75,9 +75,9 @@ describe("opening the catalog", () => {
 describe("choosing a version", () => {
   test("choosing another API version changes the rows", async (t) => {
     const { page } = await openCatalog(t);
-    assert.deepEqual(await rowIds(page), ["widget-v2", "widget-v2-labels", "metrics"]);
+    assert.deepEqual(await rowIds(page), ["widget-v2", "widget-v2-labels"]);
     await chooseVersion(page, "API version 2024-01");
-    assert.deepEqual(await rowIds(page), ["create-store", "list-widgets", "create-widget", "widget-mail", "widget-timer", "metrics"].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+    assert.deepEqual(await rowIds(page), ["create-store", "list-widgets", "create-widget", "widget-mail", "widget-timer"].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
   });
 
   test("choosing an SDK version shows what that client was accepted on", async (t) => {
@@ -97,7 +97,7 @@ describe("counts", () => {
     await chooseVersion(page, "API version 2024-01");
     const service = page.locator(".cat-service[data-title='Alpha Store']");
     assert.equal(await service.locator(".cat-count[data-state='emulated']").innerText(), "Fully emulated: 3");
-    assert.equal(await service.locator(".cat-count[data-state='discovered']").innerText(), "Discovered, not yet covered: 3");
+    assert.equal(await service.locator(".cat-count[data-state='discovered']").innerText(), "Discovered, not yet covered: 2");
     const acceptance = await service.locator(".cat-acceptance").innerText();
     assert.match(acceptance, /Released-client acceptance/);
     assert.match(acceptance, /2 of 5 required scenarios/);
@@ -188,6 +188,30 @@ describe("where the surfaces came from", () => {
     assert.match(await gamma.locator("section[data-surface='external-trigger']").innerText(), /Discovered, not yet covered: A dead-letter timer is known but not modeled\./);
     assert.doesNotMatch(await gamma.locator("section[data-surface='side-effect']").innerText(), /does not say whether/);
     assert.match(await gamma.locator("section[data-surface='cross-cutting']").innerText(), /The factory record does not say whether this group applies/);
+  });
+});
+
+describe("rows with no recorded API version, and scenario-only results", () => {
+  test("a row with no recorded API version shows only under the not-recorded choice, never under a version", async (t) => {
+    const { page } = await openCatalog(t);
+    await chooseVersion(page, "API version not recorded");
+    assert.deepEqual(await rowIds(page), ["metrics"]);
+  });
+
+  test("when no row names an API version, the only choice is not-recorded and it is not called the latest", async (t) => {
+    const index = { schema: 1, services: [{ id: "gamma", title: "Gamma Queue", file: "gamma.json" }] };
+    const { page } = await openCatalog(t, { files: { "all.json": { schema: 1, index, records: { gamma: { ...GAMMA, entries: GAMMA.entries.map((entry) => ({ ...entry, apiVersion: null })) } } } } });
+    const label = await page.locator(".cat-version option:checked").innerText();
+    assert.equal(label, "API version not recorded");
+  });
+
+  test("a scenario pass with no recorded API version and client is said to be uncounted, and is not added to the passes", async (t) => {
+    const only = { ...GAMMA, entries: [{ ...GAMMA.entries[0], apiVersion: "2025-06", acceptance: { result: "scenario-only", clients: [] } }] };
+    const { page } = await openCatalog(t, { files: { "gamma.json": only } });
+    await openService(page, "Gamma Queue");
+    const text = await page.locator(".cat-service[data-title='Gamma Queue'] .cat-acceptance").innerText();
+    assert.match(text, /1 row has a scenario pass with no recorded API version and client, so it is not counted as a pass\./);
+    assert.match(text, /0 of \d+ required scenarios/);
   });
 });
 

@@ -92,15 +92,16 @@ describe("a provider's coverage data", () => {
     const create = catalog.entries.find((entry) => entry.name === "ResourceGroups_CreateOrUpdate");
     assert.equal(create.apiVersion, "2022-09-01");
     assert.equal(create.request, "PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}");
-    assert.deepEqual(create.acceptance, { result: "passed", clients: ["azure-mgmt-resource 23.1.1"] });
+    // The record says a scenario passed, not which API version and client; no client is credited.
+    assert.deepEqual(create.acceptance, { result: "scenario-only", clients: [] });
     assert.match(create.source, /^https:\/\/github\.com\//);
   });
 
-  test("acceptance is counted from the scenarios and recorded passes, apart from the coverage states", async (t) => {
+  test("required scenarios are counted from the record, no pass is claimed without an API version and client, and the coverage states stay apart", async (t) => {
     const { root, out, services, surfaces } = await repo(t);
     await generate({ root, services, surfaces, out });
     const { catalog } = validateCatalog(await read(out, "arm.json"));
-    assert.deepEqual(catalog.acceptance, { requiredScenarios: 6, passedRecorded: 5, clients: ["azure-mgmt-resource 23.1.1"] });
+    assert.deepEqual(catalog.acceptance, { requiredScenarios: 6, passedRecorded: 0, clients: ["azure-mgmt-resource 23.1.1"] });
   });
 
   test("a surface the record calls not applicable keeps its reason for the page", async (t) => {

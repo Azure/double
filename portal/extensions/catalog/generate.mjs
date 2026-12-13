@@ -28,6 +28,19 @@ function tableAfter(lines, from) {
   return rows;
 }
 
+/** The identity of an operation that publishes no ID: upper-case method, template with placeholders numbered by position. */
+function templateKey(method, path) {
+  let position = 0;
+  return `${method.toUpperCase()} ${path.replace(/\{[^}]*\}/g, () => `{${position++}}`)}`;
+}
+
+/** What an operations-matrix evidence cell says about an operation the build does not serve. */
+function notBuiltReason(evidence) {
+  const code = evidence.match(/^`?(\d{3})`?/)?.[1];
+  const text = plain(evidence).split(/,\s*test\b/)[0].trim();
+  return code ? `The emulator does not serve this operation and answers ${code}.` : text;
+}
+
 function surfaceFor(rules, text) {
   for (const rule of rules?.rules ?? []) if (new RegExp(rule.pattern, "i").test(text)) return rule.surface;
   return "data-plane";
@@ -45,6 +58,7 @@ export function parseDocument(markdown, rules) {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const apiVersion = markdown.match(/API version `([^`]+)`/)?.[1] ?? null;
   const entries = [];
+  const problems = [];
   const used = new Set();
   const unique = (id) => {
     let candidate = id;
@@ -76,6 +90,35 @@ export function parseDocument(markdown, rules) {
     }
   }
 
+  const matrixStart = lines.findIndex((line) => line.includes("<!-- operations-matrix:start -->"));
+  const matrixEnd = lines.findIndex((line) => line.includes("<!-- operations-matrix:end -->"));
+  if (matrixStart >= 0 && matrixEnd > matrixStart) {
+    const header = lines.findIndex((line, index) => index > matrixStart && index < matrixEnd && /^\|\s*Operation\s*\|\s*Plane\s*\|/.test(line));
+    const seen = new Set();
+    if (header >= 0) {
+      for (const [operation, plane, source = "", status = "", evidence = ""] of tableAfter(lines.slice(0, matrixEnd), header)) {
+        const parts = operation?.match(/^`([A-Za-z]+) ([^`]+)`(?:\s*\(`([^`]+)`\))?/);
+        const built = /^Implemented$/i.test(status);
+        if (!parts || (!built && !/^Not implemented$/i.test(status))) continue;
+        const request = `${parts[1].toUpperCase()} ${parts[2]}`;
+        const id = parts[3] ?? templateKey(parts[1], parts[2]);
+        if (seen.has(id)) { problems.push(`${id}: more than one operation row has this identity; the later row was left out.`); continue; }
+        seen.add(id);
+        entries.push({
+          id,
+          name: parts[3] ?? request,
+          request,
+          apiVersion: null,
+          surface: /^Control$/i.test(plane) ? "control-plane" : /^Data$/i.test(plane) ? "data-plane" : surfaceFor(rules, `${id} ${plane}`),
+          state: built ? "emulated" : "discovered",
+          ...(built ? {} : { reason: notBuiltReason(evidence) }),
+          source: firstUrl(source),
+          acceptance: { result: "not-recorded", clients: [] },
+        });
+      }
+    }
+  }
+
   const start = lines.findIndex((line) => line.includes("<!-- coverage-matrix:start -->"));
   const end = lines.findIndex((line) => line.includes("<!-- coverage-matrix:end -->"));
   if (start >= 0 && end > start) {
@@ -100,7 +143,7 @@ export function parseDocument(markdown, rules) {
       }
     }
   }
-  return { apiVersion, entries };
+  return { apiVersion, entries, problems };
 }
 
 /** Reads the required scenarios, the excluded scenarios, and the released client versions of a suite. */
@@ -146,32 +189,42 @@ export function parseCoverage(raw) {
   if (raw === null || typeof raw !== "object" || raw.data_version !== 1) {
     throw new Error(`coverage data version ${String(raw?.data_version)} is not one this generator reads`);
   }
-  const used = new Set();
-  const unique = (id) => {
-    let candidate = id;
-    for (let n = 2; used.has(candidate); n += 1) candidate = `${id}-${n}`;
-    used.add(candidate);
-    return candidate;
-  };
   const scenarios = new Set();
   const entries = [];
+  const problems = [];
+  const seen = new Set();
+  let position = 0;
   for (const item of raw.entries ?? []) {
+    position += 1;
     const versions = Array.isArray(item.api_versions) && item.api_versions.length > 0 ? item.api_versions : [null];
-    const passed = (item.evidence?.acceptance ?? []).some((result) => result.outcome === "passed");
+    const results = item.evidence?.acceptance ?? [];
     for (const id of item.evidence?.scenarios ?? []) scenarios.add(id);
+    const key = item.id ?? item.operation_id ?? (item.method && item.path ? templateKey(item.method, item.path) : null);
+    if (key === null) problems.push(`${item.name ?? `entry ${position}`}: no stable identity (no operation ID, method or path); it is shown with a position-based anchor.`);
     for (const apiVersion of versions) {
+      const id = key === null ? `unkeyed:${position}` : `${key}@${apiVersion ?? "unknown"}`;
+      if (seen.has(id)) { problems.push(`${key}: more than one entry has this identity at ${apiVersion ?? "an unknown API version"}; the later entry was left out.`); continue; }
+      seen.add(id);
+      // Only a result that names its own API version and client is a pass for that tuple. The
+      // client list on an entry says which clients its scenarios cover, not which ones passed.
+      const tuples = results.filter((result) => result.api_version !== undefined && result.sdk);
+      const passing = tuples.filter((result) => result.outcome === "passed" && result.api_version === apiVersion);
+      const scenarioPassed = results.some((result) => result.outcome === "passed");
+      let acceptance;
+      if (item.state !== "emulated") acceptance = { result: "none", clients: [] };
+      else if (passing.length > 0) acceptance = { result: "passed", clients: [...new Set(passing.map((result) => clientOf(result.sdk)))] };
+      else if (tuples.length === 0 && scenarioPassed) acceptance = { result: "scenario-only", clients: [] };
+      else acceptance = { result: "not-recorded", clients: [] };
       entries.push({
-        id: unique(slug(item.name ?? "row") + (apiVersion ? `-${apiVersion}` : "")),
+        id,
         name: item.name,
-        ...(item.method && item.path ? { request: `${item.method} ${item.path}` } : {}),
+        ...(item.method && item.path ? { request: `${item.method.toUpperCase()} ${item.path}` } : {}),
         apiVersion,
         surface: FACTORY_SURFACES[item.surface] ?? item.surface,
         state: FACTORY_STATES[item.state] ?? item.state,
         ...(item.reason ? { reason: item.reason } : {}),
         source: item.source || null,
-        acceptance: passed
-          ? { result: "passed", clients: (item.sdks ?? []).map(clientOf) }
-          : { result: item.state === "emulated" ? "not-recorded" : "none", clients: [] },
+        acceptance,
       });
     }
   }
@@ -180,7 +233,7 @@ export function parseCoverage(raw) {
     const id = FACTORY_SURFACES[item.surface];
     if (id) surfaceNotes[id] = { state: item.state, reason: item.reason ?? "", sources: item.sources ?? [] };
   }
-  return { entries, surfaceNotes, scenarios: scenarios.size, clients: (raw.versions?.sdk ?? []).map(clientOf) };
+  return { entries, problems, surfaceNotes, scenarios: scenarios.size, clients: (raw.versions?.sdk ?? []).map(clientOf) };
 }
 
 async function readIfPresent(path) {
@@ -218,6 +271,7 @@ export async function generate({ root = REPO, services = join(here, "services.js
     if (coverageText !== null) {
       try {
         record = parseCoverage(JSON.parse(coverageText));
+        for (const problem of record.problems) report.problems.push(`${short}: ${problem}`);
       } catch (error) {
         report.problems.push(`${short}: ${error.message}`);
       }
@@ -241,7 +295,8 @@ export async function generate({ root = REPO, services = join(here, "services.js
       };
     } else {
       const markdown = service.doc ? await readIfPresent(join(root, service.doc)) : null;
-      const parsed = markdown ? parseDocument(markdown, rules[service.id]) : { entries: [], apiVersion: null };
+      const parsed = markdown ? parseDocument(markdown, rules[service.id]) : { entries: [], apiVersion: null, problems: [] };
+      for (const problem of parsed.problems) report.problems.push(`${short}: ${problem}`);
       if (parsed.entries.length === 0) {
         index.push({ id: service.id, title: service.title, file: null });
         continue;

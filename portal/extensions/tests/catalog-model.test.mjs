@@ -39,7 +39,7 @@ describe("choosing a version", () => {
   const options = versionOptions([catalog]);
 
   test("the options list API versions and SDK versions, and the default is the latest API version", () => {
-    assert.deepEqual(options.map((option) => option.key), ["api:2025-06", "api:2024-01", "sdk:Alpha.Client 4.0.0", "sdk:Alpha.Client 3.1.0"]);
+    assert.deepEqual(options.map((option) => option.key), ["api:2025-06", "api:2024-01", "api:unknown", "sdk:Alpha.Client 4.0.0", "sdk:Alpha.Client 3.1.0"]);
     assert.equal(latestOption(options).key, "api:2025-06");
   });
 
@@ -48,10 +48,11 @@ describe("choosing a version", () => {
     assert.equal(latestOption(mixed).key, "api:v1.0");
   });
 
-  test("choosing another API version changes the rows, and a row for every version stays", () => {
+  test("choosing another API version changes the rows, and a row with no recorded version shows only under the not-recorded choice", () => {
     const ids = (key) => selectRows(catalog, options.find((o) => o.key === key)).map((row) => row.id);
-    assert.deepEqual(ids("api:2024-01"), ["create-store", "list-widgets", "create-widget", "widget-mail", "widget-timer", "metrics"]);
-    assert.deepEqual(ids("api:2025-06"), ["widget-v2", "widget-v2-labels", "metrics"]);
+    assert.deepEqual(ids("api:2024-01"), ["create-store", "list-widgets", "create-widget", "widget-mail", "widget-timer"]);
+    assert.deepEqual(ids("api:2025-06"), ["widget-v2", "widget-v2-labels"]);
+    assert.deepEqual(ids("api:unknown"), ["metrics"]);
   });
 
   test("choosing an SDK version keeps what that client was accepted on, and the gaps that no client changes", () => {
@@ -67,7 +68,7 @@ describe("counts", () => {
 
   test("coverage counts only count states, and acceptance has its own numbers", () => {
     const rows = selectRows(catalog, older);
-    assert.deepEqual(countRows(rows), { emulated: 3, discovered: 3 });
+    assert.deepEqual(countRows(rows), { emulated: 3, discovered: 2 });
     const acceptance = acceptanceSummary(catalog, older);
     assert.deepEqual({ required: acceptance.required, passed: acceptance.passed }, { required: 5, passed: 2 });
     assert.deepEqual(acceptance.clients, ["Alpha.Client 3.1.0"]);

@@ -131,3 +131,27 @@ wcag21aa and wcag22aa in light and dark at 1280 px, contrast ratios).
 
 Unknown, needs a person: screen reader reading order, Windows high contrast, narrow widths beyond the
 tested ones.
+
+
+## What a record may claim
+
+- **Verified for a tuple only.** A row is credited to a released client only when the record names a passing
+  result for that exact API version and client. A client list on an entry says which clients its scenarios cover,
+  not which passed. A passing scenario with no recorded API version and client is a "scenario-only" result: the
+  page says it is not counted as a pass, and names no client.
+- **Unknown is not every version.** An entry with no API version is listed under its own "API version not
+  recorded" choice and under no API version. When no row names an API version, that is the only choice and it is
+  not called the latest.
+- **Identity comes from the record.** A published operation ID, else the upper-case method and path template with
+  placeholders numbered by position, plus the API version (`unknown` when none). The display name is never part
+  of it. Two entries with one identity are not suffixed: the later one is left out and reported at build time. An
+  entry with nothing to key on stays visible with a position-based anchor and is reported.
+- **Target, built and verified stay separate.** The rows are the target as recorded; the state chips count built
+  and gaps; acceptance has its own line and its own counts.
+- **Provider pages in the operations-matrix layout** (a table of operation, plane, source, status and evidence
+  between `operations-matrix` markers) are read as well as the coverage matrix, so a page in that layout no longer
+  yields only its scenario rows. Page excerpt pinned in `tests/fixtures/key-vault-page.md`
+  (docs/providers/key-vault/README.md at commit 6076c3c8f251737f10a00890910cd1ac4b9c1c6c).
+  The existing table layouts read exactly as before.
+
+Screenshots: `docs/images/portal-catalog-key-vault-{light,dark}-1280.png`, from that pinned excerpt.

@@ -5,7 +5,10 @@
 // set to a Chromium-based browser's executable:
 //   node extensions/catalog/screenshots.mjs
 
-import { mkdir } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { generate } from "./generate.mjs";
 import { fileURLToPath } from "node:url";
 import { launch, openPortal } from "../tests/harness.mjs";
 import { DESCRIPTOR } from "../tests/catalog-samples.mjs";
@@ -58,7 +61,30 @@ const shoot = async (page, name, callouts) => {
   console.log(`wrote docs/images/${name}.png`);
 };
 
+// A provider page in the operations-matrix layout, read from a copy of the real page excerpt the
+// tests pin, shows the three things kept apart: built operations, discovered gaps, and no API version.
+const workRoot = await mkdtemp(join(tmpdir(), "catalog-shots-"));
+cleanups.push(() => rm(workRoot, { recursive: true, force: true }));
+const fixtures = new URL("../tests/fixtures/", import.meta.url);
+await mkdir(join(workRoot, "docs/providers/key-vault"), { recursive: true });
+await copyFile(new URL("key-vault-page.md", fixtures), join(workRoot, "docs/providers/key-vault/README.md"));
+await writeFile(join(workRoot, "own.json"), JSON.stringify({ services: [{ id: "key-vault", title: "Azure Key Vault", doc: "docs/providers/key-vault/README.md" }] }));
+await generate({ root: workRoot, services: join(workRoot, "own.json"), surfaces: join(workRoot, "none.json"), out: join(workRoot, "out") });
+const keyVaultBundle = JSON.parse(await readFile(join(workRoot, "out/all.json"), "utf8"));
+const openKeyVault = async (scheme) => {
+  const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), scheme, reducedMotion: "reduce", width: 1280, height: 900,
+    routes: { "GET /extensions/catalog/data/all.json": () => [200, keyVaultBundle] } });
+  await page.locator("[data-extension-slot='catalog/catalog'] fluent-button").click();
+  await page.waitForFunction(() => document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog?.open === true);
+  await page.locator(".cat-service tr[data-id]").first().waitFor();
+  return page;
+};
+
 try {
+  for (const scheme of ["light", "dark"]) {
+    const vault = await openKeyVault(scheme);
+    await shoot(vault, `portal-catalog-key-vault-${scheme}-1280`, ["[data-extension-slot='catalog/catalog'] fluent-button", ".cat-version", ".cat-count", ".cat-acceptance", ".cat-service section[data-surface] h4"]);
+  }
   for (const scheme of ["light", "dark"]) {
     const graph = await open(scheme);
     await graph.locator("fluent-tab", { hasText: "Microsoft Graph" }).click();

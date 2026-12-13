@@ -84,6 +84,7 @@ button.cat-hint:focus-visible { outline: var(--strokeWidthThick) solid var(--col
 .cat-table caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cat-table th, .cat-table td { padding: var(--spacingVerticalS) var(--spacingHorizontalS); text-align: start; vertical-align: top; border-block-end: var(--strokeWidthThin) solid var(--colorNeutralStroke2); }
 .cat-table thead th { color: var(--colorNeutralForeground2); font-weight: var(--fontWeightRegular); }
+.cat-table thead th:last-child { min-inline-size: 5rem; }
 .cat-table tbody th { font-weight: var(--fontWeightSemibold); color: var(--colorNeutralForeground1); overflow-wrap: anywhere; }
 .cat-request { display: block; margin-block-start: var(--spacingVerticalXXS); font-family: var(--fontFamilyMonospace); font-weight: var(--fontWeightRegular); color: var(--colorNeutralForeground2); overflow-wrap: anywhere; }
 .cat-state { white-space: nowrap; font-weight: var(--fontWeightSemibold); }
