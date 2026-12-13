@@ -67,6 +67,14 @@ const TESTS: &[(&str, fn())] = &[
         early::scenario_source_traces_to_discovery,
     ),
     (
+        "non_http_arguments_do_not_trace_sources",
+        coverage::non_http_arguments_do_not_trace_sources,
+    ),
+    (
+        "client_dependencies_require_analysis_or_reason",
+        coverage::client_dependencies_require_analysis_or_reason,
+    ),
+    (
         "locked_scenario_names_its_client",
         early::locked_scenario_names_its_client,
     ),

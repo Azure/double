@@ -50,21 +50,18 @@ fn decode(text: &str) -> String {
 
 /// Every location written out in `value`, normalized.
 fn written(value: &Value, found: &mut BTreeSet<String>) {
-    match value {
-        Value::String(text) => {
-            for token in text.split_whitespace() {
-                let token = token.trim_matches(|c: char| {
-                    !(c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '#' | '.' | ':' | '~'))
-                });
-                let token = token.trim_end_matches(['.', ':']);
-                if token.len() >= 8 && (token.contains("http") || token.contains('/')) {
-                    found.insert(normalize(token));
-                }
+    let mut texts = Vec::new();
+    collect(value, &mut texts);
+    for text in texts {
+        for token in text.split_whitespace() {
+            let token = token.trim_matches(|c: char| {
+                !(c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '#' | '.' | ':' | '~'))
+            });
+            let token = token.trim_end_matches(['.', ':']);
+            if token.len() >= 8 && (token.contains("http") || token.contains('/')) {
+                found.insert(normalize(token));
             }
         }
-        Value::Array(entries) => entries.iter().for_each(|entry| written(entry, found)),
-        Value::Object(fields) => fields.values().for_each(|entry| written(entry, found)),
-        _ => {}
     }
 }
 
@@ -119,11 +116,14 @@ fn composed<'v>(
     }
 }
 
-/// Every string in `value`.
+/// Every string in `value`, using only the explicit source of a non-HTTP call.
 fn collect<'v>(value: &'v Value, texts: &mut Vec<&'v str>) {
     match value {
         Value::String(text) => texts.push(text),
         Value::Array(entries) => entries.iter().for_each(|entry| collect(entry, texts)),
+        Value::Object(_) if matches!(text(value, "kind"), "frame-rpc" | "command") => {
+            collect(&value["source"], texts);
+        }
         Value::Object(fields) => fields.values().for_each(|entry| collect(entry, texts)),
         _ => {}
     }

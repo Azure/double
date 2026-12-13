@@ -7,16 +7,23 @@ use serde_json::{Value, json};
 const CLIENT_BLOB: &str =
     "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/";
 
+const EXTENSION_REPOSITORY: &str = "https://github.com/microsoft/azure-devops-extension-sdk";
+const EXTENSION_COMMIT: &str = "1111111111111111111111111111111111111111";
+const COMMAND_REPOSITORY: &str = "https://github.com/microsoft/tfs-cli";
+const COMMAND_COMMIT: &str = "2222222222222222222222222222222222222222";
+
 fn non_http_clients() -> (Value, Value) {
     let mut scope = fixture("select-scope");
     let mut discovery = fixture("discover-behavior");
-    for (package, version, kind, operation, source) in [
+    for (package, version, kind, operation, source, repository, commit) in [
         (
             "azure-devops-extension-sdk",
             "5.0.0",
             "frame-rpc",
             "initialHandshake",
             "src/SDK.ts",
+            EXTENSION_REPOSITORY,
+            EXTENSION_COMMIT,
         ),
         (
             "tfx-cli",
@@ -24,6 +31,8 @@ fn non_http_clients() -> (Value, Value) {
             "command",
             "tfx extension create",
             "app/exec/extension/create.ts",
+            COMMAND_REPOSITORY,
+            COMMAND_COMMIT,
         ),
     ] {
         let client = json!({ "language": "JavaScript", "package": package, "version": version });
@@ -33,8 +42,11 @@ fn non_http_clients() -> (Value, Value) {
             .push(client.clone());
         let mut analyzed = discovery["clients"][0].clone();
         analyzed["client"] = client;
+        analyzed["repository"] = json!(repository);
+        analyzed["commit"] = json!(commit);
         if kind == "frame-rpc" {
-            analyzed["dependencies"] = json!([]);
+            analyzed["dependencies"] =
+                json!("none: the extension SDK package declares no dependencies");
         }
         analyzed["call_shapes"] = json!([{
             "kind": kind,
@@ -113,23 +125,102 @@ pub(crate) fn call_shapes_require_protocol_evidence() {
 pub(crate) fn non_http_client_sources_trace() {
     let tree = Tree::new("non-http-sources");
     let (_, discovery) = non_http_clients();
-    let mut scenarios = fixture("write-and-validate-scenarios");
-    let source = &mut scenarios["scenarios"][0]["case"]["source"]["location"];
-    *source = json!(format!("{CLIENT_BLOB}src/SDK.ts"));
-    tree.check_with(
-        "write-and-validate-scenarios",
-        &scenarios,
-        &[("discover-behavior", &discovery)],
-    )
-    .passes("write-and-validate-scenarios");
-    scenarios["scenarios"][0]["case"]["source"]["location"] =
-        json!(format!("{CLIENT_BLOB}src/unread.ts"));
-    tree.check_with(
-        "write-and-validate-scenarios",
-        &scenarios,
-        &[("discover-behavior", &discovery)],
-    )
-    .names("write-and-validate-scenarios: untraced-source: ");
+    for (repository, commit, other_commit, path) in [
+        (
+            EXTENSION_REPOSITORY,
+            EXTENSION_COMMIT,
+            COMMAND_COMMIT,
+            "src/SDK.ts",
+        ),
+        (
+            COMMAND_REPOSITORY,
+            COMMAND_COMMIT,
+            EXTENSION_COMMIT,
+            "app/exec/extension/create.ts",
+        ),
+    ] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenarios["scenarios"][0]["case"]["source"]["location"] =
+            json!(format!("{repository}/blob/{commit}/{path}"));
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("discover-behavior", &discovery)],
+        )
+        .passes("write-and-validate-scenarios");
+        for unread in [
+            format!("{CLIENT_BLOB}{path}"),
+            format!("{repository}/blob/{other_commit}/{path}"),
+            format!("{repository}/blob/{commit}/src/unread.ts"),
+        ] {
+            scenarios["scenarios"][0]["case"]["source"]["location"] = json!(unread);
+            tree.check_with(
+                "write-and-validate-scenarios",
+                &scenarios,
+                &[("discover-behavior", &discovery)],
+            )
+            .names("write-and-validate-scenarios: untraced-source: ");
+        }
+    }
+}
+
+/// A file passed to an RPC or command is not evidence that discovery read it, whether
+/// expressed as a repository-relative path or a full URL.
+pub(crate) fn non_http_arguments_do_not_trace_sources() {
+    let tree = Tree::new("non-http-arguments");
+    let (_, discovery) = non_http_clients();
+    for (index, repository, commit) in [
+        (1, EXTENSION_REPOSITORY, EXTENSION_COMMIT),
+        (2, COMMAND_REPOSITORY, COMMAND_COMMIT),
+    ] {
+        for argument in [
+            "vss-extension.json".to_owned(),
+            format!("{repository}/blob/{commit}/src/unread.ts"),
+        ] {
+            let location = if argument.starts_with("https://") {
+                argument.clone()
+            } else {
+                format!("{repository}/blob/{commit}/{argument}")
+            };
+            for (field, value) in [
+                ("arguments", json!([argument])),
+                ("operation", json!(argument)),
+            ] {
+                let mut discovery = discovery.clone();
+                discovery["clients"][index]["call_shapes"][0][field] = value;
+                let mut scenarios = fixture("write-and-validate-scenarios");
+                scenarios["scenarios"][0]["case"]["source"]["location"] = json!(location);
+                tree.check_with(
+                    "write-and-validate-scenarios",
+                    &scenarios,
+                    &[("discover-behavior", &discovery)],
+                )
+                .names("write-and-validate-scenarios: untraced-source: ");
+            }
+        }
+    }
+}
+
+/// Dependency analysis is either a nonempty resolved list or an explicit reason that
+/// the client has none; an empty list cannot silently skip analysis.
+pub(crate) fn client_dependencies_require_analysis_or_reason() {
+    let tree = Tree::new("client-dependencies");
+    let (scope, discovery) = non_http_clients();
+    for index in [0, 1, 2] {
+        for invalid in [json!([]), json!("none:"), json!("none:   ")] {
+            let mut missing = discovery.clone();
+            missing["clients"][index]["dependencies"] = invalid;
+            tree.check_with("discover-behavior", &missing, &[("select-scope", &scope)])
+                .names("discover-behavior: schema-invalid: ");
+        }
+        let mut explained = discovery.clone();
+        explained["clients"][1]["dependencies"] =
+            json!("none: the extension SDK package declares no dependencies");
+        explained["clients"][index]["dependencies"] =
+            json!("none: this client package declares no dependencies");
+        tree.check_with("discover-behavior", &explained, &[("select-scope", &scope)])
+            .passes("discover-behavior");
+    }
 }
 
 /// A scope operation joins discovery by method and path, so a protocol with no `OpenAPI`
