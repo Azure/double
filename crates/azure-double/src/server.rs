@@ -220,8 +220,7 @@ async fn serve(
     let certificates = certificates(&listeners);
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
-    let mut origins = Vec::with_capacity(listeners.len());
-    let mut reached = Vec::with_capacity(listeners.len());
+    let mut served = Vec::with_capacity(listeners.len());
     for (index, listener) in listeners.into_iter().enumerate() {
         let sockets = bind(index, &listener)?;
         let local = sockets
@@ -237,12 +236,12 @@ async fn serve(
             Transport::Http(host) => ("http", vec![(host, http_name(first.ip()))], None),
             Transport::Https { hosts, tls, .. } => ("https", hosts, Some(tls)),
         };
-        for (host, name) in &hosts {
-            if !origins.iter().any(|(running, _)| running == host) {
-                origins.push((*host, origin(scheme, name, first.port())));
-                reached.push((*host, reached_from(&local)));
-            }
-        }
+        let reached = reached_from(&local);
+        served.extend(
+            hosts
+                .iter()
+                .map(|&(host, ref name)| (host, origin(scheme, name, first.port()), reached)),
+        );
         let hosts: Hosts = hosts.into();
         for socket in sockets {
             bound.push(Bound {
@@ -257,8 +256,7 @@ async fn serve(
     let served = Arc::new(Served::new(
         Routes::new(providers),
         catalog,
-        Origins::new(origins)
-            .with_addresses(reached)
+        origins(served)
             .with_roots(roots)
             .with_certificates(certificates),
         faults,
@@ -405,6 +403,26 @@ fn reached_at(address: IpAddr) -> IpAddr {
         IpAddr::V6(address) if address.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
         address => address,
     }
+}
+
+/// The origins of the running hosts from each name a listener serves for a host, in order, with
+/// its origin and the address a client reaches the listener at. A host's first name gives its
+/// origin and its address; any other name it serves is an alias of it.
+fn origins(served: Vec<(Host, String, IpAddr)>) -> Origins {
+    let mut origins: Vec<(Host, String)> = Vec::with_capacity(served.len());
+    let mut aliases = Vec::new();
+    let mut reached = Vec::with_capacity(served.len());
+    for (host, origin, address) in served {
+        if origins.iter().any(|&(running, _)| running == host) {
+            aliases.push((host, origin));
+        } else {
+            origins.push((host, origin));
+            reached.push((host, address));
+        }
+    }
+    Origins::new(origins)
+        .with_aliases(aliases)
+        .with_addresses(reached)
 }
 
 /// The address at which a client on this machine reaches a listener bound to the addresses

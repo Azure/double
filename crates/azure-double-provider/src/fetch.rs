@@ -219,6 +219,7 @@ impl Origins {
         let host = self
             .entries
             .iter()
+            .chain(&self.aliases)
             .find(|(_, origin)| target.is_at(origin))
             .map(|&(host, _)| host)
             .ok_or_else(|| failed(Problem::NotAzureDouble))?;
