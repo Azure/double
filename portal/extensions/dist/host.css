@@ -70,6 +70,38 @@ fluent-drawer[data-surface] { --drawer-width: 720px; }
 .ext-refused-list li { overflow-wrap: anywhere; }
 .ext-refused-list code { font-weight: var(--fontWeightSemibold); }
 
+/* Pages. A page takes the place of the shell's content while its address is open, so the shell's
+   own content is hidden, not removed, and comes back when the address leaves the page. */
+[data-extension-hidden] { display: none !important; }
+.ext-rail-group { margin-block-start: var(--spacingVerticalXL); }
+.ext-page { display: grid; gap: var(--spacingVerticalM); align-content: start; }
+.ext-page h1 { margin-block-end: 0; }
+.ext-page h1:focus-visible { outline-offset: 4px; }
+.ext-page-summary { max-inline-size: 60ch; margin: 0; color: var(--colorNeutralForeground2); }
+.ext-page-body { display: grid; gap: var(--spacingVerticalL); align-content: start; }
+.ext-page-error { margin: var(--spacingVerticalXS) 0 0; }
+
+/* Forms. The fieldset, legend, native table, and native button are styled by the shell. A group
+   adds the line of text that says what it configures, and a field lays a Fluent control out under
+   its label at the width of the group. */
+.ext-group { display: grid; gap: var(--spacingVerticalM); margin: 0; padding: var(--spacingVerticalM) var(--spacingHorizontalL) var(--spacingVerticalL); }
+.ext-group-text { margin: 0; color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase300); line-height: var(--lineHeightBase300); }
+.ext-field { display: grid; }
+.ext-field fluent-field { display: grid; inline-size: 100%; }
+.ext-check { display: flex; align-items: center; gap: var(--spacingHorizontalS); }
+.ext-check label { color: var(--colorNeutralForeground1); }
+.ext-field fluent-text-input, .ext-field fluent-textarea, .ext-field fluent-dropdown { inline-size: 100%; max-inline-size: none; }
+.ext-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacingHorizontalS); }
+
+/* A list of rows. The table keeps the shell's cell styles, and scrolls inside its own region on a
+   narrow window so the page never scrolls sideways. The shell draws a heading cell's rule in the
+   stronger stroke, which is right under the column headings, so a row heading goes back to the
+   row's own rule and the rule under a row reads as one line. */
+.ext-table-wrap { max-inline-size: 72rem; overflow-x: auto; }
+.ext-table-wrap table { margin-block: 0; }
+.ext-table caption { color: var(--colorNeutralForeground1); }
+.ext-table tbody th { color: var(--colorNeutralForeground1); border-block-end-color: var(--colorNeutralStroke2); }
+
 @media (forced-colors: active) {
   .ext-empty { border: var(--strokeWidthThin) solid CanvasText; }
   header .ext-header-tools fluent-button:focus-visible { outline-color: Highlight; }

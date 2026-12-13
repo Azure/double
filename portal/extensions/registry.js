@@ -1,5 +1,5 @@
-// The portal's extension registry: which installed providers contribute a header action, blades,
-// and search providers, and how a search over those providers ranks what they return.
+// The portal's extension registry: which installed providers contribute a header action, pages,
+// blades, and search providers, and how a search over those providers ranks what they return.
 //
 // This file has no DOM and no network access, so the same rules run in the portal and in tests.
 // A provider is installed when the descriptor lists it. A provider the descriptor does not list
@@ -57,6 +57,7 @@ export function createRegistry(descriptor) {
   const providers = [];
   const headerActions = [];
   const blades = [];
+  const pages = [];
   const searchProviders = [];
   const list = isObject(descriptor) && Array.isArray(descriptor.extensions) ? descriptor.extensions : [];
   const seen = new Set();
@@ -129,6 +130,21 @@ export function createRegistry(descriptor) {
       }
     }
 
+    for (const part of Array.isArray(entry.pages) ? entry.pages : []) {
+      if (!isObject(part)) continue;
+      if (!text(part.title)) {
+        problems.push(`The ${provider} page ${JSON.stringify(part.id)} needs a title.`);
+        continue;
+      }
+      if (!text(part.summary)) {
+        problems.push(`The ${provider} page ${JSON.stringify(part.id)} needs a summary.`);
+        continue;
+      }
+      if (accept("page", part, part.id)) {
+        pages.push({ provider, id: part.id, title: text(part.title), summary: text(part.summary), module: part.module });
+      }
+    }
+
     for (const part of Array.isArray(entry.search) ? entry.search : []) {
       if (!isObject(part)) continue;
       if (!text(part.scope)) {
@@ -149,6 +165,7 @@ export function createRegistry(descriptor) {
     providers,
     headerActions,
     blades,
+    pages,
     searchProviders,
     /** The blades that apply to a resource of `type`: shared blades first, then blades for that type. */
     bladesFor(type) {

@@ -69,6 +69,22 @@ export async function accessibleNodes(page, context) {
 }
 
 /**
+ * Like `accessibleNodes`, but for the nodes whose role is one of `roles`, with the description a
+ * screen reader reads after the name. Returns `{ role, name, description }` for each.
+ */
+export async function accessibleDetails(page, context, roles) {
+  const session = await context.newCDPSession(page);
+  try {
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    return nodes
+      .filter((node) => !node.ignored && roles.includes(node.role?.value))
+      .map((node) => ({ role: node.role.value, name: node.name?.value ?? "", description: node.description?.value ?? "" }));
+  } finally {
+    await session.detach();
+  }
+}
+
+/**
  * Measures the focus outline of the element that has keyboard focus against what is painted next
  * to it, at the middle of each edge. Returns `{ label, outline, lowest }`; `lowest` is the least
  * contrast ratio of the edges, or 0 when the element shows no outline (WCAG 2.4.7, 1.4.11, 2.4.13).

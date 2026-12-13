@@ -8,7 +8,7 @@
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { launch, openPortal } from "./tests/harness.mjs";
-import { OTHER, SAMPLE, STORAGE, VAULT, installed } from "./tests/samples.mjs";
+import { OTHER, SAMPLE, STORAGE, VAULT, installed, pageAddress } from "./tests/samples.mjs";
 
 const out = fileURLToPath(new URL("../../docs/images/", import.meta.url));
 await mkdir(out, { recursive: true });
@@ -68,6 +68,15 @@ const openEmpty = async (page) => {
   await page.getByText("No installed service adds a view for this resource type").waitFor();
 };
 
+// A page a provider contributes: the rail entry, the heading and summary, the grouped controls with
+// one description showing, and the table. The tooltip opens because the keyboard reaches the search box.
+const openBoard = async (page) => {
+  await page.locator(".ext-page [data-control='search']").waitFor();
+  await page.locator("table").waitFor();
+  await page.locator(".ext-page [data-control='search']").focus();
+  await page.locator("fluent-tooltip:popover-open").waitFor();
+};
+
 // What the server sends when it left a provider out. The names are fictional.
 const REFUSED = [
   { provider: "tasks", problem: "tasks: the module \"board.css\" must be a script that ends in `.js` or `.mjs`" },
@@ -86,6 +95,11 @@ try {
     await shoot(`portal-extensions-refused-${scheme}-1280`, { descriptor: { extensions: [SAMPLE], refused: REFUSED }, scheme }, refusedNotice,
       { x: 0, y: 0, width: 1280, height: 320 }, ["main > aside[role='note']", "[data-extension-notice] [slot='icon']", ".ext-refused-explain", ".ext-refused-list li"]);
   }
+  for (const scheme of ["light", "dark"]) {
+    await shoot(`portal-extensions-page-${scheme}-1280`, { descriptor: installed(SAMPLE, OTHER), scheme, height: 1120, path: `index.html${pageAddress("sample", "board")}` }, openBoard, undefined,
+      [".ext-rail-group fluent-link", ".ext-page h1", ".ext-page-summary", ".ext-group:nth-of-type(1) legend", ".ext-page [data-control='search']", "table"]);
+  }
+  await shoot("portal-extensions-page-dark-390", { descriptor: installed(SAMPLE, OTHER), scheme: "dark", width: 390, height: 900, path: `index.html${pageAddress("sample", "board")}` }, openBoard);
   await shoot("portal-extensions-panel-dark-390", { descriptor: installed(SAMPLE, OTHER), scheme: "dark", width: 390, height: 800 }, openPanel(VAULT, "Access"));
 } finally {
   for (const cleanup of cleanups.reverse()) await cleanup();

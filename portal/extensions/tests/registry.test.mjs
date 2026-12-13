@@ -263,3 +263,55 @@ test("the descriptor the server emits for the installed providers is accepted wh
   assert.deepEqual(registry.bladesFor("Microsoft.KeyVault/vaults").map((blade) => `${blade.provider}/${blade.id}`), ["sample/tags", "other/access", "sample/rules"]);
   assert.deepEqual(registry.searchProviders.map((search) => `${search.provider}/${search.id}`), ["sample/names", "other/people"]);
 });
+
+test("a page is listed with its provider, title, summary and module, in listing order", () => {
+  const registry = createRegistry(GOLDEN);
+  assert.deepEqual(registry.pages, [{
+    provider: "sample",
+    id: "board",
+    title: "Board",
+    summary: "Every task on the board, in one list, with the controls that filter it.",
+    module: "./extensions/sample/board.js",
+  }]);
+});
+
+test("a page needs a title, a summary, a script of its own folder and an id that no page of the provider uses", () => {
+  const page = (id, extra) => ({ id, title: "Board", summary: "Every task.", module: "./extensions/sample/board.js", ...extra });
+  const registry = createRegistry({
+    extensions: [{
+      provider: "sample",
+      pages: [
+        page("board"),
+        page("no-title", { title: " " }),
+        page("no-summary", { summary: "" }),
+        page("css", { module: "./extensions/sample/board.css" }),
+        page("away", { module: "./extensions/other/board.js" }),
+        page("board", { title: "Again" }),
+        page("Bad Id"),
+        page("more"),
+      ],
+    }],
+  });
+  assert.deepEqual(registry.pages.map((entry) => entry.id), ["board", "more"]);
+  assert.equal(registry.pages[0].title, "Board", "the first declaration of an id applies");
+  assert.equal(registry.problems.length, 6);
+});
+
+test("a page may use the id of a blade because each kind has its own ids", () => {
+  const registry = createRegistry({
+    extensions: [{
+      provider: "sample",
+      blades: [{ id: "tags", title: "Tags", summary: "s", appliesTo: "all", module: "./extensions/sample/tags.js" }],
+      pages: [{ id: "tags", title: "Tags", summary: "Every tag.", module: "./extensions/sample/tags.js" }],
+    }],
+  });
+  assert.deepEqual(registry.problems, []);
+  assert.equal(registry.blades.length, 1);
+  assert.equal(registry.pages.length, 1);
+});
+
+test("a descriptor that lists no pages, or a provider that is not listed, contributes no page", () => {
+  assert.deepEqual(createRegistry({ extensions: [{ provider: "sample" }] }).pages, []);
+  assert.deepEqual(createRegistry({ extensions: [], refused: [{ provider: "sample", problem: "sample: refused" }] }).pages, []);
+  assert.deepEqual(createRegistry(undefined).pages, []);
+});

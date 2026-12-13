@@ -1,6 +1,7 @@
 // The portal's extension host. The shell loads this one script. It reads which providers are
-// installed, adds their header actions to the header, and opens their blades in the resource
-// panel. A provider that is not installed has no entry, so nothing of it loads or appears.
+// installed, adds their header actions to the header, their pages to the navigation, and opens
+// their blades in the resource panel. A provider that is not installed has no entry, so nothing of
+// it loads or appears.
 //
 // A module a provider contributes exports `mount(root, context)` and may return a function that
 // removes what it added. The context is the host's whole API to a module.
@@ -8,25 +9,32 @@
 import "@fluentui/web-components/avatar/define.js";
 import "@fluentui/web-components/badge/define.js";
 import "@fluentui/web-components/button/define.js";
+import "@fluentui/web-components/checkbox/define.js";
 import "@fluentui/web-components/counter-badge/define.js";
 import "@fluentui/web-components/divider/define.js";
 import "@fluentui/web-components/drawer/define.js";
 import "@fluentui/web-components/drawer-body/define.js";
 import "@fluentui/web-components/dropdown/define.js";
+import "@fluentui/web-components/field/define.js";
 import "@fluentui/web-components/listbox/define.js";
 import "@fluentui/web-components/message-bar/define.js";
 import "@fluentui/web-components/option/define.js";
 import "@fluentui/web-components/spinner/define.js";
+import "@fluentui/web-components/switch/define.js";
 import "@fluentui/web-components/tab/define.js";
 import "@fluentui/web-components/tablist/define.js";
+import "@fluentui/web-components/text-input/define.js";
+import "@fluentui/web-components/textarea/define.js";
+import "@fluentui/web-components/tooltip/define.js";
 import { resolveApiUrl } from "./api-url.js";
+import { createPageHost } from "./page-host.js";
 import { createRegistry } from "./registry.js";
 import { createResourcePanel } from "./resource-panel.js";
 import { createRouter } from "./router.js";
-import { formatTime, h, icon, iconButton, button, uniqueId } from "./ui.js";
+import { field, formatTime, group, h, icon, iconButton, button, table, tooltip, uniqueId } from "./ui.js";
 
 const DESCRIPTOR = "./api/portal/extensions";
-const ui = Object.freeze({ h, icon, iconButton, button, formatTime, uniqueId });
+const ui = Object.freeze({ h, icon, iconButton, button, tooltip, field, group, table, formatTime, uniqueId });
 
 function addStyles() {
   const href = new URL("./extensions/host.css", document.baseURI).href;
@@ -107,8 +115,8 @@ async function start() {
     },
   });
   // The routes the host follows itself. A module may add routes of its own, but cannot listen to
-  // or clear these, so one module cannot close the resource panel.
-  const RESERVED = new Set(["resource"]);
+  // or clear these, so one module cannot close the resource panel or the open page.
+  const RESERVED = new Set(["resource", "page"]);
   const own = (route) => {
     if (RESERVED.has(route)) throw new Error(`The route ${route} is the portal's own.`);
     return route;
@@ -126,6 +134,7 @@ async function start() {
 
   const panel = createResourcePanel({ registry, loadModule, contextFor, overlay: (element) => overlays.append(element), router });
   router.listen("resource", (state) => (state ? panel.open(state) : panel.close()));
+  const pages = createPageHost({ registry, loadModule, contextFor, router });
 
   const mounted = [];
   if (registry.headerActions.length > 0) {
@@ -148,6 +157,7 @@ async function start() {
     }
   }
   router.start();
+  pages.arrived();
   return {
     registry,
     router,
