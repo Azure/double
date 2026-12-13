@@ -108,8 +108,8 @@ struct File {
 ///
 /// # Errors
 ///
-/// Returns an error when the arguments are invalid, the notices are stale or can't be
-/// generated, the build fails, or a file can't be written.
+/// Returns an error when the arguments are invalid, the locked dependencies can't be fetched,
+/// the notices are stale or can't be generated, the build fails, or a file can't be written.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let mut args = args.into_iter();
     let out_dir = match (args.next(), args.next(), args.next()) {
@@ -118,7 +118,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         _ => return Err(USAGE.into()),
     };
     let metadata = metadata()?;
-    // The notices come first, so stale notices stop the task before the build.
+    // The notices reader runs `cargo metadata` and `cargo tree` `--offline`, so a checkout
+    // whose Cargo cache doesn't yet hold the workspace's dependencies needs them fetched first.
+    // Fetching before the notices, rather than relying on the build to fetch them later, keeps
+    // the notices reader's `--offline` contract true on a fresh machine too.
+    fetch()?;
+    // The notices come next, so stale notices stop the task before the build.
     let notices = notices::checked(&workspace_root().join("Cargo.toml"))?;
     let binary = build()?;
     let files = [
@@ -162,6 +167,21 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     let mut stdout = io::stdout().lock();
     stdout.write_all(sums.as_bytes())?;
     writeln!(stdout, "{}", out_dir.display())?;
+    Ok(())
+}
+
+/// Fetches the workspace's locked dependencies, so the notices reader's `cargo metadata` and
+/// `cargo tree --offline` and the release build find every crate already in the Cargo cache.
+fn fetch() -> Result<(), Box<dyn Error>> {
+    let status = Command::new(cargo())
+        .args(["fetch", "--locked", "--manifest-path"])
+        .arg(workspace_root().join("Cargo.toml"))
+        .current_dir(workspace_root())
+        .status()
+        .map_err(|error| format!("could not start cargo fetch: {error}"))?;
+    if !status.success() {
+        return Err(format!("cargo fetch failed: {status}").into());
+    }
     Ok(())
 }
 
