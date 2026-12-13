@@ -190,8 +190,8 @@ impl Origins {
     /// host, and port, and returns its response with the body read in full.
     ///
     /// Over HTTPS it trusts what [`Origins::tls_client_config`] trusts: the roots Azure Double
-    /// recorded, which `azure-double start` sets to the installation root and the roots an operator
-    /// added, and each certificate an operator gave for the names it lists. So the listener's
+    /// recorded, which `azure-double start` sets to the installation root and each root an operator
+    /// names with `--trust-root`, and each certificate an operator gave for the names it lists. So the listener's
     /// certificate needs no entry in a system trust store and the provider needs no setting of its
     /// own. Over plain HTTP it sends the request as it is. Either way it connects to the address the host
     /// recorded for the listener, so the URL's host needs no hosts file entry.

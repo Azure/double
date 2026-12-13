@@ -1,7 +1,9 @@
 //! A provider's own HTTPS client, built on `Origins::tls_client_config`, trusts what Azure Double
 //! trusts with no setting of its own: the installation root that issues the listeners'
-//! certificates, each certificate an operator gave with `--host-certificate`, and each root that
-//! follows the certificate in its file. It refuses any other server before it sends a request.
+//! certificates, each certificate an operator gave with `--host-certificate`, and each root an
+//! operator named with `--trust-root`. A certificate that follows the first in a
+//! `--host-certificate` file, such as an intermediate, is only part of the listener's chain. The
+//! client refuses any other server before it sends a request.
 //! Over plain HTTP Azure Double records nothing to trust, so the client refuses every HTTPS
 //! server.
 //!
@@ -47,18 +49,24 @@ struct Shared {
     client: Arc<ClientConfig>,
     /// The authority that issued the operator's certificates.
     operator: OperatorAuthority,
+    /// The intermediate the operator's authority issued, which issued the vaults' certificate
+    /// and follows it in its file.
+    intermediate: OperatorAuthority,
     /// The files of the certificate for Microsoft Graph, which also names `localhost`.
     graph: (std::path::PathBuf, std::path::PathBuf),
     state: Scratch,
 }
 
-/// Starts the server. Microsoft Graph's file holds only the operator's certificate; the vaults'
-/// file holds the certificate and then the operator's root.
-fn start_shared(test: &str) -> Option<Shared> {
+/// Starts the server, with `trust_root` given to `--trust-root` when it's set. Microsoft Graph's
+/// file holds only the certificate the operator's root issued; the vaults' file holds the
+/// certificate the intermediate issued and then the intermediate.
+fn start_shared(test: &str, trust_root: bool) -> Option<Shared> {
     let state = Scratch::new(test);
     let operator = OperatorAuthority::new();
+    let intermediate = operator.intermediate();
     let graph = operator.issue(&state, &[GRAPH, "localhost"], false);
-    let vaults = operator.issue(&state, &[VAULTS], true);
+    let vaults = intermediate.issue(&state, &[VAULTS], true);
+    let root = operator.write_certificate(&state, "operator-root.pem");
     let files = [(GRAPH, &graph), (VAULTS, &vaults)].map(|(name, (certificate, key))| {
         format!("{name}={},{}", certificate.display(), key.display())
     });
@@ -80,6 +88,9 @@ fn start_shared(test: &str) -> Option<Shared> {
         for file in &files {
             args.extend(strings(&["--host-certificate", file]));
         }
+        if trust_root {
+            args.extend(["--trust-root".to_owned(), root.display().to_string()]);
+        }
         args.extend(strings(&["--output", "json"]));
         args
     })?;
@@ -91,6 +102,7 @@ fn start_shared(test: &str) -> Option<Shared> {
         resource_manager,
         client,
         operator,
+        intermediate,
         graph,
         state,
     })
@@ -134,7 +146,7 @@ fn own_client_path(url: &str) -> String {
 /// root issued.
 #[test]
 fn a_providers_own_client_trusts_the_installation_root_with_no_setting() {
-    let Some(shared) = start_shared("trust-installation") else {
+    let Some(shared) = start_shared("trust-installation", false) else {
         return;
     };
     let url = format!(
@@ -160,7 +172,7 @@ fn a_providers_own_client_trusts_the_installation_root_with_no_setting() {
 /// presents Microsoft Graph's certificate at `localhost`.
 #[test]
 fn a_providers_own_client_trusts_an_operators_certificate() {
-    let Some(shared) = start_shared("trust-operator-certificate") else {
+    let Some(shared) = start_shared("trust-operator-certificate", false) else {
         return;
     };
     let (certificate, key) = &shared.graph;
@@ -171,12 +183,11 @@ fn a_providers_own_client_trusts_an_operators_certificate() {
     assert_eq!(outside.answered(), 1);
 }
 
-/// The provider's own client trusts a root an operator added after a certificate in its
-/// `--host-certificate` file, so it trusts a server certificate that root issued and Azure Double
-/// never saw.
+/// The provider's own client trusts a root an operator named with `--trust-root`, so it trusts a
+/// server certificate that root issued and Azure Double never saw.
 #[test]
-fn a_providers_own_client_trusts_a_root_an_operator_added() {
-    let Some(shared) = start_shared("trust-operator-root") else {
+fn a_providers_own_client_trusts_a_root_an_operator_names() {
+    let Some(shared) = start_shared("trust-operator-root", true) else {
         return;
     };
     let (certificate, key) = shared.operator.issue(&shared.state, &["localhost"], false);
@@ -187,12 +198,35 @@ fn a_providers_own_client_trusts_a_root_an_operator_added() {
     assert_eq!(outside.answered(), 1);
 }
 
+/// A certificate that follows the first in a `--host-certificate` file, here the intermediate that
+/// issued the vaults' certificate, is part of the listener's chain and not something to trust.
+/// The provider's own client refuses a server certificate that intermediate issued, and sends it
+/// no request.
+#[test]
+fn a_providers_own_client_doesnt_trust_an_intermediate_in_a_certificate_file() {
+    let Some(shared) = start_shared("trust-intermediate", false) else {
+        return;
+    };
+    let (certificate, key) = shared
+        .intermediate
+        .issue(&shared.state, &["localhost"], false);
+    let outside = Outside::start(&certificate, &key);
+    let url = format!("https://localhost:{}/keys", outside.port);
+    let (status, body) = shared.own_client(&url);
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(
+        body,
+        format!("can't read {url}: invalid peer certificate: UnknownIssuer")
+    );
+    assert_eq!(outside.answered(), 0);
+}
+
 /// The provider's own client refuses a server whose certificate chains to a root that is neither
-/// the installation root nor one an operator added, and sends it no request. The other root has
+/// the installation root nor one an operator named, and sends it no request. The other root has
 /// the same name as the operator's root, so only its key tells them apart.
 #[test]
 fn a_providers_own_client_refuses_any_other_root() {
-    let Some(shared) = start_shared("trust-refuses") else {
+    let Some(shared) = start_shared("trust-refuses", false) else {
         return;
     };
     let foreign = OperatorAuthority::new();

@@ -22,7 +22,7 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
-                          [--request-log <path>]
+                          [--trust-root <certificate>]... [--request-log <path>]
                           [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
                           [--output json]
 
@@ -105,6 +105,14 @@ pub(super) fn help() -> String {
             (
                 String::new(),
                 "clients that ask for <name>. Repeatable.".to_owned(),
+            ),
+            (
+                "--trust-root <certificate>".to_owned(),
+                "Trust each root in this PEM file when a".to_owned(),
+            ),
+            (
+                String::new(),
+                "provider calls an HTTPS server. Repeatable.".to_owned(),
             ),
             (
                 format!("{} <origin>", managed_identity::ORIGIN_OPTION),

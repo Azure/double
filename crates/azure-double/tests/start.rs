@@ -355,6 +355,50 @@ fn a_host_certificate_needs_an_https_listener() {
     );
 }
 
+/// Azure Double records the roots to trust only for its HTTPS listeners, so a root needs one.
+#[test]
+fn a_trust_root_needs_an_https_listener() {
+    let (status, stdout, stderr) = run_start(&["--trust-root", "run-root.pem"]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "--trust-root needs an HTTPS listener, since Azure Double records what to trust only \
+         when it serves HTTPS. Choose one with an origin option, such as --graph-origin. Run \
+         'azure-double start --help' for usage.\n"
+    );
+}
+
+/// A file `--trust-root` names is read when `start` sets up HTTPS, before any listener binds, so
+/// a file that can't be read stops `start` with the file named.
+#[cfg(unix)]
+#[test]
+fn a_trust_root_that_cant_be_read_stops_start() {
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unreadable-root");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    std::fs::create_dir_all(&state).expect("the test directory is created");
+    let root = state.join("missing-root.pem");
+    let (status, stdout, stderr) = run_start_in(
+        &state,
+        &[
+            "--authority-origin",
+            "https://localhost:0",
+            "--trust-root",
+            &root.display().to_string(),
+        ],
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    let expected = format!(
+        "Azure Double can't serve HTTPS: trust root {}: cannot read it: ",
+        root.display()
+    );
+    assert!(stderr.starts_with(&expected), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}
+
 /// A host certificate is read when `start` sets up HTTPS, before any listener binds, so a file
 /// that can't be read stops `start` with the file named.
 #[cfg(unix)]

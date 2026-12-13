@@ -94,7 +94,7 @@ pub(crate) enum Transport {
     /// host answers every request with it. A listener with more chooses by the name each request
     /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `roots`
     /// holds the DER of the installation root that the listener's own certificates chain to, and of
-    /// each root an operator added after a certificate, which every provider trusts when it calls a
+    /// each root an operator named with `--trust-root`, which every provider trusts when it calls a
     /// host with [`Origins::fetch`] or its own client. `certificates` holds each
     /// operator's certificate, DER encoded, with its name, which a provider trusts for that name.
     Https {
@@ -172,7 +172,7 @@ pub(crate) fn run(
 }
 
 /// The distinct roots, each DER encoded, that the HTTPS listeners trust: the installation root and
-/// each root an operator added.
+/// each root an operator named.
 fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
     let mut roots: Vec<Vec<u8>> = Vec::new();
     for listener in listeners {
