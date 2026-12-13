@@ -136,13 +136,13 @@ fn validate(root: &Path, short: &str, entry: &Value) -> Result<Vec<Defect>, Stri
         if !matrix.is_some_and(|matrix| matrix.lines().any(|line| line.starts_with(&row))) {
             defects.push(defect("catalog-scenario-missing", text(scenario, "id")));
         }
-        let required = items(entry, "scenarios")
-            .iter()
-            .filter(|case| case["required"] == true)
-            .count();
-        if entry["required"].as_u64() != u64::try_from(required).ok() {
-            defects.push(defect("catalog-required-count", short));
-        }
+    }
+    let required = items(entry, "scenarios")
+        .iter()
+        .filter(|case| case["required"] == true)
+        .count();
+    if entry["required"].as_u64() != u64::try_from(required).ok() {
+        defects.push(defect("catalog-required-count", short));
     }
     let rows: BTreeSet<&str> = matrix
         .unwrap_or_default()
@@ -282,37 +282,18 @@ fn joined(entry: &Value, key: &str) -> String {
         .join(", ")
 }
 
-/// Service breadth against the full dated inventory, distinct from complete API parity.
-fn summaries(
-    registry: &Registry,
-    records: &BTreeMap<String, Value>,
-    inventory: &Value,
-) -> (String, String) {
-    let services = items(inventory, "services");
-    let total = services.len();
+/// Accepted coverage for registered providers, without an estimate of all Azure services.
+fn summaries(registry: &Registry, records: &BTreeMap<String, Value>) -> (String, String) {
     let count = records.len();
-    let filled = count * 20 / total;
-    let percent = (count * 1000 + total / 2) / total;
-    let date = text(inventory, "as_of");
-    let progress = format!(
-        "**Azure service coverage ({date}):** `[{}{}]` **{count} / {total} known services ({}.{}%)**.",
-        "#".repeat(filled),
-        "-".repeat(20 - filled),
-        percent / 10,
-        percent % 10
-    );
+    let progress = format!("**Services with accepted coverage: {count}.**");
     let block = format!(
-        "{START}\n{progress}\n\nThe target is 100% Azure parity against a dated service inventory. \
-         The bar counts services with tested partial coverage, not complete API parity. \
+        "{START}\n{progress}\n\nOnly released-client acceptance establishes coverage. \
          [Coverage, tested clients, and limitations](docs/services/README.md).\n{END}"
     );
     let mut index = format!(
         "# Service coverage\n\n{progress}\n\n\
-         The target is full parity with all known Azure services at a dated baseline, with \
-         a matching Azure Double release. The denominator is the complete \
-         [known-service inventory](azure-inventory.json), dated {date}, not the provider registry \
-         or a selected initial scope. [Inventory maintenance](inventory.md) describes the sources, \
-         counting rules, and weekly refresh. A service counts once \
+         This catalog records accepted coverage for the registered providers, not a percentage \
+         of Azure or a change to the [project scope](../../README.md#project-scope). A service counts once \
          after released-client acceptance passes for at least one implemented scenario. \
          Listeners, directory data, and registration alone do not count. All counted services \
          have partial coverage; each service page defines its tested scope and limitations. \
@@ -321,16 +302,8 @@ fn summaries(
          | Service | Coverage | API versions in scope | Tested clients | Passed scenarios |\n\
          |---|---|---|---|---|\n"
     );
-    let registered: BTreeMap<_, _> = registry
-        .entries()
-        .filter_map(|(short, _)| registry.inventory(short).map(|id| (id, short)))
-        .collect();
-    for service in services {
-        let name = text(service, "name");
-        let short = registered.get(text(service, "id")).copied();
-        if let Some((short, entry)) =
-            short.and_then(|short| records.get(short).map(|entry| (short, entry)))
-        {
+    for (short, name) in registry.entries() {
+        if let Some(entry) = records.get(short) {
             let _ = writeln!(
                 index,
                 "| [{}]({short}.md) | Partial | {} | {} | {} |",
@@ -342,9 +315,8 @@ fn summaries(
         } else {
             let _ = writeln!(
                 index,
-                "| [{}]({}) | No accepted coverage | - | - | - |",
-                cell(name),
-                text(service, "source")
+                "| {} | No accepted coverage | - | - | - |",
+                cell(name)
             );
         }
     }
@@ -380,13 +352,12 @@ pub(crate) fn run(
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let registry = Registry::read(&dir.join("services.yaml"))?;
-    let inventory = crate::inventory::load(root, &registry)?;
     let (records, mut defects) = records(root, &registry, replacement)?;
     defects.extend(committed(root, &registry, &records)?);
     if !defects.is_empty() {
         return Ok(defects);
     }
-    let (block, index) = summaries(&registry, &records, &inventory);
+    let (block, index) = summaries(&registry, &records);
     let readme_path = root.join("README.md");
     let readme = read(&readme_path)?;
     let updated = replace_block(&readme, &block)?;

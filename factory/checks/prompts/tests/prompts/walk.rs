@@ -392,17 +392,34 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
 /// The workflow that writes the docs for a run that finished without the docs step.
 const DOCS_WORKFLOW: &str = "factory/workflows/service-docs.yaml";
 
-/// A run pinned to a workflow from before the docs step finishes without the service's page.
+fn accepted_output(state: &str, record: &Value, step: &str) -> PathBuf {
+    let result = record["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|result| result["step"] == step && result["passed"] == true)
+        .unwrap();
+    Path::new(state).join(result["output"].as_str().unwrap())
+}
+
+/// A contract-3 run from before the docs step has no portal-page scope and finishes without
+/// the service's page.
 /// A docs run started from the finished run's accepted outputs dispatches the production docs
 /// prompt, checks the page with the production check, retries a page that fails it, and the
 /// finished run records the commit as an action after it ended.
 pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let mut outdated = fixture("write-service-docs");
     outdated["matrix_sha256"] = json!("1".repeat(64));
-    let answers = [(
-        "write-service-docs",
-        vec![outdated, fixture("write-service-docs")],
-    )];
+    let mut scope = fixture("select-scope");
+    scope.as_object_mut().unwrap().remove("portal_pages");
+    let answers = [
+        (
+            "write-service-docs",
+            vec![outdated, fixture("write-service-docs")],
+        ),
+        ("select-scope", vec![scope]),
+    ];
     let walk = Walk::new("walk-docs", &fixture("references"), &answers);
     let work = walk.tree.work();
     let workflow = work.join(WORKFLOW);
@@ -413,6 +430,7 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let end = current.find("  # 8. Publish results").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: write-service-docs", "success: publish-results")
+        .replace(", --contract, \"4\"", ", --contract, \"3\"")
         .replace(", write-service-docs, target-base", ", target-base");
     assert!(!pinned.contains("write-service-docs"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();
@@ -424,6 +442,11 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     // The documented sequence: each input is the finished run's last accepted output.
     let record: Value = serde_json::from_str(&walk.runner("rg-old", "status", &[])).unwrap();
     let state = walk.state();
+    let selected: Value = serde_json::from_slice(
+        &fs::read(accepted_output(&state, &record, "select-scope")).unwrap(),
+    )
+    .unwrap();
+    assert!(selected.get("portal_pages").is_none());
     let mut command = walk.command("runner");
     command
         .args(["run", "--state", &state, "--run", "rg-old-docs"])
@@ -436,14 +459,7 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
         "build-the-fake",
         "run-acceptance",
     ] {
-        let result = record["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|result| result["step"] == step && result["passed"] == true)
-            .unwrap();
-        let output = Path::new(&state).join(result["output"].as_str().unwrap());
+        let output = accepted_output(&state, &record, step);
         command.args(["--input", &format!("{step}={}", output.display())]);
     }
     command

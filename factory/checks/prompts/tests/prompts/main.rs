@@ -39,10 +39,6 @@ use std::{env, panic, process::ExitCode};
 /// Each test, by name.
 const TESTS: &[(&str, fn())] = &[
     (
-        "catalog_uses_the_dated_full_inventory",
-        catalog::catalog_uses_the_dated_full_inventory,
-    ),
-    (
         "catalog_is_generated_and_checked",
         catalog::catalog_is_generated_and_checked,
     ),

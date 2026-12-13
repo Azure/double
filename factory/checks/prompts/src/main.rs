@@ -40,7 +40,6 @@ mod coverage;
 mod digest;
 mod docs;
 mod external;
-mod inventory;
 mod late;
 mod markdown;
 mod proof;

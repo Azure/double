@@ -73,7 +73,7 @@ fn single_runtime_acceptance() {
         .find_map(|s| s.strip_prefix("Run ID: "))
         .expect("the outer run prints its ID");
     checked(&result);
-    assert!(output.contains("all 8 steps passed"));
+    assert!(output.contains("all 9 steps passed"));
     let versions = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()

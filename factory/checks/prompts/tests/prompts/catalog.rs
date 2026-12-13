@@ -5,13 +5,6 @@ use std::fs;
 
 const ENTRY: &str = "docs/services/resource-groups.coverage.json";
 
-fn baseline(tree: &Tree) -> Value {
-    serde_json::from_slice(
-        &fs::read(tree.work().join("docs/services/azure-inventory.json")).unwrap(),
-    )
-    .unwrap()
-}
-
 /// Prepares the fixture's narrower service registration and a README to update.
 pub(crate) fn prepare(tree: &Tree) {
     tree.edit(
@@ -57,17 +50,11 @@ pub(crate) fn generate(tree: &Tree, replaced: &[(&str, &Value)]) -> Checked {
 pub(crate) fn catalog_is_generated_and_checked() {
     let tree = Tree::new("catalog-generate");
     prepare(&tree);
-    let inventory = baseline(&tree);
-    let total = inventory["services"].as_array().unwrap().len();
-    assert!(
-        total > 5,
-        "the baseline includes services beyond the registered providers"
-    );
     let empty = tree.prompts(&["--service-catalog", "docs/services"]);
     assert_eq!(empty.code, Some(0), "{}", empty.stderr);
     let readme = fs::read_to_string(tree.work().join("README.md")).unwrap();
     assert!(
-        readme.contains(&format!("0 / {total} known services (0.0%)")),
+        readme.contains("Services with accepted coverage: 0."),
         "{readme}"
     );
     let ran = generate(&tree, &[]);
@@ -78,22 +65,18 @@ pub(crate) fn catalog_is_generated_and_checked() {
     assert_eq!(entry["api_versions"], json!(["2022-09-01"]));
     let readme = fs::read_to_string(tree.work().join("README.md")).unwrap();
     assert!(
-        readme.contains(&format!("1 / {total} known services")),
-        "{readme}"
-    );
-    assert!(
-        readme.contains(inventory["as_of"].as_str().unwrap()),
+        readme.contains("Services with accepted coverage: 1."),
         "{readme}"
     );
     let index = fs::read_to_string(tree.work().join("docs/services/README.md")).unwrap();
-    assert!(index.contains("[Azure Resource Manager](resource-groups.md)"));
+    assert!(index.contains("[Azure Resource Manager resource groups](resource-groups.md)"));
     assert!(index.contains("azure-mgmt-resource 23.1.1"));
     let checked = tree.prompts(&["--check-service-catalog", "docs/services"]);
     assert_eq!(checked.code, Some(0), "{}", checked.stderr);
     tree.edit(
         "README.md",
-        &format!("1 / {total} known services"),
-        &format!("{total} / {total} known services"),
+        "Services with accepted coverage: 1.",
+        "Services with accepted coverage: 5.",
     );
     tree.prompts(&["--check-service-catalog", "docs/services"])
         .names("service-catalog: summary-stale: README.md");
@@ -239,74 +222,4 @@ pub(crate) fn catalog_checks_both_directions_of_the_matrix() {
     fs::write(tree.work().join(ENTRY), entry.to_string()).unwrap();
     tree.prompts(&["--service-catalog", "docs/services"])
         .names("service-catalog: catalog-scenarios-stale: resource-groups");
-}
-
-/// Inventory growth changes the denominator without requiring a new emulator; mappings and
-/// source counts remain checked independently of generated summaries.
-pub(crate) fn catalog_uses_the_dated_full_inventory() {
-    let tree = Tree::new("catalog-full-inventory");
-    prepare(&tree);
-    assert_eq!(generate(&tree, &[]).code, Some(0));
-    let mut inventory = baseline(&tree);
-    inventory["as_of"] = json!("2026-12-13");
-    inventory["services"].as_array_mut().unwrap().push(json!({
-        "id": "https://example.com/new-azure-service",
-        "name": "New service",
-        "source": "https://example.com/new-azure-service",
-        "reason": "A documented service discovered after the previous snapshot."
-    }));
-    let total = inventory["services"].as_array().unwrap().len();
-    let path = tree.work().join("docs/services/azure-inventory.json");
-    fs::write(&path, inventory.to_string()).unwrap();
-    tree.prompts(&["--check-service-catalog", "docs/services"])
-        .names("service-catalog: summary-stale:");
-    assert_eq!(
-        tree.prompts(&["--service-catalog", "docs/services"]).code,
-        Some(0)
-    );
-    let readme = fs::read_to_string(tree.work().join("README.md")).unwrap();
-    assert!(
-        readme.contains(&format!("1 / {total} known services")),
-        "{readme}"
-    );
-    assert!(readme.contains("2026-12-13"), "{readme}");
-    let mut invalid = inventory.clone();
-    invalid["documentation"]["count"] = json!(999);
-    fs::write(&path, invalid.to_string()).unwrap();
-    let checked = tree.prompts(&["--check-service-catalog", "docs/services"]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
-    assert!(
-        checked.stderr.contains("inventory-count"),
-        "{}",
-        checked.stderr
-    );
-    let mut invalid = inventory.clone();
-    invalid["services"][0]["documentation"] =
-        json!(["https://example.com/duplicate-documentation"]);
-    invalid["services"][1]["documentation"] = invalid["services"][0]["documentation"].clone();
-    fs::write(&path, invalid.to_string()).unwrap();
-    let checked = tree.prompts(&["--check-service-catalog", "docs/services"]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
-    assert!(
-        checked.stderr.contains("inventory-documentation-duplicate"),
-        "{}",
-        checked.stderr
-    );
-    inventory["services"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|service| {
-            service["id"]
-                != "https://azure.microsoft.com/en-us/get-started/azure-portal/resource-manager"
-        });
-    fs::write(&path, inventory.to_string()).unwrap();
-    let checked = tree.prompts(&["--check-service-catalog", "docs/services"]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
-    assert!(
-        checked
-            .stderr
-            .contains("inventory-unmapped: resource-groups"),
-        "{}",
-        checked.stderr
-    );
 }

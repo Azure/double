@@ -20,7 +20,6 @@ const FILES: &[&str] = &[
     "factory/schemas/pack.schema.json",
     "docs/design/ambient-conditions.md",
     "docs/services/services.yaml",
-    "docs/services/azure-inventory.json",
 ];
 
 /// Directories copied whole, relative to the repository root.

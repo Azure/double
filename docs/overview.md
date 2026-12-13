@@ -6,12 +6,11 @@ The [README](../README.md) states the project's purpose, scope, and tech stack, 
 
 ## The emulators
 
-An emulator is a stateful local fake of one Azure service. Tests reach it through local endpoints with unmodified published Azure clients, without external network access. A test controls each input the emulator reads from its surroundings, such as the current time or the caller's location. The [project scope](../README.md#project-scope) covers every known Azure service, with full parity against a dated baseline as the release goal.
+An emulator is a stateful local fake of one Azure service. Tests reach it through local endpoints with unmodified published Azure clients, without external network access. A test controls each input the emulator reads from its surroundings, such as the current time or the caller's location. The [project scope](../README.md#project-scope) lists the initial service focus.
 
 | Page | What it covers |
 |---|---|
-| [Service coverage](services/README.md) | Coverage against the full dated Azure service inventory, tested clients, and each service's detailed limitations in this checkout |
-| [Inventory maintenance](services/inventory.md) | How the complete known-service inventory is established, dated, and refreshed weekly |
+| [Service coverage](services/README.md) | Acceptance-tested coverage, clients, and each registered service's detailed limitations in this checkout |
 | [CLI guide](cli.md) | The `azure-double` command: build it, show help, the banner, and the version, the `directory` command group that checks a directory configuration file, usage errors, and exit status |
 | [Portal](portal.md) | The local portal's pages, navigation, keyboard use, and appearance |
 | [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal sources, the state engine, and the lint policy |

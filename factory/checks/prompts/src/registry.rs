@@ -15,7 +15,6 @@ struct Service {
     short: String,
     name: String,
     forms: Vec<String>,
-    inventory: Option<String>,
 }
 
 /// The services the registry lists.
@@ -29,20 +28,11 @@ fn folded(name: &str) -> String {
 }
 
 impl Registry {
-    /// Each registered provider, in registry order; this is not the Azure inventory.
+    /// Each registered provider, in registry order.
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
         self.services
             .iter()
             .map(|service| (service.short.as_str(), service.name.as_str()))
-    }
-
-    /// The dated inventory entry this provider implements.
-    pub(crate) fn inventory(&self, short: &str) -> Option<&str> {
-        self.services
-            .iter()
-            .find(|service| service.short == short)?
-            .inventory
-            .as_deref()
     }
 
     /// The registry in the repository the workflow belongs to. A registry that is missing,
@@ -81,7 +71,6 @@ impl Registry {
                 short: short.trim().to_owned(),
                 name: name.trim().to_owned(),
                 forms,
-                inventory: entry["inventory"].as_str().map(str::to_owned),
             });
         }
         Ok(Self { services })
