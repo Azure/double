@@ -34,7 +34,7 @@ The request contains a nonempty `name`, an optional string `description`, option
 }
 ```
 
-The provider stores those capabilities as metadata. Project creation initializes no Git history, process, team, permissions, pipeline, or extension; PR fixtures and local extensions are separate explicit imports described below. Unknown project fields, other capabilities or visibility, duplicate project names within one organization, history, plugin-specific polling, and API versions other than `7.1` return `501`, not a fabricated success. These are local scope errors, not reproduced Azure DevOps error contracts. A project or operation ID from another organization returns `404`. The same project name can be used in different organizations.
+The provider stores those capabilities as metadata. Project creation initializes no Git history, process, team, permissions, pipeline, or extension. Create Git repositories explicitly with the SDK, or import a PR fixture as described below; local extensions also require an explicit install. Unknown project fields, other capabilities or visibility, duplicate project names within one organization, history, plugin-specific polling, and API versions other than `7.1` return `501`, not a fabricated success. These are local scope errors, not reproduced Azure DevOps error contracts. A project or operation ID from another organization returns `404`. The same project name can be used in different organizations.
 
 Creation commits metadata and the successful operation before replying. The queued reference describes acceptance; polling immediately returns `succeeded`. There is no simulated queue duration, background worker, failure progression, or poll-count-dependent state change. State lasts for this process only. Generated identifiers come from the provider's injected `Randomness`; the executable creates a fresh source at startup.
 
@@ -142,11 +142,18 @@ const pr = await git.createPullRequest({
   sourceRefName: "refs/heads/review-demo",
   targetRefName: "refs/heads/main",
 }, repository.id, projectId);
-await git.createPullRequestReviewer({
-  id: "30000000-0000-4000-8000-000000000001",
-  displayName: "Avery Green",
-  vote: 10,
-}, repository.id, pr.pullRequestId, "30000000-0000-4000-8000-000000000001", projectId);
+const reviewers = [
+  { id: "30000000-0000-4000-8000-000000000001", displayName: "Avery Green", vote: 10 },
+  { id: "30000000-0000-4000-8000-000000000002", displayName: "Casey Reed", vote: -5 },
+  { id: "30000000-0000-4000-8000-000000000003", displayName: "Jordan Lee", vote: 0 },
+];
+await git.createPullRequestReviewers(
+  reviewers.map(({ id, displayName }) => ({ id, displayName })),
+  repository.id, pr.pullRequestId, projectId,
+);
+for (const { id, vote } of reviewers) {
+  if (vote !== 0) await git.createPullRequestReviewer({ id, vote }, repository.id, pr.pullRequestId, id, projectId);
+}
 ```
 
 PR creation accepts `title`, optional `description`, `sourceRefName` and `targetRefName`. PR numbers increase within each repository; duplicate active source/target pairs return `409`. Reviewer assignment accepts `id`, optional `displayName`/`uniqueName`, and, for individual `PUT`, `vote`. Votes are `-10`, `-5`, `0`, `5` or `10`. Names are supplied local identity metadata, not a directory lookup or permission check. Existing reviewer names and flags survive vote-only writes. Invalid batch assignments commit nothing. The original reviewer-reset, thread and flag APIs read and modify this same PR state, and the Portal context can open SDK-created PRs.
@@ -186,8 +193,8 @@ Writes to inactive PRs return `409`. A missing PR or reviewer returns `404`. Oth
 The **Azure DevOps** page at `devops.html` installs a genuine VSIX into this process and hosts its original HTML, JavaScript and CSS. It is Azure Double's local UI, not a replica of Azure DevOps or the Marketplace. Only install extensions whose code is suitable to run locally.
 
 1. Package [Request Review 0.1.1 at commit `e4789049a8883273b46617afe1a5fa5d71da724e`](https://github.com/dblock/ado-request-review/tree/e4789049a8883273b46617afe1a5fa5d71da724e) in its own checkout with its documented `npm ci` and `npm run package -- --print-path`. This is a local `tfx-cli` package build, not a publish command. Do not edit the extension or its SDK.
-2. Start Azure Double with `--devops-port 0`, create a project, and import the sample PR fixture as above.
-3. Open **Azure DevOps** in the Portal. Enter `fabrikam`, the project ID, repository ID `20000000-0000-4000-8000-000000000001`, and PR number `42`.
+2. Start Azure Double with `--devops-port 0`, create a project, and use the SDK sequence above to create a repository, main commit, changed feature branch, PR and reviewer votes. The sample fixture import remains an alternative for testing only the extension.
+3. Open **Azure DevOps** in the Portal. Enter `fabrikam` and the project, repository and PR IDs returned by the SDK. With the optional fixture import, use repository ID `20000000-0000-4000-8000-000000000001` and PR number `42` instead.
 4. Choose the VSIX in **Local extension packages**, then select **Install extension**. The success message includes the package's actual display name and version; its contributed **Reviewers** tab appears.
 5. Open **Reviewers** and select **Re-request from all who voted**. The real extension resets two votes, posts one closed mention thread, flags those reviewers, reloads the APIs, and shows its saved reviewer state. Reloading the page and reopening the tab reads that same state.
 
@@ -221,7 +228,9 @@ sequenceDiagram
 
 ## Verify and record the browser workflow
 
-The [extension scenarios](../tests/clients/azure-devops/extension.test.js) create a project with the released Node client, import the sample fixture, install the genuine VSIX through the UI, and click the unchanged extension. They check vote resets, one closed mention comment, concurrent flag writes, persistence after reload, organization isolation, all-or-nothing batch validation, invalid archives, and cross-origin installation refusal. The clock is explicitly stopped at `2030-01-02T03:04:05Z`. Browser requests outside this instance's two origins are aborted and fail the test; no supported API responses are intercepted or fabricated.
+The [browser scenario](../tests/clients/azure-devops/extension.test.js) uses the released Node client to create its project, repository, initial commit, feature branch, changed feature commit, PR and three assigned reviewers with different votes. Its [setup helper](../tests/clients/azure-devops/scenario-client.js) reuses the sample document only for fictional names, branch names and votes; it never imports that document. The test verifies that the repository exists through the SDK and that the source commit's parent is the target commit. It then installs the genuine VSIX through the UI and clicks the unchanged extension.
+
+Assertions cover vote resets, one closed mention comment from the SDK-created PR's local author, concurrent flag writes, persistence after reload, SDK readback of extension changes, invalid archives, and cross-origin installation refusal. A separate legacy fixture scenario retains organization/project/repository/PR isolation and all-or-nothing batch validation coverage. Both stop the clock at `2030-01-02T03:04:05Z`. Browser requests outside this instance's two origins are aborted and fail the test; no supported API responses are intercepted or fabricated.
 
 Build the executable and restore the client project's pinned dependencies first. Set `ADO_EXTENSION_VSIX` to the archive's absolute path and optionally `PORTAL_BROWSER` to an installed Chromium-based browser. From `tests\clients\azure-devops`, run `npm run test:extension`. `AZURE_DOUBLE_BIN` optionally selects the executable. Set `ADO_DEMO_VIDEO_DIR` to an artifact directory to record a short `.webm` and three verification screenshots of the actual install, initial reviewers, and saved request. Recording requires Playwright's matching FFmpeg binary; restore it during networked preparation if absent.
 

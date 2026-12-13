@@ -1,34 +1,18 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import sdk from "azure-devops-node-api";
 import { chromium } from "playwright-core";
 import yauzl from "yauzl";
+import { binary, client, createProject, createReviewWorkflow, instant, marker, start } from "./scenario-client.js";
 
-const binary = process.env.AZURE_DOUBLE_BIN ?? fileURLToPath(
-  new URL("../../../target/debug/azure-double" + (process.platform === "win32" ? ".exe" : ""), import.meta.url),
-);
-const authorization = "Bearer azure-double-local";
+const authorization = `Bearer ${marker}`;
 const fixture = JSON.parse(await readFile(new URL("review-scenario.json", import.meta.url), "utf8"));
 const repositoryId = fixture.repository.id;
 const reviewerIds = fixture.pullRequest.reviewers.map(({ id }) => id);
-const capabilities = {
-  versioncontrol: { sourceControlType: "Git" },
-  processTemplate: { templateTypeId: "6b724908-ef14-45cf-84f8-768b5384da45" },
-};
-
-async function createProject(core, name) {
-  const reference = await core.queueCreateProject({ name, visibility: "private", capabilities });
-  const operation = await core.rest.get(`${reference.url}?api-version=7.1`);
-  return operation.result.resultUrl.resultUrl.split("/").at(-1);
-}
 
 async function seed(portal, organization, projectId, scenario) {
   const response = await fetch(new URL(`api/management/devops/scenarios/${organization}/${projectId}`, portal), {
@@ -65,50 +49,31 @@ function originalAssets(archive) {
   });
 }
 
-async function setup(t, organization = "fabrikam") {
-  const child = spawn(binary, [
-    "start", "--output", "json", "--portal-port", "0", "--resource-manager-port", "0",
-    "--authority-port", "0", "--graph-port", "0", "--key-vault-port", "0", "--devops-port", "0",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
-  let errors = "";
-  child.stderr.setEncoding("utf8").on("data", (chunk) => { errors += chunk; });
-  const exited = once(child, "exit");
-  t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await exited; });
-  const lines = createInterface({ input: child.stdout });
-  t.after(() => lines.close());
-  const ready = JSON.parse(await Promise.race([
-    once(lines, "line").then(([line]) => line),
-    exited.then(([code]) => { throw new Error(`Azure Double exited ${code}: ${errors}`); }),
-  ]));
-  assert.equal(ready.ready, true);
-  const { portal, devOps } = ready.endpoints;
-  const clock = await fetch(new URL("api/management/time", portal));
-  const stopped = await fetch(new URL("api/management/time/stop", portal), {
-    method: "POST", headers: { "content-type": "application/json", "if-match": clock.headers.get("etag") }, body: "{}",
-  });
-  assert.equal(stopped.status, 200);
-  const time = await fetch(new URL("api/management/time", portal), {
-    method: "PUT", headers: { "content-type": "application/json", "if-match": stopped.headers.get("etag") },
-    body: JSON.stringify({ instant: "2030-01-02T03:04:05Z" }),
-  });
-  assert.equal(time.status, 200);
-  const core = await new sdk.WebApi(
-    new URL(`${organization}/`, devOps).href, sdk.getBearerHandler("azure-double-local"),
-    { allowRedirects: false, socketTimeout: 5000 },
-  ).getCoreApi();
+async function setup(t, { importFixture = false } = {}) {
+  const organization = "fabrikam";
+  const { portal, devOps } = await start(t);
+  const api = client(devOps, organization);
+  const core = await api.getCoreApi();
   const projectId = await createProject(core, "Review Sandbox");
-  await seed(portal, organization, projectId, fixture);
-  const root = new URL(`${organization}/${projectId}/_apis/git/repositories/${repositoryId}/pullRequests/42`, devOps);
+  let review;
+  if (importFixture) {
+    await seed(portal, organization, projectId, fixture);
+    review = { ...fixture.pullRequest, repository: fixture.repository, createdBy: fixture.actor };
+  } else {
+    review = await createReviewWorkflow(api, projectId, fixture);
+  }
+  const { pullRequestId, repository: { id }, createdBy: actor } = review;
+  const root = new URL(`${organization}/${projectId}/_apis/git/repositories/${id}/pullRequests/${pullRequestId}`, devOps);
   const request = (suffix = "", method = "GET", body, query = "api-version=7.1") =>
     fetch(`${root}${suffix}?${query}`, {
       method, headers: { authorization, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  return { portal, devOps, projectId, organization, request, core, root };
+  return { portal, devOps, projectId, organization, request, core, root, api, actor, repositoryId: id, pullRequestId };
 }
 
 test("reviewer writes are stateful, scoped and reject invalid batches without partial mutation", { timeout: 30000 }, async (t) => {
-  const { request, devOps, portal, projectId, core } = await setup(t);
+  const { request, devOps, portal, projectId, core } = await setup(t, { importFixture: true });
   const before = await (await request()).json();
   assert.equal(before.repository.id, repositoryId);
   assert.deepEqual(before.reviewers.map((reviewer) => reviewer.vote), [10, -5, 0]);
@@ -159,7 +124,19 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
   const archive = process.env.ADO_EXTENSION_VSIX;
   assert.ok(archive, "Set ADO_EXTENSION_VSIX to the genuine locally packaged Request Review VSIX.");
   const originals = await originalAssets(archive);
-  const { portal, devOps, projectId, organization, request, root: prUrl } = await setup(t);
+  const {
+    portal, devOps, projectId, organization, request, root: prUrl, api, actor, repositoryId: actualRepositoryId, pullRequestId,
+  } = await setup(t);
+  const prepared = await (await request()).json();
+  const git = await api.getGitApi();
+  assert.ok(await git.getRepository(prepared.repository.id, projectId),
+    "the browser's pull request must belong to a real SDK-created repository, not an imported fixture");
+  assert.notEqual(prepared.repository.id, fixture.repository.id);
+  assert.equal(prepared.createdBy.displayName, "Local Author");
+  const source = await git.getCommit(prepared.lastMergeSourceCommit.commitId, prepared.repository.id, projectId);
+  assert.deepEqual(source.parents, [prepared.lastMergeTargetCommit.commitId], "the feature branch contains an actual new commit");
+  const target = await git.getCommit(prepared.lastMergeTargetCommit.commitId, prepared.repository.id, projectId);
+  assert.notEqual(source.treeId, target.treeId, "the feature commit changes repository files");
   const packageBody = JSON.stringify({ package: { base64: (await readFile(archive)).toString("base64") } });
   const temporary = await mkdtemp(join(tmpdir(), "azure-double-vsix-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
@@ -205,7 +182,7 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
     }
   });
   const url = new URL("devops.html", portal);
-  url.search = new URLSearchParams({ organization, projectId, repositoryId, pullRequestId: "42" }).toString();
+  url.search = new URLSearchParams({ organization, projectId, repositoryId: actualRepositoryId, pullRequestId }).toString();
   await page.goto(url.href);
   await page.getByRole("button", { name: "Install extension", exact: true }).waitFor();
   if (directory) await page.waitForTimeout(1000);
@@ -235,7 +212,7 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
   if (directory) await page.waitForTimeout(2000);
   await frame.getByRole("button", { name: "Re-request from all who voted", exact: true }).click();
   await frame.getByRole("status").filter({ hasText: "Review re-requested from Avery Green and Casey Reed." }).waitFor();
-  assert.equal(await frame.getByText(/Review requested by Demo Author/).count(), 2);
+  assert.equal(await frame.getByText(`Review requested by ${actor.displayName}`).count(), 2);
   if (directory) await page.screenshot({ path: join(directory, "requested.png") });
   if (directory) await page.waitForTimeout(2500);
   const saved = await (await request()).json();
@@ -243,6 +220,11 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
   const threads = (await (await request("/threads")).json()).value;
   assert.equal(threads.length, 1);
   assert.equal(threads[0].status, "closed");
+  assert.equal(threads[0].comments[0].author.id, actor.id);
+  assert.equal(threads[0].comments[0].publishedDate, instant);
+  const sdkSaved = await git.getPullRequest(actualRepositoryId, pullRequestId, projectId);
+  assert.deepEqual(sdkSaved.reviewers.map(({ vote, isFlagged }) => [vote, isFlagged]),
+    saved.reviewers.map(({ vote, isFlagged }) => [vote, isFlagged]), "SDK reads see the extension's saved changes");
   assert.equal(threads[0].comments[0].content,
     `@<${reviewerIds[0]}> @<${reviewerIds[1]}> Please review this pull request again.`);
   assert.deepEqual(writes.slice(0, 2), [
@@ -257,7 +239,7 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
   await page.reload();
   await page.getByRole("tab", { name: "Reviewers", exact: true }).click();
   await frame.getByRole("button", { name: "Request again from Avery Green", exact: true }).waitFor();
-  assert.equal(await frame.getByText(/Review requested by Demo Author/).count(), 2);
+  assert.equal(await frame.getByText(`Review requested by ${actor.displayName}`).count(), 2);
   assert.equal(await frame.getByRole("alert").count(), 0);
   if (directory) await page.waitForTimeout(2500);
   const duplicate = await fetch(new URL(`api/management/devops/extensions/${organization}`, portal), {

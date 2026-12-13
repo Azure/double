@@ -67,3 +67,28 @@ export function push(branch, oldObjectId, comment, path, content, changeType = 1
     commits: [{ comment, changes: [{ changeType, item: { path }, newContent: { content, contentType: 0 } }] }],
   };
 }
+
+export async function createReviewWorkflow(api, project, scenario) {
+  const git = await api.getGitApi();
+  const repository = await git.createRepository({ name: scenario.repository.name }, project);
+  const { sourceRefName, targetRefName, title, reviewers } = scenario.pullRequest;
+  const initial = await git.createPush(
+    push(targetRefName, zero, "Initialize checklist", "/README.md", "Release checklist\n"), repository.id, project,
+  );
+  const parent = initial.commits[0].commitId;
+  const refs = await git.updateRefs([{ name: sourceRefName, oldObjectId: zero, newObjectId: parent }], repository.id, project);
+  assert.equal(refs[0].success, true);
+  await git.createPush(
+    push(sourceRefName, parent, "Improve the release checklist", "/README.md", "Release checklist\n- Request a review\n", 2),
+    repository.id, project,
+  );
+  const pr = await git.createPullRequest({ title, sourceRefName, targetRefName }, repository.id, project);
+  await git.createPullRequestReviewers(
+    reviewers.map(({ id, displayName, uniqueName }) => ({ id, displayName, uniqueName })),
+    repository.id, pr.pullRequestId, project,
+  );
+  for (const { id, vote } of reviewers) {
+    if (vote !== 0) await git.createPullRequestReviewer({ id, vote }, repository.id, pr.pullRequestId, id, project);
+  }
+  return git.getPullRequest(repository.id, pr.pullRequestId, project);
+}

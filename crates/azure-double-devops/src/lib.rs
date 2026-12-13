@@ -141,7 +141,7 @@ impl Provider for DevOps {
                     None => error(
                         StatusCode::NOT_FOUND,
                         "LocalScenarioNotFound",
-                        "Import a local PR fixture in this project with 'azure-double devops scenario import'.",
+                        "Create a local PR through the Git API, or import a fixture with 'azure-double devops scenario import'.",
                     ),
                 };
             }

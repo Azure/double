@@ -42,7 +42,7 @@ function contextForm() {
     location.assign(url.href);
   } },
   h("h2", {}, "Open a local pull request"),
-  h("p", {}, "Create a project with the Core API, then import its PR fixture with ",
+  h("p", {}, "Create a project with the Core API and its repository, branches and pull request with the Git API. Alternatively, import a PR fixture with ",
     h("code", {}, "azure-double devops scenario import"), "."),
   inputs.map((input, index) => h("div", { className: "field" },
     h("label", { for: input.id }, labels[index]), input)),
