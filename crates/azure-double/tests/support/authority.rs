@@ -209,21 +209,22 @@ impl CertificateKey {
         URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, &self.certificate))
     }
 
-    /// A JWT with `header` and `claims`, signed with this key using PSS padding and SHA-256.
+    /// A JWT with `header` and `claims`, signed with this key and SHA-256: PKCS #1 v1.5 padding when
+    /// the header's `alg` is RS256, and PSS padding otherwise.
     pub fn signed(&self, header: &Value, claims: &Value) -> String {
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header.to_string()),
             URL_SAFE_NO_PAD.encode(claims.to_string())
         );
+        let padding: &'static dyn signature::RsaEncoding = if header["alg"] == "RS256" {
+            &signature::RSA_PKCS1_SHA256
+        } else {
+            &signature::RSA_PSS_SHA256
+        };
         let mut signed = vec![0; self.pair.public().modulus_len()];
         self.pair
-            .sign(
-                &signature::RSA_PSS_SHA256,
-                &SystemRandom::new(),
-                input.as_bytes(),
-                &mut signed,
-            )
+            .sign(padding, &SystemRandom::new(), input.as_bytes(), &mut signed)
             .expect("assertion signature");
         format!("{input}.{}", URL_SAFE_NO_PAD.encode(signed))
     }

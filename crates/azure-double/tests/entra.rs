@@ -10,7 +10,7 @@ use authority::{
 };
 use base64::{
     Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
 };
 use ring::digest;
 use serde_json::{Value, json};
@@ -963,11 +963,11 @@ fn client_assertions_name_the_token_endpoint_the_client_called() {
     }
 }
 
-/// MSAL for Python 1.39.0 signs a PS256 assertion with `x5c` and `x5t#S256` headers, `iat` and
-/// `exp` in fractional seconds from `time.time()`, and no `nbf`
-/// (`JwtAssertionCreator.create_normal_assertion` in `msal/oauth2cli/assertion.py`). RFC 7523
-/// section 3 requires `exp` and makes `nbf` optional, and RFC 7519 section 2 allows a
-/// `NumericDate` that isn't an integer.
+/// MSAL for Python 1.39.0 signs a PS256 assertion with `x5c` and `x5t#S256` headers when it's
+/// given the public certificate without a thumbprint, with `iat` and `exp` in fractional seconds
+/// from `time.time()`, and no `nbf` (`JwtAssertionCreator.create_normal_assertion` in
+/// `msal/oauth2cli/assertion.py`). RFC 7523 section 3 requires `exp` and makes `nbf` optional,
+/// and RFC 7519 section 2 allows a `NumericDate` that isn't an integer.
 #[test]
 fn an_assertion_without_nbf_and_with_fractional_dates_authenticates_until_it_expires() {
     let server = Server::start();
@@ -986,7 +986,7 @@ fn an_assertion_without_nbf_and_with_fractional_dates_authenticates_until_it_exp
             &server,
             &key.signed(
                 &json!({"typ":"JWT","alg":"PS256","x5c":[STANDARD.encode(&key.certificate)],
-                    "x5t#S256":key.thumbprint()}),
+                    "x5t#S256":python_thumbprint(&digest::SHA256, &key.certificate)}),
                 claims,
             ),
         )
@@ -1011,6 +1011,70 @@ fn an_assertion_without_nbf_and_with_fractional_dates_authenticates_until_it_exp
         assert_eq!(body["error"], "invalid_client");
         no_tokens(&body);
     }
+}
+
+/// azure-cli 2.94.1 gives MSAL for Python 1.39.0 a certificate credential holding the PEM file and
+/// only its SHA-1 `thumbprint` (`ServicePrincipalAuth.get_msal_client_credential` in
+/// `azure/cli/core/auth/identity.py`), so MSAL signs RS256 with an `x5t` header and no `x5c`
+/// (`ClientApplication._build_client` in `msal/application.py`). That's the assertion
+/// `az login --service-principal --certificate` sends.
+#[test]
+fn the_rs256_assertion_azure_cli_sends_through_msal_for_python_authenticates() {
+    let server = Server::start();
+    let key = CertificateKey::generate();
+    register_certificate(&server, &key);
+    let now = azure_double_ambient::SystemClock::new()
+        .now()
+        .system
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("epoch")
+        .as_secs_f64();
+    let audience = format!("{}{TENANT}/oauth2/v2.0/token", server.authority);
+    let claims = json!({"aud":audience,"iss":CLIENT,"sub":CLIENT,"exp":now + 600.0,"iat":now,
+        "jti":random()});
+    let rs256 = |key: &CertificateKey, certificate: &[u8]| {
+        key.signed(
+            &json!({"typ":"JWT","alg":"RS256",
+                "x5t":python_thumbprint(&digest::SHA1_FOR_LEGACY_USE_ONLY, certificate)}),
+            &claims,
+        )
+    };
+
+    let answer = present(&server, &rs256(&key, &key.certificate));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let discovery = server.discovery(&format!("/{TENANT}/v2.0/.well-known/openid-configuration"));
+    let issued = server.signed(
+        answer.json()["access_token"].as_str().expect("access"),
+        &discovery,
+    );
+    assert_eq!(issued["aud"], RESOURCE);
+    assert_eq!(issued["azp"], CLIENT);
+
+    let unregistered = CertificateKey::generate();
+    for (defect, assertion) in [
+        (
+            "names an unregistered certificate",
+            rs256(&unregistered, &unregistered.certificate),
+        ),
+        (
+            "signed by another key",
+            rs256(&unregistered, &key.certificate),
+        ),
+    ] {
+        let answer = present(&server, &assertion);
+        assert_eq!(answer.status, 401, "{defect}: {}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "invalid_client", "{defect}");
+        assert_eq!(body["error_codes"], json!([700_027]), "{defect}");
+        no_tokens(&body);
+    }
+}
+
+/// `certificate`'s thumbprint as MSAL for Python 1.39.0 writes it in an assertion header:
+/// `_encode_thumbprint` in `msal/oauth2cli/assertion.py` uses `base64.urlsafe_b64encode`, which
+/// keeps the `=` padding that RFC 7515 section 2 omits.
+fn python_thumbprint(algorithm: &'static digest::Algorithm, certificate: &[u8]) -> String {
+    URL_SAFE.encode(digest::digest(algorithm, certificate))
 }
 
 /// The error code reference describes AADSTS700027 as "Client assertion failed signature

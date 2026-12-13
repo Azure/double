@@ -160,7 +160,8 @@ fn verify(
     };
     // MSAL.NET signs PS256 with `x5t#S256` for Microsoft Entra authorities. For generic OpenID
     // Connect authorities, or when the key cannot sign with PSS, it signs RS256 with the SHA-1
-    // `x5t` thumbprint.
+    // `x5t` thumbprint. azure-cli 2.94.1 gives MSAL for Python 1.39.0 only the SHA-1 thumbprint of
+    // its certificate, so `az login --certificate` signs RS256 with `x5t` too.
     let algorithm: &'static dyn signature::VerificationAlgorithm = match header["alg"].as_str() {
         Some("PS256") if header.get("x5t#S256").is_some() => &signature::RSA_PSS_2048_8192_SHA256,
         Some("RS256") if header.get("x5t").is_some() => &signature::RSA_PKCS1_2048_8192_SHA256,
@@ -195,7 +196,10 @@ fn verify(
     Authentication::Authenticated
 }
 
-/// Whether every certificate thumbprint in the assertion header names this certificate.
+/// Whether every certificate thumbprint in the assertion header names this certificate. A
+/// thumbprint is base64url, which RFC 7515 section 2 writes without `=` padding, as MSAL.NET does.
+/// MSAL for Python 1.39.0 keeps the padding (`_encode_thumbprint` in
+/// `msal/oauth2cli/assertion.py`), so either form names the certificate.
 fn identifies(header: &Value, certificate: &[u8]) -> bool {
     [
         ("x5t#S256", &digest::SHA256),
@@ -204,8 +208,14 @@ fn identifies(header: &Value, certificate: &[u8]) -> bool {
     .iter()
     .all(|(name, algorithm)| {
         header.get(*name).is_none_or(|thumbprint| {
-            thumbprint.as_str()
-                == Some(&URL_SAFE_NO_PAD.encode(digest::digest(algorithm, certificate)))
+            thumbprint
+                .as_str()
+                .map(|written| written.trim_end_matches('='))
+                == Some(
+                    URL_SAFE_NO_PAD
+                        .encode(digest::digest(algorithm, certificate))
+                        .as_str(),
+                )
         })
     })
 }
@@ -309,8 +319,38 @@ fn host_and_port(authority: &str, default: u16) -> Option<(String, u16)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Value, called_origin, numeric_date};
+    use super::{URL_SAFE_NO_PAD, Value, called_origin, digest, identifies, numeric_date};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE};
     use serde_json::json;
+
+    /// MSAL for Python 1.39.0 writes `x5t` and `x5t#S256` with `base64.urlsafe_b64encode`, which
+    /// keeps the `=` padding (`_encode_thumbprint` in `msal/oauth2cli/assertion.py`). MSAL.NET
+    /// omits it, as RFC 7515 section 2 does.
+    #[test]
+    fn a_thumbprint_names_its_certificate_with_or_without_padding() {
+        let certificate = b"synthetic certificate";
+        for (name, algorithm) in [
+            ("x5t", &digest::SHA1_FOR_LEGACY_USE_ONLY),
+            ("x5t#S256", &digest::SHA256),
+        ] {
+            let thumbprint = digest::digest(algorithm, certificate);
+            let padded = URL_SAFE.encode(thumbprint);
+            assert!(padded.ends_with('='), "{name} {padded}");
+            for written in [padded, URL_SAFE_NO_PAD.encode(thumbprint)] {
+                assert!(
+                    identifies(&json!({ name: written }), certificate),
+                    "{name} {written}"
+                );
+            }
+            let other = digest::digest(algorithm, b"another certificate");
+            for written in [URL_SAFE.encode(other), URL_SAFE_NO_PAD.encode(other)] {
+                assert!(
+                    !identifies(&json!({ name: written }), certificate),
+                    "{name} {written}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_host_name_for_the_bound_listener_is_the_called_origin() {
