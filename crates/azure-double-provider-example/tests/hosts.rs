@@ -595,13 +595,88 @@ fn before_the_first_start_show_keeps_the_names_in_the_block() {
     assert_eq!(fs::read(&file).expect("readable"), hosts);
 }
 
+/// Hands out ports nothing listens on ([`unused_portal`]) from a block the OS never gives out on
+/// its own, so they can never be the port [`answer_once`] gets from `bind(("127.0.0.1", 0))`.
+///
+/// `unused_portal` used to bind port 0, read the port the OS chose, and drop the listener so the
+/// command under test would find nothing there. In the gap between that drop and the command's
+/// connect attempt, nothing stopped the OS from handing the very same port straight back out to
+/// another `bind(("127.0.0.1", 0))` call; `answer_once`, run by another test in this file's thread
+/// pool, makes exactly that call. When it won the race, the command connected to `answer_once`'s
+/// listener instead of finding the port unused, and got `NoAnswer` where the test expects
+/// `Unreachable`.
+///
+/// Ports below 49152 that aren't a well-known service's are IANA's registered range, but the
+/// range bind(0) actually draws from starts lower on some platforms: Linux's default,
+/// `/proc/sys/net/ipv4/ip_local_port_range`, is 32768-60999; Windows's and macOS's dynamic range is
+/// 49152-65535. 20000-29999, below all three, is never handed out by any of them. This counter
+/// hands out distinct ports from that block for the life of the process without repeating one, so
+/// two `unused_portal` calls can't collide with each other, and no `bind(0)` call anywhere in the
+/// binary can be handed one of them: ownership of the block is exclusive by construction, so
+/// nothing needs to take a lock to keep the two apart.
+static NEXT_UNUSED_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(20_000);
+
 /// The portal address of a port nothing listens on, as before the first start.
 fn unused_portal() -> String {
-    let unused = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
-    format!(
-        "http://127.0.0.1:{}/",
-        unused.local_addr().expect("an address").port()
-    )
+    let port = NEXT_UNUSED_PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Confirm the port is actually free (an earlier run's process could in principle still be
+    // holding it, however briefly) and release it immediately: nothing else in this binary will
+    // ever be handed this exact port number afterwards, for the reasons above.
+    drop(
+        TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|error| {
+            panic!(
+                "port {port}, reserved for this process alone, is somehow already in use: {error}"
+            )
+        }),
+    );
+    format!("http://127.0.0.1:{port}/")
+}
+
+/// Two `unused_portal` calls, even run concurrently from different threads, never get the same
+/// port, and never get one `answer_once`'s `bind(("127.0.0.1", 0))` could be handed.
+#[test]
+fn unused_portal_never_collides_with_answer_once_or_itself() {
+    let from_threads: Vec<u16> = thread::scope(|scope| {
+        (0..8)
+            .map(|_| scope.spawn(unused_portal))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|handle| {
+                let portal = handle.join().expect("the thread finishes");
+                portal
+                    .trim_start_matches("http://127.0.0.1:")
+                    .trim_end_matches('/')
+                    .parse()
+                    .expect("a port number")
+            })
+            .collect()
+    });
+    let mut sorted = from_threads.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(
+        sorted.len(),
+        from_threads.len(),
+        "unused_portal handed out the same port twice: {from_threads:?}"
+    );
+    for port in &from_threads {
+        assert!(
+            *port < 32_768,
+            "port {port} is in some platform's bind(0) ephemeral range, so answer_once could be handed it: {from_threads:?}"
+        );
+    }
+    for _ in 0..8 {
+        let answered = answer_once(&json!([]));
+        let answered_port: u16 = answered
+            .trim_start_matches("http://127.0.0.1:")
+            .trim_end_matches('/')
+            .parse()
+            .expect("a port number");
+        assert!(
+            !from_threads.contains(&answered_port),
+            "answer_once was handed a port unused_portal reserved: {answered_port}"
+        );
+    }
 }
 
 /// The `port_permission` member of `hosts --output json`: on Linux, this executable's file
