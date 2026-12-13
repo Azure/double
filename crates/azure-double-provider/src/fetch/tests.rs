@@ -1,7 +1,8 @@
 //! Unit tests for splitting a URL, choosing the listener, and reading the response.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
+use std::thread;
 
 use super::{FETCH_LIMIT, Problem, dechunk, parse, split};
 use crate::{Host, Origins};
@@ -91,6 +92,43 @@ fn a_url_that_isnt_a_running_listener_is_refused_without_a_connection() {
     );
 }
 
+/// A name that a running listener also serves for its host is fetched like the host's origin,
+/// and the host's origin stays the one `get` returns.
+#[test]
+fn a_name_a_listener_also_serves_is_fetched_like_its_origin() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
+    let port = listener.local_addr().expect("a bound address").port();
+    let answer = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("fetch connects");
+        let mut head = [0; 1024];
+        let read = stream.read(&mut head).expect("fetch sends a request");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .expect("the answer is sent");
+        String::from_utf8_lossy(&head[..read]).into_owned()
+    });
+    let origin = format!("http://127.0.0.1:{port}/");
+    let alias = format!("http://localhost:{port}/");
+    let origins = Origins::new(vec![(Host::Graph, origin.clone())])
+        .with_addresses(vec![(Host::Graph, Ipv4Addr::LOCALHOST.into())]);
+    let error = origins
+        .fetch(&format!("{alias}keys"))
+        .expect_err("the name isn't recorded");
+    assert!(matches!(error.problem, Problem::NotAzureDouble), "{error}");
+
+    let origins = origins.with_aliases(vec![(Host::Graph, alias.clone())]);
+    let response = origins
+        .fetch(&format!("{alias}keys"))
+        .expect("the listener serves the alias");
+    assert_eq!(response.status(), 200);
+    let head = answer.join().expect("the listener answers");
+    assert!(head.starts_with("GET /keys HTTP/1.1\r\n"), "{head}");
+    assert!(
+        head.contains(&format!("Host: localhost:{port}\r\n")),
+        "{head}"
+    );
+    assert_eq!(origins.get(Host::Graph), Some(origin.as_str()));
+}
 /// A URL whose path, query, or port can't be sent in a request line is refused before a
 /// connection opens, even when its scheme, host, and port are a running listener's origin.
 #[test]

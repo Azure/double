@@ -213,6 +213,81 @@ fn a_provider_fetch_expects_the_certificate_the_listener_presents_for_an_exact_n
     }
 }
 
+/// Over HTTPS, the sign-in authority's listener also serves `login.microsoftonline.com` on its
+/// port, whatever its origin. A provider fetches from that name as it does from the origin, and
+/// the authority's endpoint stays the origin `start` printed.
+#[test]
+fn a_provider_fetches_from_another_name_the_authority_listener_serves() {
+    const LOGIN: &str = "login.microsoftonline.com";
+    let state = Scratch::new("fetch-authority-alias");
+    let operator = OperatorAuthority::new();
+    let login_files = operator.issue_files(&state, LOGIN);
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--host-certificate",
+            &login_files,
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let endpoints = &server.ready["endpoints"];
+    let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
+    let authority = https_port(&endpoints["authority"], "localhost");
+    let trusts_root = client(&[&export_root(&state)]);
+
+    let url = format!("https://{LOGIN}:{authority}/contoso/discovery/instance");
+    let host = format!("localhost:{resource_manager}");
+    let (status, head, body) = https_request(
+        &trusts_root,
+        resource_manager,
+        "localhost",
+        &host,
+        &fetch_path(&url),
+    )
+    .expect("the Resource Manager listener answers over TLS");
+    let body = String::from_utf8(body).expect("a text body");
+    assert_eq!(status, 200, "{head}\n{body}");
+    let document: Value = serde_json::from_str(&body).expect("the document is JSON");
+    assert_eq!(
+        document,
+        json!({
+            "service": "authority",
+            "host": format!("{LOGIN}:{authority}"),
+            "tenant": "contoso",
+            "query": null,
+        })
+    );
+
+    // The origins a provider receives still give the authority's origin as `start` printed it.
+    let url = format!("https://localhost:{resource_manager}/example/v1.0/origins");
+    let (status, head, body) = https_request(
+        &trusts_root,
+        resource_manager,
+        "localhost",
+        &host,
+        &fetch_path(&url),
+    )
+    .expect("the Resource Manager listener answers over TLS");
+    let body = String::from_utf8(body).expect("a text body");
+    assert_eq!(status, 200, "{head}\n{body}");
+    let origins: Value = serde_json::from_str(&body).expect("the origins are JSON");
+    assert_eq!(&origins, endpoints);
+}
+
 /// Over plain HTTP, a provider fetches the sign-in authority's instance discovery document the
 /// same way, and gets an error that names the problem for an address that isn't one of Azure
 /// Double's listeners, without a connection to it.

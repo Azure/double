@@ -259,6 +259,7 @@ impl Host {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
+    aliases: Vec<(Host, String)>,
     addresses: Vec<(Host, IpAddr)>,
     roots: Vec<Vec<u8>>,
     certificates: Vec<(String, Vec<u8>)>,
@@ -271,10 +272,21 @@ impl Origins {
     pub fn new(entries: Vec<(Host, String)>) -> Self {
         Self {
             entries,
+            aliases: Vec::new(),
             addresses: Vec::new(),
             roots: Vec::new(),
             certificates: Vec::new(),
         }
+    }
+
+    /// Records the other origins at which a running host's listener serves it, such as
+    /// `https://login.microsoftonline.com:7402/` for an authority whose origin is
+    /// `https://localhost:7402/`. [`Origins::fetch`] calls these too; [`Origins::get`] still
+    /// returns each host's own origin.
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: Vec<(Host, String)>) -> Self {
+        self.aliases = aliases;
+        self
     }
 
     /// Records the address at which a client on this machine connects to each running host's
