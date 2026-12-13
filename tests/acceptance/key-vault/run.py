@@ -70,6 +70,7 @@ class Cases(unittest.TestCase):
         authority = json.loads(self.authority_process.stdout.readline())
         self.authority = authority["origin"]
         env = dict(os.environ, XDG_STATE_HOME=self.scratch.name)
+        env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
         self.product = subprocess.Popen([
             binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
@@ -100,6 +101,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.configuration = {
             "tenant": TENANT, "authority": authority["metadata"],
+            "authorityCertificate": authority["root"],
             "time": TIME, "grants": {PRINCIPAL: PERMISSIONS, USER: PERMISSIONS},
         }
         self.etag = None

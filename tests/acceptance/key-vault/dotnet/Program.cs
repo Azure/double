@@ -290,6 +290,7 @@ sealed class Product : IDisposable
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://localhost:0",
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;
+    start.Environment.Remove("AZURE_DOUBLE_AUTHORITY_ROOT");
     process = Process.Start(start)!;
     var line = process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
     if (line is null) throw new InvalidOperationException(process.StandardError.ReadToEnd());
@@ -334,6 +335,7 @@ sealed class Product : IDisposable
     {
       ["tenant"] = Authority.Tenant,
       ["authority"] = authority.MetadataOrigin,
+      ["authorityCertificate"] = authority.Root,
       ["time"] = Authority.Time,
       ["grants"] = new JsonObject
       {

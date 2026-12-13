@@ -111,10 +111,13 @@ fn validate(
     let origin = configuration["authority"]
         .as_str()
         .or_else(|| call.origins.get(Host::Authority))?;
-    let metadata = authority::fetch(&format!(
-        "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
-        origin.trim_end_matches('/')
-    ))
+    let metadata = authority::fetch(
+        &format!(
+            "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
+            origin.trim_end_matches('/')
+        ),
+        configuration["authorityCertificate"].as_str(),
+    )
     .ok()?;
     let issuer = match claims["ver"].as_str()? {
         "2.0" => metadata["issuer"].as_str()?.to_owned(),
@@ -124,7 +127,11 @@ fn validate(
     if claims["iss"] != issuer {
         return None;
     }
-    let keys = authority::fetch(metadata["jwks_uri"].as_str()?).ok()?;
+    let keys = authority::fetch(
+        metadata["jwks_uri"].as_str()?,
+        configuration["authorityCertificate"].as_str(),
+    )
+    .ok()?;
     let key = keys["keys"].as_array()?.iter().find(|key| {
         key["kid"] == header["kid"]
             && key["kty"] == "RSA"

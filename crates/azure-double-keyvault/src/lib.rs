@@ -570,7 +570,12 @@ impl Provider for KeyVault {
             let valid = document.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "tenant" | "authority" | "grants" | "time" | "purgeProtection"
+                    "tenant"
+                        | "authority"
+                        | "authorityCertificate"
+                        | "grants"
+                        | "time"
+                        | "purgeProtection"
                 )
             }) && document
                 .get("tenant")
@@ -583,6 +588,9 @@ impl Provider for KeyVault {
                         authority::local_uri(url)
                             .is_some_and(|uri| uri.path() == "/" && uri.query().is_none())
                     })
+                && document
+                    .get("authorityCertificate")
+                    .is_none_or(Value::is_string)
                 && document
                     .get("grants")
                     .and_then(Value::as_object)

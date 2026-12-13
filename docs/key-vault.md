@@ -10,6 +10,7 @@ Import a synthetic tenant through [the shared tenant management API](management.
 | --- | --- |
 | `tenant` | The imported tenant's synthetic ID. |
 | `authority` | The test issuer's HTTP or HTTPS loopback origin, with a trailing slash. |
+| `authorityCertificate` | The PEM-encoded root certificate for an HTTPS authority. The provider uses this value when it fetches discovery metadata and signing keys. |
 | `grants` | An object mapping user, service-principal object or direct-member group IDs to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
 | `time` | An optional fixed UTC epoch integer for service time and token validation. Without it, the provider follows the host clock. |
 | `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |
