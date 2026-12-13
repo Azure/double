@@ -403,6 +403,31 @@ fn accepted_output(state: &str, record: &Value, step: &str) -> PathBuf {
     Path::new(state).join(result["output"].as_str().unwrap())
 }
 
+fn docs_command(walk: &Walk, record: &Value, run: &str) -> Command {
+    let state = walk.state();
+    let mut command = walk.command("runner");
+    command
+        .args(["run", "--state", &state, "--run", run])
+        .args(["--workflow", DOCS_WORKFLOW, "--budget", "45", "--workdir"])
+        .arg(walk.tree.work());
+    for step in [
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "run-acceptance",
+    ] {
+        let output = accepted_output(&state, record, step);
+        command.args(["--input", &format!("{step}={}", output.display())]);
+    }
+    command
+        .arg("--")
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&walk.script);
+    command
+}
+
 /// A contract-3 run from before the docs step has no portal-page scope and finishes without
 /// the service's page.
 /// A docs run started from the finished run's accepted outputs dispatches the production docs
@@ -447,27 +472,11 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     )
     .unwrap();
     assert!(selected.get("portal_pages").is_none());
-    let mut command = walk.command("runner");
-    command
-        .args(["run", "--state", &state, "--run", "rg-old-docs"])
-        .args(["--workflow", DOCS_WORKFLOW, "--budget", "45", "--workdir"])
-        .arg(&work);
-    for step in [
-        "select-scope",
-        "discover-behavior",
-        "write-and-validate-scenarios",
-        "build-the-fake",
-        "run-acceptance",
-    ] {
-        let output = accepted_output(&state, &record, step);
-        command.args(["--input", &format!("{step}={}", output.display())]);
-    }
-    command
-        .arg("--")
-        .arg(env::current_exe().unwrap())
-        .arg("dispatch")
-        .arg(&walk.script);
-    let out = checked(&command.output().unwrap());
+    let out = checked(
+        &docs_command(&walk, &record, "rg-old-docs")
+            .output()
+            .unwrap(),
+    );
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert!(
         out.stdout.contains("run `rg-old-docs` is complete"),
@@ -507,4 +516,11 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     );
     let summary = walk.runner("rg-old", "summary", &[]);
     assert!(summary.contains(&commit), "{summary}");
+    fs::remove_file(work.join("docs/services/resource-groups.coverage.json")).unwrap();
+    let out = docs_command(&walk, &record, "rg-old-no-catalog")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "a backfill must publish its catalog");
+    let rejected = walk.runner("rg-old-no-catalog", "status", &[]);
+    assert!(rejected.contains("catalog-missing"), "{rejected}");
 }
