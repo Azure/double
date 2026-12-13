@@ -178,12 +178,30 @@ row, partial, and the Vaults_CreateOrUpdate row, none). Every other value is ill
 Screenshots: `docs/images/portal-catalog-coverage-v2-{light,dark}-1280.png` and
 `docs/images/portal-catalog-coverage-v2-details-{light,dark}-1280.png`.
 
+### Decisions applied from the format owner's answers
+
+The generated schema owns the canonical field names; `adapt()` in `coverage-v2.js` is the one place they would be mapped.
+Each item below changes the reader prospectively only; old outputs are untouched.
+
+1. Product evidence (`assertion`, `product_digest`), disposition (`scope`) and independent evidence (`negative_control`) are separate fields.
+2. Applicability is explicit tuples (`target.tuples`), never the product of an API list and an SDK list. A tuple naming a release the row does not list is left out and diagnosed. The reader derives no status.
+3. `full`, `none` and `partial` stay in the data and render as icons with a visible word and an accessible name in both the table and the details.
+4. Four applicability states: not applicable (not a cell), unknown (its own "release not recorded" state), applicable with no evidence (partial, with the reason shown), applicable with evidence.
+5. Version domains are per service and plane (capabilities and roles are their own domains). There is no majority default; a domain mixing schemes has no default release.
+6. Each domain has its own API and SDK filters, offered only where its releases differ.
+7. The only count is known target rows, and the page says it is not an icon or support count.
+8. A broken anchor or link is diagnosed on the page and rejects the record; it is never silently accepted.
+9. The six concepts are the headings; the five surfaces are a small tag on the row.
+10. Any diagnosis marks the record `rejected`: valid rows stay visible as a preview, the page says the earlier catalog source stays in use, and nothing is promoted.
+11. A collision shows neither row; only a source-backed resolution may choose, and the format defines none yet.
+12. A full icon needs the packaged-product assertion and the negative control; a shared-service row must name the owner's row, version and evidence, and cannot be full on the join alone.
+13. A built-in role is one row per definition ID with its pinned definition and assignable scopes. Control plane comes from `actions` or `notActions`, data plane from `dataActions` or `notDataActions`. A role is partial until enforcement evidence exists per plane. `roleDefinitions()` lists roles for assignment, with enforcement separate. The data shape is not yet agreed with the IAM blade owner.
+14. A known gap ships only with its exact reason, pinned sources and issue link; the gap row shows the link, and a missing link is shown as "No issue link yet" and diagnosed.
+
 ### Choices made where the format is silent
 
-1. Record field names (the format names concepts, not fields): `rows[]`, `target`, `scope`, `cells[]` with `built` and `verified[]`.
+1. Record field names (the format names concepts, not fields): `rows[]`, `target` with `tuples`, `scope`, `gap`, `cells[]` with `built` and `verified[]`.
 2. Icons are recorded per cell and per SDK line, not computed; a cell with no icon leaves the row out.
 3. A row with no cell for the chosen API version shows a Partial missing-evidence icon, not nothing.
-4. The two version schemes (dates and dotted numbers) are ordered separately; the scheme most rows use comes first.
-5. API and SDK are two selects inside a version 2 service panel; the global selector still drives version 1 services.
-6. No counts of icons are shown, to avoid a roll-up above the cell.
-7. A row with an unknown surface stays visible under "Not yet placed in a surface".
+4. A role has no API release; it is pinned by its definition.
+5. The global selector still drives version 1 services.

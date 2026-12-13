@@ -1,7 +1,7 @@
-// The version 2 coverage view in a real browser: the three columns (target, built, verified) per
-// service and API/SDK choice, the icons and their accessible names, the links to details, and what a
-// person sees when a record is wrong. The records come from a hand-written fixture built from the
-// coverage format document's examples.
+// The version 2 coverage view in a real browser: rows grouped by the six concepts, the three columns
+// (target, built, verified), per-plane API and SDK filters, the icons and their accessible names, the
+// links to details, and what a person sees when a record is wrong. The records come from a
+// hand-written fixture built from the coverage format document's examples.
 //
 //   node --test --test-concurrency=1 extensions/tests/catalog-coverage-v2-browser.test.mjs   (PORTAL_BROWSER set)
 
@@ -31,10 +31,13 @@ async function openCoverage(t, { record = fixture(), extra = [], open = {} } = {
   return opened;
 }
 
-const rows = (page) => page.locator(".cat-service tr[data-id]").evaluateAll((list) => list.map((row) => row.dataset.id));
+const ids = (page) => page.locator(".cat-service tr[data-id]").evaluateAll((list) => list.map((row) => row.dataset.id.split("/").pop()));
 const row = (page, ref) => page.locator(`.cat-service tr[data-id$='${ref}']`);
+const api = (page, plane) => page.locator(`.cat2-api[data-domain='example-secrets/${plane}']`);
+const sdk = (page, plane) => page.locator(`.cat2-sdk[data-domain='example-secrets/${plane}']`);
+const PYTHON = "azure-keyvault-secrets 4.12.0 (python)";
 
-describe("the three columns", () => {
+describe("grouping and the three columns", () => {
   test("nothing prints a stray word where a part is absent, and the Known label is not broken across lines", async (t) => {
     const { page } = await openCoverage(t);
     assert.doesNotMatch(await page.locator(".cat-service").innerText(), /\b(null|undefined)\b/);
@@ -44,14 +47,27 @@ describe("the three columns", () => {
     assert.ok(known < 30, `Known is ${known}px tall`);
   });
 
-  test("each surface table has target, built and verified columns beside the operation", async (t) => {
+  test("rows are grouped under the six concepts, never under the five surfaces", async (t) => {
     const { page, errors } = await openCoverage(t);
-    const headings = await page.locator(".cat-service section[data-surface='data-plane'] thead th").allInnerTexts();
-    assert.deepEqual(headings, ["Operation or behavior", "Target", "Built", "Verified"]);
     assert.deepEqual(await page.locator(".cat-service h4").allInnerTexts(), [
-      "Control plane", "Data plane operations and behavior", "Observable side effects", "Simulated external triggers", "Cross-cutting interactions", "Evidence behind the icons",
+      "Service surfaces", "Shared platform", "Geography and resilience", "Ambient conditions", "World outside Azure", "Harness", "Evidence behind the icons",
     ]);
+    const headings = await page.locator(".cat-service section[data-concept='Service surfaces'] thead th").allInnerTexts();
+    assert.deepEqual(headings, ["Operation or behavior", "Target", "Built", "Verified"]);
+    assert.deepEqual(await page.locator("section[data-concept='Service surfaces'] tr[data-id]").evaluateAll((list) => list.map((item) => item.dataset.id.split("/").pop())),
+      ["SetSecret", "Vaults_CreateOrUpdate", "ExampleGet", "soft-delete-retention"]);
     assert.deepEqual(errors, []);
+  });
+
+  test("the surface and the plane stay as a small tag on the row, as metadata", async (t) => {
+    const { page } = await openCoverage(t);
+    assert.equal((await row(page, "SetSecret").locator("th .cat2-tag").innerText()).trim(), "Data plane");
+    assert.equal((await row(page, "soft-delete-retention").locator("th .cat2-tag").innerText()).trim(), "Capabilities · Cross-cutting");
+  });
+
+  test("a group with nothing says why", async (t) => {
+    const { page } = await openCoverage(t);
+    assert.match(await page.locator("section[data-concept='Harness'] .cat-surface-note").innerText(), /Nothing is recorded in this group for this service/);
   });
 
   test("the SetSecret row is partial for the released client and full for the build, each in its own cell", async (t) => {
@@ -64,14 +80,30 @@ describe("the three columns", () => {
     assert.match(await set.locator("td.cat2-verified").innerText(), /challenge-resource verification/i);
   });
 
-  test("the vault row is known and not built, so it reads none in both columns, with its reason", async (t) => {
+  test("the vault gap row is none in both columns, with its reason and its tracked issue link", async (t) => {
     const { page } = await openCoverage(t);
-    await page.locator(".cat2-api").selectOption({ label: "2024-11-01" });
     const vault = row(page, "Vaults_CreateOrUpdate");
-    assert.match(await vault.locator("td.cat2-target").innerText(), /Known/);
     assert.equal(await vault.locator("td.cat2-built .cat2-icon").getAttribute("data-icon"), "none");
     assert.equal(await vault.locator("td.cat2-verified .cat2-icon").getAttribute("data-icon"), "none");
     assert.match(await vault.innerText(), /outside the secrets unit/i);
+    assert.match(await vault.locator("td.cat2-built").innerText(), /Known gap: The secrets unit does not create vaults/);
+    const issue = vault.locator("td.cat2-built a", { hasText: "Tracked issue" });
+    assert.equal(await issue.getAttribute("href"), "https://example.test/issues/101");
+    assert.match(await issue.getAttribute("aria-label"), /Tracked issue for the gap in Create or update a vault/);
+  });
+
+  test("a role row shows its pinned definition, the planes it needs enforced and partial for the build, never full", async (t) => {
+    const { page } = await openCoverage(t);
+    const role = row(page, "00000000-0000-0000-0000-00000000a001");
+    assert.match(await role.locator("td.cat2-target").innerText(), /control plane and data plane/);
+    assert.equal(await role.locator("td.cat2-built .cat2-icon").getAttribute("data-icon"), "partial");
+    await role.locator("td.cat2-built a.cat2-icon").click();
+    assert.match(await page.locator("details[id$='role-a001']").innerText(), /Role definition ID: 00000000-0000-0000-0000-00000000a001[\s\S]*Enforcement evidence: Not recorded/);
+  });
+
+  test("the summary counts known target rows, and says it is not a count of icons or of support", async (t) => {
+    const { page } = await openCoverage(t);
+    assert.match(await page.locator(".cat2-summary").innerText(), /^6 known target rows are in view .*not icons and not support/s);
   });
 });
 
@@ -83,6 +115,14 @@ describe("icons and details", () => {
     for (const name of names) assert.match(name, /^(Full|None|Partial)\b.*(Built|Verified)/s, name);
     const set = row(page, "SetSecret").locator("td.cat2-verified .cat2-icon").first();
     assert.match(await set.getAttribute("aria-label"), /Partial.*Verified.*Set a secret.*Azure\.Security\.KeyVault\.Secrets 4\.12\.0.*7\.6/s);
+  });
+
+  test("no cell is text only: every built and verified cell has an icon with a visible word", async (t) => {
+    const { page } = await openCoverage(t);
+    const cells = await page.locator(".cat-service tr[data-id] td.cat2-built, .cat-service tr[data-id] td.cat2-verified").evaluateAll(
+      (list) => list.map((cell) => cell.querySelectorAll(".cat2-icon .cat2-icon-label").length));
+    assert.ok(cells.length > 0);
+    for (const count of cells) assert.ok(count >= 1);
   });
 
   test("an icon is a link to a details section that exists, and following it opens and focuses that section", async (t) => {
@@ -102,9 +142,17 @@ describe("icons and details", () => {
     assert.match(text, /sha256:0{64}/);
   });
 
+  test("details show the two proofs for a full row: the assertion and the independent negative control", async (t) => {
+    const { page } = await openCoverage(t);
+    const details = page.locator("details[id$='exampleget']");
+    await details.locator("summary").click();
+    const text = await details.innerText();
+    assert.match(text, /Assertion: get-example-returns-body/);
+    assert.match(text, /Negative control: tests\/acceptance\/examples\/run\.py::test_get_accepts_and_closes \(rejected-as-expected\)/);
+  });
+
   test("details name what is missing instead of leaving it out", async (t) => {
     const { page } = await openCoverage(t);
-    await page.locator(".cat2-api").selectOption({ label: "7.6" });
     const details = page.locator("details[id$='setsecret']");
     await details.locator("summary").click();
     assert.match(await details.innerText(), /Assertion: Not recorded/);
@@ -112,75 +160,96 @@ describe("icons and details", () => {
 
   test("a version with no recorded evidence is partial with the reason shown, and still links to details", async (t) => {
     const { page } = await openCoverage(t);
-    await page.locator(".cat2-api").selectOption({ label: "7.5" });
+    await api(page, "data").selectOption({ label: "7.5" });
     const set = row(page, "SetSecret");
     assert.match(await set.locator("td.cat2-built").innerText(), /Nothing is recorded for this API version/);
-    assert.match(await set.locator("td.cat2-verified").innerText(), /No evidence is recorded for this API version/);
+    assert.match(await set.locator("td.cat2-verified").innerText(), /No evidence is recorded for this SDK on this API version/);
     assert.equal(await set.locator("td.cat2-verified .cat2-icon").getAttribute("data-icon"), "partial");
     assert.equal(await set.locator("td.cat2-verified a.cat2-icon").count(), 1);
   });
 });
 
-describe("the API and SDK choices", () => {
-  test("the API choice defaults to the version most rows use, newest first, and names the unrecorded group apart", async (t) => {
+describe("the API and SDK filters, one pair per plane", () => {
+  test("each plane has its own pair, scoped by name, and a role list has none", async (t) => {
     const { page } = await openCoverage(t);
-    assert.equal(await page.locator(".cat2-api").evaluate((element) => element.selectedOptions[0].textContent), "7.6");
-    assert.deepEqual(await page.locator(".cat2-api option").allInnerTexts(), ["7.6", "7.5", "2024-11-01", "API version not recorded"]);
-    assert.deepEqual((await rows(page)).map((id) => id.split("/").pop()), ["SetSecret", "ExampleGet", "soft-delete-retention"]);
+    assert.deepEqual(await page.locator(".cat2-api").evaluateAll((list) => list.map((item) => item.getAttribute("aria-label"))),
+      ["API version for Data plane", "API version for Control plane", "API version for Capabilities"]);
+    assert.deepEqual(await page.locator(".cat2-sdk").evaluateAll((list) => list.map((item) => item.getAttribute("aria-label"))),
+      ["SDK for Data plane", "SDK for Control plane", "SDK for Capabilities"]);
   });
 
-  test("choosing another API version changes the rows, and an empty list is not a wildcard", async (t) => {
+  test("a plane lists only its own versions, newest first, and defaults to its newest", async (t) => {
     const { page } = await openCoverage(t);
-    await page.locator(".cat2-api").selectOption({ label: "7.5" });
-    assert.deepEqual((await rows(page)).map((id) => id.split("/").pop()), ["SetSecret", "soft-delete-retention"]);
-    await page.locator(".cat2-api").selectOption({ label: "API version not recorded" });
-    assert.deepEqual((await rows(page)).map((id) => id.split("/").pop()), ["private-endpoint-resolution"]);
+    assert.deepEqual(await api(page, "data").locator("option").allInnerTexts(), ["7.6", "7.5"]);
+    assert.equal(await api(page, "data").evaluate((element) => element.selectedOptions[0].textContent), "7.6");
+    assert.deepEqual(await api(page, "control").locator("option").allInnerTexts(), ["2024-11-01"]);
+    assert.deepEqual(await api(page, "capability").locator("option").allInnerTexts(), ["API version not recorded"]);
   });
 
-  test("choosing an SDK keeps only rows that name it and only that pair's evidence", async (t) => {
+  test("choosing another API version for one plane changes only that plane's rows", async (t) => {
     const { page } = await openCoverage(t);
-    assert.deepEqual(await page.locator(".cat2-sdk option").allInnerTexts(), ["Any SDK", "Azure.Security.KeyVault.Secrets 4.12.0 (dotnet)", "azure-keyvault-secrets 4.12.0 (python)"]);
-    await page.locator(".cat2-sdk").selectOption({ label: "azure-keyvault-secrets 4.12.0 (python)" });
-    assert.deepEqual((await rows(page)).map((id) => id.split("/").pop()), ["SetSecret"]);
+    await api(page, "data").selectOption({ label: "7.5" });
+    assert.deepEqual(await ids(page), ["SetSecret", "Vaults_CreateOrUpdate", "soft-delete-retention", "private-endpoint-resolution", "00000000-0000-0000-0000-00000000a001"]);
+  });
+
+  test("choosing an SDK keeps only rows that name that exact pair and only that pair's evidence", async (t) => {
+    const { page } = await openCoverage(t);
+    assert.deepEqual(await sdk(page, "data").locator("option").allInnerTexts(), ["Any SDK", "Azure.Security.KeyVault.Secrets 4.12.0 (dotnet)", PYTHON]);
+    await sdk(page, "data").selectOption({ label: PYTHON });
+    assert.deepEqual(await ids(page), ["SetSecret", "Vaults_CreateOrUpdate", "soft-delete-retention", "private-endpoint-resolution", "00000000-0000-0000-0000-00000000a001"]);
     assert.equal(await row(page, "SetSecret").locator("td.cat2-verified .cat2-icon").count(), 1);
     assert.match(await row(page, "SetSecret").locator("td.cat2-verified").innerText(), /Undetermined/);
   });
 
-  test("changing the API version resets an SDK the new version does not name", async (t) => {
+  test("changing the API version resets an SDK that version does not list", async (t) => {
     const { page } = await openCoverage(t);
-    await page.locator(".cat2-sdk").selectOption({ label: "azure-keyvault-secrets 4.12.0 (python)" });
-    await page.locator(".cat2-api").selectOption({ label: "2024-11-01" });
-    assert.equal(await page.locator(".cat2-sdk").evaluate((element) => element.selectedOptions[0].textContent), "Any SDK");
+    await sdk(page, "data").selectOption({ label: PYTHON });
+    await api(page, "data").selectOption({ label: "7.5" });
+    assert.equal(await sdk(page, "data").evaluate((element) => element.selectedOptions[0].textContent), "Any SDK");
   });
 
-  test("both choices have a name and a description a screen reader reads", async (t) => {
+  test("every filter has a name and a description a screen reader reads", async (t) => {
     const { page } = await openCoverage(t);
     for (const selector of [".cat2-api", ".cat2-sdk"]) {
-      assert.match(await page.locator(selector).getAttribute("aria-label"), /version|SDK/i);
-      const describedby = await page.locator(selector).getAttribute("aria-describedby");
-      assert.ok(describedby && (await page.locator(`#${describedby}`).count()) === 1, selector);
+      for (const element of await page.locator(selector).all()) {
+        assert.match(await element.getAttribute("aria-label"), /version|SDK/i);
+        const describedby = await element.getAttribute("aria-describedby");
+        assert.ok(describedby && (await page.locator(`#${describedby}`).count()) === 1, selector);
+      }
     }
+  });
+
+  test("a plane that mixes version schemes has no default and says so", async (t) => {
+    const record = fixture();
+    record.rows[2].target.api_versions = ["2024-11-01"];
+    record.rows[2].target.tuples = [];
+    record.rows[2].cells = [];
+    const { page } = await openCoverage(t, { record });
+    assert.equal(await api(page, "data").evaluate((element) => element.selectedOptions[0].textContent), "Choose an API version");
+    assert.match(await page.locator(".cat-service").innerText(), /more than one version scheme, so no release is chosen for you/);
+    assert.equal(await row(page, "SetSecret").count(), 0);
   });
 });
 
 describe("when a record is wrong", () => {
-  test("a row with an unknown icon is left out and reported, and the rest of the service and portal stay", async (t) => {
+  test("a row with an unknown icon is left out and reported, a preview note says it is not accepted, and the rest of the service and portal stay", async (t) => {
     const record = fixture();
     record.rows[2].cells[0].verified[0].icon = "green";
     const { page, errors } = await openCoverage(t, { record, extra: [{ entry: { id: "alpha", title: "Alpha Store", file: "alpha.json" }, record: ALPHA }] });
     await page.locator("fluent-tab", { hasText: "Example Secrets" }).click();
-    await page.locator(".cat-service[data-title='Example Secrets (illustrative)'] .cat2-api").waitFor();
+    await page.locator(".cat-service[data-title='Example Secrets (illustrative)'] .cat2-api").first().waitFor();
     assert.equal(await page.locator(".cat-service tr[data-id$='ExampleGet']").count(), 0);
     const report = await page.locator(".cat-skipped").innerText();
     assert.match(report, /Get an example/);
     assert.match(report, /icon/i);
-    assert.ok((await rows(page)).length >= 2);
+    assert.match(report, /not accepted and the earlier catalog source stays in use/);
+    assert.ok((await ids(page)).length >= 2);
     await page.locator("fluent-tab", { hasText: "Alpha Store" }).click();
     await page.locator(".cat-service[data-title='Alpha Store'] .cat-count").first().waitFor();
     assert.deepEqual(errors, []);
   });
 
-  test("notes about links, anchors and surfaces are shown and the row stays", async (t) => {
+  test("notes about links and anchors are shown and the row stays, without a link to details", async (t) => {
     const record = fixture();
     record.rows[0].target.source = "javascript:alert(1)";
     delete record.rows[0].anchor;
@@ -192,31 +261,45 @@ describe("when a record is wrong", () => {
     assert.equal(await again.page.locator(".cat-service tr[data-id$='SetSecret'] td.cat2-verified a.cat2-icon").count(), 0);
   });
 
+  test("a gap with no issue link yet is shown as such, not hidden", async (t) => {
+    const record = fixture();
+    delete record.rows[1].gap.issue;
+    const again = await openCoverage(t, { record });
+    assert.match(await again.page.locator(".cat-service tr[data-id$='Vaults_CreateOrUpdate'] td.cat2-built").innerText(), /No issue link yet/);
+    assert.match(await again.page.locator(".cat-skipped").innerText(), /no issue link/i);
+  });
+
+  test("a valid record shows no validation note", async (t) => {
+    const { page } = await openCoverage(t);
+    assert.equal(await page.locator(".cat-skipped").count(), 0);
+  });
+
   test("a version 1 record in the same bundle still renders as version 1, and a version 2 record is shown as version 2", async (t) => {
     const { page } = await openCoverage(t, { extra: [{ entry: { id: "alpha", title: "Alpha Store", file: "alpha.json" }, record: ALPHA }] });
     await page.locator(".cat-service[data-title='Alpha Store'] tr[data-id]").first().waitFor();
     assert.ok((await page.locator(".cat-service[data-title='Alpha Store'] th", { hasText: "State" }).count()) > 0);
     assert.equal(await page.locator(".cat-service[data-title='Alpha Store'] .cat2-api").count(), 0);
     await page.locator("fluent-tab", { hasText: "Example Secrets" }).click();
-    await page.locator(".cat-service[data-title='Example Secrets (illustrative)'] .cat2-api").waitFor();
+    await page.locator(".cat-service[data-title='Example Secrets (illustrative)'] .cat2-api").first().waitFor();
     assert.ok((await page.locator(".cat-service[data-format='2'] th", { hasText: "Verified" }).count()) > 0);
   });
 });
 
 describe("keyboard and accessibility", () => {
-  test("focus reaches the API choice, then the SDK choice, then the first icon, in that order", async (t) => {
+  test("focus reaches the data plane API choice, then its SDK choice, before any later filter or icon", async (t) => {
     const { page } = await openCoverage(t);
     const trail = [];
-    for (let step = 0; step < 24; step += 1) {
+    for (let step = 0; step < 30; step += 1) {
       await page.keyboard.press("Tab");
       trail.push(await page.evaluate(() => {
         const element = document.activeElement;
-        return element?.classList?.contains("cat2-api") ? "api" : element?.classList?.contains("cat2-sdk") ? "sdk" : element?.classList?.contains("cat2-icon") ? "icon" : element?.getAttribute?.("aria-label") ?? element?.tagName ?? "";
+        const where = element?.dataset?.domain?.split("/")[1] ?? "";
+        return element?.classList?.contains("cat2-api") ? `api:${where}` : element?.classList?.contains("cat2-sdk") ? `sdk:${where}` : element?.classList?.contains("cat2-icon") ? "icon" : element?.getAttribute?.("aria-label") ?? element?.tagName ?? "";
       }));
       if (trail.at(-1) === "icon") break;
     }
     const at = (name) => trail.indexOf(name);
-    assert.ok(at("api") >= 0 && at("sdk") > at("api") && at("icon") > at("sdk"), trail.join(" | "));
+    assert.ok(at("api:data") >= 0 && at("sdk:data") > at("api:data") && at("api:control") > at("sdk:data") && at("icon") > at("sdk:capability"), trail.join(" | "));
   });
 
   for (const scheme of SCHEMES) {
@@ -225,7 +308,15 @@ describe("keyboard and accessibility", () => {
       assert.deepEqual(await axeViolations(page), []);
       await page.locator("details.cat2-detail summary").first().click();
       assert.deepEqual(await axeViolations(page), []);
-      await page.locator(".cat2-api").selectOption({ label: "API version not recorded" });
+      await api(page, "data").selectOption({ label: "7.5" });
+      assert.deepEqual(await axeViolations(page), []);
+    });
+
+    test(`the view with a rejected record's notes has no axe violations in the ${scheme} theme`, async (t) => {
+      const record = fixture();
+      record.rows[0].target.source = "javascript:alert(1)";
+      delete record.rows[1].gap.issue;
+      const { page } = await openCoverage(t, { record, open: { scheme, width: 1280, height: 900 } });
       assert.deepEqual(await axeViolations(page), []);
     });
 
@@ -234,7 +325,6 @@ describe("keyboard and accessibility", () => {
       const labels = page.locator(".cat2-icon-label");
       assert.ok((await labels.count()) > 0);
       for (const index of [0, (await labels.count()) - 1]) assert.ok(await contrastOf(labels.nth(index)) >= 4.5, `label ${index} in ${scheme}`);
-      await page.locator(".cat2-api").selectOption({ label: "2024-11-01" });
       assert.ok(await contrastOf(page.locator(".cat2-icon[data-icon='none'] .cat2-icon-label").first()) >= 4.5, `none in ${scheme}`);
     });
   }

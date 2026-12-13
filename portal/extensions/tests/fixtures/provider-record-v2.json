@@ -1,6 +1,6 @@
 {
   "data_version": 2,
-  "fixture_note": "Written by hand from the examples in the coverage format document (the SetSecret row, partial, and the Vaults_CreateOrUpdate row, none). Operation names, methods, paths and package names are the document's; API versions, digests, the invented example rows and every other value are illustrative and describe no real build.",
+  "fixture_note": "Written by hand from the examples in the coverage format document (the SetSecret row, partial, and the Vaults_CreateOrUpdate row, none). Operation names, methods, paths and package names are the document's; API versions, digests, issue and role IDs, the invented example rows and every other value are synthetic and describe no real build.",
   "provider": "example-secrets",
   "title": "Example Secrets (illustrative)",
   "inventory": { "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "sources": [{ "id": "spec", "url": "https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d" }] },
@@ -19,9 +19,10 @@
       "anchor": "example-secrets-data-setsecret",
       "target": {
         "api_versions": ["7.5", "7.6"],
-        "sdks": [
-          { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" },
-          { "ecosystem": "python", "package": "azure-keyvault-secrets", "release": "4.12.0" }
+        "tuples": [
+          { "api_version": "7.5", "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" } },
+          { "api_version": "7.6", "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" } },
+          { "api_version": "7.6", "sdk": { "ecosystem": "python", "package": "azure-keyvault-secrets", "release": "4.12.0" } }
         ],
         "source": "https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d"
       },
@@ -66,10 +67,15 @@
       "anchor": "example-secrets-control-vaults-createorupdate",
       "target": {
         "api_versions": ["2024-11-01"],
-        "sdks": [{ "ecosystem": "dotnet", "package": "Azure.ResourceManager.KeyVault", "release": "1.5.0" }],
+        "tuples": [{ "api_version": "2024-11-01", "sdk": { "ecosystem": "dotnet", "package": "Azure.ResourceManager.KeyVault", "release": "1.5.0" } }],
         "source": "https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d"
       },
       "scope": { "disposition": "not-emulated", "reason": "Known and outside the secrets unit; the separate vaults provider documents it." },
+      "gap": {
+        "reason": "The secrets unit does not create vaults.",
+        "sources": ["spec"],
+        "issue": "https://example.test/issues/101"
+      },
       "cells": [
         {
           "api_version": "2024-11-01",
@@ -93,7 +99,7 @@
       "anchor": "example-secrets-data-exampleget",
       "target": {
         "api_versions": ["7.6"],
-        "sdks": [{ "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" }],
+        "tuples": [{ "api_version": "7.6", "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" } }],
         "source": "https://example.test/spec/ExampleGet"
       },
       "scope": { "disposition": "emulate", "reason": "" },
@@ -111,6 +117,7 @@
               "result": "passed",
               "test": "tests/acceptance/examples/run.py::test_get",
               "product_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "negative_control": { "reference": "tests/acceptance/examples/run.py::test_get_accepts_and_closes", "result": "rejected-as-expected" },
               "source": "https://example.test/evidence/example-get"
             }
           ]
@@ -129,7 +136,7 @@
       "target": {
         "api_versions": [],
         "version_independent": { "reason": "The retention window does not depend on the API version." },
-        "sdks": [],
+        "tuples": [],
         "source": "https://example.test/learn/soft-delete"
       },
       "scope": { "disposition": "emulate", "reason": "" },
@@ -152,9 +159,40 @@
       "concept": "Shared platform",
       "surface": "side-effect",
       "anchor": "example-secrets-capability-private-endpoint-resolution",
-      "target": { "api_versions": [], "sdks": [], "source": "https://example.test/learn/private-endpoints" },
+      "target": { "api_versions": [], "tuples": [], "source": "https://example.test/learn/private-endpoints" },
       "scope": { "disposition": "not-emulated", "reason": "No run has set this concern up yet." },
+      "gap": {
+        "reason": "Name resolution for private endpoints is known and not yet built.",
+        "sources": ["spec"],
+        "issue": "https://example.test/issues/102"
+      },
       "cells": []
+    },
+    {
+      "kind": "role",
+      "service": "example-secrets",
+      "role_id": "00000000-0000-0000-0000-00000000a001",
+      "name": "Example Secrets Reader (synthetic role)",
+      "concept": "Shared platform",
+      "surface": "cross-cutting",
+      "anchor": "example-secrets-role-a001",
+      "definition": {
+        "source": "https://example.test/roles/a001",
+        "permissions": [
+          { "actions": ["Microsoft.Example/vaults/read"], "notActions": [], "dataActions": [], "notDataActions": [] },
+          { "actions": [], "notActions": [], "dataActions": ["Microsoft.Example/vaults/secrets/getSecret/action"], "notDataActions": [] }
+        ],
+        "assignable_scopes": ["/"]
+      },
+      "target": { "api_versions": [], "tuples": [] },
+      "scope": { "disposition": "emulate", "reason": "" },
+      "cells": [
+        {
+          "api_version": null,
+          "built": { "icon": "partial", "level": "inventoried", "reason": "The definition is inventoried; enforcement is not yet shown." },
+          "verified": []
+        }
+      ]
     }
   ]
 }

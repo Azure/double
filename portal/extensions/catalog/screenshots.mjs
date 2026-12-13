@@ -91,7 +91,7 @@ try {
     await page.locator("[data-extension-slot='catalog/catalog'] fluent-button").click();
     await page.waitForFunction(() => document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog?.open === true);
     await page.locator(".cat2 tr[data-id]").first().waitFor();
-    await shoot(page, `portal-catalog-coverage-v2-${scheme}-1280`, [".cat2 .cat-label:not(.cat2-gap)", ".cat2-gap", ".cat2-legend", ".cat2 section[data-surface='data-plane'] thead th:nth-child(2)", ".cat2 tr[data-id$='SetSecret'] .cat2-built .cat2-icon", ".cat2 tr[data-id$='SetSecret'] .cat2-verified .cat2-icon"]);
+    await shoot(page, `portal-catalog-coverage-v2-${scheme}-1280`, [".cat2 .cat2-plane", ".cat2 .cat2-legend", ".cat2 section[data-concept='Service surfaces'] h4", ".cat2 section[data-concept='Service surfaces'] thead th:nth-child(2)", ".cat2 tr[data-id$='SetSecret'] .cat2-built .cat2-icon", ".cat2 tr[data-id$='Vaults_CreateOrUpdate'] a[href^='https://example.test/issues']"]);
     await page.evaluate(() => document.querySelectorAll("body > div[popover]").forEach((marker) => marker.remove()));
     await page.locator(".cat2 tr[data-id$='SetSecret'] .cat2-verified a.cat2-icon").first().click();
     await shoot(page, `portal-catalog-coverage-v2-details-${scheme}-1280`, [".cat2-detail[open] summary", ".cat2-detail[open] .cat2-evidence"]);

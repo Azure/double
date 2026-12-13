@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { parseCoverage } from "../catalog/generate.mjs";
 import { validateCatalog } from "../catalog/model.js";
-import { ICONS, LEVELS, apiChoices, defaultApi, readCoverageV2, rowView, sdkChoices, selectRows } from "../catalog/coverage-v2.js";
+import { CONCEPTS, ICONS, LEVELS, domainsOf, readCoverageV2, roleDefinitions, rowView, sdkChoices, selectRows } from "../catalog/coverage-v2.js";
 
 const load = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const fixture = () => load("provider-record-v2.json");
@@ -20,15 +20,19 @@ const read = (mutate) => { const raw = fixture(); mutate?.(raw); return readCove
 const names = (rows) => rows.map((row) => row.ref);
 const DOTNET = "dotnet|Azure.Security.KeyVault.Secrets|4.12.0";
 const PYTHON = "python|azure-keyvault-secrets|4.12.0";
+const ROW_COUNT = 6;
+const domain = (record, key) => domainsOf(record).find((item) => item.key === key);
+const apiOf = (dom, label) => dom.apis.find((choice) => choice.label === label);
 
 describe("reading a version 2 record", () => {
-  test("the fixture reads whole, with the provider, its inventory digest and every row", () => {
+  test("the fixture reads whole and valid, with the provider, its inventory digest and every row", () => {
     const record = read();
     assert.equal(record.provider, "example-secrets");
     assert.match(record.inventoryDigest, /^sha256:[0-9a-f]{64}$/);
-    assert.equal(record.rows.length, 5);
+    assert.equal(record.rows.length, ROW_COUNT);
     assert.deepEqual(record.skipped, []);
     assert.deepEqual(record.problems, []);
+    assert.equal(record.status, "valid");
   });
 
   test("a version 1 file is refused as not version 2, and its bytes still read as before", () => {
@@ -49,10 +53,39 @@ describe("reading a version 2 record", () => {
   });
 });
 
+describe("a record with any diagnosis is rejected, and its valid rows stay visible", () => {
+  test("a malformed row makes the record rejected, never promoted, while the other rows still read", () => {
+    const record = read((raw) => { raw.rows[0].cells[0].verified[0].level = "verified"; });
+    assert.equal(record.status, "rejected");
+    assert.equal(record.rows.length, ROW_COUNT - 1);
+  });
+
+  test("an unsafe link makes the record rejected, with the row kept", () => {
+    const record = read((raw) => { raw.rows[0].target.source = "javascript:alert(1)"; });
+    assert.equal(record.status, "rejected");
+    assert.equal(record.rows.length, ROW_COUNT);
+    assert.equal(record.rows[0].target.source, null);
+    assert.match(record.problems.join(" "), /link/i);
+  });
+
+  test("a broken anchor is diagnosed and rejects the record rather than being accepted", () => {
+    const record = read((raw) => { delete raw.rows[0].anchor; });
+    assert.equal(record.status, "rejected");
+    assert.equal(record.rows[0].anchor, null);
+    assert.match(record.problems.join(" "), /anchor/i);
+  });
+
+  test("a repeated anchor belongs to the first row only", () => {
+    const record = read((raw) => { raw.rows[1].anchor = raw.rows[0].anchor; });
+    assert.equal(record.rows[0].anchor, "example-secrets-data-setsecret");
+    assert.equal(record.rows[1].anchor, null);
+    assert.equal(record.status, "rejected");
+  });
+});
+
 describe("row identity", () => {
   test("an operation is keyed by service, plane and the published operation ID", () => {
-    const [set] = read().rows;
-    assert.equal(set.key, "example-secrets/data/SetSecret");
+    assert.equal(read().rows[0].key, "example-secrets/data/SetSecret");
   });
 
   test("with no published ID the key is the upper-case method and the template, placeholders numbered by position", () => {
@@ -66,27 +99,26 @@ describe("row identity", () => {
   });
 
   test("the display name is never part of the key", () => {
-    const a = read();
-    const b = read((raw) => { raw.rows[0].name = "A different label"; });
-    assert.equal(a.rows[0].key, b.rows[0].key);
+    assert.equal(read().rows[0].key, read((raw) => { raw.rows[0].name = "A different label"; }).rows[0].key);
   });
 
-  test("a capability is keyed by its namespace and registry key", () => {
-    const capability = read().rows.find((row) => row.kind === "capability");
-    assert.equal(capability.key, "Microsoft.Example/soft-delete-retention");
+  test("a capability is keyed by its namespace and registry key, and a role by its definition ID", () => {
+    const record = read();
+    assert.equal(record.rows.find((row) => row.kind === "capability").key, "Microsoft.Example/soft-delete-retention");
+    assert.equal(record.rows.find((row) => row.kind === "role").key, "example-secrets/role/00000000-0000-0000-0000-00000000a001");
   });
 
-  test("a collision keeps the first row, leaves the second out and reports it, with no suffix", () => {
+  test("a collision shows neither row, since only a source-backed resolution may choose one", () => {
     const record = read((raw) => { raw.rows.push({ ...clone(raw.rows[0]), name: "Same operation again", anchor: "other" }); });
-    assert.equal(record.rows.length, 5);
-    assert.equal(record.skipped.length, 1);
-    assert.match(record.skipped[0].reason, /same operation/i);
-    assert.equal(new Set(record.rows.map((row) => row.key)).size, 5);
+    assert.equal(record.rows.length, ROW_COUNT - 1);
+    assert.equal(record.skipped.length, 2);
+    assert.match(record.skipped[0].reason, /no source-backed resolution/i);
+    assert.equal(record.status, "rejected");
   });
 
   test("a row with nothing to key on is left out and reported", () => {
     const record = read((raw) => { delete raw.rows[0].operation_id; delete raw.rows[0].method; delete raw.rows[0].path; });
-    assert.equal(record.rows.length, 4);
+    assert.equal(record.rows.length, ROW_COUNT - 1);
     assert.match(record.skipped[0].reason, /identif/i);
   });
 });
@@ -99,106 +131,111 @@ describe("what a record may carry", () => {
 
   test("an icon the format does not define leaves the row out, since the portal may not guess it", () => {
     const record = read((raw) => { raw.rows[2].cells[0].verified[0].icon = "green"; });
-    assert.equal(record.rows.length, 4);
+    assert.equal(record.rows.length, ROW_COUNT - 1);
     assert.match(record.skipped[0].reason, /icon/i);
   });
 
   test("a cell with no icon is not given one", () => {
     const record = read((raw) => { delete raw.rows[2].cells[0].built.icon; });
-    assert.equal(record.rows.length, 4);
     assert.match(record.skipped[0].reason, /icon/i);
   });
 
-  test("an evidence level outside the six leaves the row out", () => {
-    const record = read((raw) => { raw.rows[0].cells[0].verified[0].level = "verified"; });
-    assert.equal(record.skipped.length, 1);
-    assert.match(record.skipped[0].reason, /level/i);
+  test("a row names one of the six concepts, and anything else is shown apart and reported", () => {
+    assert.deepEqual(CONCEPTS, ["Service surfaces", "Shared platform", "Geography and resilience", "Ambient conditions", "World outside Azure", "Harness"]);
+    const record = read((raw) => { raw.rows[0].concept = "Elsewhere"; });
+    assert.equal(record.rows[0].concept, "unplaced");
+    assert.match(record.problems.join(" "), /concept/i);
   });
 
-  test("an unsafe link is dropped, the row stays, and the page is told", () => {
-    const record = read((raw) => { raw.rows[0].target.source = "javascript:alert(1)"; });
-    assert.equal(record.rows.length, 5);
-    assert.equal(record.rows[0].target.source, null);
-    assert.match(record.problems.join(" "), /link/i);
-  });
-
-  test("a missing details anchor is reported and the row has none, not an invented one", () => {
-    const record = read((raw) => { delete raw.rows[0].anchor; });
-    assert.equal(record.rows[0].anchor, null);
-    assert.match(record.problems.join(" "), /anchor/i);
-  });
-
-  test("a repeated anchor belongs to the first row only", () => {
-    const record = read((raw) => { raw.rows[1].anchor = raw.rows[0].anchor; });
-    assert.equal(record.rows[0].anchor, "example-secrets-data-setsecret");
-    assert.equal(record.rows[1].anchor, null);
-    assert.match(record.problems.join(" "), /anchor/i);
-  });
-
-  test("a surface the portal does not group by keeps the row, placed apart, and is reported", () => {
-    const record = read((raw) => { raw.rows[0].surface = "elsewhere"; });
-    assert.equal(record.rows[0].surface, "unplaced");
-    assert.match(record.problems.join(" "), /surface/i);
+  test("the five surfaces are kept as metadata on the row and never decide its group", () => {
+    const record = read();
+    assert.equal(record.rows[0].surface, "Data plane");
+    assert.equal(record.rows[0].concept, "Service surfaces");
+    const odd = read((raw) => { raw.rows[0].surface = "elsewhere"; });
+    assert.equal(odd.rows[0].surface, null);
+    assert.equal(odd.rows[0].concept, "Service surfaces");
   });
 });
 
-describe("API and SDK choices", () => {
-  const record = read();
-
-  test("the API choices are the versions the records name, newest first, with a separate choice for unrecorded", () => {
-    const choices = apiChoices(record);
-    assert.deepEqual(choices.map((choice) => choice.label), ["7.6", "7.5", "2024-11-01", "API version not recorded"]);
-    assert.equal(defaultApi(choices).label, "7.6");
+describe("explicit tuples, never a Cartesian product", () => {
+  test("a pair the target does not list is not offered, even when its API and its SDK each appear elsewhere in the row", () => {
+    const record = read();
+    const data = domain(record, "example-secrets/data");
+    const choices = (label) => sdkChoices(data, apiOf(data, label)).slice(1).map((choice) => choice.key);
+    assert.deepEqual(choices("7.6"), [DOTNET, PYTHON]);
+    assert.deepEqual(choices("7.5"), [DOTNET]);
   });
 
-  test("the unrecorded choice is absent when every row names its versions or says why it has none", () => {
-    const tidy = read((raw) => { raw.rows.pop(); });
-    assert.equal(apiChoices(tidy).some((choice) => choice.kind === "api-unknown"), false);
+  test("a row stays in view for an SDK only on the API versions where that exact pair is listed", () => {
+    const data = domain(read(), "example-secrets/data");
+    const python = sdkChoices(data, apiOf(data, "7.6")).find((choice) => choice.key === PYTHON);
+    assert.deepEqual(names(selectRows(data, { api: apiOf(data, "7.6"), sdk: python })), ["SetSecret"]);
+    assert.deepEqual(names(selectRows(data, { api: apiOf(data, "7.5"), sdk: { key: PYTHON } })), []);
   });
 
-  test("a version-independent row appears under every API version", () => {
-    for (const choice of apiChoices(record).filter((item) => item.kind === "api")) {
-      assert.ok(names(selectRows(record, { api: choice, sdk: null })).includes("soft-delete-retention"), choice.label);
-    }
+  test("a tuple naming an API version the row does not list is left out and reported", () => {
+    const record = read((raw) => { raw.rows[0].target.tuples.push({ api_version: "9.9", sdk: { ecosystem: "go", package: "azsecrets", release: "1.0.0" } }); });
+    assert.match(record.problems.join(" "), /not an applicable release/i);
+    assert.equal(record.status, "rejected");
+    assert.equal(sdkChoices(domain(record, "example-secrets/data"), apiOf(domain(record, "example-secrets/data"), "7.6")).length, 3);
+  });
+
+  test("evidence for a pair the target does not list is left out and reported, never shown", () => {
+    const record = read((raw) => { raw.rows[0].cells[0].verified[1].sdk.release = "9.9.9"; });
+    assert.match(record.problems.join(" "), /pair the target does not list/i);
+  });
+});
+
+describe("version domains stay separate by plane", () => {
+  test("each service and plane is its own domain, with capabilities and roles apart", () => {
+    assert.deepEqual(domainsOf(read()).map((item) => item.key),
+      ["example-secrets/data", "example-secrets/control", "example-secrets/capability", "example-secrets/roles"]);
+  });
+
+  test("a domain lists only its own versions, newest first, and defaults to the newest of them", () => {
+    const record = read();
+    const data = domain(record, "example-secrets/data");
+    assert.deepEqual(data.apis.map((choice) => choice.label), ["7.6", "7.5"]);
+    assert.equal(data.defaultApi.label, "7.6");
+    assert.deepEqual(domain(record, "example-secrets/control").apis.map((choice) => choice.label), ["2024-11-01"]);
+  });
+
+  test("a domain that mixes version schemes has no default, and nothing is compared across schemes", () => {
+    const record = read((raw) => { raw.rows[2].target.api_versions = ["2024-11-01"]; raw.rows[2].target.tuples = []; raw.rows[2].cells = []; });
+    const data = domain(record, "example-secrets/data");
+    assert.equal(data.mixedSchemes, true);
+    assert.equal(data.defaultApi, null);
+  });
+
+  test("a domain whose rows are all unrecorded offers only the not-recorded choice, which still lists version-independent rows", () => {
+    const capability = domain(read(), "example-secrets/capability");
+    assert.deepEqual(capability.apis.map((choice) => choice.label), ["API version not recorded"]);
+    assert.deepEqual(names(selectRows(capability, { api: capability.defaultApi, sdk: null })), ["soft-delete-retention", "private-endpoint-resolution"]);
   });
 
   test("an empty list of API versions is never a wildcard", () => {
-    const api = apiChoices(record).find((choice) => choice.label === "7.6");
-    assert.equal(names(selectRows(record, { api, sdk: null })).includes("private-endpoint-resolution"), false);
-    const unknown = apiChoices(record).find((choice) => choice.kind === "api-unknown");
-    assert.deepEqual(names(selectRows(record, { api: unknown, sdk: null })), ["private-endpoint-resolution"]);
+    const data = domain(read((raw) => { raw.rows[0].target.api_versions = []; raw.rows[0].target.tuples = []; }), "example-secrets/data");
+    assert.equal(names(selectRows(data, { api: apiOf(data, "7.6"), sdk: null })).includes("SetSecret"), false);
+    assert.deepEqual(names(selectRows(data, { api: apiOf(data, "API version not recorded"), sdk: null })), ["SetSecret"]);
   });
 
   test("choosing an API version changes the rows", () => {
-    const by = (label) => names(selectRows(record, { api: apiChoices(record).find((choice) => choice.label === label), sdk: null }));
-    assert.deepEqual(by("7.6"), ["SetSecret", "ExampleGet", "soft-delete-retention"]);
-    assert.deepEqual(by("7.5"), ["SetSecret", "soft-delete-retention"]);
-    assert.deepEqual(by("2024-11-01"), ["Vaults_CreateOrUpdate", "soft-delete-retention"]);
-  });
-
-  test("the SDK choices are the pairs the target names, with 'Any SDK' first", () => {
-    const api = apiChoices(record).find((choice) => choice.label === "7.6");
-    const choices = sdkChoices(record, api);
-    assert.equal(choices[0].key, "any");
-    assert.deepEqual(choices.slice(1).map((choice) => choice.key), [DOTNET, PYTHON]);
-  });
-
-  test("choosing an SDK keeps only rows that name it, and a row that names no SDK is not a wildcard", () => {
-    const api = apiChoices(record).find((choice) => choice.label === "7.6");
-    const sdk = (key) => sdkChoices(record, api).find((choice) => choice.key === key);
-    assert.deepEqual(names(selectRows(record, { api, sdk: sdk(PYTHON) })), ["SetSecret"]);
-    assert.deepEqual(names(selectRows(record, { api, sdk: sdk(DOTNET) })), ["SetSecret", "ExampleGet"]);
+    const data = domain(read(), "example-secrets/data");
+    assert.deepEqual(names(selectRows(data, { api: apiOf(data, "7.6"), sdk: null })), ["SetSecret", "ExampleGet"]);
+    assert.deepEqual(names(selectRows(data, { api: apiOf(data, "7.5"), sdk: null })), ["SetSecret"]);
   });
 });
 
 describe("the three columns for one row", () => {
   const record = read();
-  const api = (label) => apiChoices(record).find((choice) => choice.label === label);
+  const data = domain(record, "example-secrets/data");
+  const control = domain(record, "example-secrets/control");
   const row = (id) => record.rows.find((item) => item.ref === id);
   const any = { key: "any" };
+  const at = (dom, label) => ({ api: apiOf(dom, label), sdk: any });
 
   test("target, built and verified are three separate answers", () => {
-    const view = rowView(row("Vaults_CreateOrUpdate"), { api: api("2024-11-01"), sdk: any });
+    const view = rowView(row("Vaults_CreateOrUpdate"), at(control, "2024-11-01"));
     assert.equal(view.target.known, true);
     assert.match(view.target.source, /azure-rest-api-specs/);
     assert.equal(view.built.icon, "none");
@@ -207,48 +244,164 @@ describe("the three columns for one row", () => {
   });
 
   test("the SetSecret row is partial where the case disables challenge-resource verification", () => {
-    const view = rowView(row("SetSecret"), { api: api("7.6"), sdk: any });
+    const view = rowView(row("SetSecret"), at(data, "7.6"));
     assert.equal(view.built.icon, "full");
     assert.deepEqual(view.verified.map((line) => line.icon), ["partial", "partial"]);
     assert.match(view.verified[0].exception, /challenge-resource verification/);
-    assert.equal(view.verified[0].level, "released-client passed");
     assert.equal(view.verified[1].level, "undetermined");
   });
 
-  test("a full icon comes only from the record", () => {
-    const view = rowView(row("ExampleGet"), { api: api("7.6"), sdk: any });
+  test("a full icon comes only from the record, and it carries two proofs", () => {
+    const view = rowView(row("ExampleGet"), at(data, "7.6"));
     assert.deepEqual(view.verified.map((line) => line.icon), ["full"]);
+    assert.equal(view.verified[0].assertion, "get-example-returns-body");
+    assert.match(view.verified[0].negativeControl.reference, /accepts_and_closes/);
   });
 
-  test("an SDK choice shows only that pair's evidence, and its absence is said, not implied", () => {
-    const python = sdkChoices(record, api("7.6")).find((choice) => choice.key === PYTHON);
-    assert.equal(rowView(row("SetSecret"), { api: api("7.6"), sdk: python }).verified.length, 1);
-    const view = rowView(row("SetSecret"), { api: api("7.5"), sdk: python });
-    assert.equal(view.verified.length, 1);
-    assert.equal(view.verified[0].missing, true);
-    assert.equal(view.verified[0].icon, "partial");
+  test("a listed pair with no recorded evidence is shown partial with its reason, and its absence is said", () => {
+    const view = rowView(row("SetSecret"), at(data, "7.5"));
+    assert.deepEqual(view.verified.map((line) => [line.sdk.key, line.missing, line.icon]), [[DOTNET, true, "partial"]]);
     assert.match(view.verified[0].reason, /no evidence is recorded/i);
+    assert.equal(view.applicability, "applicable-no-evidence");
+  });
+
+  test("an SDK choice shows only that pair's evidence", () => {
+    const python = sdkChoices(data, apiOf(data, "7.6")).find((choice) => choice.key === PYTHON);
+    assert.equal(rowView(row("SetSecret"), { api: apiOf(data, "7.6"), sdk: python }).verified.length, 1);
   });
 
   test("an API version with no cell says nothing is recorded for it, as a missing-evidence icon", () => {
-    const view = rowView(row("SetSecret"), { api: api("7.5"), sdk: any });
+    const view = rowView(row("SetSecret"), at(data, "7.5"));
     assert.equal(view.built.missing, true);
     assert.equal(view.built.icon, "partial");
     assert.match(view.built.reason, /nothing is recorded/i);
-    assert.equal(view.verified[0].missing, true);
   });
 
   test("a disputed result keeps its level and is partial, never absent", () => {
-    const view = rowView(row("soft-delete-retention"), { api: api("7.6"), sdk: any });
+    const capability = domain(record, "example-secrets/capability");
+    const view = rowView(row("soft-delete-retention"), { api: capability.defaultApi, sdk: any });
     assert.equal(view.target.independent, "The retention window does not depend on the API version.");
     assert.equal(view.verified[0].level, "disputed");
     assert.equal(view.verified[0].icon, "partial");
   });
 
-  test("a row with no cell at all still shows its target and why nothing is built", () => {
-    const view = rowView(row("private-endpoint-resolution"), { api: apiChoices(record).find((choice) => choice.kind === "api-unknown"), sdk: any });
-    assert.equal(view.target.known, true);
-    assert.equal(view.scope.disposition, "not-emulated");
+  test("unknown applicability is its own state, not no-evidence", () => {
+    const capability = domain(record, "example-secrets/capability");
+    const view = rowView(row("private-endpoint-resolution"), { api: capability.defaultApi, sdk: any });
+    assert.equal(view.applicability, "unknown");
     assert.equal(view.built.missing, true);
+    assert.equal(view.scope.disposition, "not-emulated");
+  });
+
+  test("a row with evidence is applicable with evidence", () => {
+    assert.equal(rowView(row("ExampleGet"), at(data, "7.6")).applicability, "applicable-evidence");
+  });
+});
+
+describe("a full icon needs two proofs, and a join never earns one", () => {
+  test("a full verified icon without the independent negative control is diagnosed", () => {
+    const record = read((raw) => { delete raw.rows[2].cells[0].verified[0].negative_control; });
+    assert.match(record.problems.join(" "), /negative control/i);
+    assert.equal(record.status, "rejected");
+  });
+
+  test("a full verified icon without the named assertion is diagnosed", () => {
+    const record = read((raw) => { delete raw.rows[2].cells[0].verified[0].assertion; });
+    assert.match(record.problems.join(" "), /negative control/i);
+  });
+
+  test("a shared-service row names the owner's exact row, version and evidence", () => {
+    const record = read((raw) => { raw.rows[0].scope = { disposition: "shared", reason: "The shared identity service supplies this." }; });
+    assert.match(record.problems.join(" "), /owner's exact row/i);
+  });
+
+  test("a shared-service join alone cannot earn a full icon", () => {
+    const record = read((raw) => {
+      raw.rows[2].scope = { disposition: "shared", reason: "Supplied by the shared service.", owner: { row: "shared/data/Get", api_version: "7.6", evidence_level: "implemented" } };
+    });
+    assert.match(record.problems.join(" "), /join alone/i);
+  });
+
+  test("a shared-service row is clean when it names its owner and claims nothing the owner has not shown", () => {
+    const record = read((raw) => {
+      raw.rows[3].scope = { disposition: "shared", reason: "Supplied by the shared service.", owner: { row: "shared/data/Retention", api_version: "7.6", evidence_level: "implemented" } };
+    });
+    assert.deepEqual(record.problems, []);
+  });
+});
+
+describe("a known gap names itself and links its issue", () => {
+  test("a gap row keeps its reason, pinned sources and issue link", () => {
+    const row = read().rows.find((item) => item.ref === "Vaults_CreateOrUpdate");
+    assert.equal(row.gap.issue, "https://example.test/issues/101");
+    assert.deepEqual(row.gap.sources, ["spec"]);
+    assert.match(row.gap.reason, /does not create vaults/);
+  });
+
+  test("a not-emulated row with no gap is diagnosed, since silent absence fails", () => {
+    const record = read((raw) => { delete raw.rows[1].gap; });
+    assert.match(record.problems.join(" "), /exact gap/i);
+    assert.equal(record.status, "rejected");
+  });
+
+  test("a gap with no issue link is diagnosed as not ready for publication", () => {
+    const record = read((raw) => { delete raw.rows[1].gap.issue; });
+    assert.match(record.problems.join(" "), /no issue link/i);
+  });
+
+  test("an unsafe issue link is dropped and diagnosed", () => {
+    const record = read((raw) => { raw.rows[1].gap.issue = "javascript:alert(1)"; });
+    assert.equal(record.rows.find((item) => item.ref === "Vaults_CreateOrUpdate").gap.issue, null);
+    assert.match(record.problems.join(" "), /issue link is not an http/i);
+  });
+});
+
+describe("built-in roles", () => {
+  const record = read();
+  const role = record.rows.find((row) => row.kind === "role");
+
+  test("a role carries its pinned definition: permission blocks intact, assignable scopes and source", () => {
+    assert.equal(role.role.permissions.length, 2);
+    assert.deepEqual(role.role.permissions[0].actions, ["Microsoft.Example/vaults/read"]);
+    assert.deepEqual(role.role.scopes, ["/"]);
+    assert.equal(role.role.source, "https://example.test/roles/a001");
+  });
+
+  test("planes come from the blocks: actions mean control, data actions mean data, both mean both", () => {
+    assert.deepEqual(role.role.planes, ["control", "data"]);
+    const only = (mutate) => read((raw) => { mutate(raw.rows[5].definition.permissions); }).rows[5].role.planes;
+    assert.deepEqual(only((blocks) => { blocks[1].dataActions = []; }), ["control"]);
+    assert.deepEqual(only((blocks) => { blocks[0].actions = []; blocks[0].notActions = ["x"]; blocks[1].dataActions = []; }), ["control"]);
+    assert.deepEqual(only((blocks) => { blocks[0].actions = []; blocks[1].dataActions = []; blocks[1].notDataActions = ["y"]; }), ["data"]);
+    assert.deepEqual(only((blocks) => { blocks[0].actions = []; blocks[1].dataActions = []; }), []);
+  });
+
+  test("a role with no pinned definition is left out and reported", () => {
+    const record2 = read((raw) => { delete raw.rows[5].definition; });
+    assert.equal(record2.rows.length, ROW_COUNT - 1);
+    assert.match(record2.skipped[0].reason, /pinned definition/i);
+  });
+
+  test("a role is partial until enforcement evidence names each plane it needs", () => {
+    const full = read((raw) => { raw.rows[5].cells[0].built.icon = "full"; });
+    assert.match(full.problems.join(" "), /does not prove enforcement/i);
+    const enforced = read((raw) => {
+      raw.rows[5].cells[0].built.icon = "full";
+      raw.rows[5].enforcement = [{ plane: "control", scope: "/", evidence: "a" }, { plane: "data", scope: "/", evidence: "b" }];
+    });
+    assert.deepEqual(enforced.problems, []);
+  });
+
+  test("roles are listed for assignment by ID, with enforcement shown separately by plane and scope", () => {
+    const [listed] = roleDefinitions(record);
+    assert.equal(listed.id, "00000000-0000-0000-0000-00000000a001");
+    assert.deepEqual(listed.planes, ["control", "data"]);
+    assert.deepEqual(listed.enforcement, [{ plane: "control", evidenced: [] }, { plane: "data", evidenced: [] }]);
+  });
+
+  test("a role is its own domain, listed without any API version, since its definition is pinned instead", () => {
+    const roles = domain(record, "example-secrets/roles");
+    assert.deepEqual(roles.apis, []);
+    assert.deepEqual(names(selectRows(roles, { api: roles.defaultApi, sdk: null })), ["00000000-0000-0000-0000-00000000a001"]);
   });
 });
