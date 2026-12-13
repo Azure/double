@@ -8,7 +8,9 @@
 //! `/example/v1.0/fetch?url=<url>`, which answers with what `Origins::fetch` returns for `url`,
 //! so a test can see a provider call another host with no setting of its own. Its
 //! `/example/v1.0/stored/{name}` routes there create and read items in the store its management
-//! operations keep, so a test can change and read its data with calls that run at the same time.
+//! operations keep, so a test can change and read its data with calls that run at the same time,
+//! and its `/example/v1.0/stored/{name}/wait` route holds a call until the item exists, so a test
+//! can see a management operation finish while a call is held.
 //! Also on the Resource
 //! Manager listener, it serves `/metadata/identity/oauth2/token`, the path of the managed-identity
 //! token endpoint of the Azure Instance Metadata Service (IMDS), and answers `example token`, so a
@@ -213,6 +215,7 @@ impl Provider for Example {
             FETCH => return fetch(call),
             stored::CREATE => return stored::create(&self.items, call),
             stored::READ => return stored::read(&self.items, call),
+            stored::WAIT => return stored::wait(&self.items, call),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
