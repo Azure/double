@@ -385,8 +385,9 @@ impl PortalExtensions {
     /// # Errors
     ///
     /// Returns the first problem found when a name or id is not a lowercase word, a name or id
-    /// repeats, a title or summary is empty, a file path is not plain, a declaration names a
-    /// module that is not a script, or a module is not among its provider's files.
+    /// repeats, a title, summary, label, or scope is empty, a file path is not plain, a file path
+    /// is listed twice, a declaration names a module that is not a script, a module is not among
+    /// its provider's files, or a view applies to no resource types.
     pub fn new<'a>(
         installed: impl IntoIterator<Item = (&'a str, PortalExtension)>,
     ) -> Result<Self, ExtensionError> {
