@@ -2,7 +2,7 @@
 
 use super::{
     AppTokenIssuer, AppTokenRequest, Call, DirectoryRead, Entra, HashMap, Host, IssueError,
-    Response, StatusCode, TenantRead, TokenResponse, Value, error, form,
+    Response, StatusCode, TenantRead, TokenResponse, Value, error,
     issuance::{AppTokenSubject, TokenVersion, app_token_claims, resource_identifier},
     json, json_response, text, value, versions,
 };
@@ -164,53 +164,6 @@ impl<D: DirectoryRead> AppTokenIssuer for Entra<D> {
             .map_err(|_| IssueError::Signing)?;
         Ok(issued.response(token, request.resource))
     }
-}
-
-pub(super) fn instance(call: &Call<'_>, now: u64) -> Response {
-    let fields = form(call.request.uri().query().unwrap_or_default());
-    let Some(origin) = call.origins.get(Host::Authority) else {
-        return error("server_error", "The authority origin is unavailable.", now);
-    };
-    let endpoint = value(&fields, "authorization_endpoint");
-    // Restrict discovery to this configured authority, never a request-supplied cloud origin.
-    let Some(path) = endpoint.strip_prefix(&origin.to_string()) else {
-        return error(
-            "invalid_request",
-            "The authorization endpoint must use the configured authority.",
-            now,
-        );
-    };
-    let Some(tenant) = path
-        .strip_suffix("/oauth2/v2.0/authorize")
-        .filter(|tenant| !tenant.is_empty() && !tenant.contains('/'))
-    else {
-        return error(
-            "invalid_request",
-            "The authorization endpoint is invalid.",
-            now,
-        );
-    };
-    if value(&fields, "api-version") != "1.1" {
-        return error(
-            "invalid_request",
-            "Use instance discovery api-version 1.1.",
-            now,
-        );
-    }
-    let host = origin.to_string();
-    let host = host
-        .trim_end_matches('/')
-        .split("://")
-        .nth(1)
-        .unwrap_or_default();
-    let host = host.split(':').next().unwrap_or_default();
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "tenant_discovery_endpoint":format!("{origin}{tenant}/v2.0/.well-known/openid-configuration"),
-            "metadata":[{"preferred_network":host,"preferred_cache":host,"aliases":[host]}]
-        }),
-    )
 }
 
 #[cfg(test)]

@@ -38,7 +38,7 @@ The [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-p
 | `GET` and `POST /organizations/oauth2/v2.0/authorize` | For `organizations` or `common`: signs the member in at the home tenant that the sign-in name's domain names, and returns a code bound to that tenant. A local session from any tenant signs in without the form |
 | `POST /organizations/oauth2/v2.0/token` | For `organizations` or `common`: authenticates the client against the tenant that registers it, then redeems a code or refresh token at the signed-in user's home tenant |
 | `GET /organizations/oauth2/v2.0/logout` | For `organizations` or `common`: ends the local session in whichever tenant it signed in |
-| `GET /common/discovery/instance` | Returns the configured authority's discovery endpoint and host aliases for api-version 1.1 |
+| `GET /common/discovery/instance` | For api-version 1.0 or 1.1, when `authorization_endpoint` names this authority (with or without its port) or `https://login.microsoftonline.com`: returns the configured authority's metadata address, v2.0 for `/{tenant}/oauth2/v2.0/authorize` and v1.0 for `/{tenant}/oauth2/authorize`, and its host as the only alias. Another instance returns `invalid_instance` with AADSTS50049, and any other request returns `invalid_request` with AADSTS50050 |
 | `GET /{tenant}/.well-known/openid-configuration` | Returns the tenant's v1.0 metadata: issuer `https://sts.windows.net/{tenant-id}/` and the same signing keys as v2.0 |
 | `GET /{tenant}/discovery/keys` | Returns the same RSA public key as the v2.0 keys route |
 | `GET` and `POST /{tenant}/oauth2/authorize`, `POST /{tenant}/oauth2/token` | Listed in the v1.0 metadata; return `unsupported_operation`. Clients use the v2.0 endpoints |

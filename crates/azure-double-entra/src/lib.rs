@@ -18,6 +18,7 @@ mod application;
 mod assertions;
 mod directory;
 mod guests;
+mod instance;
 pub mod issuance;
 mod metadata;
 mod protocol;
@@ -359,7 +360,7 @@ impl<D: DirectoryRead> Provider for Entra<D> {
 
     fn handle(&self, call: &Call<'_>) -> Response {
         if call.route == "instance" {
-            return application::instance(call, self.now());
+            return instance::discovery(call, self.now());
         }
         let id = call.param("tenant").expect("tenant route");
         let answered = if let Some(alias) = metadata::alias(id) {
