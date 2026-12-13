@@ -24,7 +24,7 @@ fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
         Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
         Box::new(Management::new(Arc::clone(&directory))),
         Box::new(graph::Graph::with_clock(Arc::clone(&directory), clock.clone())),
-        Box::new(KeyVault::new(directory)),
+        Box::new(KeyVault::with_clock(directory, clock.clone())),
     ]
 }
 

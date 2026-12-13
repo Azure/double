@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use azure_double_ambient::{Clock, SystemClock};
+use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
@@ -61,19 +61,27 @@ pub struct KeyVault {
     deleted: Store<DeletedSecret>,
     directory: Arc<Directory>,
     configuration: Store<Value>,
-    host_clock: SystemClock,
+    clock: ServiceClock,
 }
 
 impl KeyVault {
-    /// Creates a provider that reads the runtime's shared tenant store.
+    /// Creates a provider that reads the runtime's shared tenant store, on its own clock that
+    /// follows the host.
     #[must_use]
     pub fn new(directory: Arc<Directory>) -> Self {
+        Self::with_clock(directory, ServiceClock::new())
+    }
+
+    /// Creates a provider that reads the runtime's shared tenant store on the instance's service
+    /// clock, which dates secret versions and deletions and checks token lifetimes.
+    #[must_use]
+    pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
         Self {
             secrets: Store::new(),
             deleted: Store::new(),
             directory,
             configuration: Store::new(),
-            host_clock: SystemClock::new(),
+            clock,
         }
     }
 
@@ -83,9 +91,9 @@ impl KeyVault {
             .as_ref()
             .and_then(|entry| entry.value["time"].as_i64())
             .unwrap_or_else(|| {
-                let instant = Clock::default().read(self.host_clock.now()).instant;
                 i64::try_from(
-                    instant
+                    self.clock
+                        .now()
                         .duration_since(SystemTime::UNIX_EPOCH)
                         .expect("the host clock is after the Unix epoch")
                         .as_secs(),
