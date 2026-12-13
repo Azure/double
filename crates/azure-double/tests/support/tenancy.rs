@@ -15,7 +15,9 @@ use base64::{
 use ring::digest;
 use serde_json::{Value, json};
 
-use super::authority::{Answer, CertificateKey, Host, decode, form, keyed, random, send};
+use super::authority::{
+    Answer, CertificateKey, Host, decode, form, keyed, no_tokens, random, send,
+};
 
 /// The tenant that registered the applications.
 pub const REGISTRATION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -293,4 +295,23 @@ pub fn session(signed_in: &Answer) -> String {
         .next()
         .expect("cookie pair")
         .to_owned()
+}
+
+/// An application ID no tenant registers.
+pub const UNKNOWN: &str = "68686868-6868-4868-8868-686868686868";
+
+/// Checks the error code reference's AADSTS700016, "The application wasn't found in the
+/// directory/tenant.", which Azure.Identity's troubleshooting guide shows released clients
+/// reporting as `unauthorized_client`.
+pub fn not_found(answer: &Answer) {
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    let body = answer.json();
+    assert_eq!(body["error"], "unauthorized_client", "{body}");
+    assert_eq!(body["error_codes"], json!([700_016]), "{body}");
+    let description = body["error_description"].as_str().expect("description");
+    assert!(
+        description.contains("The application wasn't found in the directory/tenant."),
+        "{description}"
+    );
+    no_tokens(&body);
 }

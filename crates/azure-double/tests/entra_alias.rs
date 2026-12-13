@@ -15,7 +15,7 @@ use authority::{form, no_tokens, parameter, send};
 use serde_json::json;
 use tenancy::{
     CALLBACK, CLIENT, GUEST, GUEST_ACCOUNT, GUEST_HOME, GUEST_NAME, HOME, HOME_CLIENT_SP, MEMBER,
-    MEMBER_NAME, REGISTRATION, SINGLE, Server, account, posted, session,
+    MEMBER_NAME, REGISTRATION, SINGLE, Server, UNKNOWN, account, not_found, posted, session,
 };
 
 #[test]
@@ -162,6 +162,29 @@ fn the_alias_token_endpoint_asks_a_client_without_a_credential_for_one() {
     // The error code reference's AADSTS7000218.
     assert_eq!(body["error_codes"], json!([7_000_218]));
     no_tokens(&body);
+}
+
+#[test]
+fn the_alias_token_endpoint_doesnt_find_an_application_no_tenant_registers() {
+    let server = Server::start();
+    let signed_in = server.sign_in("organizations", CLIENT, &[]);
+    assert_eq!(signed_in.status, 302, "{}", signed_in.body);
+    let code = parameter(signed_in.header("location").expect("callback"), "code");
+    for alias in ["organizations", "common"] {
+        not_found(&server.token(
+            alias,
+            UNKNOWN,
+            &server.key,
+            &[
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", CALLBACK),
+                ("code", &code),
+            ],
+        ));
+    }
+    // Refusing the unknown client left the code for the client it was issued to.
+    let redeemed = server.redeem("organizations", &code, &[]);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
 }
 
 #[test]

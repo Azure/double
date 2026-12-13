@@ -13,7 +13,7 @@ use authority::{CertificateKey, form, no_tokens, parameter, send};
 use serde_json::json;
 use tenancy::{
     CALLBACK, CLIENT, GUEST, GUEST_ACCOUNT, GUEST_HOME, GUEST_NAME, HOME, HOME_CLIENT_SP, MEMBER,
-    MEMBER_NAME, REGISTRATION, SINGLE, Server, account, posted, session,
+    MEMBER_NAME, REGISTRATION, SINGLE, Server, UNKNOWN, account, not_found, posted, session,
 };
 #[test]
 fn a_consenting_tenant_issues_app_only_tokens_to_a_multitenant_client_registered_elsewhere() {
@@ -35,11 +35,8 @@ fn a_consenting_tenant_issues_app_only_tokens_to_a_multitenant_client_registered
 #[test]
 fn a_single_tenant_client_is_unknown_outside_its_tenant() {
     let server = Server::start();
-    let refused = server.application_token(HOME, SINGLE, &server.key);
-    assert_ne!(refused.status, 200, "{}", refused.body);
-    let body = refused.json();
-    assert!(body["error"].is_string(), "{body}");
-    no_tokens(&body);
+    // The error code reference says AADSTS700016 can mean the request went to the wrong tenant.
+    not_found(&server.application_token(HOME, SINGLE, &server.key));
 
     let issued = server.application_token(REGISTRATION, SINGLE, &server.key);
     assert_eq!(issued.status, 200, "{}", issued.body);
@@ -47,6 +44,22 @@ fn a_single_tenant_client_is_unknown_outside_its_tenant() {
         server.claims(REGISTRATION, &issued.json()["access_token"])["tid"],
         REGISTRATION
     );
+}
+
+#[test]
+fn a_tenant_that_holds_no_service_principal_doesnt_find_a_multitenant_client() {
+    let server = Server::start();
+    // The error code reference says AADSTS700016 can mean no administrator or user in the tenant
+    // installed or consented to the application, so the tenant holds no service principal for it.
+    let bare = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    server.import(&json!({
+        "organization":{"id":bare,"verifiedDomains":[{"name":"bare.example","isDefault":true}]}
+    }));
+    not_found(&server.application_token(bare, CLIENT, &server.key));
+    not_found(&server.application_token(HOME, UNKNOWN, &server.key));
+
+    let issued = server.application_token(HOME, CLIENT, &server.key);
+    assert_eq!(issued.status, 200, "{}", issued.body);
 }
 
 #[test]

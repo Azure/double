@@ -46,6 +46,28 @@ pub(super) fn error(code: &str, message: &str, now: u64) -> Response {
     coded_error(code, message, codes, now)
 }
 
+/// The error code reference's description of AADSTS700016
+/// (<https://learn.microsoft.com/entra/identity-platform/reference-error-codes>).
+const NOT_FOUND: &str = "The application wasn't found in the directory/tenant. This can happen if \
+    the application has not been installed by the administrator of the tenant or consented to by \
+    any user in the tenant. You might have misconfigured the identifier value for the application \
+    or sent your authentication request to the wrong tenant.";
+
+/// The token endpoint's refusal of a `client_id` the tenant doesn't hold: AADSTS900144 when the
+/// request names no client, and AADSTS700016, `unauthorized_client`, when no application or
+/// service principal there carries it. RFC 6749 section 5.2 answers both with HTTP 400.
+pub(super) fn unknown_client(client: &str, now: u64) -> Response {
+    if client.is_empty() {
+        return coded_error(
+            "invalid_request",
+            "The request body must contain the following parameter: 'client_id'.",
+            &[900_144],
+            now,
+        );
+    }
+    coded_error("unauthorized_client", NOT_FOUND, &[700_016], now)
+}
+
 /// A protocol error carrying the AADSTS numbers in `codes`, from the error code reference.
 pub(super) fn coded_error(code: &str, message: &str, codes: &[u32], now: u64) -> Response {
     let status = if code == "invalid_client" {

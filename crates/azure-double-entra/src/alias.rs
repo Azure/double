@@ -22,7 +22,7 @@ use super::{
     json_response, metadata,
     redemption::claims_refused,
     refused_request,
-    respond::{coded_error, sign_in_form},
+    respond::{coded_error, sign_in_form, unknown_client},
     tenancy, text, value,
 };
 
@@ -137,11 +137,7 @@ impl<D: DirectoryRead> Entra<D> {
         };
         let client = value(&fields, "client_id");
         let Some(registering) = tenancy::registering(&*self.directory, client) else {
-            return Ok(error(
-                "invalid_client",
-                "The client credential is invalid.",
-                now,
-            ));
+            return Ok(unknown_client(client, now));
         };
         if !registering
             .application_by_app_id(client)

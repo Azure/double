@@ -12,7 +12,7 @@ use super::{
     DirectoryRead, Entra, Grant, TenantRead, assertions, form_body,
     issuance::{TokenVersion, v2_issuer},
     requests_client_info,
-    respond::{error, json_response, opaque},
+    respond::{error, json_response, opaque, unknown_client},
     scopes::{consented, delegated},
     tenancy, text, unsupported_claims, value, versions,
 };
@@ -41,12 +41,11 @@ impl<D: DirectoryRead> Entra<D> {
             Err(refused) => return Ok(refused),
         };
         let client = value(&fields, "client_id");
-        let authentication = match tenancy::registration(&*self.directory, tenant, client) {
-            Some(registration) => {
-                assertions::authenticate(registration.holder(tenant), &fields, call, now)?
-            }
-            None => assertions::Authentication::Refused,
+        let Some(registration) = tenancy::registration(&*self.directory, tenant, client) else {
+            return Ok(unknown_client(client, now));
         };
+        let authentication =
+            assertions::authenticate(registration.holder(tenant), &fields, call, now)?;
         if let Some(refused) = authentication.refusal(now) {
             return Ok(refused);
         }
