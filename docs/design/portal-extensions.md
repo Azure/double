@@ -1,6 +1,6 @@
 # Portal extensions design
 
-This page describes the design for how a provider adds to the [portal](../portal.md). A provider that is installed can add tabs to a resource's panel, pages to the portal's navigation, one action to the portal's header, and places the portal's search box looks. A provider that isn't installed adds nothing: its parts aren't listed, its files aren't served, and the portal makes no request for them. The `azure-double-portal-extension` crate in [`crates/azure-double-portal-extension`](../../crates/azure-double-portal-extension) holds the declarations, checks them, and builds the descriptor and the file lookup that the server uses.
+This page describes the design for how a provider adds to the [portal](../portal.md). A provider that is installed can add tabs to a resource's panel, pages to the portal's navigation, one action to the portal's header, and places the portal's search box looks. A provider that isn't installed adds nothing: its parts aren't listed, its files aren't served, and the portal makes no request for them. The `azure-double-portal-extension` crate in [`crates/azure-double-portal-extension`](../../crates/azure-double-portal-extension) holds the declarations, checks them, and builds the descriptor and the file lookup that the server will use. The portal and the executable don't use the crate yet.
 
 The design follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface) and keeps the core closed and the extension open: a provider adds to the portal through the declarations on this page, and the shell, the server, and `main` change only by the registration lines listed under [Register extensions in the executable](#register-extensions-in-the-executable).
 
@@ -51,15 +51,17 @@ There are two ways to build the registry from the providers the executable insta
 
 ## Failure containment
 
-One provider's declaration that breaks a rule never stops the executable or the portal. Once the executable registers extensions as the [registration steps](#register-extensions-in-the-executable) describe, it builds the registry with `gather`, writes each refusal to standard error before it starts listening, and sends the same refusals to the portal in the descriptor's `refused` list. The portal shows a person which services were left out and why, and every other provider keeps working.
+The crate keeps one provider's broken declaration from affecting the other providers. `PortalExtensions::gather` leaves out a provider whose declaration breaks a rule, keeps every other provider that passes, and records each refusal with its `ExtensionError`. `PortalExtensions::refused` returns those refusals in the order the providers were offered, and `PortalExtensions::descriptor` puts the same refusals in its `refused` list. A provider that shares a name with an earlier provider is refused the same way, and the earlier provider is kept.
 
-The executable doesn't build the registry with `new`, which stops at the first refusal. A refused declaration would stop every provider and the portal because of one provider's mistake, and a person who opens the portal would see nothing about it. With `gather`, the cost of a bad declaration is limited to that provider's own tabs, pages, header action, search providers, and files.
+`PortalExtensions::new` is the stopping variant: it returns the first refusal and builds nothing. It serves tests and tools that want an error for one declaration. It is not how the registry is built from installed providers.
 
 A `refused` entry carries text only: the provider's name and the error's message. The message holds the declared provider name, id, path, or field name that broke the rule, and no file content.
 
+The crate writes nothing to standard error and no portal message is shown: it only returns the refusals to its caller. What the executable and the portal do with them is described under [Register extensions in the executable](#register-extensions-in-the-executable).
+
 ## The descriptor
 
-`PortalExtensions::descriptor` builds the JSON that the portal reads from `GET /api/portal/extensions`. The server serves each module from `./extensions/{provider}/`.
+`PortalExtensions::descriptor` builds the JSON that the portal will read from `GET /api/portal/extensions`, once the server answers that route as the [registration steps](#register-extensions-in-the-executable) describe. The planned server serves each module from `./extensions/{provider}/`.
 
 ```json
 {
@@ -107,10 +109,10 @@ Each emulated service and each portal feature states its position on five surfac
 | Surface | Position |
 |---|---|
 | Control plane | Not applicable. The extension API adds no Azure Resource Manager resource type, operation, or API version. It lists what installed providers add to the portal's pages, and each provider's page describes its own control plane. Discovered but not covered: the real portal shows a service menu whose commands are contextual to the service or resource in focus, and the tab is the one kind of contribution here that corresponds to it. The real portal's menu also lets a person reorder favorites and choose a flyout or docked menu, and the navigation entries a page adds have neither |
-| Data-plane operations and behavior | Not applicable. The only operations are two read-only requests, `GET /api/portal/extensions` and `GET /extensions/{path}`, and both change nothing. A tab, a page, or a header action that works with a service's data calls that service's own API |
+| Data-plane operations and behavior | Not applicable. The planned operations are two read-only requests, `GET /api/portal/extensions` and `GET /extensions/{path}`, and both change nothing. A tab, a page, or a header action that works with a service's data calls that service's own API |
 | Observable side effects | Not applicable to the API itself, which causes none. It is where a provider's side effects become visible: a provider that records an effect, such as a message another service sent, adds a header action, a page, or a tab that shows it. Discovered but not covered: the real portal has a Notifications control among the global controls in its page header, and the extension API has no equivalent. A provider uses its one header action for its own indicator |
 | Simulated external triggers | Not applicable. The extension API receives no event from outside the portal, and a person's selection is the only input. A trigger belongs to the provider that simulates it |
-| Cross-cutting interactions | Fully emulated: none. The descriptor and the files carry no identity, so anyone who can reach the portal's listener can read them, and a provider's API does its own access check. Discovered but not covered: the real portal's account control lets a person switch directories, sign out, or sign in with a different account, and Azure Double's portal has no such control. No diagnostic setting or log records what the extension API served. A refusal goes to standard error and to the `refused` list |
+| Cross-cutting interactions | Fully emulated: none. The descriptor and the files carry no identity, so anyone who can reach the portal's listener can read them, and a provider's API does its own access check. Discovered but not covered: the real portal's account control lets a person switch directories, sign out, or sign in with a different account, and Azure Double's portal has no such control. No diagnostic setting or log records what the extension API served. A refusal is kept in the registry's `refused` list and in the descriptor's `refused` field, and nothing else records it yet |
 
 ## Check the crate
 
