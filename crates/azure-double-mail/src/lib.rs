@@ -49,11 +49,11 @@
 //!
 //! monitor.fire("high-cpu", "alex.lee@contoso.example");
 //!
-//! let message = mailbox
-//!     .get("alex.lee@contoso.example", 1)
-//!     .expect("the delivery gave the message the id 1");
-//! assert_eq!(message.subject, "Alert fired: high-cpu");
-//! assert!(!message.read);
+//! let page = mailbox
+//!     .list("alex.lee@contoso.example", None, 10)
+//!     .expect("the address is valid");
+//! assert_eq!(page.messages[0].subject, "Alert fired: high-cpu");
+//! assert!(!page.messages[0].read);
 //! ```
 
 mod address;
@@ -62,5 +62,5 @@ mod mailbox;
 mod message;
 
 pub use error::MailError;
-pub use mailbox::{Delivery, Mailbox};
+pub use mailbox::{AddressSummary, Delivery, Mailbox, Page};
 pub use message::{Draft, Message};

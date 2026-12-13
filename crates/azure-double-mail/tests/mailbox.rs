@@ -1,12 +1,12 @@
 //! Delivers mail to a mailbox and reads it back the way an emulator and a reader do: the inbox
-//! appears on the first delivery, messages carry the service clock's time, ids grow per inbox, and
-//! every kind of bad input is refused with the error that names it.
+//! appears on the first delivery, messages carry the service clock's time, ids grow per inbox and
+//! are never reused, and every kind of bad input is refused with the error that names it.
 
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::ServiceClock;
-use azure_double_mail::{Draft, MailError, Mailbox};
+use azure_double_mail::{AddressSummary, Draft, MailError, Mailbox};
 
 const ALEX: &str = "alex@contoso.example";
 const BLAIR: &str = "blair@contoso.example";
@@ -37,27 +37,20 @@ fn alert(to: &str) -> Draft {
     .to(to)
 }
 
-/// The ids of the messages in the inbox, newest first. A delivery gives ids from 1 with no gap, so
-/// the inbox holds every id from 1 up to the first one `get` doesn't find.
-fn ids(mailbox: &Mailbox, address: &str) -> Vec<u64> {
-    let mut found: Vec<u64> = (1..)
-        .map_while(|id| mailbox.get(address, id).ok().map(|message| message.id))
-        .collect();
-    found.reverse();
-    found
-}
-
-fn missing(address: &str, id: u64) -> MailError {
-    MailError::NoMessage {
-        address: address.to_owned(),
-        id,
-    }
+fn ids(mailbox: &Mailbox, address: &str, before: Option<u64>, limit: usize) -> Vec<u64> {
+    mailbox
+        .list(address, before, limit)
+        .expect("the inbox lists")
+        .messages
+        .iter()
+        .map(|message| message.id)
+        .collect()
 }
 
 #[test]
 fn an_inbox_appears_with_the_first_delivery_to_its_address() {
     let (mailbox, _) = mailbox_at(1_000);
-    assert_eq!(mailbox.get(ALEX, 1), Err(missing(ALEX, 1)));
+    assert_eq!(mailbox.addresses(), []);
 
     let deliveries = mailbox
         .deliver(alert(ALEX))
@@ -68,7 +61,14 @@ fn an_inbox_appears_with_the_first_delivery_to_its_address() {
         (deliveries[0].address.as_str(), deliveries[0].id),
         (ALEX, 1)
     );
-    assert!(!mailbox.get(ALEX, 1).expect("the message is there").read);
+    assert_eq!(
+        mailbox.addresses(),
+        [AddressSummary {
+            address: ALEX.to_owned(),
+            messages: 1,
+            unread: 1
+        }]
+    );
 }
 
 #[test]
@@ -142,21 +142,6 @@ fn a_message_to_several_addresses_reaches_each_inbox_with_an_id_of_its_own() {
 }
 
 #[test]
-fn ids_grow_in_each_inbox_with_each_delivery_to_it() {
-    let (mailbox, _) = mailbox_at(1_000);
-    for _ in 0..3 {
-        mailbox.deliver(alert(ALEX)).expect("delivered");
-    }
-    mailbox.deliver(alert(BLAIR)).expect("delivered");
-
-    let deliveries = mailbox.deliver(alert(ALEX)).expect("delivered");
-
-    assert_eq!(deliveries[0].id, 4);
-    assert_eq!(ids(&mailbox, ALEX), [4, 3, 2, 1]);
-    assert_eq!(ids(&mailbox, BLAIR), [1]);
-}
-
-#[test]
 fn an_address_named_twice_gets_one_copy_whatever_its_case() {
     let (mailbox, _) = mailbox_at(1_000);
 
@@ -169,7 +154,7 @@ fn an_address_named_twice_gets_one_copy_whatever_its_case() {
         .expect("the draft is delivered");
 
     assert_eq!(deliveries.len(), 1);
-    assert_eq!(ids(&mailbox, ALEX), [1]);
+    assert_eq!(ids(&mailbox, ALEX, None, 10), [1]);
 }
 
 #[test]
@@ -179,9 +164,10 @@ fn an_address_names_one_inbox_whatever_its_case_or_surrounding_space() {
         .deliver(alert("Alex@Contoso.Example"))
         .expect("delivered");
 
-    assert_eq!(ids(&mailbox, "  ALEX@contoso.example"), [1]);
+    assert_eq!(ids(&mailbox, "  ALEX@contoso.example", None, 10), [1]);
     assert_eq!(mailbox.get("alex@CONTOSO.example", 1).expect("found").id, 1);
-    assert_eq!(ids(&mailbox, ALEX), [1]);
+    assert_eq!(mailbox.addresses().len(), 1);
+    assert_eq!(mailbox.addresses()[0].address, ALEX);
 }
 
 #[test]
@@ -218,8 +204,9 @@ fn an_address_that_is_exactly_the_longest_in_lowercase_finds_its_inbox() {
     let returned = &deliveries[0].address;
     assert_eq!(returned.chars().count(), 254);
     assert_eq!(mailbox.get(returned, 1).expect("lookup by the key").id, 1);
-    assert_eq!(ids(&mailbox, returned), [1]);
-    assert_eq!(ids(&mailbox, &address), [1]);
+    assert_eq!(ids(&mailbox, returned, None, 10), [1]);
+    assert_eq!(ids(&mailbox, &address, None, 10), [1]);
+    assert_eq!(mailbox.addresses()[0].address, *returned);
 }
 
 #[test]
@@ -238,15 +225,248 @@ fn an_address_that_is_longer_than_the_limit_only_in_lowercase_is_refused() {
             reason: "it is longer than 254 characters",
         })
     );
+    assert_eq!(
+        mailbox.addresses(),
+        [],
+        "no inbox under a key that can't be found"
+    );
 }
 
 #[test]
-fn a_message_that_isnt_there_is_refused_with_its_inbox_and_id() {
+fn ids_grow_in_each_inbox_and_are_never_used_again_after_a_delete() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..3 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+    mailbox.deliver(alert(BLAIR)).expect("delivered");
+    mailbox
+        .delete(ALEX, 3)
+        .expect("the newest message is deleted");
+
+    let deliveries = mailbox.deliver(alert(ALEX)).expect("delivered");
+
+    assert_eq!(deliveries[0].id, 4);
+    assert_eq!(ids(&mailbox, ALEX, None, 10), [4, 2, 1]);
+    assert_eq!(ids(&mailbox, BLAIR, None, 10), [1]);
+}
+
+#[test]
+fn a_list_is_newest_first_and_pages_by_the_last_id_it_returned() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..5 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+
+    let first = mailbox.list(ALEX, None, 2).expect("the first page");
+    assert_eq!(
+        first.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [5, 4]
+    );
+    assert!(first.more);
+
+    assert_eq!(ids(&mailbox, ALEX, Some(4), 2), [3, 2]);
+
+    let last = mailbox.list(ALEX, Some(2), 2).expect("the last page");
+    assert_eq!(last.messages.iter().map(|m| m.id).collect::<Vec<_>>(), [1]);
+    assert!(!last.more);
+}
+
+#[test]
+fn a_list_of_zero_messages_is_refused_because_its_page_could_not_continue() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..3 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+
+    for address in [ALEX, BLAIR] {
+        let refused = mailbox
+            .list(address, None, 0)
+            .expect_err("no message is asked for");
+        assert_eq!(refused, MailError::ZeroLimit, "{address}");
+    }
+    let one = mailbox
+        .list(ALEX, None, 1)
+        .expect("one message is asked for");
+    assert_eq!((one.messages[0].id, one.more), (3, true));
+    assert_eq!(ids(&mailbox, ALEX, Some(3), 1), [2], "the cursor continues");
+}
+
+#[test]
+fn a_cursor_leaves_out_its_own_id_and_a_deleted_id_still_marks_its_place() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..5 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+    mailbox
+        .delete(ALEX, 3)
+        .expect("the middle message is deleted");
+
+    assert_eq!(ids(&mailbox, ALEX, None, 10), [5, 4, 2, 1]);
+    assert_eq!(
+        ids(&mailbox, ALEX, Some(6), 10),
+        [5, 4, 2, 1],
+        "past the newest"
+    );
+    assert_eq!(
+        ids(&mailbox, ALEX, Some(5), 10),
+        [4, 2, 1],
+        "an existing id is left out"
+    );
+    assert_eq!(ids(&mailbox, ALEX, Some(4), 10), [2, 1]);
+    assert_eq!(
+        ids(&mailbox, ALEX, Some(3), 10),
+        [2, 1],
+        "a deleted id marks its place"
+    );
+    assert_eq!(
+        ids(&mailbox, ALEX, Some(1), 10),
+        Vec::<u64>::new(),
+        "nothing is older than 1"
+    );
+    assert_eq!(
+        ids(&mailbox, ALEX, Some(0), 10),
+        Vec::<u64>::new(),
+        "no id is below 0"
+    );
+    let end = mailbox.list(ALEX, Some(1), 10).expect("the page");
+    assert!(!end.more);
+
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = mailbox.list(ALEX, cursor, 1).expect("the page");
+        let Some(last) = page.messages.last() else {
+            break;
+        };
+        seen.push(last.id);
+        cursor = Some(last.id);
+        if page.more {
+            continue;
+        }
+        break;
+    }
+    assert_eq!(
+        seen,
+        [5, 4, 2, 1],
+        "a walk by the last id sees each message once"
+    );
+}
+
+#[test]
+fn a_list_is_newest_by_id_even_when_the_clock_moved_back_between_deliveries() {
+    let (mailbox, clock) = mailbox_at(3_000);
+    mailbox.deliver(alert(ALEX)).expect("delivered at 3000");
+    clock.set(at(1_000), None).expect("the clock moves back");
+    mailbox.deliver(alert(ALEX)).expect("delivered at 1000");
+    clock.set(at(2_000), None).expect("the clock moves forward");
+    mailbox.deliver(alert(ALEX)).expect("delivered at 2000");
+
+    let page = mailbox.list(ALEX, None, 10).expect("the page");
+
+    let listed: Vec<_> = page
+        .messages
+        .iter()
+        .map(|message| (message.id, message.received_at))
+        .collect();
+    assert_eq!(listed, [(3, at(2_000)), (2, at(1_000)), (1, at(3_000))]);
+}
+
+#[test]
+fn a_page_that_ends_exactly_at_the_oldest_message_says_there_is_no_more() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..4 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+
+    let page = mailbox.list(ALEX, None, 4).expect("the page");
+
+    assert_eq!(page.messages.len(), 4);
+    assert!(!page.more);
+}
+
+#[test]
+fn an_address_without_an_inbox_lists_nothing_and_stays_without_one() {
+    let (mailbox, _) = mailbox_at(1_000);
+
+    let page = mailbox.list(ALEX, None, 10).expect("an empty page");
+
+    assert_eq!(page.messages.len(), 0);
+    assert!(!page.more);
+    assert_eq!(mailbox.addresses(), []);
+}
+
+#[test]
+fn reading_a_message_marks_it_read_once_and_the_counts_follow() {
+    let (mailbox, _) = mailbox_at(1_000);
+    mailbox.deliver(alert(ALEX)).expect("delivered");
+    mailbox.deliver(alert(ALEX)).expect("delivered");
+    let before = mailbox.get(ALEX, 1).expect("the message");
+
+    let read = mailbox.mark_read(ALEX, 1).expect("the message is read");
+    let again = mailbox.mark_read(ALEX, 1).expect("reading again succeeds");
+
+    assert!(read.read && again.read);
+    assert!(mailbox.get(ALEX, 1).expect("the message").read);
+    assert!(!mailbox.get(ALEX, 2).expect("the other message").read);
+    assert!(!before.read, "a version already handed out doesn't change");
+    let summary = &mailbox.addresses()[0];
+    assert_eq!((summary.messages, summary.unread), (2, 1));
+}
+
+#[test]
+fn deleting_a_message_removes_only_that_message() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..3 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+
+    mailbox.delete(ALEX, 2).expect("the message is deleted");
+
+    assert_eq!(ids(&mailbox, ALEX, None, 10), [3, 1]);
+    assert_eq!(
+        mailbox.get(ALEX, 2),
+        Err(MailError::NoMessage {
+            address: ALEX.to_owned(),
+            id: 2
+        })
+    );
+    assert_eq!(mailbox.addresses()[0].messages, 2);
+}
+
+#[test]
+fn an_inbox_stays_listed_after_its_last_message_is_deleted() {
     let (mailbox, _) = mailbox_at(1_000);
     mailbox.deliver(alert(ALEX)).expect("delivered");
 
+    mailbox.delete(ALEX, 1).expect("deleted");
+
+    assert_eq!(
+        mailbox.addresses(),
+        [AddressSummary {
+            address: ALEX.to_owned(),
+            messages: 0,
+            unread: 0
+        }]
+    );
+}
+
+#[test]
+fn a_message_that_isnt_there_is_refused_by_every_operation_that_names_it() {
+    let (mailbox, _) = mailbox_at(1_000);
+    mailbox.deliver(alert(ALEX)).expect("delivered");
+    let missing = |address: &str, id: u64| MailError::NoMessage {
+        address: address.to_owned(),
+        id,
+    };
+
     assert_eq!(mailbox.get(ALEX, 9), Err(missing(ALEX, 9)));
+    assert_eq!(
+        mailbox.mark_read(ALEX, 9).map(|_| ()),
+        Err(missing(ALEX, 9))
+    );
+    assert_eq!(mailbox.delete(ALEX, 9), Err(missing(ALEX, 9)));
     assert_eq!(mailbox.get(BLAIR, 1), Err(missing(BLAIR, 1)));
+    assert_eq!(mailbox.delete(BLAIR, 1), Err(missing(BLAIR, 1)));
 }
 
 #[test]
@@ -308,31 +528,41 @@ fn a_refused_draft_reaches_no_inbox_even_when_some_recipients_are_fine() {
             reason: "it has no '@'"
         })
     );
-    assert_eq!(mailbox.get(ALEX, 1), Err(missing(ALEX, 1)));
-    assert_eq!(mailbox.get(BLAIR, 1), Err(missing(BLAIR, 1)));
+    assert_eq!(mailbox.addresses(), []);
 }
 
 #[test]
-fn a_bad_address_is_refused_when_reading_a_message() {
+fn a_bad_address_is_refused_by_every_operation_that_takes_one() {
     let (mailbox, _) = mailbox_at(1_000);
+    let invalid = MailError::InvalidAddress {
+        field: "address",
+        address: "nobody".to_owned(),
+        reason: "it has no '@'",
+    };
 
     assert_eq!(
-        mailbox.get("nobody", 1).map(|_| ()),
-        Err(MailError::InvalidAddress {
-            field: "address",
-            address: "nobody".to_owned(),
-            reason: "it has no '@'",
-        })
+        mailbox.list("nobody", None, 10).map(|_| ()),
+        Err(invalid.clone())
     );
+    assert_eq!(mailbox.get("nobody", 1).map(|_| ()), Err(invalid.clone()));
+    assert_eq!(
+        mailbox.mark_read("nobody", 1).map(|_| ()),
+        Err(invalid.clone())
+    );
+    assert_eq!(mailbox.delete("nobody", 1), Err(invalid));
 }
 
 #[test]
 fn every_message_says_what_to_do_when_the_mailbox_refuses_it() {
     let message = MailError::NoRecipients.to_string();
     assert!(message.contains("Add at least one"), "{message}");
-    let message = missing(ALEX, 7).to_string();
+    let message = MailError::NoMessage {
+        address: ALEX.to_owned(),
+        id: 7,
+    }
+    .to_string();
     assert!(
-        message.contains("no message 7") && message.contains("Use an ID that a delivery returned"),
+        message.contains("no message 7") && message.contains("List the inbox"),
         "{message}"
     );
 }
@@ -367,7 +597,53 @@ fn clones_of_a_mailbox_share_its_inboxes() {
 
     producer.deliver(alert(ALEX)).expect("delivered");
 
-    assert_eq!(ids(&mailbox, ALEX), [1]);
+    assert_eq!(ids(&mailbox, ALEX, None, 10), [1]);
+}
+
+#[test]
+fn reading_and_deleting_while_mail_arrives_loses_no_delivery_and_no_change() {
+    let (mailbox, _) = mailbox_at(1_000);
+    for _ in 0..40 {
+        mailbox.deliver(alert(ALEX)).expect("delivered");
+    }
+
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..20 {
+                    mailbox.deliver(alert(ALEX)).expect("delivered");
+                }
+            });
+        }
+        for _ in 0..2 {
+            scope.spawn(|| {
+                for id in 1..=20 {
+                    mailbox.mark_read(ALEX, id).expect("a message is read");
+                }
+            });
+        }
+        scope.spawn(|| {
+            for id in 21..=40 {
+                mailbox.delete(ALEX, id).expect("a message is deleted");
+            }
+        });
+    });
+
+    let page = mailbox.list(ALEX, None, 1_000).expect("the inbox lists");
+    let kept: Vec<u64> = page.messages.iter().map(|message| message.id).collect();
+    let expected: Vec<u64> = (1..=20).chain(41..=120).rev().collect();
+    assert_eq!(
+        kept, expected,
+        "every delivery is there once, in order, and every delete took its message"
+    );
+    for message in &page.messages {
+        assert_eq!(
+            message.read,
+            message.id <= 20,
+            "message {} lost or gained a read mark",
+            message.id
+        );
+    }
 }
 
 #[test]
@@ -386,8 +662,9 @@ fn deliveries_from_many_threads_each_get_one_id_and_none_is_lost() {
         }
     });
 
+    let delivered = ids(&mailbox, ALEX, None, 1_000);
     assert_eq!(
-        ids(&mailbox, ALEX),
+        delivered,
         (1..=THREADS * EACH).rev().collect::<Vec<u64>>(),
         "every delivery has its own id, and there is no duplicate and no gap"
     );
