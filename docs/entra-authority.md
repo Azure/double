@@ -91,7 +91,7 @@ Token errors contain `error`, `error_description`, `error_codes`, `timestamp`, `
 
 ## Run the behavior tests
 
-The released-client suite is under `tests/acceptance/entra/`. It uses Microsoft.IdentityModel 8.23.0, standalone MSAL.NET 4.90.0, Microsoft.Identity.Web 4.16.1 with MSAL.NET 4.90.1, ASP.NET Core OpenIdConnect 10.0.0, and Azure.Identity 1.17.2 or 1.21.0. It fetches served metadata and keys to validate issued tokens. Browser tests use the documented form selectors.
+The released-client suite is under `tests/acceptance/entra/`. It uses Microsoft.IdentityModel 8.23.0, standalone MSAL.NET 4.90.0, Microsoft.Identity.Web 4.16.1 with MSAL.NET 4.90.1, ASP.NET Core OpenIdConnect 10.0.0, and Azure.Identity 1.17.2. It fetches served metadata and keys to validate issued tokens. Browser tests use the documented form selectors.
 
 Build the executable with `cargo build -j 6 --locked -p azure-double`. Build the standalone suite with `dotnet build tests/acceptance/entra/Entra.Acceptance.csproj --artifacts-path target/factory-evaluation/acceptance-dotnet`. Build the web variant with `-p:MsalVersion=4.90.1` and a separate artifacts directory. Select Azure.Identity 1.21.0 with `-p:AzureIdentityVersion=1.21.0`.
 
@@ -112,6 +112,10 @@ The suite uses the existing [fault rules](management.md#fault-rules) for bounded
 The packaged suite in `tests/acceptance/entra/suite.toml` selects the 19 locked cases from `pack.json` and records the 6 open cases as exclusions. The standalone and web clients write `/results.json` directly and use the acceptance check's default 600-second client timeout. The readiness budget is 60 seconds. Each suite process launches 1 Chromium browser and creates fresh browser contexts for its flows, so cookies and sessions never cross tests. It closes the browser when the suite ends. Each required case is reported once, with the exact released-client test names. The client image contains both pinned MSAL.NET variants. The launchers configure certificates and host routing inside disposable containers only.
 
 The `Containerfile.client` build context contains published `standalone/` and `web/` outputs, `client.sh`, and synthetic `certs/` files. Restore each variant from its lockfile before publishing. The `Containerfile.product` context contains the Linux `product` executable, `product.sh`, and the same synthetic certificates. The product image sets executable permissions on the binary even when its build context comes from Windows. Keep private test keys out of the repository. The suite uses local images pinned by digest and runs without package downloads.
+
+## Differences from Azure
+
+- No regional (`WithAzureRegion`) or national-cloud authorities.
 
 ## Not implemented
 
