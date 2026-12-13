@@ -23,6 +23,8 @@ const HANG_LIMIT: Duration = Duration::from_secs(10);
 const STOP_LIMIT: Duration = Duration::from_secs(3);
 /// How often a test checks whether a child process has exited.
 const POLL: Duration = Duration::from_millis(10);
+/// The installation root's file in the state directory's `azure-double` folder.
+const ROOT_FILE: &str = "installation-root.pem";
 /// The endpoint names in `--output json`, in the order the tests list them.
 const ENDPOINTS: [&str; 5] = [
     "portal",
@@ -355,10 +357,11 @@ fn a_host_certificate_needs_an_https_listener() {
     );
 }
 
-/// A host certificate is read when `start` sets up HTTPS, before any listener binds, so a file
-/// that can't be read stops `start` with the file named.
+/// Host certificates are read when `start` sets up HTTPS, before any listener binds and before
+/// the installation root is read or created, so a file that can't be read stops `start` with the
+/// file named and leaves no root behind, on every system.
 #[test]
-fn a_host_certificate_that_cant_be_read_stops_start() {
+fn a_host_certificate_that_cant_be_read_stops_start_before_the_root_is_created() {
     let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unreadable-host");
     if state.exists() {
         std::fs::remove_dir_all(&state).expect("the old test directory is removable");
@@ -374,6 +377,8 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     let (status, stdout, stderr) = run_start_in(
         &state,
         &[
+            "--resource-manager-origin",
+            "https://localhost:0",
             "--graph-origin",
             "https://graph.microsoft.com:0",
             "--host-certificate",
@@ -388,6 +393,32 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     );
     assert!(stderr.starts_with(&expected), "{stderr}");
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    let root = state.join("azure-double").join(ROOT_FILE);
+    assert!(!root.exists(), "{} exists", root.display());
+}
+
+/// A listener at `localhost` with no operator's certificate for it presents the installation
+/// root's leaf, so `start` creates the root in the state directory.
+#[test]
+fn an_origin_without_an_operator_certificate_creates_the_installation_root() {
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("root-for-localhost");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    std::fs::create_dir_all(&state).expect("the test directory is created");
+    let mut server = Server::start_in(
+        &state,
+        &[
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--output",
+            "json",
+        ],
+    );
+    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    assert_eq!(ready["ready"], true, "{ready}");
+    let root = state.join("azure-double").join(ROOT_FILE);
+    assert!(root.is_file(), "{} doesn't exist", root.display());
 }
 
 /// Runs `start` with `args` and every listener's port option that `args` doesn't replace set to
@@ -468,22 +499,18 @@ struct Server {
 
 impl Server {
     fn start(output: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
-            .args([
-                "start",
-                "--portal-port",
-                "0",
-                "--resource-manager-port",
-                "0",
-            ])
-            .args(["--authority-port", "0", "--graph-port", "0"])
-            .args(["--key-vault-port", "0"])
-            .args(output)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
+        Self::spawn(start_command(output))
+    }
+
+    /// [`Server::start`], with `state` as the state directory that holds the installation root.
+    fn start_in(state: &std::path::Path, args: &[&str]) -> Self {
+        let mut command = start_command(args);
+        command.env("XDG_STATE_HOME", state);
+        Self::spawn(command)
+    }
+
+    fn spawn(mut command: Command) -> Self {
+        let mut child = command.spawn().expect("azure-double starts");
         let stdout = child.stdout.take().expect("standard output is piped");
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {

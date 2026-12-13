@@ -46,8 +46,11 @@ resolve <host> to an address the listener listens on. When <host> is localhost o
 .localhost, the listener also listens on ::1, if this machine has it. Its certificate comes
 from the installation root, which certifies localhost, 127.0.0.1, and <vault>.vault.localhost;
 'azure-double certificate --help' shows how clients can trust it. Any other host needs the
-operator's own certificate and key, as PEM files, through --host-certificate. Each HTTPS listener
-presents the certificate for the host name the client asks for.
+operator's own certificate and key, as PEM files, through --host-certificate, which can name
+localhost too. Each HTTPS listener presents the certificate for the host name the client asks
+for. When operator certificates cover every host an HTTPS listener serves, including the sign-in
+authority's login.microsoftonline.com, and any Key Vault origin is a wildcard, start neither
+creates nor trusts the installation root.
 
 An origin's host can be *.<domain>, such as *.vault.azure.net, to serve every name one label
 under <domain>. Its certificate must list the same wildcard. HTTPS origins with the same port

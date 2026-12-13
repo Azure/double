@@ -6,7 +6,8 @@
 //! - [`InstallationRoot::issue_authority_leaf`] issues the server certificate for the authority
 //!   host.
 //! - [`HostCertificate`] loads a certificate an operator supplies for a named host, such as
-//!   `graph.microsoft.com`. Azure Double never creates certificates for those names.
+//!   `graph.microsoft.com` or `localhost`. Azure Double never creates certificates for names
+//!   outside the root's constraints.
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
 //!   [`server_config`] builds the rustls server configuration around it.
 //!

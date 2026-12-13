@@ -381,18 +381,30 @@ fn start_with<const N: usize>(
         all.extend(strings(&["--output", "json"]));
         all
     });
-    let client = client(&[operator.certificate(), &export_root(&state)]);
+    // The client trusts the installation root only when `start` made one, which it doesn't when
+    // the operator's certificates cover every name an HTTPS listener serves.
+    let installation_root = state
+        .path()
+        .join("azure-double")
+        .join("installation-root.pem")
+        .exists()
+        .then(|| export_root(&state));
+    let mut roots = vec![operator.certificate()];
+    roots.extend(installation_root.as_ref());
+    let client = client(&roots);
     (server, ports, client, state)
 }
 
 /// Checks that the client refused the handshake because the certificate the listener presented
 /// doesn't cover the name the client asked for.
 fn assert_wrong_name(result: io::Result<(u16, String, Vec<u8>)>, case: &str) {
+    assert_refused(result, "not valid for name", case);
+}
+
+/// Checks that the client refused the handshake with an error that contains `expected`.
+fn assert_refused(result: io::Result<(u16, String, Vec<u8>)>, expected: &str, case: &str) {
     match result {
-        Err(error) => assert!(
-            error.to_string().contains("not valid for name"),
-            "{case}: {error}"
-        ),
+        Err(error) => assert!(error.to_string().contains(expected), "{case}: {error}"),
         Ok((status, head, body)) => panic!(
             "{case}: the handshake succeeded and the listener answered {status}: {head}\n{}",
             String::from_utf8_lossy(&body)
@@ -402,10 +414,13 @@ fn assert_wrong_name(result: io::Result<(u16, String, Vec<u8>)>, case: &str) {
 
 /// A listener presents an operator's certificate only for a name that one of its services has.
 /// Otherwise a Microsoft Graph client that reaches the port that only Key Vault has would complete
-/// the handshake with Graph's certificate, and Key Vault would answer its request.
+/// the handshake with Graph's certificate, and Key Vault would answer its request. The operator's
+/// certificates cover every name these listeners serve, so `start` makes no installation root,
+/// and the certificate a listener presents for another name comes from a root that only that
+/// process holds. The client refuses its issuer.
 #[test]
 fn a_listener_presents_no_certificate_for_another_listeners_host() {
-    let (_server, [vaults, graph], client, _state) =
+    let (_server, [vaults, graph], client, state) =
         start_with("foreign-name", |[vaults, graph]| {
             strings(&[
                 "--authority-port",
@@ -416,9 +431,18 @@ fn a_listener_presents_no_certificate_for_another_listeners_host() {
                 &format!("https://{VAULTS}:{vaults}"),
             ])
         });
+    let root = state
+        .path()
+        .join("azure-double")
+        .join("installation-root.pem");
+    assert!(!root.exists(), "{} exists", root.display());
 
     let refused = https_request(&client, vaults, GRAPH, GRAPH, "/v1.0/me");
-    assert_wrong_name(refused, "graph.microsoft.com on the Key Vault port");
+    assert_refused(
+        refused,
+        "UnknownIssuer",
+        "graph.microsoft.com on the Key Vault port",
+    );
     let refused = https_request(
         &client,
         graph,
@@ -426,7 +450,11 @@ fn a_listener_presents_no_certificate_for_another_listeners_host() {
         "contoso.vault.azure.net",
         "/",
     );
-    assert_wrong_name(refused, "a vault on the Microsoft Graph port");
+    assert_refused(
+        refused,
+        "UnknownIssuer",
+        "a vault on the Microsoft Graph port",
+    );
 
     // Each service still answers its own name on its own port.
     let host = format!("{GRAPH}:{graph}");

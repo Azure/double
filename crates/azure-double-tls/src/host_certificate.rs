@@ -1,7 +1,9 @@
-//! Certificates an operator supplies for named hosts such as `graph.microsoft.com`.
+//! Certificates an operator supplies for named hosts such as `graph.microsoft.com` or `localhost`.
 //!
 //! Azure Double never creates certificates for names outside its root's constraints. The operator
-//! supplies them from a certificate authority of their own.
+//! supplies them from a certificate authority of their own. An operator can also supply one for a
+//! name under `localhost`, so that several local emulators present certificates from one
+//! certificate authority.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,8 +15,6 @@ use rustls::server::ParsedCertificate;
 use rustls::sign::CertifiedKey;
 use rustls::{Error as TlsError, InconsistentKeys};
 use webpki::EndEntityCert;
-
-use crate::local_names::covers_dns_name;
 
 mod error;
 
@@ -38,7 +38,7 @@ impl HostCertificate {
     /// # Errors
     ///
     /// Returns the [`HostCertificateError`] for the first check that fails, in this order: the name
-    /// is a DNS name outside the installation root's constraints, the certificate file loads and
+    /// is a DNS name, not an IP address, the certificate file loads and
     /// holds a certificate, the key file loads and holds a private key, the key is a supported RSA,
     /// ECDSA, or Ed25519 key, the first certificate parses, the key matches the certificate, and the
     /// certificate's subject alternative names cover the name.
@@ -65,11 +65,6 @@ impl HostCertificate {
             dns.as_ref().to_owned()
         };
         let server_name = ServerName::DnsName(dns);
-        if covers_dns_name(&name) {
-            return Err(HostCertificateError::LocalName {
-                name: given.to_owned(),
-            });
-        }
 
         let chain = load_chain(&name, certificate)?;
         let private_key = load_key(&name, key)?;
@@ -229,17 +224,18 @@ mod tests {
         );
     }
 
+    /// An operator who runs several emulators on `localhost` gives each one certificate from one
+    /// certificate authority, so an operator's certificate for a name under `localhost` loads too.
     #[test]
-    fn refuses_names_the_root_covers() {
+    fn loads_a_certificate_for_localhost_or_a_name_under_it() {
         let directory = ScratchDirectory::new("host-local");
         let authority = OperatorAuthority::new();
-        for name in ["localhost", "login.localhost", "localhost."] {
-            let issued = authority.issue(&[name.trim_end_matches('.')]);
-            let refused = load(&directory, name, &issued.certificate, &issued.key);
-            assert!(
-                matches!(refused, Err(HostCertificateError::LocalName { .. })),
-                "{name}: {refused:?}"
-            );
+        for name in ["localhost", "LocalHost", "login.localhost", "localhost."] {
+            let issued = authority.issue(&[&name.trim_end_matches('.').to_ascii_lowercase()]);
+            let host = load(&directory, name, &issued.certificate, &issued.key)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(host.name(), name.trim_end_matches('.').to_ascii_lowercase());
+            assert_eq!(host.certificate_der(), &issued.der);
         }
     }
 
@@ -355,19 +351,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_wildcard_name_under_a_local_name() {
+    fn loads_a_wildcard_certificate_for_every_vault_under_localhost() {
         let directory = ScratchDirectory::new("host-wildcard-local");
-        let issued = OperatorAuthority::new().issue(&["*.vault.localhost"]);
-        let refused = load(
+        let issued = OperatorAuthority::new().issue(&["localhost", "*.vault.localhost"]);
+        let host = load(
             &directory,
             "*.vault.localhost",
             &issued.certificate,
             &issued.key,
-        );
-        assert!(
-            matches!(refused, Err(HostCertificateError::LocalName { .. })),
-            "{refused:?}"
-        );
+        )
+        .unwrap();
+        assert_eq!(host.name(), "*.vault.localhost");
+        assert_eq!(host.certificate_der(), &issued.der);
     }
 
     /// A certificate for one vault doesn't cover every vault, even though it covers a name the

@@ -7,12 +7,15 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use azure_double_provider::{Host, Provider, usage_error};
-use azure_double_tls::{HostCertificate, HostResolver, InstallationRoot, server_config};
+use azure_double_tls::{
+    HostCertificate, HostResolver, InstallationRoot, host_matches, server_config,
+};
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::faults::Faults;
@@ -535,7 +538,7 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 /// address, and some, such as those on Debian, try `::1` first.
 fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
-        Some(host_resolver(&plan.host_certificates)?)
+        Some(host_resolver(plan)?)
     } else {
         None
     };
@@ -606,39 +609,75 @@ fn is_local_name(name: &str) -> bool {
     name == "localhost" || name.ends_with(".localhost")
 }
 
-/// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
-/// root, and each operator's certificate, with the roots every provider trusts and each operator's
-/// name and certificate DER, which a provider trusts for the names it lists. The roots are the
-/// installation root and each certificate that follows the first in an operator's file. The first
-/// HTTPS listener creates the installation root. An `Err` holds the message that explains why
-/// HTTPS can't start.
 /// A resolver, the DER of each root to trust, and each operator's name and certificate DER.
 type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
 
-fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<Resolver, String> {
-    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
-    load_resolver(&state, host_certificates).map_err(https_problem)
-}
-
-fn load_resolver(
-    state: &Path,
-    host_certificates: &[HostCertificateFiles],
-) -> Result<Resolver, Box<dyn Error>> {
-    let now = now();
-    let root = InstallationRoot::load_or_create(state, now)?;
-    let leaf = root.issue_authority_leaf(now)?;
-    let hosts = host_certificates
+/// The resolver each HTTPS listener's own resolver comes from: a new authority leaf and each
+/// operator's certificate, with the roots every provider trusts and each operator's name and
+/// certificate DER, which a provider trusts for the names it lists. The roots are the installation
+/// root, when the run needs it, and each certificate that follows the first in an operator's file.
+///
+/// The operator's certificates load first, so a start that refuses one changes nothing on disk.
+/// When they cover every name an HTTPS listener serves, the authority leaf comes from a root that
+/// lives only in this process: nothing writes it to disk or trusts it, and it serves only clients
+/// that connect to an IP address or send no server name. Otherwise the leaf comes from the
+/// installation root, which this creates when it doesn't exist. An `Err` holds the message that
+/// explains why HTTPS can't start.
+fn host_resolver(plan: &Plan) -> Result<Resolver, String> {
+    let hosts = plan
+        .host_certificates
         .iter()
         .map(|files| {
             HostCertificate::load(&files.name, &files.certificate, &files.key)
-                .map_err(|error| -> Box<dyn Error> { Box::new(error) })
+                .map_err(https_problem)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    HostResolver::check_distinct(&hosts).map_err(https_problem)?;
+    let now = now();
+    let installation_root = if needs_installation_root(plan, &hosts) {
+        let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
+        Some(InstallationRoot::load_or_create(&state, now).map_err(https_problem)?)
+    } else {
+        None
+    };
+    load_resolver(installation_root, hosts, now).map_err(https_problem)
+}
+
+/// Whether some name an HTTPS listener serves has no operator's certificate, so that its clients
+/// need the installation root's authority leaf. A Key Vault origin that isn't a wildcard serves
+/// each vault at `<vault>.vault.localhost` too, which only the authority leaf certifies.
+fn needs_installation_root(plan: &Plan, hosts: &[HostCertificate]) -> bool {
+    let key_vault_names_vaults = SERVICES.iter().zip(&plan.origins).any(|(service, origin)| {
+        service.host == Host::KeyVault
+            && origin
+                .as_ref()
+                .is_some_and(|origin| !origin.host.starts_with("*."))
+    });
+    key_vault_names_vaults
+        || plan.listeners.iter().any(|listener| {
+            https_hosts(plan, &listener.services)
+                .iter()
+                .any(|(_, name)| !hosts.iter().any(|host| host_matches(host.name(), name)))
+        })
+}
+
+fn load_resolver(
+    installation_root: Option<InstallationRoot>,
+    hosts: Vec<HostCertificate>,
+    now: SystemTime,
+) -> Result<Resolver, Box<dyn Error>> {
+    let mut roots = Vec::new();
+    let leaf = match installation_root {
+        Some(root) => {
+            roots.push(root.certificate_der().to_vec());
+            root.issue_authority_leaf(now)?
+        }
+        None => InstallationRoot::generate(now)?.issue_authority_leaf(now)?,
+    };
     let certificates = hosts
         .iter()
         .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
         .collect();
-    let mut roots = vec![root.certificate_der().to_vec()];
     for issuer in hosts.iter().flat_map(HostCertificate::issuers_der) {
         if !roots
             .iter()

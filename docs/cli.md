@@ -432,10 +432,12 @@ An origin is `https://<host>` or `https://<host>:<port>`. The host can also be a
 
 In each TLS handshake, the client names the host it wants, through *server name indication* (SNI). Each HTTPS listener presents the certificate for that name:
 
-- An operator's certificate, when its name is the name the client asks for, or a wildcard that covers that name. A certificate for the exact name wins over a wildcard. `--host-certificate <name>=<certificate>,<key>` supplies one from a PEM certificate file and a PEM key file. The name can be a wildcard such as `*.vault.azure.net`, and the certificate must then list that same wildcard. Repeat the option for each name. The [certificates design](design/certificates.md#host-certificates) lists the checks a host certificate must pass.
-- Otherwise, a certificate from the installation root. When a listener speaks HTTPS, the command creates the root if it doesn't exist, as [Manage the installation root](#manage-the-installation-root) describes. Each time it starts, it issues a new certificate for `localhost`, every name one label below `vault.localhost`, `127.0.0.1`, and `::1`. A client accepts that certificate once it trusts the root, for example through the settings that `azure-double certificate env` prints or the file that `azure-double certificate export` writes.
+- An operator's certificate, when its name is the name the client asks for, or a wildcard that covers that name. A certificate for the exact name wins over a wildcard. `--host-certificate <name>=<certificate>,<key>` supplies one from a PEM certificate file and a PEM key file. The name is a DNS name, including `localhost` and names under it, or a wildcard such as `*.vault.azure.net` or `*.vault.localhost`, and the certificate must then list that same wildcard. The name can't be an IP address, because TLS clients never send one as the server name ([RFC 6066, section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3)). Repeat the option for each name. The [certificates design](design/certificates.md#host-certificates) lists the checks a host certificate must pass.
+- Otherwise, a certificate from the installation root. Each time the command starts, it issues a new certificate for `localhost`, every name one label below `vault.localhost`, `127.0.0.1`, and `::1`. A client accepts that certificate once it trusts the root, for example through the settings that `azure-double certificate env` prints or the file that `azure-double certificate export` writes.
 
-Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Each HTTPS listener presents an operator's certificate only for the hosts of its own services. The sign-in authority also has the host `login.microsoftonline.com`, whatever its origin, so with a certificate for that name, the authority's listener completes a handshake for it on the authority's own port. A client that reaches a listener through another listener's host gets the installation root's certificate instead, and rejects it if it checks the name. A listener with one service serves that service's routes, whatever name the client connects with, such as `localhost`, a name under `vault.localhost`, or an IP address. A listener that several services share chooses the service by name, as [Share a port among HTTPS services](#share-a-port-among-https-services) describes.
+When some name that an HTTPS listener serves has no operator's certificate, the command creates the installation root if it doesn't exist, as [Manage the installation root](#manage-the-installation-root) describes, and every service trusts it. The names an HTTPS listener serves are its origins' hosts, `login.microsoftonline.com` for the sign-in authority, and, when the Key Vault origin isn't a wildcard, each `<vault>.vault.localhost`, which only the installation root's certificate covers. So a Key Vault origin that isn't a wildcard always needs the installation root. When operator certificates cover all the other names, the command neither creates nor reads the installation root, and no service trusts it. The certificate that a listener then presents to a client that connects to an IP address, or that sends no server name, comes from a root that exists only in that process, so no client accepts it. [Serve every listener from your own certificate authority](#serve-every-listener-from-your-own-certificate-authority) shows such a run.
+
+Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Each HTTPS listener presents an operator's certificate only for the hosts of its own services. The sign-in authority also has the host `login.microsoftonline.com`, whatever its origin, so with a certificate for that name, the authority's listener completes a handshake for it on the authority's own port. A client that reaches a listener through another listener's host gets the certificate for `localhost` instead, and rejects it if it checks the name. A listener with one service serves that service's routes, whatever name the client connects with, such as `localhost`, a name under `vault.localhost`, or an IP address. A listener that several services share chooses the service by name, as [Share a port among HTTPS services](#share-a-port-among-https-services) describes.
 
 In this run, the root user starts Azure Double in a Linux container. `login.pem` and `graph.pem` are certificates for `login.microsoftonline.com` and `graph.microsoft.com` that the test run's own root, `run-root.pem`, issued, and `login-key.pem` and `graph-key.pem` hold their keys:
 
@@ -499,7 +501,7 @@ The Microsoft Graph origin https://graph.microsoft.com names a host Azure Double
 --authority-origin and --graph-port both choose port "18443". Run 'azure-double start --help' for usage.
 ```
 
-When the command can't create or read the installation root, or can't load a host certificate, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
+When the command can't create or read the installation root, or can't load a host certificate, it names the problem on standard error before any listener binds, and exits with status `1`. It loads the host certificates first, so a start refused for one leaves the state directory as it was. Here, `graph.pem` doesn't exist in the current directory:
 
 ```console
 # azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
@@ -510,13 +512,13 @@ Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot
 
 Azure Double's own services, such as an emulator that reads the sign-in authority's signing keys to check a token, call HTTPS servers with no trust setting of their own. Every service trusts the same things, and nothing else, not even the system trust store:
 
-- The installation root, which issues the certificates for `localhost` that the listeners present, as [Manage the installation root](#manage-the-installation-root) describes.
+- The installation root, which issues the certificates for `localhost` that the listeners present, as [Manage the installation root](#manage-the-installation-root) describes, when some name that an HTTPS listener serves has no operator's certificate.
 - Each certificate given with `--host-certificate`, for the names it lists. A server that presents exactly that certificate is trusted, whoever issued it, such as a test issuer outside Azure Double that presents the same certificate at `localhost`.
 - Each certificate that follows the first in a `--host-certificate` certificate file. To add a root, put it after the host certificate in that file. Every service then trusts any server certificate that root issued, on any port, including servers outside Azure Double.
 
 A service refuses any other server during the TLS handshake, before it sends a request. Azure Double reads these files and the installation root when `start` runs, so a change, such as `azure-double certificate rotate`, applies at the next start. When every listener serves plain HTTP, Azure Double records nothing to trust, and a service refuses every HTTPS server.
 
-In this run, `graph.pem` holds the certificate for `graph.microsoft.com` and then `run-root.pem`, the test run's root that issued it. Every service now trusts the installation root, the certificate for `graph.microsoft.com`, and every certificate that `run-root.pem` issued:
+In this run, `graph.pem` holds the certificate for `graph.microsoft.com` and then `run-root.pem`, the test run's root that issued it. That certificate covers the only name an HTTPS listener serves, so every service trusts the certificate for `graph.microsoft.com` and every certificate that `run-root.pem` issued, and not the installation root:
 
 ```console
 # cat graph-leaf.pem run-root.pem > graph.pem
@@ -532,11 +534,11 @@ The shared listener presents the certificate for the name in the handshake, as e
 - No service on the listener has the host that the request names.
 - The request names a host other than the one the client named in the handshake, because the certificate that the client accepted might not cover it. A client that connects to an IP address names no host in the handshake ([RFC 6066, section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3)), so on such a connection the request must name an IP address too.
 
-A handshake for a name that no service on the listener has gets the installation root's certificate, even when another listener has an operator's certificate for that name. A client that checks the name rejects it before it sends a request. The [request log](management.md#request-log) records each `421`, with `misdirected` as what answered it. A client that sends `Expect: 100-continue` gets the `421` without sending its body.
+A handshake for a name that no service on the listener has gets the certificate for `localhost`, even when another listener has an operator's certificate for that name. A client that checks the name rejects it before it sends a request. When operator certificates cover every name, that certificate comes from a root that exists only in the running process, so a client rejects it for its issuer instead. The [request log](management.md#request-log) records each `421`, with `misdirected` as what answered it. A client that sends `Expect: 100-continue` gets the `421` without sending its body.
 
 To serve the sign-in authority on a shared port, give it an origin on that port, such as `https://login.microsoftonline.com`. The authority also has the host `login.microsoftonline.com` when its origin names another host, so on its own port, a request for `login.microsoftonline.com` reaches the authority, and an authority at `https://localhost:18443` answers `login.microsoftonline.com` on port 18443. No other listener presents the certificate for `login.microsoftonline.com`.
 
-MSAL.NET needs the authority on port 443 even when the authority has another origin. MSAL.NET 4.90.1 and later versions, such as 4.93.0, send the instance discovery request for an authority whose host isn't a Microsoft cloud's, such as `localhost`, to `https://login.microsoftonline.com/common/discovery/instance` on port 443, whatever the authority's port. For an authority at `login.microsoftonline.com`, they send it to the authority's own port ([`NetworkMetadataProvider.cs`, 4.90.1](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/2e5ecc708f00ff3db93d823cf3d802cba945090f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs#L117-L127)). So for an application that uses MSAL.NET, serve the authority at `https://login.microsoftonline.com` on the port that Microsoft Graph and Key Vault share. With the authority at `https://localhost:18443`, the request goes to port 443, where the authority isn't. The listener there, whether Microsoft Graph has it alone or shares it with Key Vault, presents the installation root's certificate for `login.microsoftonline.com`, so MSAL.NET refuses the connection.
+MSAL.NET needs the authority on port 443 even when the authority has another origin. MSAL.NET 4.90.1 and later versions, such as 4.93.0, send the instance discovery request for an authority whose host isn't a Microsoft cloud's, such as `localhost`, to `https://login.microsoftonline.com/common/discovery/instance` on port 443, whatever the authority's port. For an authority at `login.microsoftonline.com`, they send it to the authority's own port ([`NetworkMetadataProvider.cs`, 4.90.1](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/2e5ecc708f00ff3db93d823cf3d802cba945090f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs#L117-L127)). So for an application that uses MSAL.NET, serve the authority at `https://login.microsoftonline.com` on the port that Microsoft Graph and Key Vault share. With the authority at `https://localhost:18443`, the request goes to port 443, where the authority isn't. The listener there, whether Microsoft Graph has it alone or shares it with Key Vault, presents the certificate for `localhost` to a client that asks for `login.microsoftonline.com`, so MSAL.NET refuses the connection.
 
 In this run, `vault.pem` is a certificate for `*.vault.azure.net` that `run-root.pem` issued, and `vault-key.pem` holds its key. The other files are the ones from the previous run. Azure Double serves the sign-in authority, Microsoft Graph, and every vault on port 443:
 
@@ -558,7 +560,7 @@ To use the Azure CLI with Azure Double, register it as a cloud and select it:
 Press Ctrl+C to stop.
 ```
 
-From another shell, each name reaches its own service. This build has no providers for these services, so each one answers `501`. A request whose `Host` header names a vault, on a connection that the client made for `graph.microsoft.com`, gets `421`. So does a request for `localhost`, which no service on the listener has. No certificate covers a name two labels below `vault.azure.net`, so curl refuses the installation root's certificate and exits with status `60`:
+From another shell, each name reaches its own service. This build has no providers for these services, so each one answers `501`. A request whose `Host` header names a vault, on a connection that the client made for `graph.microsoft.com`, gets `421`. Operator certificates cover every name these listeners serve, so the command neither creates nor trusts the installation root. No certificate covers `localhost` or a name two labels below `vault.azure.net`, so for those names the listener presents a certificate from a root that exists only in the running process, and curl refuses it and exits with status `60`:
 
 ```console
 # curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve login.microsoftonline.com:443:127.0.0.1 'https://login.microsoftonline.com/common/discovery/instance?api-version=1.1'
@@ -568,9 +570,6 @@ From another shell, each name reaches its own service. This build has no provide
 # curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve contoso.vault.azure.net:443:127.0.0.1 https://contoso.vault.azure.net/secrets
 501
 # curl -sS -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 -H 'Host: contoso.vault.azure.net' https://graph.microsoft.com/secrets
-Misdirected request.
-421
-# curl -sS -w '%{http_code}\n' --cacert root.pem --resolve localhost:443:127.0.0.1 https://localhost/
 Misdirected request.
 421
 # curl -sS -o /dev/null --cacert run-root.pem --resolve a.b.vault.azure.net:443:127.0.0.1 https://a.b.vault.azure.net/
@@ -586,6 +585,51 @@ With `--output json`, the `hosts` array gives each service on the shared port it
 
 ```json
 {"endpoints":{"authority":"https://login.microsoftonline.com/","graph":"https://graph.microsoft.com/","keyVault":"https://*.vault.azure.net/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"login.microsoftonline.com","port":443,"scheme":"https","service":"authority"},{"bind":["127.0.0.1"],"host":"graph.microsoft.com","port":443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"*.vault.azure.net","port":443,"scheme":"https","service":"keyVault"}],"ready":true}
+```
+
+#### Serve every listener from your own certificate authority
+
+A user running several local emulators can give them all certificates from one certificate authority, so a client trusts that one root for every emulator. Azure Double takes such a certificate and its key for every HTTPS listener, as other servers take a default certificate path and key path. When the certificates cover every name the listeners serve, Azure Double neither creates nor trusts its installation root, so the run leaves nothing in the state directory.
+
+In this run, `chain.pem` holds a certificate for `localhost`, `*.vault.localhost`, and `login.microsoftonline.com`, followed by `ca.pem`, the root that issued it, and `key.pem` holds its key. The sign-in authority serves `login.microsoftonline.com` on its own port too, so the certificate names it:
+
+```console
+$ azure-double start --resource-manager-origin https://localhost:17401 --authority-origin https://localhost:17402 --graph-origin https://localhost:17403 --key-vault-origin 'https://*.vault.localhost:17404' --host-certificate localhost=chain.pem,key.pem --host-certificate '*.vault.localhost=chain.pem,key.pem' --host-certificate login.microsoftonline.com=chain.pem,key.pem
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   https://localhost:17401/
+  Sign-in authority  https://localhost:17402/
+  Microsoft Graph    https://localhost:17403/
+  Key Vault          https://*.vault.localhost:17404/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:17401/ --endpoint-active-directory https://localhost:17402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:17403/ --suffix-keyvault-dns .vault.localhost:17404 --skip-endpoint-discovery
+  az cloud set --name AzureDouble
+
+Press Ctrl+C to stop.
+```
+
+From another shell, curl trusts only `ca.pem` and reaches every listener. The authority answers its discovery document, Microsoft Graph asks for a token, and the other services, which have no provider in this build, answer `501`:
+
+```console
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert ca.pem 'https://localhost:17401/subscriptions?api-version=2022-12-01'
+501
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert ca.pem https://localhost:17402/common/v2.0/.well-known/openid-configuration
+200
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert ca.pem https://localhost:17403/v1.0/me
+401
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert ca.pem --resolve contoso.vault.localhost:17404:127.0.0.1 'https://contoso.vault.localhost:17404/secrets?api-version=7.5'
+501
+```
+
+On Windows, curl that uses Schannel checks revocation, so add `--ssl-no-revoke` when the root publishes no revocation list. A client that connects to an IP address, such as `https://127.0.0.1:17403`, sends no server name, so it gets a certificate from a root that exists only in the running process, and refuses it. `--host-certificate` can't name an IP address.
+
+In a container, mount the files and give the same options, as the Microsoft Graph acceptance suite does in `tests/acceptance/graph/suite.toml`. To reach the listeners from the host, publish their ports and make them bind every address in the container with `--bind 0.0.0.0`, as [Choose the addresses that listeners bind](#choose-the-addresses-that-listeners-bind) describes. Clients on the host then use the same `https://localhost:<port>` origins and the same `ca.pem`:
+
+```console
+$ podman run -d --name azure-double -p 17401-17404:17401-17404 -v ./certs:/certs:ro <image> azure-double start --bind 0.0.0.0 --resource-manager-origin https://localhost:17401 --authority-origin https://localhost:17402 --graph-origin https://localhost:17403 --key-vault-origin 'https://*.vault.localhost:17404' --host-certificate localhost=/certs/chain.pem,/certs/key.pem --host-certificate '*.vault.localhost=/certs/chain.pem,/certs/key.pem' --host-certificate login.microsoftonline.com=/certs/chain.pem,/certs/key.pem
 ```
 
 ### Choose the addresses that listeners bind

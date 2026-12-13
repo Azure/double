@@ -15,12 +15,6 @@ pub enum HostCertificateError {
         /// The name as given.
         name: String,
     },
-    /// The installation root's constraints cover the name, and only the installation root certifies
-    /// those names.
-    LocalName {
-        /// The name as given.
-        name: String,
-    },
     /// A file could not be read or does not hold valid PEM.
     Unreadable {
         /// The host name.
@@ -91,10 +85,6 @@ impl fmt::Display for HostCertificateError {
             Self::NotADnsName { name } => {
                 write!(f, "host certificate for {name}: the name is not a DNS name")
             }
-            Self::LocalName { name } => write!(
-                f,
-                "host certificate for {name}: only the installation root certifies local names"
-            ),
             Self::Unreadable { name, path, source } => write!(
                 f,
                 "host certificate for {name}: cannot read {}: {source}",

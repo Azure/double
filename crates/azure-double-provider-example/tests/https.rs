@@ -289,6 +289,165 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     assert_eq!(body, host.as_bytes());
 }
 
+/// An operator who runs several emulators on `localhost` gives Azure Double one certificate from
+/// their own certificate authority, for `localhost`, every vault under `vault.localhost`, and
+/// `login.microsoftonline.com`, the sign-in authority's other name. Each HTTPS listener presents
+/// it, a client that trusts only that authority reaches each one, and since every name has the
+/// operator's certificate, Azure Double creates no installation root.
+#[test]
+fn an_operator_certificate_for_localhost_serves_every_listener_without_the_installation_root() {
+    let state = Scratch::new("operator-localhost");
+    let operator = OperatorAuthority::new();
+    let (certificate, key) =
+        operator.issue(&state, &["localhost", "*.vault.localhost", LOGIN], true);
+    let files = |name: &str| format!("{name}={},{}", certificate.display(), key.display());
+    let server = Server::start(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-origin",
+            "https://localhost:0",
+            "--key-vault-origin",
+            "https://*.vault.localhost:0",
+            "--host-certificate",
+            &files("localhost"),
+            "--host-certificate",
+            &files("*.vault.localhost"),
+            "--host-certificate",
+            &files(LOGIN),
+            "--output",
+            "json",
+        ],
+    );
+    let endpoints = &server.ready["endpoints"];
+    let trusts_operator = client(&[operator.certificate()]);
+
+    for (endpoint, path) in [
+        ("resourceManager", "/example/v1.0/origins"),
+        ("authority", "/example/v1.0/authority/host"),
+        ("graph", "/example/v1.0/graph/host"),
+    ] {
+        let port = https_port(&endpoints[endpoint], "localhost");
+        let host = format!("localhost:{port}");
+        let (status, head, _) = https_request(&trusts_operator, port, "localhost", &host, path)
+            .unwrap_or_else(|error| panic!("{endpoint}: {error}"));
+        assert_eq!(status, 200, "{endpoint}: {head}");
+    }
+
+    let authority = https_port(&endpoints["authority"], "localhost");
+    let host = format!("{LOGIN}:{authority}");
+    let (status, head, _) = https_request(
+        &trusts_operator,
+        authority,
+        LOGIN,
+        &host,
+        "/example/v1.0/authority/host",
+    )
+    .expect("the authority listener answers for login.microsoftonline.com");
+    assert_eq!(status, 200, "{head}");
+
+    let key_vault = https_port(&endpoints["keyVault"], "*.vault.localhost");
+    let name = "contoso.vault.localhost";
+    let host = format!("{name}:{key_vault}");
+    let (status, head, _) = https_request(
+        &trusts_operator,
+        key_vault,
+        name,
+        &host,
+        "/example/v1.0/host",
+    )
+    .expect("the Key Vault listener answers for a vault");
+    assert_eq!(status, 200, "{head}");
+
+    let root = state
+        .path()
+        .join("azure-double")
+        .join("installation-root.pem");
+    assert!(!root.exists(), "{} exists", root.display());
+}
+
+/// A Key Vault origin that isn't a wildcard serves each vault at `<vault>.vault.localhost` too,
+/// which only the installation root's leaf certifies, so an operator's certificate for every
+/// origin's own host still leaves `start` creating the installation root.
+#[test]
+fn a_key_vault_origin_that_isnt_a_wildcard_still_needs_the_installation_root() {
+    let state = Scratch::new("operator-localhost-vaults");
+    let operator = OperatorAuthority::new();
+    let (certificate, key) = operator.issue(&state, &["localhost"], true);
+    let host_certificate = format!("localhost={},{}", certificate.display(), key.display());
+    let server = Server::start(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-origin",
+            "https://localhost:0",
+            "--host-certificate",
+            &host_certificate,
+            "--output",
+            "json",
+        ],
+    );
+    assert_eq!(server.ready["ready"], true, "{}", server.ready);
+    let root = state
+        .path()
+        .join("azure-double")
+        .join("installation-root.pem");
+    assert!(root.is_file(), "{} doesn't exist", root.display());
+}
+
+/// Two host certificates for the same name, here `localhost` and `LocalHost`, are refused before
+/// `start` reads or creates the installation root, which this Key Vault origin needs, so
+/// the refused start leaves no root behind, on every system.
+#[test]
+fn a_name_given_twice_is_refused_before_the_root_is_created() {
+    let state = Scratch::new("operator-duplicate");
+    let operator = OperatorAuthority::new();
+    let (certificate, key) = operator.issue(&state, &["localhost"], true);
+    let files = |name: &str| format!("{name}={},{}", certificate.display(), key.display());
+    let output = Command::new(BIN)
+        .env("XDG_STATE_HOME", state.path())
+        .args([
+            "start",
+            "--portal-port",
+            "0",
+            "--key-vault-origin",
+            "https://localhost:0",
+            "--host-certificate",
+            &files("localhost"),
+            "--host-certificate",
+            &files("LocalHost"),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(
+        stderr,
+        "Azure Double can't serve HTTPS: host certificate for localhost: the name is given more \
+         than once\n"
+    );
+    let root = state
+        .path()
+        .join("azure-double")
+        .join("installation-root.pem");
+    assert!(!root.exists(), "{} exists", root.display());
+}
+
 /// A client that connects and never sends a `ClientHello` doesn't hold up another client, and the
 /// server closes its connection once the 10-second handshake limit passes. The checks use read
 /// timeouts: the connection is still open 9 seconds after it was made, and closed by 16 seconds.
