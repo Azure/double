@@ -1,8 +1,10 @@
-//! The monitor's management operations: `azure-double monitor list` and `monitor show`.
+//! The monitor's management operations: `azure-double monitor list`, `monitor show`, and
+//! `monitor activity-log list`.
 //!
-//! Both read. The monitor changes only when the server tells it about a request, so there is no
-//! operation that writes. Each reply carries only what the monitor keeps: a request's sequence,
-//! service time, listener, method, path, and how it ended.
+//! All three read. The monitor changes only when the server tells it about a request, so there is
+//! no operation that writes. Each reply carries only what the monitor keeps: a request's
+//! sequence, service time, listener, method, path, and how it ended, or an Activity Log event
+//! built from those.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,12 +17,14 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::Monitor;
+use crate::activity_log::ActivityFilter;
 use crate::entry::Entry;
 use crate::filter::{DEFAULT_PAGE_SIZE, Filter, Page, StatusClass};
 use crate::instant::instant;
 
 const LIST: &str = "monitor-list";
 const SHOW: &str = "monitor-show";
+const ACTIVITY_LOG: &str = "monitor-activity-log-list";
 
 /// 1601-01-01T00:00:00Z in nanoseconds from the Unix epoch: the earliest time every platform's
 /// `SystemTime` holds.
@@ -76,7 +80,7 @@ const AFTER: Field = Field {
     name: "after",
     kind: Kind::Integer,
     required: false,
-    summary: "Only results for requests after the one with this sequence. To read the next page, pass the sequence of the last request you read. Start with 0.",
+    summary: "Only results for requests after the one with this sequence. To read the next page, pass the sequence of the last request you read, which an Activity Log event shows as properties.requestSequence. Start with 0.",
 };
 
 const LIMIT: Field = Field {
@@ -91,6 +95,20 @@ const SEQUENCE: Field = Field {
     kind: Kind::Text,
     required: true,
     summary: "The request's sequence, as monitor list shows it.",
+};
+
+const SUBSCRIPTION_ID: Field = Field {
+    name: "subscriptionId",
+    kind: Kind::Text,
+    required: false,
+    summary: "Only events in this subscription, ignoring the case of letters.",
+};
+
+const RESOURCE_GROUP_NAME: Field = Field {
+    name: "resourceGroupName",
+    kind: Kind::Text,
+    required: false,
+    summary: "Only events in this resource group, ignoring the case of letters.",
 };
 
 const REQUEST: &[Field] = &[
@@ -156,6 +174,123 @@ const REQUEST: &[Field] = &[
     },
 ];
 
+const EVENT: &[Field] = &[
+    Field {
+        name: "eventTimestamp",
+        kind: Kind::Text,
+        required: true,
+        summary: "When the write ended, in UTC to a tenth of a microsecond.",
+    },
+    Field {
+        name: "level",
+        kind: Kind::Text,
+        required: true,
+        summary: "Informational for a write that succeeded, or Error for one that failed.",
+    },
+    Field {
+        name: "resourceId",
+        kind: Kind::Text,
+        required: true,
+        summary: "The ID of the resource the write named.",
+    },
+    Field {
+        name: "subscriptionId",
+        kind: Kind::Text,
+        required: true,
+        summary: "The subscription the resource is in.",
+    },
+    Field {
+        name: "resourceGroupName",
+        kind: Kind::Text,
+        required: false,
+        summary: "The resource group the resource is in, left out for a resource that has none.",
+    },
+    Field {
+        name: "correlationId",
+        kind: Kind::Text,
+        required: true,
+        summary: "The x-ms-correlation-request-id the response carried when it was a GUID, or a GUID that the monitor builds from the request's sequence.",
+    },
+    Field {
+        name: "eventDataId",
+        kind: Kind::Text,
+        required: true,
+        summary: "The event's ID, which is unique to the event.",
+    },
+    Field {
+        name: "id",
+        kind: Kind::Text,
+        required: true,
+        summary: "The event's full ID: its resource ID, its event ID, and its time in ticks.",
+    },
+    Field {
+        name: "operationId",
+        kind: Kind::Text,
+        required: true,
+        summary: "The ID of the operation the event belongs to, which equals its correlation ID.",
+    },
+    Field {
+        name: "submissionTimestamp",
+        kind: Kind::Text,
+        required: true,
+        summary: "When the event was recorded, which is the time the write ended.",
+    },
+    Field {
+        name: "operationName",
+        kind: Kind::Document,
+        required: true,
+        summary: "The operation, such as Microsoft.Storage/storageAccounts/write, as a value and a localizedValue.",
+    },
+    Field {
+        name: "status",
+        kind: Kind::Document,
+        required: true,
+        summary: "Succeeded or Failed, as a value and a localizedValue.",
+    },
+    Field {
+        name: "subStatus",
+        kind: Kind::Document,
+        required: true,
+        summary: "The reason phrase of the HTTP status, as a value and a localizedValue.",
+    },
+    Field {
+        name: "eventName",
+        kind: Kind::Document,
+        required: true,
+        summary: "The kind of event, always EndRequest, as a value and a localizedValue.",
+    },
+    Field {
+        name: "category",
+        kind: Kind::Document,
+        required: true,
+        summary: "The category of the event, always Administrative, as a value and a localizedValue.",
+    },
+    Field {
+        name: "resourceProviderName",
+        kind: Kind::Document,
+        required: true,
+        summary: "The resource provider, such as Microsoft.Storage, as a value and a localizedValue.",
+    },
+    Field {
+        name: "resourceType",
+        kind: Kind::Document,
+        required: true,
+        summary: "The resource type, such as Microsoft.Storage/storageAccounts, as a value and a localizedValue.",
+    },
+    Field {
+        name: "httpRequest",
+        kind: Kind::Document,
+        required: true,
+        summary: "The write's HTTP request, which holds only its method.",
+    },
+    Field {
+        name: "properties",
+        kind: Kind::Document,
+        required: true,
+        summary: "The HTTP status as a reason phrase in statusCode, and the request's sequence in requestSequence.",
+    },
+];
+
 /// The operations the monitor declares.
 pub(crate) fn operations() -> Vec<Operation> {
     vec![
@@ -188,6 +323,23 @@ pub(crate) fn operations() -> Vec<Operation> {
             input: &[SEQUENCE],
             output: Output::Item(REQUEST),
         },
+        Operation {
+            id: ACTIVITY_LOG,
+            summary: "List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.",
+            noun: "monitor activity-log",
+            verb: "list",
+            method: Method::GET,
+            path: "/monitor/activity-log",
+            input: &[
+                SUBSCRIPTION_ID,
+                RESOURCE_GROUP_NAME,
+                SINCE,
+                UNTIL,
+                AFTER,
+                LIMIT,
+            ],
+            output: Output::List(EVENT),
+        },
     ]
 }
 
@@ -197,6 +349,7 @@ impl Monitor {
         match call.operation {
             LIST => self.list_requests(call),
             SHOW => self.show_request(call),
+            ACTIVITY_LOG => self.list_events(call),
             other => Err(ManagementError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "ProviderError",
@@ -244,6 +397,26 @@ impl Monitor {
             ))
         })?;
         Ok(Reply::Item(record(entry_fields(&entry))))
+    }
+
+    fn list_events(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        let filter = ActivityFilter {
+            subscription_id: call.text(SUBSCRIPTION_ID.name).map(str::to_owned),
+            resource_group: call.text(RESOURCE_GROUP_NAME.name).map(str::to_owned),
+            since: time(call, &SINCE)?,
+            until: time(call, &UNTIL)?,
+        };
+        let listing = self.activity_log(&filter, page(call)?);
+        Ok(Reply::List(
+            listing
+                .events
+                .into_iter()
+                .filter_map(|event| match event {
+                    Value::Object(fields) => Some(record(fields)),
+                    _ => None,
+                })
+                .collect(),
+        ))
     }
 }
 

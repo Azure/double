@@ -1,9 +1,9 @@
-//! The monitor's management operations: the request view, read with `azure-double monitor list`
-//! and `monitor show`.
+//! The monitor's management operations: the request view and the Activity Log, read with
+//! `azure-double monitor list`, `monitor show`, and `monitor activity-log list`.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use azure_double_monitor::{Monitor, Outcome};
+use azure_double_monitor::{ActivityFilter, Monitor, Outcome, Page};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Host, Manage, ManagementError, Operation, Origins, Output, Provider, Reply,
@@ -15,6 +15,7 @@ mod watched;
 
 use watched::{Exchange, Watched};
 
+const SUBSCRIPTION: &str = "00000000-0000-0000-0000-000000000001";
 const GROUP: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
 
 /// 2030-01-02T03:04:05Z plus `seconds`.
@@ -135,6 +136,14 @@ fn list(monitor: &Monitor, input: &Value) -> Vec<Map<String, Value>> {
     rows(run(monitor, "azure-double monitor list", input))
 }
 
+fn activity(monitor: &Monitor, input: &Value) -> Vec<Map<String, Value>> {
+    rows(run(
+        monitor,
+        "azure-double monitor activity-log list",
+        input,
+    ))
+}
+
 fn show(monitor: &Monitor, sequence: &str) -> Result<Reply, ManagementError> {
     run(
         monitor,
@@ -148,6 +157,13 @@ fn sequences(rows: &[Map<String, Value>]) -> Vec<u64> {
         .map(|row| {
             row.get("sequence")
                 .and_then(Value::as_u64)
+                .or_else(|| {
+                    row.get("properties")?
+                        .get("requestSequence")?
+                        .as_str()?
+                        .parse()
+                        .ok()
+                })
                 .expect("a row names its sequence")
         })
         .collect()
@@ -168,7 +184,7 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 #[test]
-fn the_monitor_declares_two_read_only_commands() {
+fn the_monitor_declares_three_read_only_commands() {
     let monitor = Watched::new();
 
     let mut commands: Vec<(String, String, String)> = monitor
@@ -188,6 +204,11 @@ fn the_monitor_declares_two_read_only_commands() {
     assert_eq!(
         commands,
         [
+            (
+                "azure-double monitor activity-log list",
+                "GET",
+                "/monitor/activity-log"
+            ),
             ("azure-double monitor list", "GET", "/monitor/requests"),
             (
                 "azure-double monitor show",
@@ -269,6 +290,10 @@ fn an_empty_monitor_lists_nothing() {
     let monitor = Watched::new();
 
     assert_eq!(list(&monitor, &json!({})), Vec::<Map<String, Value>>::new());
+    assert_eq!(
+        activity(&monitor, &json!({})),
+        Vec::<Map<String, Value>>::new()
+    );
 }
 
 #[test]
@@ -440,6 +465,130 @@ fn show_refuses_a_request_the_monitor_does_not_have_and_a_sequence_that_is_not_o
     }
 }
 
+#[test]
+fn the_activity_log_lists_the_writes_as_events_the_rust_api_returns() {
+    let monitor = observed();
+
+    let events = activity(&monitor, &json!({}));
+
+    assert_eq!(sequences(&events), vec![1, 5]);
+    let from_api: Vec<Value> = monitor
+        .activity_log(&ActivityFilter::default(), Page::default())
+        .events;
+    assert_eq!(
+        events
+            .iter()
+            .cloned()
+            .map(Value::Object)
+            .collect::<Vec<_>>(),
+        from_api
+    );
+    assert_eq!(events[0]["status"]["value"], "Succeeded");
+    assert_eq!(
+        events[0]["operationName"]["value"],
+        "Microsoft.Resources/subscriptions/resourceGroups/write"
+    );
+    assert_eq!(
+        events[0]["correlationId"],
+        "11111111-1111-4111-8111-111111111111"
+    );
+    assert_eq!(events[1]["status"]["value"], "Failed");
+    assert_eq!(events[1]["level"], "Error");
+    assert_eq!(events[1]["resourceGroupName"], "rg1");
+}
+
+#[test]
+fn each_activity_log_input_narrows_the_events() {
+    let monitor = Watched::new();
+    let other = "/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/rg2/providers/Microsoft.Storage/storageAccounts/b";
+    let first = format!("{GROUP}/providers/Microsoft.Storage/storageAccounts/a");
+    observe(
+        &monitor,
+        Host::ResourceManager,
+        "PUT",
+        &first,
+        status(200),
+        0,
+        None,
+    );
+    observe(
+        &monitor,
+        Host::ResourceManager,
+        "PUT",
+        other,
+        status(200),
+        10,
+        None,
+    );
+    observe(
+        &monitor,
+        Host::ResourceManager,
+        "GET",
+        &first,
+        status(200),
+        15,
+        None,
+    );
+    observe(
+        &monitor,
+        Host::ResourceManager,
+        "DELETE",
+        &first,
+        status(200),
+        20,
+        None,
+    );
+    let events = |input: Value| sequences(&activity(&monitor, &input));
+
+    assert_eq!(events(json!({})), vec![1, 2, 4]);
+    assert_eq!(
+        events(json!({ "subscriptionId": SUBSCRIPTION })),
+        vec![1, 4]
+    );
+    assert_eq!(
+        events(json!({ "subscriptionId": "00000000-0000-0000-0000-000000000002" })),
+        vec![2]
+    );
+    assert_eq!(events(json!({ "resourceGroupName": "RG1" })), vec![1, 4]);
+    assert_eq!(events(json!({ "resourceGroupName": "rg2" })), vec![2]);
+    assert_eq!(
+        events(json!({ "since": "2030-01-02T03:04:15Z" })),
+        vec![2, 4]
+    );
+    assert_eq!(
+        events(json!({ "until": "2030-01-02T03:04:15Z" })),
+        vec![1, 2]
+    );
+    assert_eq!(events(json!({ "after": 1, "limit": 1 })), vec![2]);
+    assert_eq!(events(json!({ "after": 2 })), vec![4]);
+    assert_eq!(
+        events(json!({ "subscriptionId": SUBSCRIPTION, "resourceGroupName": "rg2" })),
+        Vec::<u64>::new()
+    );
+}
+
+#[test]
+fn an_activity_log_input_the_monitor_cannot_read_is_refused_and_names_the_input() {
+    let monitor = observed();
+    let cases = [
+        ("since", json!({ "since": "yesterday" })),
+        ("until", json!({ "until": "soon" })),
+        ("after", json!({ "after": -1 })),
+        ("limit", json!({ "limit": 0 })),
+    ];
+
+    for (named, input) in cases {
+        let error = refused(run(
+            &monitor,
+            "azure-double monitor activity-log list",
+            &input,
+        ));
+        assert_eq!(error.status, StatusCode::BAD_REQUEST, "{input}");
+        assert_eq!(error.code, "InvalidInput", "{input}");
+        assert!(error.message.contains(named), "{input}: {}", error.message);
+    }
+}
+
 /// The service clock of a Linux host reads to the nanosecond, and the monitor prints a time to
 /// 100 nanoseconds. A time the monitor printed must still select the request it belongs to, both
 /// as the start and as the end of a range.
@@ -465,6 +614,17 @@ fn a_time_the_monitor_printed_selects_the_request_it_belongs_to() {
     assert_eq!(
         sequences(&list(&monitor, &json!({ "since": time, "until": time }))),
         vec![1]
+    );
+
+    let events = activity(&monitor, &json!({}));
+    assert_eq!(events[0]["eventTimestamp"], "2030-01-02T03:04:15.1234567Z");
+    let time = events[0]["eventTimestamp"].clone();
+    assert_eq!(
+        sequences(&activity(
+            &monitor,
+            &json!({ "since": time, "until": time })
+        )),
+        vec![2]
     );
 }
 
@@ -526,7 +686,10 @@ fn a_list_row_shows_what_answered_the_request_and_how_long_it_took_but_not_for_a
 fn a_reply_carries_the_fields_its_operation_declares() {
     let monitor = observed();
     let mut replies = Vec::new();
-    for command in ["azure-double monitor list"] {
+    for command in [
+        "azure-double monitor list",
+        "azure-double monitor activity-log list",
+    ] {
         let operation = operation(&monitor, command);
         for row in rows(run(&monitor, command, &json!({}))) {
             replies.push((operation.clone(), row));
@@ -540,7 +703,7 @@ fn a_reply_carries_the_fields_its_operation_declares() {
         operation(&monitor, "azure-double monitor show"),
         record.fields,
     ));
-    assert_eq!(replies.len(), 5 + 1);
+    assert_eq!(replies.len(), 5 + 2 + 1);
 
     for (operation, row) in replies {
         let (Output::List(fields) | Output::Item(fields)) = operation.output else {
