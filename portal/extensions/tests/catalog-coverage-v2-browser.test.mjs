@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
-import { SCHEMES, WAIT, axeViolations, contrastOf, launch, openPortal } from "./harness.mjs";
+import { SCHEMES, WAIT, accessibleNodes, axeViolations, contrastOf, focusRingOf, launch, openPortal } from "./harness.mjs";
 import { ALPHA, DESCRIPTOR, catalogRoutes } from "./catalog-samples.mjs";
 import { installed } from "./samples.mjs";
 
@@ -62,7 +62,7 @@ describe("grouping and the three columns", () => {
   test("the surface and the plane stay as a small tag on the row, as metadata", async (t) => {
     const { page } = await openCoverage(t);
     assert.equal((await row(page, "SetSecret").locator("th .cat2-tag").innerText()).trim(), "Data plane");
-    assert.equal((await row(page, "soft-delete-retention").locator("th .cat2-tag").innerText()).trim(), "Capabilities · Cross-cutting");
+    assert.equal((await row(page, "soft-delete-retention").locator("th .cat2-tag").innerText()).trim(), "Capabilities · Data plane");
   });
 
   test("a group with nothing says why", async (t) => {
@@ -328,4 +328,116 @@ describe("keyboard and accessibility", () => {
       assert.ok(await contrastOf(page.locator(".cat2-icon[data-icon='none'] .cat2-icon-label").first()) >= 4.5, `none in ${scheme}`);
     });
   }
+});
+
+// What a keyboard and the accessibility tree give a person, as far as a machine can check. The
+// reading order of a screen reader and Windows high contrast themselves still need a person.
+describe("keyboard order, the accessibility tree and forced colors", () => {
+  const stopsOf = async (page) => {
+    const stops = [];
+    let inside = false;
+    for (let step = 0; step < 150; step += 1) {
+      await page.keyboard.press("Tab");
+      const stop = await page.evaluate(() => {
+        const element = document.activeElement;
+        const root = document.querySelector(".cat-service");
+        const order = [...root.querySelectorAll("a[href], select, summary, button, [tabindex]")].filter((item) => item.getAttribute("tabindex") !== "-1" && item.getClientRects().length > 0 && !item.closest("details:not([open]) > :not(summary)"));
+        const index = order.indexOf(element);
+        return {
+          inside: index >= 0, index, tag: element.tagName.toLowerCase(), positive: Number(element.getAttribute("tabindex") ?? 0) > 0,
+          name: element.getAttribute("aria-label") ?? element.textContent.trim().replace(/\s+/g, " "), total: order.length,
+          scrolled: (() => { const box = element.getBoundingClientRect(); return box.width > 0 && box.height > 0; })(),
+        };
+      });
+      if (stop.inside) { inside = true; stop.ring = (await focusRingOf(page)).lowest; stops.push(stop); } else if (inside) break;
+    }
+    return stops;
+  };
+
+  const enforcedRecord = () => {
+    const record = fixture();
+    record.rows[5].enforcement = [{ plane: "control", scope: "/", state: "enforced", evidence: "https://example.test/evidence/control" }, { plane: "data", scope: "/", state: "enforced", evidence: "https://example.test/evidence/data" }];
+    return record;
+  };
+
+  test("tab visits every control of the catalog once, in the order they are drawn, each named, visible and with a focus ring", async (t) => {
+    const { page } = await openCoverage(t);
+    const stops = await stopsOf(page);
+    assert.ok(stops.length >= 12, `only ${stops.length} stops`);
+    assert.equal(stops.length, stops[0].total, "tab skipped a control or visited one twice");
+    assert.deepEqual(stops.map((stop) => stop.index), stops.map((_, index) => index), "tab order differs from the drawn order");
+    for (const stop of stops) {
+      assert.equal(stop.positive, false, `${stop.name} sets a positive tabindex`);
+      assert.ok(stop.name.length > 0 && stop.scrolled, `a stop has no name or no size: ${JSON.stringify(stop)}`);
+      assert.ok(stop.ring >= 3, `${stop.name} shows a focus ring of ${stop.ring} to 1`);
+    }
+  });
+
+  test("the role row's icons are tab stops in the order source, built, verified, each with a visible focus ring, and Enter opens and focuses its details", async (t) => {
+    const { page } = await openCoverage(t);
+    const stops = await stopsOf(page);
+    const names = stops.map((stop) => stop.name);
+    const at = (pattern) => names.findIndex((name) => pattern.test(name));
+    const [source, built, verified] = [at(/^Source for Example Secrets Reader/), at(/^Partial\. Built for Example Secrets Reader/), at(/^Partial\. Verified evidence for Example Secrets Reader/)];
+    assert.ok(source >= 0 && built === source + 1 && verified === built + 1, `${source} ${built} ${verified}`);
+    for (const index of [source, built, verified]) assert.ok(stops[index].ring >= 3, `${names[index]}: ring ${stops[index].ring}`);
+    await row(page, "00000000-0000-0000-0000-00000000a001").locator("td.cat2-built a.cat2-icon").click();
+    assert.match(await page.evaluate(() => document.activeElement.closest("details")?.id ?? document.activeElement.id), /role-a001$/);
+  });
+
+  test("the accessibility tree names every icon and gives the enforcement labels as text", async (t) => {
+    const { page, context } = await openCoverage(t);
+    await page.locator("details[id$='role-a001'] summary").click();
+    const listed = await accessibleNodes(page, context);
+    assert.ok(listed.some((line) => line === "StaticText: Listed, not enforced"), "no 'Listed, not enforced' in the tree");
+    const links = listed.filter((line) => line.startsWith("link: ") && /(Built|Verified)/.test(line));
+    assert.ok(links.length >= 6, String(links.length));
+    for (const line of links) assert.match(line, /^link: (Full|None|Partial)\b/, line);
+    assert.equal(listed.some((line) => /^(link|button|combobox|StaticText): ?$/.test(line)), false, "an unnamed control or text node is exposed");
+
+    const full = await openCoverage(t, { record: enforcedRecord() });
+    await full.page.locator("details[id$='role-a001'] summary").click();
+    const names = await accessibleNodes(full.page, full.context);
+    assert.ok(names.some((line) => line === "StaticText: Enforced"), "no 'Enforced' in the tree");
+    assert.equal(names.some((line) => line === "StaticText: Listed, not enforced"), false);
+  });
+
+  test("with forced colors active, each icon keeps its word and its mark, and the three icons paint differently", async (t) => {
+    const { page } = await openCoverage(t, { open: { forcedColors: "active" } });
+    assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), true);
+    const kinds = {};
+    for (const kind of ["full", "none", "partial"]) {
+      const icon = page.locator(`.cat-service tr[data-id] .cat2-icon[data-icon='${kind}']`).first();
+      await icon.waitFor();
+      kinds[kind] = {
+        word: (await icon.locator(".cat2-icon-label").innerText()).trim(),
+        mark: (await icon.locator(".cat2-icon-mark").innerText()).trim(),
+        border: await icon.locator(".cat2-icon-mark").evaluate((mark) => getComputedStyle(mark).borderTopWidth),
+        label: await contrastOf(icon.locator(".cat2-icon-label")),
+        picture: (await icon.screenshot()).toString("base64"),
+      };
+    }
+    assert.deepEqual(Object.values(kinds).map((kind) => kind.word), ["Full", "None", "Partial"]);
+    assert.equal(new Set(Object.values(kinds).map((kind) => kind.mark)).size, 3, "the marks are not three different shapes");
+    assert.equal(new Set(Object.values(kinds).map((kind) => kind.picture)).size, 3, "two icons look the same in forced colors");
+    for (const [kind, value] of Object.entries(kinds)) {
+      assert.notEqual(value.border, "0px", `${kind} mark has no border`);
+      assert.ok(value.label >= 4.5, `${kind} label contrast ${value.label}`);
+    }
+  });
+
+  test("with forced colors active, the role labels, the filters and the links are still shown and axe finds no violation", async (t) => {
+    const { page } = await openCoverage(t, { open: { forcedColors: "active" } });
+    const stops = await stopsOf(page);
+    assert.ok(stops.length >= 12);
+    for (const stop of stops) assert.ok(stop.ring >= 3, `${stop.name}: ring ${stop.ring} in forced colors`);
+    await page.locator("details[id$='role-a001'] summary").click();
+    assert.match(await page.locator("details[id$='role-a001']").innerText(), /Enforcement: Listed, not enforced/);
+    for (const select of await page.locator(".cat2-api, .cat2-sdk").all()) {
+      const box = await select.boundingBox();
+      assert.ok(box && box.width > 40 && box.height > 16);
+      assert.notEqual(await select.evaluate((element) => getComputedStyle(element).borderTopStyle), "none");
+    }
+    assert.deepEqual(await axeViolations(page), []);
+  });
 });

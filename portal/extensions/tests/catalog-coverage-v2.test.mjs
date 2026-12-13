@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { parseCoverage } from "../catalog/generate.mjs";
 import { validateCatalog } from "../catalog/model.js";
+import { CONCERN_KEYS, RETIRED_KEYS } from "../catalog/concern-keys.js";
 import { CONCEPTS, ICONS, LEVELS, domainsOf, readCoverageV2, roleDefinitions, rowView, sdkChoices, selectRows } from "../catalog/coverage-v2.js";
 
 const load = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -310,23 +311,91 @@ describe("a full icon needs two proofs, and a join never earns one", () => {
     assert.match(record.problems.join(" "), /negative control/i);
   });
 
-  test("a shared-service row names the owner's exact row, version and evidence", () => {
-    const record = read((raw) => { raw.rows[0].scope = { disposition: "shared", reason: "The shared identity service supplies this." }; });
-    assert.match(record.problems.join(" "), /owner's exact row/i);
+  test("a shared-service row names the owner's exact row, version and concern", () => {
+    const record = read((raw) => { raw.rows[0].scope = { disposition: "provided-by-shared-service", reason: "The shared identity service supplies this." }; });
+    assert.match(record.problems.join(" "), /owner row/i);
   });
 
-  test("a shared-service join alone cannot earn a full icon", () => {
-    const record = read((raw) => {
-      raw.rows[2].scope = { disposition: "shared", reason: "Supplied by the shared service.", owner: { row: "shared/data/Get", api_version: "7.6", evidence_level: "implemented" } };
-    });
+  test("a shared-service row is clean when its owner row resolves in a shipped record and claims nothing the owner has not shown", () => {
+    const record = readCoverageV2(shared(), { shipped: [owner()] });
+    assert.deepEqual(record.problems, []);
+  });
+});
+
+const OWNER = { provider: "shared-network", row: "shared-network/data/ExampleGet", concern: "shared-platform.network-access", api_version: "7.6" };
+function shared(mutate) {
+  const raw = fixture();
+  raw.rows[4].scope = { disposition: "provided-by-shared-service", reason: "The shared network service supplies this.", owner: OWNER };
+  raw.rows[4].concerns = ["shared-platform.network-access"];
+  delete raw.rows[4].gap;
+  mutate?.(raw);
+  return raw;
+}
+function owner(mutate) {
+  const raw = fixture();
+  raw.provider = "shared-network";
+  raw.rows = [raw.rows[2]];
+  raw.rows[0].service = "shared-network";
+  raw.rows[0].concerns = ["shared-platform.network-access"];
+  raw.rows[0].concept = "Shared platform";
+  raw.rows[0].surface = "data-plane";
+  mutate?.(raw);
+  return raw;
+}
+
+describe("the final format: concern keys, dispositions, surfaces and owners", () => {
+  test("the adopted table has 49 keys across the six concepts, and the retired keys map to current ones", () => {
+    assert.equal(CONCERN_KEYS.size, 49);
+    assert.deepEqual([...new Set([...CONCERN_KEYS.values()].map((key) => key.concept))], ["Service surfaces", "Shared platform", "Geography and resilience", "Ambient conditions", "World outside Azure", "Harness"]);
+    assert.equal(RETIRED_KEYS.size, 6);
+    assert.ok(RETIRED_KEYS.get("shared-platform.identity-access").includes("shared-platform.rbac-assignments"));
+  });
+
+  test("a row names at least one concern key, and one that is missing, unknown or retired is diagnosed", () => {
+    assert.match(read((raw) => { delete raw.rows[0].concerns; }).problems.join(" "), /concern key/i);
+    assert.match(read((raw) => { raw.rows[0].concerns = ["service-surfaces.nothing"]; }).problems.join(" "), /not in the adopted list/i);
+    const retired = read((raw) => { raw.rows[0].concerns = ["shared-platform.identity-access"]; }).problems.join(" ");
+    assert.match(retired, /retired/i);
+    assert.match(retired, /shared-platform\.authentication/);
+  });
+
+  test("the concept comes from the key, and a row under another concept is diagnosed", () => {
+    assert.match(read((raw) => { raw.rows[0].concept = "Harness"; }).problems.join(" "), /concept/i);
+  });
+
+  test("a disposition the key does not allow is diagnosed", () => {
+    const offered = read((raw) => { raw.rows[0].scope = { disposition: "provided-by-shared-service", reason: "x", owner: OWNER }; }).problems.join(" ");
+    assert.match(offered, /does not allow/i);
+    const catalog = read((raw) => { raw.rows[0].concerns = ["harness.catalog"]; raw.rows[0].concept = "Harness"; raw.rows[0].surface = "cross-cutting"; raw.rows[0].scope = { disposition: "not-emulated", reason: "x" }; }).problems.join(" ");
+    assert.match(catalog, /does not allow/i);
+  });
+
+  test("the old name for the shared disposition is refused", () => {
+    assert.match(read((raw) => { raw.rows[0].scope = { disposition: "shared", reason: "x" }; }).skipped.map((item) => item.reason).join(" "), /disposition/i);
+  });
+
+  test("the surface uses the format's names, and one the key does not list is diagnosed", () => {
+    const ok = readCoverageV2(shared((raw) => { raw.rows[4].surface = "side-effects"; }), { shipped: [owner()] });
+    assert.equal(ok.rows[4].surface, "Observable side effect");
+    assert.match(read((raw) => { raw.rows[0].surface = "external-triggers"; }).problems.join(" "), /surface/i);
+  });
+
+  test("an owner that does not resolve in the same build fails, and the row is not accepted", () => {
+    const none = readCoverageV2(shared());
+    assert.match(none.problems.join(" "), /owner row/i);
+    assert.equal(none.status, "rejected");
+    assert.match(readCoverageV2(shared(), { shipped: [owner((raw) => { raw.rows[0].concerns = ["shared-platform.locks"]; })] }).problems.join(" "), /owner row/i);
+  });
+
+  test("a consumer cannot be full while the owner's row is not full at the named version", () => {
+    const weak = owner((raw) => { raw.rows[0].cells[0].verified[0].icon = "partial"; });
+    const record = readCoverageV2(shared((raw) => { raw.rows[4].cells = [{ api_version: null, built: { icon: "full", level: "implemented" }, verified: [] }]; }), { shipped: [weak] });
     assert.match(record.problems.join(" "), /join alone/i);
   });
 
-  test("a shared-service row is clean when it names its owner and claims nothing the owner has not shown", () => {
-    const record = read((raw) => {
-      raw.rows[3].scope = { disposition: "shared", reason: "Supplied by the shared service.", owner: { row: "shared/data/Retention", api_version: "7.6", evidence_level: "implemented" } };
-    });
-    assert.deepEqual(record.problems, []);
+  test("a negative control that passed the product case makes the assertion inert, and the icon cannot be full", () => {
+    const record = read((raw) => { raw.rows[2].cells[0].verified[0].negative_control.result = "passed"; });
+    assert.match(record.problems.join(" "), /inert/i);
   });
 });
 

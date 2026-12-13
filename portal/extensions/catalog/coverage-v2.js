@@ -9,6 +9,8 @@
 // finds wrong is diagnosed and the record's status becomes "rejected"; the rows that are valid stay
 // visible as a preview, and nothing is silently accepted for cutover. Nothing here touches the page.
 
+import { CONCERN_KEYS, RETIRED_KEYS } from "./concern-keys.js";
+
 export const ICONS = new Map([
   ["full", { mark: "✓", label: "Full", sentence: "full: every target concern in this cell has qualifying evidence" }],
   ["none", { mark: "✕", label: "None", sentence: "none: known and not implemented, with a reason" }],
@@ -27,10 +29,11 @@ export const LEVELS = new Map([
 /** The six concepts rows are grouped by. The five surfaces are metadata about a row, not its group. */
 export const CONCEPTS = ["Service surfaces", "Shared platform", "Geography and resilience", "Ambient conditions", "World outside Azure", "Harness"];
 export const SURFACE_LABELS = new Map([
-  ["control-plane", "Control plane"], ["data-plane", "Data plane"], ["side-effect", "Observable side effect"],
-  ["external-trigger", "Simulated external trigger"], ["cross-cutting", "Cross-cutting"],
+  ["control-plane", "Control plane"], ["data-plane", "Data plane"], ["side-effects", "Observable side effect"],
+  ["external-triggers", "Simulated external trigger"], ["cross-cutting", "Cross-cutting"],
 ]);
-const DISPOSITIONS = new Set(["emulate", "not-emulated", "shared"]);
+const DISPOSITIONS = new Set(["emulate", "not-emulated", "provided-by-shared-service"]);
+const SHARED = "provided-by-shared-service";
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_.:-]*$/;
 
 const isText = (value) => typeof value === "string" && value.trim().length > 0;
@@ -194,6 +197,24 @@ function readGap(raw, problems, name) {
   return { reason: text(raw.reason), sources: list(raw.sources).filter(isText), issue: readLink(raw.issue, "issue", problems, name) };
 }
 
+/** The concern keys a row answers, checked against the adopted table: the key, its concept, its surfaces and its allowed dispositions. */
+function readConcerns(raw, problems, name) {
+  const keys = list(raw.concerns).filter(isText);
+  if (keys.length === 0) { problems.push(`${name}: the row names no concern key, so it cannot be placed in the adopted list.`); return []; }
+  for (const key of keys) {
+    const known = CONCERN_KEYS.get(key);
+    if (!known) {
+      const current = RETIRED_KEYS.get(key);
+      problems.push(current ? `${name}: ${key} is a retired concern key; its decision is context only. Use ${current.join(", ")}.` : `${name}: ${key} is not in the adopted list of concern keys.`);
+      continue;
+    }
+    if (CONCEPTS.includes(raw.concept) && raw.concept !== known.concept) problems.push(`${name}: the concept ${raw.concept} does not match ${key}, which belongs to ${known.concept}.`);
+    if (isObject(raw.scope) && DISPOSITIONS.has(raw.scope.disposition) && !known.dispositions.includes(raw.scope.disposition)) problems.push(`${name}: ${key} does not allow the disposition ${raw.scope.disposition}.`);
+    if (SURFACE_LABELS.has(raw.surface) && !known.surfaces.includes(raw.surface)) problems.push(`${name}: ${key} does not name the surface ${raw.surface}.`);
+  }
+  return keys;
+}
+
 function readRow(raw, problems) {
   if (!isObject(raw)) return { label: "(entry)", problem: "The entry is not an object." };
   const identity = readIdentity(raw);
@@ -213,7 +234,7 @@ function readRow(raw, problems) {
   const independent = isRole ? "A built-in role is pinned by its definition, not by an API release."
     : isObject(rawTarget.version_independent) && isText(rawTarget.version_independent.reason) ? rawTarget.version_independent.reason : null;
   const tuples = readTuples(rawTarget, apiVersions, independent, problems, label);
-  if (!isObject(raw.scope) || !DISPOSITIONS.has(raw.scope.disposition)) return { label, problem: "The scope disposition is not emulate, not-emulated or shared." };
+  if (!isObject(raw.scope) || !DISPOSITIONS.has(raw.scope.disposition)) return { label, problem: "The scope disposition is not emulate, not-emulated or provided-by-shared-service." };
   const cells = [];
   for (const item of list(raw.cells)) {
     if (!isObject(item)) return { label, problem: "A cell is not an object." };
@@ -234,6 +255,7 @@ function readRow(raw, problems) {
   }
   const concept = CONCEPTS.includes(raw.concept) ? raw.concept : "unplaced";
   if (concept === "unplaced") problems.push(`${label}: the concept ${JSON.stringify(raw.concept)} is not one of the six, so the row is shown apart from them.`);
+  const concerns = readConcerns(raw, problems, label);
   const gap = readGap(raw.gap, problems, label);
   const scope = { disposition: raw.scope.disposition, reason: isText(raw.scope.reason) ? raw.scope.reason : "", owner: isObject(raw.scope.owner) ? raw.scope.owner : null };
   const icons = cells.flatMap((cell) => [cell.built.icon, ...cell.verified.map((line) => line.icon)]);
@@ -248,12 +270,15 @@ function readRow(raw, problems) {
     if (line.icon === "full" && !(line.assertion && line.negativeControl?.reference)) {
       problems.push(`${label}: a full icon needs the product assertion and the independent negative control, and one is missing.`);
     }
+    // The control accepts and closes. If the product case passes on it too, the case is inert and proves nothing.
+    if (line.icon === "full" && line.negativeControl?.result === "passed") {
+      problems.push(`${label}: the negative control passed the product case, so the assertion is inert and cannot earn a full icon.`);
+    }
   }
-  // A shared-service join shows the owner's exact row, version and evidence, and never earns full alone.
-  if (scope.disposition === "shared") {
+  // A shared-service row names the owner's exact row, concern and version; the join is resolved once all rows are read.
+  if (scope.disposition === SHARED) {
     const owner = scope.owner;
-    if (!owner || !isText(owner.row) || !isText(owner.api_version) || !isText(owner.evidence_level)) problems.push(`${label}: a shared-service row must name the owner's exact row, version and evidence level.`);
-    else if (icons.includes("full") && owner.evidence_level !== "released-client passed") problems.push(`${label}: a shared-service join alone cannot earn a full icon until the owner's evidence qualifies.`);
+    if (!owner || ![owner.provider, owner.row, owner.concern, owner.api_version].every(isText)) problems.push(`${label}: a shared-service row must name the owner row: its provider, exact row, concern and version.`);
   }
   // A role is listed from its inventory; full needs enforcement evidence on every plane it names.
   if (role && icons.includes("full") && !role.planes.every((plane) => role.scopes.every((scope) => enforcedAt(role, plane, scope)))) {
@@ -264,14 +289,35 @@ function readRow(raw, problems) {
   return {
     row: {
       key: identity.key, ref: identity.ref, kind: isRole ? "role" : raw.kind === "capability" ? "capability" : "operation", name: raw.name, request,
-      surface: SURFACE_LABELS.get(raw.surface) ?? null, concept, domain: identity.domain, anchor: null, rawAnchor: raw.anchor,
+      surface: SURFACE_LABELS.get(raw.surface) ?? null, concerns, concept, domain: identity.domain, anchor: null, rawAnchor: raw.anchor,
       target: { apiVersions, independent, tuples, source: readLink(isRole ? raw.definition.source : rawTarget.source, "source", problems, label) },
       scope, gap, role, cells,
     },
   };
 }
 
-export function readCoverageV2(raw) {
+const fullAt = (row, apiVersion) => row.cells.some((cell) => cell.apiVersion === apiVersion && cell.verified.some((line) => line.icon === "full"));
+
+/**
+ * A shared-service decision must resolve to the owner's row, with the same concern, in a record shipped
+ * in the same build (this one, or one passed in). An owner that does not resolve fails; the consumer should
+ * then record not-emulated and disclose the missing dependency. A resolved join alone never earns full:
+ * the owner's own row must be full at the named version.
+ */
+function resolveOwners(rows, provider, shipped, problems) {
+  const others = shipped.map((item) => { try { return readCoverageV2(item); } catch { return null; } }).filter(Boolean);
+  for (const row of rows) {
+    const owner = row.scope.disposition === SHARED ? row.scope.owner : null;
+    if (!owner || ![owner.provider, owner.row, owner.concern, owner.api_version].every(isText)) continue;
+    const pool = owner.provider === provider ? rows : others.find((item) => item.provider === owner.provider)?.rows ?? [];
+    const found = pool.find((item) => item.key === owner.row && item.concerns.includes(owner.concern));
+    if (!found) { problems.push(`${row.name}: the owner row ${owner.row} for ${owner.concern} does not resolve in a shipped record of this build, so record not-emulated and disclose the dependency.`); continue; }
+    const consumerFull = row.cells.some((cell) => cell.built.icon === "full" || cell.verified.some((line) => line.icon === "full"));
+    if (consumerFull && !fullAt(found, owner.api_version)) problems.push(`${row.name}: a shared-service join alone cannot earn a full icon; the owner's row is not full at ${owner.api_version}.`);
+  }
+}
+
+export function readCoverageV2(raw, options = {}) {
   if (!isObject(raw)) throw new Error("This is not a coverage record: it is not an object.");
   if (raw.data_version === 1) throw new Error("This is a version 1 coverage record. The version 2 reader does not read it; the version 1 readers do.");
   if (raw.data_version !== 2) throw new Error(`This is not a version 2 coverage record (data version ${String(raw.data_version)}).`);
@@ -303,6 +349,7 @@ export function readCoverageV2(raw) {
     delete row.rawAnchor;
     rows.push(row);
   }
+  resolveOwners(rows, record.provider, list(options.shipped), problems);
   return {
     provider: record.provider,
     title: isText(record.title) ? record.title : record.provider,
