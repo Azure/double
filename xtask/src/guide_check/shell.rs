@@ -484,22 +484,73 @@ mod tests {
     /// has exited but wasn't reaped yet, doesn't. The number goes in the script, because WSL's
     /// `bash` launcher doesn't pass on arguments after the script.
     fn running(id: &str) -> bool {
-        let output = process::Command::new("bash")
-            .args([
-                "-c",
-                &format!(
-                    r#"if read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]; then echo yes; else echo no; fi"#
-                ),
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .unwrap();
-        let answer = String::from_utf8_lossy(&output.stdout);
-        match (output.status.success(), answer.trim()) {
+        running_with(id, launch)
+    }
+
+    /// Whether process `id` runs, as the `bash` that `launch` starts sees it.
+    fn running_with(id: &str, mut launch: impl FnMut(&str) -> (bool, String)) -> bool {
+        let script = format!(
+            r#"if read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]; then echo yes; else echo no; fi"#
+        );
+        let (success, answer) = launch(&script);
+        match (success, answer.trim()) {
             (true, "yes") => true,
             (true, "no") => false,
             _ => panic!("bash couldn't tell whether {id} runs: {answer}"),
         }
+    }
+
+    /// Runs `script` with `bash -c`, and returns whether it exited with status 0 and what it
+    /// printed on standard output.
+    fn launch(script: &str) -> (bool, String) {
+        let output = process::Command::new("bash")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    }
+
+    /// What WSL's `bash` launcher prints when it times out before the script runs: UTF-16 text on
+    /// standard output, read the way `launch` reads it, with exit status 1.
+    fn timed_out() -> String {
+        let text = "A connection attempt failed because the connected party did not properly \
+                    respond after a period of time, or established connection failed because \
+                    connected host has failed to respond. \r\nError code: \
+                    Bash/Service/WSAETIMEDOUT\r\n";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// A launch that times out prints no answer, so `running` launches `bash` again and takes
+    /// that answer.
+    #[test]
+    fn a_launch_that_times_out_is_tried_again() {
+        let mut launches = 0;
+        let runs = running_with("7", |_| {
+            launches += 1;
+            if launches == 1 {
+                (false, timed_out())
+            } else {
+                (true, "yes\n".to_owned())
+            }
+        });
+        assert!(runs);
+        assert_eq!(launches, 2);
+    }
+
+    /// Three launches without an answer still fail the test, with the last launch's error.
+    #[test]
+    #[should_panic(expected = "bash couldn't tell whether 7 runs: launch 3 failed")]
+    fn three_launches_without_an_answer_fail_with_the_last_error() {
+        let mut launches = 0;
+        running_with("7", |_| {
+            launches += 1;
+            (false, format!("launch {launches} failed"))
+        });
     }
 }
