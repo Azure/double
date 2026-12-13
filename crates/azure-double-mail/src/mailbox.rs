@@ -1,0 +1,392 @@
+//! The mailbox: one inbox for each address.
+
+use std::sync::Arc;
+
+use azure_double_ambient::ServiceClock;
+use azure_double_state::{Precondition, Store, Versioned};
+
+use crate::message::{HIGHEST_ID, can_hold};
+use crate::{Draft, MailError, Message, address};
+
+#[cfg(test)]
+pub(crate) mod race;
+
+/// One address's inbox at one version: its messages in the order they arrived, which is the
+/// order of their ids.
+#[derive(Clone, Debug)]
+pub(crate) struct Inbox {
+    /// The id the next message gets: one more than the highest id the inbox has used.
+    pub(crate) next_id: u64,
+    pub(crate) messages: Vec<Arc<Message>>,
+}
+
+impl Inbox {
+    /// An inbox with no messages, whose first message gets id 1.
+    pub(crate) fn new() -> Self {
+        Self {
+            next_id: 1,
+            messages: Vec::new(),
+        }
+    }
+}
+
+/// The fake email system: one inbox for each address.
+///
+/// A mailbox is a handle. Every clone delivers to and reads the same inboxes, so one mailbox
+/// reaches each provider that was constructed with a clone of it.
+#[derive(Clone, Debug)]
+pub struct Mailbox {
+    inboxes: Arc<Store<Inbox>>,
+    clock: ServiceClock,
+}
+
+/// Where a delivery put one copy of a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delivery {
+    /// The inbox's key: the recipient's address in lowercase.
+    pub address: String,
+    /// The copy's id in that inbox.
+    pub id: u64,
+}
+
+impl Mailbox {
+    /// Creates an empty mailbox that stamps each message with the time of `clock`.
+    #[must_use]
+    pub fn with_clock(clock: ServiceClock) -> Self {
+        Self {
+            inboxes: Arc::new(Store::new()),
+            clock,
+        }
+    }
+
+    /// Delivers a copy of `draft` to the inbox of each `to` and `cc` address, creating the inbox
+    /// if the address has none, and returns where each copy went, in recipient order.
+    ///
+    /// An address that appears twice, in any case, gets one copy. Every copy has the time of the
+    /// clock when the call started.
+    ///
+    /// The checks come before the first write. The writes then go inbox by inbox, each against the
+    /// version of the inbox it read, and a write that finds the inbox changed reads it again and
+    /// retries with the inbox's next id. A delivery to several inboxes is not one transaction:
+    /// while it runs, a reader can see the copy in one inbox before the copy in another. An id
+    /// that an inbox gave never moves back, whichever write publishes first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MailError`] if the draft has no source or no recipient, if any address isn't an
+    /// email address, if the service clock is before 1970 or after 9999 and so gives no received
+    /// time a message can hold, or if a recipient's inbox has used every message id up to
+    /// 9,007,199,254,740,991. No inbox keeps a copy of a refused delivery: the checks come before
+    /// the first write, and a copy that a delivery wrote before it lost the last id of another
+    /// inbox to a concurrent delivery is deleted again, though its id stays used.
+    pub fn deliver(&self, draft: Draft) -> Result<Vec<Delivery>, MailError> {
+        if draft.source.trim().is_empty() {
+            return Err(MailError::MissingSource);
+        }
+        address::key("from", &draft.from)?;
+        let mut recipients: Vec<String> = Vec::new();
+        for (field, addresses) in [("to", &draft.to), ("cc", &draft.cc)] {
+            for text in addresses {
+                let key = address::key(field, text)?;
+                if !recipients.contains(&key) {
+                    recipients.push(key);
+                }
+            }
+        }
+        if recipients.is_empty() {
+            return Err(MailError::NoRecipients);
+        }
+        let received_at = self.clock.now();
+        if !can_hold(received_at) {
+            return Err(MailError::ClockOutOfRange);
+        }
+        let trimmed = |addresses: &[String]| -> Vec<String> {
+            addresses
+                .iter()
+                .map(|address| address.trim().to_owned())
+                .collect()
+        };
+        let copy = Message {
+            id: 0,
+            from: draft.from.trim().to_owned(),
+            to: trimmed(&draft.to),
+            cc: trimmed(&draft.cc),
+            subject: draft.subject,
+            text: draft.text,
+            html: draft.html,
+            received_at,
+            read: false,
+            source: draft.source.trim().to_owned(),
+            related: draft.related,
+        };
+        let exhausted = recipients.iter().find(|key| self.next_id(key) > HIGHEST_ID);
+        if let Some(key) = exhausted {
+            return Err(MailError::NoIdLeft {
+                address: key.clone(),
+            });
+        }
+        let mut deliveries: Vec<Delivery> = Vec::new();
+        for address in recipients {
+            match self.append(&address, &copy) {
+                Ok(id) => deliveries.push(Delivery { address, id }),
+                Err(refused) => {
+                    for Delivery { address, id } in deliveries {
+                        // A copy that a reader already deleted needs no removal.
+                        let _ = self.remove(&address, id);
+                    }
+                    return Err(refused);
+                }
+            }
+        }
+        Ok(deliveries)
+    }
+
+    /// The id the inbox under `key` gives its next message, which is 1 for an inbox that doesn't
+    /// exist.
+    fn next_id(&self, key: &str) -> u64 {
+        self.inboxes.get(key).map_or(1, |inbox| inbox.value.next_id)
+    }
+
+    /// Adds a copy of `message` to the inbox under `key`, with the inbox's next id, and returns
+    /// the id.
+    ///
+    /// The write takes no lock. It names the inbox version it read, and when another delivery
+    /// published first, it reads the inbox again and retries, so each delivery gets its own id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MailError::NoIdLeft`] if the inbox has used every id up to [`HIGHEST_ID`]. The
+    /// inbox is then unchanged.
+    fn append(&self, key: &str, message: &Message) -> Result<u64, MailError> {
+        loop {
+            let (precondition, mut inbox) = match self.inboxes.get(key) {
+                Some(current) => (
+                    Precondition::Matches(current.version),
+                    Inbox::clone(&current.value),
+                ),
+                None => (Precondition::Absent, Inbox::new()),
+            };
+            let id = inbox.next_id;
+            if id > HIGHEST_ID {
+                return Err(MailError::NoIdLeft {
+                    address: key.to_owned(),
+                });
+            }
+            inbox.next_id += 1;
+            inbox.messages.push(Arc::new(Message {
+                id,
+                ..message.clone()
+            }));
+            if self.inboxes.put(key, inbox, precondition).is_ok() {
+                return Ok(id);
+            }
+        }
+    }
+
+    /// Returns message `id` of the inbox `address`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MailError::NoMessage`] if the inbox has no such message, and
+    /// [`MailError::InvalidAddress`] if `address` isn't an email address.
+    pub fn get(&self, address: &str, id: u64) -> Result<Arc<Message>, MailError> {
+        let key = address::key("address", address)?;
+        self.inboxes
+            .get(&key)
+            .and_then(|inbox| {
+                let index = position(&inbox.value, id)?;
+                Some(Arc::clone(&inbox.value.messages[index]))
+            })
+            .ok_or(MailError::NoMessage { address: key, id })
+    }
+
+    /// Reads the inbox under `key` and the position of message `id` in it.
+    fn find(&self, key: &str, id: u64) -> Result<(Versioned<Inbox>, usize), MailError> {
+        let missing = || MailError::NoMessage {
+            address: key.to_owned(),
+            id,
+        };
+        let current = self.inboxes.get(key).ok_or_else(missing)?;
+        let index = position(&current.value, id).ok_or_else(missing)?;
+        Ok((current, index))
+    }
+
+    /// Deletes message `id` from the inbox under `key`.
+    fn remove(&self, key: &str, id: u64) -> Result<(), MailError> {
+        loop {
+            let (current, index) = self.find(key, id)?;
+            let mut inbox = Inbox::clone(&current.value);
+            inbox.messages.remove(index);
+            if self
+                .inboxes
+                .put(key, inbox, Precondition::Matches(current.version))
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Where message `id` is in the inbox, which holds its messages in id order.
+fn position(inbox: &Inbox, id: u64) -> Option<usize> {
+    inbox
+        .messages
+        .binary_search_by_key(&id, |message| message.id)
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Mailbox;
+    use super::race::{
+        BEFORE_READ, POINTS, inbox, inbox_count, inbox_that_next_gives, note, race_at,
+        racing_mailbox,
+    };
+    use crate::{Draft, MailError};
+
+    /// The highest message id, written out so that the tests check the number and not the
+    /// constant that holds it.
+    const CEILING: u64 = 9_007_199_254_740_991;
+    const ALEX: &str = "alex@contoso.example";
+    const BLAIR: &str = "blair@contoso.example";
+
+    fn mail(to: &str) -> Draft {
+        note(to, "Alert fired")
+    }
+
+    fn ids(mailbox: &Mailbox, key: &str) -> Vec<u64> {
+        inbox(mailbox, key).iter().map(|(id, ..)| *id).collect()
+    }
+
+    #[test]
+    fn an_inbox_gives_the_highest_id_once_and_then_refuses_a_delivery() {
+        let mailbox = racing_mailbox();
+        inbox_that_next_gives(&mailbox, ALEX, CEILING);
+
+        let last = mailbox.deliver(mail(ALEX)).expect("the highest id is free");
+        let refused = mailbox.deliver(mail(ALEX));
+
+        assert_eq!(last[0].id, CEILING);
+        assert_eq!(
+            refused,
+            Err(MailError::NoIdLeft {
+                address: ALEX.to_owned()
+            })
+        );
+        assert_eq!(ids(&mailbox, ALEX), [CEILING]);
+    }
+
+    #[test]
+    fn a_delivery_that_one_inbox_cannot_take_reaches_no_inbox() {
+        for to_first in [ALEX, BLAIR] {
+            let mailbox = racing_mailbox();
+            inbox_that_next_gives(&mailbox, BLAIR, CEILING + 1);
+            let to_second = if to_first == ALEX { BLAIR } else { ALEX };
+
+            let refused = mailbox.deliver(mail(to_first).cc(to_second));
+
+            assert_eq!(
+                refused.map(|_| ()),
+                Err(MailError::NoIdLeft {
+                    address: BLAIR.to_owned()
+                }),
+                "recipients in the order {to_first}, {to_second}"
+            );
+            assert_eq!(ids(&mailbox, ALEX), Vec::<u64>::new(), "{to_first} first");
+            assert_eq!(ids(&mailbox, BLAIR), Vec::<u64>::new(), "{to_first} first");
+            assert_eq!(
+                inbox_count(&mailbox),
+                1,
+                "{to_first} first: no inbox for the address that could have taken it"
+            );
+        }
+    }
+
+    #[test]
+    fn a_delivery_that_loses_the_last_id_of_an_inbox_to_another_takes_its_copies_back() {
+        let mailbox = racing_mailbox();
+        inbox_that_next_gives(&mailbox, BLAIR, CEILING);
+        let rival = mailbox.clone();
+        let ran = race_at(BEFORE_READ, move || {
+            rival
+                .deliver(mail(BLAIR))
+                .expect("the rival takes the last id of Blair's inbox");
+        });
+
+        let refused = mailbox.deliver(mail(ALEX).cc(BLAIR));
+
+        assert!(ran.get(), "the rival delivered during the first write");
+        assert_eq!(
+            refused.map(|_| ()),
+            Err(MailError::NoIdLeft {
+                address: BLAIR.to_owned()
+            })
+        );
+        assert_eq!(
+            ids(&mailbox, ALEX),
+            Vec::<u64>::new(),
+            "Alex's copy is gone"
+        );
+        assert_eq!(ids(&mailbox, BLAIR), [CEILING], "only the rival's message");
+        assert_eq!(
+            mailbox
+                .deliver(mail(ALEX))
+                .expect("Alex can still be sent to")[0]
+                .id,
+            2,
+            "the id the removed copy had isn't used again"
+        );
+    }
+
+    /// An inbox of `ALEX` that holds the messages with these subjects, delivered in order.
+    fn alex_with(mailbox: &Mailbox, subjects: &[&str]) {
+        for subject in subjects {
+            mailbox.deliver(note(ALEX, subject)).expect("delivered");
+        }
+    }
+
+    /// What `inbox` returns for a list of (id, subject, read).
+    fn expect(messages: &[(u64, &str, bool)]) -> Vec<(u64, String, bool)> {
+        messages
+            .iter()
+            .map(|(id, subject, read)| (*id, (*subject).to_owned(), *read))
+            .collect()
+    }
+
+    #[test]
+    fn a_delivery_that_loses_a_write_to_another_delivery_retries_and_keeps_both_messages() {
+        for existing in [false, true] {
+            for point in POINTS {
+                let context = format!("inbox exists: {existing}, race at point {point}");
+                let mailbox = racing_mailbox();
+                if existing {
+                    alex_with(&mailbox, &["Before"]);
+                }
+                let rival = mailbox.clone();
+                let ran = race_at(point, move || {
+                    rival
+                        .deliver(note(ALEX, "Rival"))
+                        .expect("the rival delivers");
+                });
+
+                let ours = mailbox
+                    .deliver(note(ALEX, "Ours"))
+                    .expect("the delivery retries and succeeds");
+
+                assert!(ran.get(), "{context}: the rival wrote first");
+                let expected = if existing {
+                    expect(&[
+                        (3, "Ours", false),
+                        (2, "Rival", false),
+                        (1, "Before", false),
+                    ])
+                } else {
+                    expect(&[(2, "Ours", false), (1, "Rival", false)])
+                };
+                assert_eq!(inbox(&mailbox, ALEX), expected, "{context}");
+                assert_eq!(ours[0].id, expected[0].0, "{context}");
+            }
+        }
+    }
+}

@@ -1,0 +1,162 @@
+//! The message a mailbox stores and the draft an emulator sends.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// The highest message id: 2^53 - 1, the highest whole number that every JSON reader reads
+/// exactly. A message id is at least 1 and at most this.
+pub(crate) const HIGHEST_ID: u64 = 9_007_199_254_740_991;
+
+/// The last instant a message's received time can be, 9999-12-31T23:59:59.999999999Z, as the time
+/// after the Unix epoch. The first is the epoch, 1970-01-01T00:00:00Z. The range is the years
+/// that an RFC 3339 time with a four-digit year holds, at the resolution of the platform's
+/// clock.
+pub(crate) const LAST_RECEIVED: Duration = Duration::new(253_402_300_799, 999_999_999);
+
+/// Whether a message can have `instant` as its received time.
+pub(crate) fn can_hold(instant: SystemTime) -> bool {
+    instant
+        .duration_since(UNIX_EPOCH)
+        .is_ok_and(|elapsed| elapsed <= LAST_RECEIVED)
+}
+
+/// A message to deliver: what an emulator hands to [`Mailbox::deliver`](crate::Mailbox::deliver).
+///
+/// The mailbox adds the message's id, its received time, and its unread state when it delivers
+/// the draft.
+///
+/// # Examples
+///
+/// ```
+/// use azure_double_mail::Draft;
+///
+/// let draft = Draft::new(
+///     "monitor",
+///     "azure-noreply@contoso.example",
+///     "Alert fired",
+///     "The alert 'high-cpu' fired.",
+/// )
+/// .to("alex@contoso.example")
+/// .related("alerts/high-cpu");
+///
+/// assert_eq!(draft.to, ["alex@contoso.example"]);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// The name of the emulator that sends the message, such as `monitor`.
+    pub source: String,
+    /// The sender's address.
+    pub from: String,
+    /// The addresses the message is to. Each one's inbox receives a copy.
+    pub to: Vec<String>,
+    /// The addresses the message is copied to. Each one's inbox receives a copy.
+    pub cc: Vec<String>,
+    /// The subject line.
+    pub subject: String,
+    /// The plain-text body.
+    pub text: String,
+    /// The HTML body, if the message has one besides the plain text.
+    pub html: Option<String>,
+    /// The resource the message is about, such as an alert rule's resource ID, for a reader who
+    /// wants to find the resource.
+    pub related: Option<String>,
+}
+
+impl Draft {
+    /// Starts a draft from `from` with a subject and a plain-text body. Add its recipients with
+    /// [`Draft::to`] and [`Draft::cc`].
+    #[must_use]
+    pub fn new(
+        source: impl Into<String>,
+        from: impl Into<String>,
+        subject: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            source: source.into(),
+            from: from.into(),
+            to: Vec::new(),
+            cc: Vec::new(),
+            subject: subject.into(),
+            text: text.into(),
+            html: None,
+            related: None,
+        }
+    }
+
+    /// Adds a `to` recipient.
+    #[must_use]
+    pub fn to(mut self, address: impl Into<String>) -> Self {
+        self.to.push(address.into());
+        self
+    }
+
+    /// Adds a `cc` recipient.
+    #[must_use]
+    pub fn cc(mut self, address: impl Into<String>) -> Self {
+        self.cc.push(address.into());
+        self
+    }
+
+    /// Sets the HTML body.
+    #[must_use]
+    pub fn html(mut self, html: impl Into<String>) -> Self {
+        self.html = Some(html.into());
+        self
+    }
+
+    /// Sets the resource the message is about.
+    #[must_use]
+    pub fn related(mut self, resource: impl Into<String>) -> Self {
+        self.related = Some(resource.into());
+        self
+    }
+}
+
+/// One message in one inbox.
+///
+/// A message is immutable: reading it creates a new version with `read` set, and a reader that
+/// holds an earlier version keeps seeing it as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// The message's id in its inbox: a number that starts at 1 and grows with each delivery to
+    /// the inbox. Within one mailbox, a later delivery never gives an id that an earlier
+    /// delivery gave the inbox, even after that message is deleted.
+    pub id: u64,
+    /// The sender's address.
+    pub from: String,
+    /// The addresses the message is to, as sent.
+    pub to: Vec<String>,
+    /// The addresses the message is copied to, as sent.
+    pub cc: Vec<String>,
+    /// The subject line.
+    pub subject: String,
+    /// The plain-text body.
+    pub text: String,
+    /// The HTML body, if the message has one.
+    pub html: Option<String>,
+    /// When the inbox received the message, by the service clock: from 1970-01-01T00:00:00Z
+    /// through the end of 9999. A delivery refuses any other time.
+    pub received_at: SystemTime,
+    /// Whether the inbox's reader has read the message.
+    pub read: bool,
+    /// The name of the emulator that sent the message.
+    pub source: String,
+    /// The resource the message is about.
+    pub related: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_range_holds_the_epoch_and_the_last_instant_of_9999_and_nothing_outside_it() {
+        // 100 ns is the platform clock resolution on Windows; Linux holds 1 ns.
+        let last = UNIX_EPOCH + Duration::new(253_402_300_799, 999_999_900);
+
+        assert!(can_hold(UNIX_EPOCH));
+        assert!(can_hold(last));
+        assert!(!can_hold(UNIX_EPOCH + Duration::new(253_402_300_800, 0)));
+        assert!(!can_hold(UNIX_EPOCH - Duration::from_secs(1)));
+    }
+}

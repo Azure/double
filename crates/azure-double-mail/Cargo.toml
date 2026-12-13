@@ -1,0 +1,16 @@
+[package]
+name = "azure-double-mail"
+version = "0.1.0"
+description = "The fake email system that Azure Double's emulators send mail to"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+
+[lints]
+workspace = true
