@@ -209,6 +209,7 @@ export async function generate({ root = REPO, services = join(here, "services.js
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const index = [];
+  const records = {};
   const report = { services: {}, problems: [] };
   for (const service of registry) {
     const short = service.short ?? service.id;
@@ -265,10 +266,14 @@ export async function generate({ root = REPO, services = join(here, "services.js
     }
     const entries = catalog.entries;
     await writeFile(join(out, `${service.id}.json`), `${JSON.stringify(catalog, null, 2)}\n`);
+    records[service.id] = catalog;
     index.push({ id: service.id, title: service.title, file: `${service.id}.json` });
     report.services[service.id] = entries.length;
   }
   await writeFile(join(out, "index.json"), `${JSON.stringify({ schema: 1, services: index }, null, 2)}\n`);
+  // One file holds everything the page reads, so a host declares a fixed list of files whatever
+  // services exist. The per-service files stay for people and tools that read one service.
+  await writeFile(join(out, "all.json"), `${JSON.stringify({ schema: 1, index: { schema: 1, services: index }, records }, null, 2)}\n`);
   return report;
 }
 

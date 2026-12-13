@@ -1,0 +1,779 @@
+{
+  "schema": 1,
+  "index": {
+    "schema": 1,
+    "services": [
+      {
+        "id": "graph",
+        "title": "Microsoft Graph",
+        "file": "graph.json"
+      },
+      {
+        "id": "entra-authority",
+        "title": "Microsoft Entra sign-in authority",
+        "file": null
+      }
+    ]
+  },
+  "records": {
+    "graph": {
+      "schema": 1,
+      "service": "graph",
+      "title": "Microsoft Graph",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/graph.md",
+        "tests/acceptance/graph/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 22,
+        "passedRecorded": 17,
+        "clients": [
+          "Microsoft.Graph 5.99.0",
+          "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+        ]
+      },
+      "entries": [
+        {
+          "service": "graph",
+          "id": "users.user.ListUser",
+          "name": "users.user.ListUser",
+          "request": "GET /v1.0/users",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.user.GetUser",
+          "name": "users.user.GetUser",
+          "request": "GET /v1.0/users/{user-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.ListGroup",
+          "name": "groups.group.ListGroup",
+          "request": "GET /v1.0/groups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.GetGroup",
+          "name": "groups.group.GetGroup",
+          "request": "GET /v1.0/groups/{group-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "me.user.GetUser",
+          "name": "me.user.GetUser",
+          "request": "GET /v1.0/me",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "directoryObjects.directoryObject.GetDirectoryObject",
+          "name": "directoryObjects.directoryObject.GetDirectoryObject",
+          "request": "GET /v1.0/directoryObjects/{directoryObject-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.ListMemberOf",
+          "name": "users.ListMemberOf",
+          "request": "GET /v1.0/users/{user-id}/memberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.ListTransitiveMemberOf",
+          "name": "users.ListTransitiveMemberOf",
+          "request": "GET /v1.0/users/{user-id}/transitiveMemberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-transitivememberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.ListMemberOf",
+          "name": "groups.ListMemberOf",
+          "request": "GET /v1.0/groups/{group-id}/memberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.ListTransitiveMemberOf",
+          "name": "groups.ListTransitiveMemberOf",
+          "request": "GET /v1.0/groups/{group-id}/transitiveMemberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-list-transitivememberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.user.checkMemberGroups",
+          "name": "users.user.checkMemberGroups",
+          "request": "POST /v1.0/users/{user-id}/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "directoryObjects.directoryObject.checkMemberGroups",
+          "name": "directoryObjects.directoryObject.checkMemberGroups",
+          "request": "POST /v1.0/directoryObjects/{directoryObject-id}/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.checkMemberGroups",
+          "name": "groups.group.checkMemberGroups",
+          "request": "POST /v1.0/groups/{group-id}/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.user.getMemberGroups",
+          "name": "users.user.getMemberGroups",
+          "request": "POST /v1.0/users/{user-id}/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "directoryObjects.directoryObject.getMemberGroups",
+          "name": "directoryObjects.directoryObject.getMemberGroups",
+          "request": "POST /v1.0/directoryObjects/{directoryObject-id}/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.getMemberGroups",
+          "name": "groups.group.getMemberGroups",
+          "request": "POST /v1.0/groups/{group-id}/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OpenID Connect discovery",
+          "name": "OpenID Connect discovery",
+          "request": "GET /{tenant}/v2.0/.well-known/openid-configuration",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "Fetch signing keys from the discovery document's jwks_uri",
+          "name": "Fetch signing keys from the discovery document's jwks_uri",
+          "request": "GET /{tenant}/discovery/v2.0/keys",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OAuth authorization request",
+          "name": "OAuth authorization request",
+          "request": "GET /{tenant}/oauth2/v2.0/authorize",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OAuth token request: client_credentials and authorization_code",
+          "name": "OAuth token request: client_credentials and authorization_code",
+          "request": "POST /{tenant}/oauth2/v2.0/token",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OpenID Connect sign-out",
+          "name": "OpenID Connect sign-out",
+          "request": "GET /{tenant}/oauth2/v2.0/logout",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "MSAL instance discovery",
+          "name": "MSAL instance discovery",
+          "request": "GET /common/discovery/instance",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-directory-resources",
+          "name": "Read directory resources",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-groups",
+          "name": "Lookup groups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-absent-group",
+          "name": "Lookup absent group",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-member-and-guest-users",
+          "name": "Lookup member and guest users",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-direct-and-transitive-memberships",
+          "name": "Read direct and transitive memberships",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-transitive-group-subset",
+          "name": "Check transitive group subset",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-no-matching-memberships",
+          "name": "Check no matching memberships",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "get-transitive-group-ids",
+          "name": "Get transitive group ids",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "follow-collection-continuations",
+          "name": "Follow collection continuations",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-own-profile-over-trusted-https",
+          "name": "Read own profile over trusted https",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reject-invalid-authentication",
+          "name": "Reject invalid authentication",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-missing-user-error",
+          "name": "Read missing user error",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reject-app-only-own-profile",
+          "name": "Reject app only own profile",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "injected-throttling-envelope",
+          "name": "Injected throttling envelope",
+          "apiVersion": "v1.0",
+          "surface": "external-trigger",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "retry-throttling-and-recover",
+          "name": "Retry throttling and recover",
+          "apiVersion": "v1.0",
+          "surface": "external-trigger",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "exhaust-throttling-retries",
+          "name": "Exhaust throttling retries",
+          "apiVersion": "v1.0",
+          "surface": "external-trigger",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reflect-shared-tenant-edits",
+          "name": "Reflect shared tenant edits",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-more-than-twenty-groups",
+          "name": "Check more than twenty groups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The checkMemberGroups documentation permits up to 20 group IDs but does not define the response above 20. No Azure reference run is authorized.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "get-member-groups-over-result-limit",
+          "name": "Get member groups over result limit",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Learn page and pinned OpenAPI description disagree on the result-limit error code, and no Azure reference run is authorized.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "continue-membership-post-results",
+          "name": "Continue membership post results",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The pinned OpenAPI description marks these operations pageable, but the operation documentation does not define continuation method, body or token rules.",
+          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "app-only-own-profile-exact-error",
+          "name": "App only own profile exact error",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "membership-target-missing-exact-error",
+          "name": "Membership target missing exact error",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The documented error guidance does not establish the exact error code for a missing membership action target.",
+          "source": "https://learn.microsoft.com/en-us/graph/errors",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-duplicate-and-invalid-group-ids",
+          "name": "Check duplicate and invalid group ids",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The checkMemberGroups documentation warns that invalid IDs can fail the request but does not establish duplicate handling or exact malformed-ID responses.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "principal-filter-collation-and-malformation",
+          "name": "Principal filter collation and malformation",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The user and advanced-query documentation describes filtering forms but does not determine property collation or the exact malformed-filter error.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "supplied-seed-route-permissions",
+          "name": "Supplied seed route permissions",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The supplied seed lacks permissions required by some routes, and the locked validation does not establish full enforcement or exact wire errors.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "conditional-access-challenge-selection",
+          "name": "Conditional access challenge selection",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Microsoft documentation describes both 401 claims challenges and 403 insufficient_claims responses but does not establish the selection conditions for this scenario.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "scenarios-need-directory-roles-wids-federatedidentitycredent",
+          "name": "Scenarios need directory roles, wids, federatedIdentityCredentials or signInSessionsValidFromDateTime.",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The supplied shared tenant store does not model these fields or resource types. Scenarios requiring them cannot receive fabricated values or memberships.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "the-application-signs-in-obtains-tokens-reads-signing-keys-a",
+          "name": "The application signs in, obtains tokens, reads signing keys and signs out.",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Fake only what tests need: retain these dependencies in discovery without implementing another identity provider in Graph. Azure Monitor tokens and workload federation also belong to the identity build.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    }
+  }
+}

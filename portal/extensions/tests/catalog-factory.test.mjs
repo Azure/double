@@ -125,6 +125,27 @@ describe("a provider's coverage data", () => {
   });
 });
 
+describe("the bundle", () => {
+  test("all.json holds the index and every record exactly as the per-service files do", async (t) => {
+    const { root, out, services, surfaces } = await repo(t);
+    await generate({ root, services, surfaces, out });
+    const bundle = await read(out, "all.json");
+    assert.equal(bundle.schema, 1);
+    const index = await read(out, "index.json");
+    assert.deepEqual(bundle.index, index);
+    const withFile = index.services.filter((service) => service.file !== null);
+    assert.deepEqual(Object.keys(bundle.records).sort(), withFile.map((service) => service.id).sort());
+    for (const service of withFile) assert.deepEqual(bundle.records[service.id], await read(out, service.file));
+  });
+
+  test("the bundle is the only file a host has to declare: it exists even when no service has a record", async (t) => {
+    const { root, out, services, surfaces } = await repo(t, { coverage: false, registry: false });
+    await rm(join(root, "docs/services/fictional.md"));
+    await generate({ root, services, surfaces, out });
+    assert.deepEqual(await read(out, "all.json"), { schema: 1, index: { schema: 1, services: [{ id: "fictional", title: "Fictional", file: null }] }, records: {} });
+  });
+});
+
 describe("the fallback", () => {
   test("a service with only a page is classified by the catalog's own rules, and the file says so", async (t) => {
     const { root, out, services, surfaces } = await repo(t, { registry: false, coverage: false });

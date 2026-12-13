@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { SURFACES, countRows, latestOption, selectRows, acceptanceSummary, validateCatalog, versionOptions } from "../catalog/model.js";
+import { SURFACES, countRows, emptyGroupText, skippedSentence, latestOption, selectRows, acceptanceSummary, validateCatalog, versionOptions } from "../catalog/model.js";
 import { ALPHA, GAMMA } from "./catalog-samples.mjs";
 
 describe("reading a catalog", () => {
@@ -77,5 +77,37 @@ describe("counts", () => {
     const acceptance = acceptanceSummary(catalog, latest);
     assert.deepEqual({ required: acceptance.required, passed: acceptance.passed }, { required: 5, passed: 1 });
     assert.deepEqual(acceptance.clients, ["Alpha.Client 4.0.0"]);
+  });
+});
+
+describe("saying why a group is empty", () => {
+  const empty = (extra) => emptyGroupText({ note: null, otherVersions: false, classifiedBy: "factory", ...extra });
+
+  test("a group with rows for another version says to choose another version", () => {
+    assert.match(empty({ otherVersions: true, note: { state: "not_applicable", reason: "No data plane." } }), /Nothing in this group applies to the selected version\. Choose another version/);
+  });
+
+  test("a surface the record calls not applicable says it is not applicable to the service, and why", () => {
+    assert.equal(empty({ note: { state: "not_applicable", reason: "It has no data plane." } }), "Not applicable to this service: It has no data plane.");
+  });
+
+  test("a surface the record calls discovered and not covered says so, and why", () => {
+    assert.equal(empty({ note: { state: "discovered_not_covered", reason: "A timer is not modeled." } }), "Discovered, not yet covered: A timer is not modeled.");
+  });
+
+  test("a surface the record calls covered but that lists no rows says that", () => {
+    assert.match(empty({ note: { state: "covered", reason: "" } }), /calls this group covered but lists no rows/);
+  });
+
+  test("with no note, a hand-classified service says no source tells whether the group applies, and a factory record says it does not say", () => {
+    assert.match(empty({ classifiedBy: "hand" }), /no source says whether this group applies/);
+    assert.match(empty({}), /The factory record does not say whether this group applies/);
+  });
+});
+
+describe("saying how many records were skipped", () => {
+  test("one is singular, several are plural", () => {
+    assert.equal(skippedSentence(1), "1 record was skipped because it could not be read.");
+    assert.equal(skippedSentence(3), "3 records were skipped because they could not be read.");
   });
 });

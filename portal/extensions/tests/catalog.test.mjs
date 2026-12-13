@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { SCHEMES, WAIT, axeViolations, contrastOf, launch, openPortal } from "./harness.mjs";
-import { DESCRIPTOR, catalogRoutes } from "./catalog-samples.mjs";
+import { DESCRIPTOR, GAMMA, catalogRoutes } from "./catalog-samples.mjs";
 import { installed } from "./samples.mjs";
 
 let browser;
@@ -68,7 +68,7 @@ describe("opening the catalog", () => {
       "Control plane", "Data plane operations and behavior", "Observable side effects",
       "Simulated external triggers", "Cross-cutting interactions",
     ]);
-    assert.match(await page.locator(".cat-service[data-title='Alpha Store'] section[data-surface='control-plane']").innerText(), /Nothing recorded|No records/);
+    assert.match(await page.locator(".cat-service[data-title='Alpha Store'] section[data-surface='control-plane']").innerText(), /Nothing in this group applies to the selected version/);
   });
 });
 
@@ -123,7 +123,7 @@ describe("when something is wrong", () => {
   test("a malformed record is skipped and reported on the page, and the rest of the service shows", async (t) => {
     const { page } = await openCatalog(t);
     await openService(page, "Gamma Queue");
-    assert.match(await page.locator(".cat-service[data-title='Gamma Queue']").innerText(), /No records for this version/);
+    assert.match(await page.locator(".cat-service[data-title='Gamma Queue']").innerText(), /No rows match the selected version/);
     await chooseVersion(page, "API version 2024-01");
     const service = page.locator(".cat-service[data-title='Gamma Queue']");
     assert.deepEqual(await service.locator("tr[data-id]").evaluateAll((rows) => rows.map((row) => row.dataset.id)), ["send"]);
@@ -184,10 +184,21 @@ describe("where the surfaces came from", () => {
     const { page } = await openCatalog(t);
     await openService(page, "Gamma Queue");
     const gamma = page.locator(".cat-service[data-title='Gamma Queue']");
-    assert.match(await gamma.locator("section[data-surface='side-effect']").innerText(), /Not applicable: Sending a message calls no system outside Azure\./);
+    assert.match(await gamma.locator("section[data-surface='side-effect']").innerText(), /Not applicable to this service: Sending a message calls no system outside Azure\./);
     assert.match(await gamma.locator("section[data-surface='external-trigger']").innerText(), /Discovered, not yet covered: A dead-letter timer is known but not modeled\./);
-    assert.doesNotMatch(await gamma.locator("section[data-surface='side-effect']").innerText(), /Nothing recorded/);
-    assert.match(await gamma.locator("section[data-surface='cross-cutting']").innerText(), /Nothing recorded for this group yet/);
+    assert.doesNotMatch(await gamma.locator("section[data-surface='side-effect']").innerText(), /does not say whether/);
+    assert.match(await gamma.locator("section[data-surface='cross-cutting']").innerText(), /The factory record does not say whether this group applies/);
+  });
+});
+
+describe("explaining what is shown", () => {
+  test("one skipped record is described in the singular, and the service says what the acceptance line counts when it has no required scenarios", async (t) => {
+    const one = { ...GAMMA, entries: GAMMA.entries.slice(0, 2), acceptance: { requiredScenarios: 0, passedRecorded: 0, clients: [] } };
+    const { page } = await openCatalog(t, { files: { "gamma.json": one } });
+    await openService(page, "Gamma Queue");
+    const service = page.locator(".cat-service[data-title='Gamma Queue']");
+    assert.match(await service.locator(".cat-skipped").innerText(), /1 record was skipped because it could not be read\./);
+    assert.match(await service.locator(".cat-acceptance").innerText(), /No required scenarios are recorded for this service\./);
   });
 });
 

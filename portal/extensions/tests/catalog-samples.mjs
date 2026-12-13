@@ -65,12 +65,25 @@ export const INDEX = {
 /** Fixture-server routes that serve the sample catalog; `files` overrides single files. */
 export function catalogRoutes(files = {}) {
   const table = { "index.json": INDEX, "alpha.json": ALPHA, "gamma.json": GAMMA, ...files };
+  const serve = (value) => (typeof value === "function" ? value() : value === undefined ? [404, { error: "not found" }] : [200, value]);
+  // The page reads one bundle. It is composed from the per-file samples, so a test can still make one
+  // service's records unreadable (a function stands for a file that failed) or the index unreadable.
+  const bundle = () => {
+    const index = table["index.json"];
+    if (typeof index === "function") return index();
+    const records = {};
+    for (const service of index.services ?? []) {
+      if (typeof service.file !== "string") continue;
+      const value = table[service.file];
+      records[service.id] = typeof value === "function" ? "unreadable" : value;
+    }
+    return [200, { schema: 1, index, records }];
+  };
   return {
     "GET /extensions/catalog/data/*": (request, url) => {
       const name = url.pathname.slice("/extensions/catalog/data/".length);
-      const value = table[name];
-      if (typeof value === "function") return value();
-      return value === undefined ? [404, { error: "not found" }] : [200, value];
+      if (name === "all.json") return typeof table["all.json"] === "undefined" ? bundle() : serve(table["all.json"]);
+      return serve(table[name]);
     },
   };
 }

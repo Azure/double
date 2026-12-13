@@ -113,7 +113,7 @@ describe("generating the files", () => {
     const root = await repo(t);
     const out = join(root, "out");
     const report = await generate({ root, services: join(root, "services.json"), surfaces: join(root, "surfaces.json"), out });
-    assert.deepEqual((await readdir(out)).sort(), ["fictional.json", "index.json"]);
+    assert.deepEqual((await readdir(out)).sort(), ["all.json", "fictional.json", "index.json"]);
     const index = JSON.parse(await readFile(join(out, "index.json"), "utf8"));
     assert.deepEqual(index.services, [
       { id: "fictional", title: "Fictional", file: "fictional.json" },

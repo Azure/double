@@ -4,7 +4,7 @@
 // own. A record that is malformed is skipped and reported; a file that cannot be read affects only
 // its own service; the rest of the portal never depends on any of this.
 
-import { STATES, SURFACES, acceptanceSummary, countRows, latestOption, selectRows, validateCatalog, versionOptions } from "./model.js";
+import { STATES, SURFACES, acceptanceSummary, countRows, emptyGroupText, latestOption, selectRows, skippedSentence, validateCatalog, versionOptions } from "./model.js";
 
 const DATA = new URL("./data/", import.meta.url);
 const STYLES = new URL("./catalog.css", import.meta.url);
@@ -65,13 +65,11 @@ export function mount(root, context) {
     return h("td", { class: "cat-details" }, parts);
   }
 
-  function surfaceSection(service, surface, rows, notes = {}) {
+  function surfaceSection(service, surface, rows, notes = {}, allRows = rows, classifiedBy = "hand") {
     const headingId = uniqueId("cat-surface");
     const note = notes[surface.id];
-    const empty = note
-      ? h("p", { class: "cat-none cat-surface-note", "data-note": note.state },
-        `${note.state === "not_applicable" ? "Not applicable" : note.state === "discovered_not_covered" ? STATES.discovered : "Covered"}: ${note.reason}`)
-      : h("p", { class: "cat-none" }, "Nothing recorded for this group yet.");
+    const text = emptyGroupText({ note, otherVersions: allRows.length > 0, classifiedBy });
+    const empty = h("p", { class: "cat-none cat-surface-note", ...(note ? { "data-note": note.state } : {}) }, text);
     const body = rows.length === 0
       ? empty
       : h("table", { class: "cat-table" },
@@ -87,9 +85,8 @@ export function mount(root, context) {
 
   function skippedReport(skipped) {
     if (skipped.length === 0) return null;
-    const many = skipped.length === 1 ? "1 record was" : `${skipped.length} records were`;
     return h("div", { class: "cat-skipped", role: "status" },
-      `${many} skipped because it could not be read. The rest of this service is shown.`,
+      `${skippedSentence(skipped.length)} The rest of this service is shown.`,
       h("ul", {}, skipped.map((item) => h("li", {}, `${item.label}: ${item.reason}`))));
   }
 
@@ -105,6 +102,7 @@ export function mount(root, context) {
         h("fluent-message-bar", { intent: "error", role: "alert" }, `The records for ${entry.title} could not be read. ${state.error}`));
     }
     const rows = selectRows(state.catalog, option);
+    const otherRows = state.catalog.entries.filter((row) => !rows.includes(row));
     const counts = countRows(rows);
     const acceptance = acceptanceSummary(state.catalog, option);
     const clients = acceptance.clients.length > 0 ? ` with ${acceptance.clients.join(", ")}` : "";
@@ -114,15 +112,18 @@ export function mount(root, context) {
         h("span", { class: "cat-count", "data-state": "emulated" }, `${STATES.emulated}: ${counts.emulated}`),
         h("span", { class: "cat-count", "data-state": "discovered" }, `${STATES.discovered}: ${counts.discovered}`)),
       h("p", { class: "cat-acceptance" }, h("strong", {}, "Released-client acceptance: "),
-        `${acceptance.passed} of ${acceptance.required} required scenarios have a recorded pass${clients}. `,
+        acceptance.required === 0
+          ? "No required scenarios are recorded for this service. "
+          : `${acceptance.passed} of ${acceptance.required} required scenarios have a recorded pass${clients}. `,
         "This is evidence about released clients and is not part of the counts above."),
       skippedReport(state.skipped),
       state.catalog.classifiedBy === "hand"
         ? h("p", { class: "cat-classified" }, h("strong", {}, "Surfaces classified by hand. "),
           "No factory record places this service's rows, so the catalog's own rules grouped them. Treat the grouping as a best guess.")
         : null,
-      rows.length === 0 ? h("p", { class: "cat-none" }, "No records for this version.") : null,
-      SURFACES.map((surface) => surfaceSection(entry, surface, rows.filter((row) => row.surface === surface.id), state.catalog.surfaceNotes)));
+      rows.length === 0 ? h("p", { class: "cat-none" }, "No rows match the selected version. Choose another version to see this service's rows.") : null,
+      SURFACES.map((surface) => surfaceSection(entry, surface, rows.filter((row) => row.surface === surface.id), state.catalog.surfaceNotes,
+        otherRows.filter((row) => row.surface === surface.id), state.catalog.classifiedBy)));
   }
 
   function render(body, data) {
@@ -182,19 +183,22 @@ export function mount(root, context) {
   }
 
   async function load() {
-    const index = await readJson("index.json");
-    if (!Array.isArray(index?.services)) throw new Error("The index has no services list.");
+    const bundle = await readJson("all.json");
+    const index = bundle?.index;
+    if (!Array.isArray(index?.services)) throw new Error("The catalog bundle has no services list.");
+    const records = bundle.records && typeof bundle.records === "object" ? bundle.records : {};
     const services = {};
     const entries = index.services.filter((entry) => entry && typeof entry.id === "string" && typeof entry.title === "string");
-    await Promise.all(entries.filter((entry) => typeof entry.file === "string").map(async (entry) => {
+    for (const entry of entries.filter((item) => typeof item.file === "string")) {
       try {
-        const { catalog, skipped } = validateCatalog(await readJson(entry.file));
+        if (!(entry.id in records)) throw new Error("The bundle has no record for this service.");
+        const { catalog, skipped } = validateCatalog(records[entry.id]);
         services[entry.id] = { catalog, skipped };
       } catch (error) {
         console.warn(`The catalog records for ${entry.id} could not be read.`, error);
         services[entry.id] = { error: String(error?.message ?? error) };
       }
-    }));
+    }
     return { index: { services: entries.map((entry) => ({ ...entry, file: typeof entry.file === "string" ? entry.file : null })) }, services };
   }
 

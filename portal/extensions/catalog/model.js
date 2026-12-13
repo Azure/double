@@ -79,8 +79,8 @@ export function validateCatalog(raw) {
   const acceptance = raw.acceptance ?? {};
   const notes = {};
   for (const [surface, note] of Object.entries(raw.surfaceNotes ?? {})) {
-    if (SURFACE_IDS.has(surface) && note && typeof note === "object" && isText(note.reason) && isText(note.state)) {
-      notes[surface] = { state: note.state, reason: note.reason };
+    if (SURFACE_IDS.has(surface) && note && typeof note === "object" && isText(note.state)) {
+      notes[surface] = { state: note.state, reason: typeof note.reason === "string" ? note.reason : "" };
     }
   }
   return {
@@ -164,4 +164,23 @@ export function acceptanceSummary(catalog, option) {
     for (const client of row.acceptance.clients) if (!clients.includes(client)) clients.push(client);
   }
   return { required: catalog.acceptance.requiredScenarios, passed: rows.length, clients };
+}
+
+/**
+ * The sentence for a group with no rows, saying why. `note` is the record's statement about the
+ * surface (`not_applicable`, `discovered_not_covered` or `covered`, with a reason), `otherVersions`
+ * is true when the group has rows for a version other than the selected one.
+ */
+export function emptyGroupText({ note, otherVersions, classifiedBy }) {
+  if (otherVersions) return "Nothing in this group applies to the selected version. Choose another version to see its rows.";
+  if (note?.state === "not_applicable") return `Not applicable to this service${note.reason ? `: ${note.reason}` : "."}`;
+  if (note?.state === "discovered_not_covered") return `${STATES.discovered}${note.reason ? `: ${note.reason}` : "."}`;
+  if (note?.state === "covered") return "The record calls this group covered but lists no rows for it.";
+  if (classifiedBy === "hand") return "No row was placed in this group, and no source says whether this group applies to this service.";
+  return "The factory record does not say whether this group applies to this service.";
+}
+
+/** The report line for `count` records the page left out. */
+export function skippedSentence(count) {
+  return count === 1 ? "1 record was skipped because it could not be read." : `${count} records were skipped because they could not be read.`;
 }

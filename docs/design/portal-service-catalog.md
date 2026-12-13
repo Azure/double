@@ -75,6 +75,14 @@ catalog therefore derives acceptance totals from the coverage data, or from the 
 
 - `index.json`: one entry per registered service, `file: null` when there is no record yet.
 - `<service>.json`: `{ service, title, classifiedBy, surfaceNotes, entries[], acceptance }`.
+- `all.json`: `{ schema, index, records }`, the index and every service record in one file. The page reads
+  only this file, so a host that declares its files at compile time lists one data file whatever the number
+  of services. A test checks that the bundle equals the per-service records.
+
+Every empty group says why it is empty, from the surface state in the record: not applicable to this service
+(with the record's reason), discovered and not yet covered (with the reason), covered but listing no rows,
+no row for the selected version, or no statement either way (worded differently for hand and factory
+classification).
 
 Each entry is `{ service, apiVersion | sdkVersion, surface, operation, state, source, acceptance }`.
 `state` is `emulated` or `discovered`. `acceptance` is its own field. The service-level acceptance block is
