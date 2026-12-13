@@ -134,6 +134,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-portal-extension"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "azure-double-provider"
 version = "0.1.0"
 dependencies = [
