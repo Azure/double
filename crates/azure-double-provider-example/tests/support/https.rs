@@ -7,7 +7,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{env, fs, process, thread};
 
 use rcgen::{
@@ -212,6 +212,18 @@ pub fn client(roots: &[&CertificateDer<'static>]) -> Arc<ClientConfig> {
     Arc::new(config)
 }
 
+/// The host's current time, since an expired or not-yet-valid certificate for
+/// [`OperatorAuthority::issue_expired`] and [`OperatorAuthority::issue_not_yet_valid`] must really
+/// be outside its validity period for the running server's own clock, which isn't a clock a test
+/// can inject.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test issues a certificate the running server's own clock must see as expired or not yet valid"
+)]
+fn host_now() -> SystemTime {
+    SystemTime::now()
+}
+
 fn ring_provider() -> rustls::crypto::CryptoProvider {
     #[expect(
         deprecated,
@@ -341,6 +353,50 @@ impl OperatorAuthority {
     /// holds an intermediate, and its key to another. Returns the certificate file and the key
     /// file.
     pub fn issue(&self, scratch: &Scratch, names: &[&str], with_root: bool) -> (PathBuf, PathBuf) {
+        self.issue_valid_between(scratch, names, with_root, None)
+    }
+
+    /// Issues a server certificate for `names` whose validity period is expired as of now, an
+    /// operator's root can still have issued it, but a client checking `now` must refuse it.
+    pub fn issue_expired(&self, scratch: &Scratch, names: &[&str]) -> (PathBuf, PathBuf) {
+        let now = host_now();
+        self.issue_valid_between(
+            scratch,
+            names,
+            false,
+            Some((
+                now - Duration::from_secs(7200),
+                now - Duration::from_secs(3600),
+            )),
+        )
+    }
+
+    /// Issues a server certificate for `names` whose validity period doesn't start until an hour
+    /// from now.
+    pub fn issue_not_yet_valid(&self, scratch: &Scratch, names: &[&str]) -> (PathBuf, PathBuf) {
+        let now = host_now();
+        self.issue_valid_between(
+            scratch,
+            names,
+            false,
+            Some((
+                now + Duration::from_secs(3600),
+                now + Duration::from_secs(7200),
+            )),
+        )
+    }
+
+    /// Issues a server certificate for `names`, valid between `validity` when given, or for an
+    /// ordinary test lifetime otherwise, and writes it to a PEM file in `scratch`, followed by
+    /// this authority's own certificate when `with_root` is set, as a chain file holds an
+    /// intermediate, and its key to another. Returns the certificate file and the key file.
+    fn issue_valid_between(
+        &self,
+        scratch: &Scratch,
+        names: &[&str],
+        with_root: bool,
+        validity: Option<(SystemTime, SystemTime)>,
+    ) -> (PathBuf, PathBuf) {
         let key = EcdsaKey::generate();
         let listed: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
         let mut params = CertificateParams::new(listed).expect("valid names");
@@ -348,6 +404,10 @@ impl OperatorAuthority {
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.serial_number = Some(key.serial_number());
+        if let Some((not_before, not_after)) = validity {
+            params.not_before = not_before.into();
+            params.not_after = not_after.into();
+        }
         let issuer = Issuer::from_params(&self.params, &self.key);
         let certificate = params.signed_by(&key, &issuer).expect("a leaf");
         let mut chain = pem::encode(&pem::Pem::new("CERTIFICATE", certificate.der().to_vec()));
