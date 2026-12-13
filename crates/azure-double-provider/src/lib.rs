@@ -301,7 +301,7 @@ impl Origins {
     }
 
     /// Records the root certificates, each DER encoded, that Azure Double trusts: the roots the
-    /// HTTPS listeners' certificates chain to and any an operator added. [`Origins::fetch`] and
+    /// HTTPS listeners' certificates chain to and any an operator names. [`Origins::fetch`] and
     /// [`Origins::tls_client_config`] trust these roots and the recorded certificates, and no
     /// others.
     #[must_use]

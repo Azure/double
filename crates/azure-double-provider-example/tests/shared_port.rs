@@ -17,6 +17,10 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use serde_json::{Value, json};
 
 #[path = "support/https.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need no intermediate authority and no root file for --trust-root"
+)]
 mod support;
 
 use support::{

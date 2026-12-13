@@ -499,7 +499,7 @@ These problems are usage errors, which exit with status `2`:
 - An origin that isn't `https://` followed by a host and an optional port. The host is a DNS name, a wildcard, or an IPv4 address. An IPv6 address such as `[::1]` is refused; use `localhost`, whose listener binds `::1` too.
 - A port option and an origin option for the same listener.
 - An origin whose host is neither `localhost` nor `127.0.0.1` and has no `--host-certificate` whose name is that host or a wildcard that covers it. A wildcard origin needs a `--host-certificate` with the same wildcard.
-- A `--host-certificate` when no listener has an origin.
+- A `--host-certificate` or `--trust-root` when no listener has an origin.
 - Two HTTPS origins with the same host and port, or an HTTPS origin and a plain-HTTP listener on the same port. The sign-in authority also serves `login.microsoftonline.com` on its port, because MSAL.NET sends instance discovery to that host, so no other origin can name that host on the same port.
 
 ```text
@@ -509,7 +509,7 @@ The Microsoft Graph origin https://graph.microsoft.com names a host Azure Double
 --authority-origin and --graph-port both choose port "18443". Run 'azure-double start --help' for usage.
 ```
 
-When the command can't create or read the installation root, or can't load a host certificate, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
+When the command can't create or read the installation root, or can't load a host certificate or a file `--trust-root` names, it names the problem on standard error before any listener binds, and exits with status `1`. Here, `graph.pem` doesn't exist in the current directory:
 
 ```console
 # azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
@@ -522,15 +522,16 @@ Azure Double's own services, such as an emulator that reads the sign-in authorit
 
 - The installation root, which issues the certificates for `localhost` that the listeners present, as [Manage the installation root](#manage-the-installation-root) describes.
 - Each certificate given with `--host-certificate`, for the names it lists. A server that presents exactly that certificate is trusted, whoever issued it, such as a test issuer outside Azure Double that presents the same certificate at `localhost`.
-- Each certificate that follows the first in a `--host-certificate` certificate file. To add a root, put it after the host certificate in that file. Every service then trusts any server certificate that root issued, on any port, including servers outside Azure Double.
+- Each root in a file given with `--trust-root`. Every service trusts any server certificate that root issued, on any port, including servers outside Azure Double. The option is repeatable, and a file can hold more than one root.
+
+Only `--trust-root` adds a root. A certificate that follows the first in a `--host-certificate` certificate file, such as an intermediate, is part of the chain the listener presents and nothing more.
 
 A service refuses any other server during the TLS handshake, before it sends a request. Azure Double reads these files and the installation root when `start` runs, so a change, such as `azure-double certificate rotate`, applies at the next start. When every listener serves plain HTTP, Azure Double records nothing to trust, and a service refuses every HTTPS server.
 
-In this run, `graph.pem` holds the certificate for `graph.microsoft.com` and then `run-root.pem`, the test run's root that issued it. Every service now trusts the installation root, the certificate for `graph.microsoft.com`, and every certificate that `run-root.pem` issued:
+In this run, `graph.pem` holds the certificate for `graph.microsoft.com`, and `run-root.pem` is the test run's root that issued it. Every service now trusts the installation root, the certificate for `graph.microsoft.com`, and every certificate that `run-root.pem` issued:
 
 ```console
-# cat graph-leaf.pem run-root.pem > graph.pem
-# azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
+# azure-double start --graph-origin https://graph.microsoft.com --host-certificate graph.microsoft.com=graph.pem,graph-key.pem --trust-root run-root.pem
 ```
 
 #### Share a port among HTTPS services

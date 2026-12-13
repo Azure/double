@@ -2,8 +2,8 @@
 //! trusts, for any HTTPS client a provider runs.
 //!
 //! Azure Double trusts the roots its HTTPS listeners' certificates chain to, which `azure-double
-//! start` sets to the installation root and every root an operator added after a certificate in a
-//! `--host-certificate` file, and exactly the certificates an operator gave with
+//! start` sets to the installation root and every root an operator names with `--trust-root`,
+//! and exactly the certificates an operator gave with
 //! `--host-certificate`, for the names each lists. A provider that calls an issuer outside Azure
 //! Double, such as a test issuer that an override names, builds its client from this
 //! configuration, so it trusts the same things as [`Origins::fetch`] with no setting of its own.
@@ -62,7 +62,7 @@ impl Origins {
     /// It refuses any other server during the handshake, before a request is sent.
     ///
     /// `azure-double start` records the installation root, each certificate an operator gave with
-    /// `--host-certificate`, and each root that follows a certificate in its file, so a provider
+    /// `--host-certificate`, and each root an operator names with `--trust-root`, so a provider
     /// that builds its HTTPS client from this configuration needs no trust setting of its own.
     /// Use [`Origins::fetch`] to call Azure Double's own listeners; use this for an issuer
     /// outside Azure Double. Building it is cheap; a provider can build one per request.

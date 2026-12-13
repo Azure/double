@@ -292,6 +292,39 @@ impl OperatorAuthority {
         &self.certificate
     }
 
+    /// An intermediate authority that this authority issued, as an operator's certificate
+    /// authority uses to issue server certificates.
+    pub fn intermediate(&self) -> Self {
+        let key = EcdsaKey::generate();
+        let mut params = CertificateParams::default();
+        let mut name = DistinguishedName::new();
+        name.push(DnType::CommonName, "Operator Test Intermediate");
+        params.distinguished_name = name;
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        params.serial_number = Some(key.serial_number());
+        let issuer = Issuer::from_params(&self.params, &self.key);
+        let certificate = params
+            .signed_by(&key, &issuer)
+            .expect("an intermediate")
+            .der()
+            .clone();
+        Self {
+            key,
+            params,
+            certificate,
+        }
+    }
+
+    /// Writes this authority's own certificate to the PEM file `name` in `scratch`, and returns
+    /// its path.
+    pub fn write_certificate(&self, scratch: &Scratch, name: &str) -> PathBuf {
+        scratch.write(
+            name,
+            &pem::encode(&pem::Pem::new("CERTIFICATE", self.certificate.to_vec())),
+        )
+    }
+
     /// Issues a server certificate for `name`, writes it and its key to PEM files in `scratch`,
     /// and returns the `--host-certificate` value that names them.
     pub fn issue_files(&self, scratch: &Scratch, name: &str) -> String {
@@ -304,8 +337,9 @@ impl OperatorAuthority {
     }
 
     /// Issues a server certificate for `names`, and writes it to a PEM file in `scratch`,
-    /// followed by this authority's own certificate when `with_root` is set, and its key to
-    /// another. Returns the certificate file and the key file.
+    /// followed by this authority's own certificate when `with_root` is set, as a chain file
+    /// holds an intermediate, and its key to another. Returns the certificate file and the key
+    /// file.
     pub fn issue(&self, scratch: &Scratch, names: &[&str], with_root: bool) -> (PathBuf, PathBuf) {
         let key = EcdsaKey::generate();
         let listed: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
