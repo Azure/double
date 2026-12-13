@@ -2,12 +2,14 @@
 //! with an override, so a test can see whom a provider's own client trusts.
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
+
+use crate::support::HANG_LIMIT;
 
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -21,6 +23,8 @@ pub const DOCUMENT: &str = r#"{"issuer":"outside"}"#;
 pub struct Outside {
     pub port: u16,
     answered: Arc<AtomicUsize>,
+    /// The client address of each connection the server accepted, in order.
+    accepted: mpsc::Receiver<SocketAddr>,
 }
 
 impl Outside {
@@ -42,8 +46,13 @@ impl Outside {
         let port = listener.local_addr().expect("an address").port();
         let answered = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&answered);
+        let (peers, accepted) = mpsc::channel();
         thread::spawn(move || {
             for socket in listener.incoming().map_while(Result::ok) {
+                if let Ok(peer) = socket.peer_addr() {
+                    // The test that owns the receiver may have ended.
+                    let _ = peers.send(peer);
+                }
                 drop(socket.set_read_timeout(Some(Duration::from_secs(10))));
                 let connection =
                     ServerConnection::new(Arc::clone(&config)).expect("a server connection");
@@ -68,12 +77,32 @@ impl Outside {
                 drop(stream.flush());
             }
         });
-        Self { port, answered }
+        Self {
+            port,
+            answered,
+            accepted,
+        }
     }
 
     /// How many requests the server read and answered.
     pub fn answered(&self) -> usize {
         self.answered.load(Ordering::SeqCst)
+    }
+
+    /// How many clients connected to the server since the last call, whether or not they
+    /// finished a handshake. It connects once itself and waits until the server accepts that
+    /// connection, which comes after every earlier one, and doesn't count it.
+    pub fn connections(&self) -> usize {
+        let probe = TcpStream::connect(("127.0.0.1", self.port)).expect("the server accepts");
+        let own = probe.local_addr().expect("an address");
+        let mut others = 0;
+        loop {
+            match self.accepted.recv_timeout(HANG_LIMIT) {
+                Ok(peer) if peer == own => return others,
+                Ok(_) => others += 1,
+                Err(error) => panic!("the server accepted no connection from {own}: {error}"),
+            }
+        }
     }
 }
 
