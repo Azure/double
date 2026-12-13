@@ -199,9 +199,10 @@ fn columns(fields: &[Field]) -> impl Iterator<Item = &str> {
         .chain(std::iter::once("etag"))
 }
 
-/// Whether a field holds a JSON document, which prints as indented JSON instead of on one line.
+/// Whether a field holds a JSON document or list, which prints as indented JSON instead of on
+/// one line.
 fn is_document(field: &Field) -> bool {
-    matches!(field.kind, Kind::Document)
+    matches!(field.kind, Kind::Document | Kind::List)
 }
 
 /// A column heading: the field's name in capitals, with a hyphen between words, such as
@@ -315,6 +316,33 @@ mod tests {
         let items = [json!({ "name": "alpha", "resource": { "a": 1 }, "etag": "\"1\"" })];
         let text = String::from_utf8(list_text(&WITH_DOCUMENT, &items)).expect("UTF-8");
         assert_eq!(text, "NAME   ETAG\nalpha  \"1\"\n");
+    }
+
+    const WITH_LIST: [Field; 2] = [
+        FIELDS[0],
+        Field {
+            name: "to",
+            kind: Kind::List,
+            required: true,
+            summary: "The recipients.",
+        },
+    ];
+
+    #[test]
+    fn a_list_prints_as_indented_json_after_the_other_fields() {
+        let item = json!({ "to": ["a@contoso.example", "b@contoso.example"], "name": "alpha" });
+        let text = item_text(&WITH_LIST, item.as_object().expect("an object"));
+        assert_eq!(
+            String::from_utf8(text).expect("UTF-8"),
+            "name  alpha\n\nto:\n  [\n    \"a@contoso.example\",\n    \"b@contoso.example\"\n  ]\n"
+        );
+    }
+
+    #[test]
+    fn tables_leave_lists_out() {
+        let items = [json!({ "name": "alpha", "to": ["a@contoso.example"] })];
+        let text = String::from_utf8(list_text(&WITH_LIST, &items)).expect("UTF-8");
+        assert_eq!(text, "NAME\nalpha\n");
     }
 
     #[test]

@@ -140,12 +140,17 @@ pub enum Kind {
     /// option takes one `name=value` pair and repeats, once for each pair. It can't be a path
     /// field.
     Pairs,
+    /// A JSON array, such as the recipients of a message. A list is for output fields only: the
+    /// command line and the Portal have no way to write one, so the catalog refuses an input
+    /// field of this kind. A table leaves a list out, and an item view prints it as indented
+    /// JSON, as it does a [`Kind::Document`].
+    List,
 }
 
 impl Kind {
-    /// The type's name in the listing and the reference: `string`, `integer`, `boolean`, or
-    /// `object`, as JSON Schema names them. [`Kind::Document`] and [`Kind::Pairs`] are both
-    /// `object`.
+    /// The type's name in the listing and the reference: `string`, `integer`, `boolean`,
+    /// `object`, or `array`, as JSON Schema names them. [`Kind::Document`] and [`Kind::Pairs`]
+    /// are both `object`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -153,6 +158,7 @@ impl Kind {
             Self::Integer => "integer",
             Self::Boolean => "boolean",
             Self::Document | Self::Pairs => "object",
+            Self::List => "array",
         }
     }
 
@@ -167,6 +173,7 @@ impl Kind {
             Self::Pairs => value
                 .as_object()
                 .is_some_and(|pairs| pairs.values().all(Value::is_string)),
+            Self::List => value.is_array(),
         }
     }
 
@@ -425,8 +432,46 @@ mod tests {
     }
 
     #[test]
+    fn a_list_accepts_an_array_of_any_values_and_nothing_else() {
+        assert!(Kind::List.accepts(&serde_json::json!([
+            "a@contoso.example",
+            "b@contoso.example"
+        ])));
+        assert!(Kind::List.accepts(&serde_json::json!([])));
+        assert!(Kind::List.accepts(&serde_json::json!([{ "address": "a@contoso.example" }])));
+        assert!(!Kind::List.accepts(&serde_json::json!({ "0": "a" })));
+        assert!(!Kind::List.accepts(&Value::from("[]")));
+        assert!(!Kind::List.accepts(&Value::Null));
+        assert!(
+            !Kind::Document.accepts(&serde_json::json!([])),
+            "a document is still only an object"
+        );
+    }
+
+    #[test]
+    fn each_kind_is_named_by_the_json_type_it_accepts() {
+        let names = [
+            (Kind::Text, "string"),
+            (Kind::Integer, "integer"),
+            (Kind::Boolean, "boolean"),
+            (Kind::Document, "object"),
+            (Kind::Pairs, "object"),
+            (Kind::List, "array"),
+        ];
+        for (kind, name) in names {
+            assert_eq!(kind.name(), name, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn only_pairs_repeat() {
-        for kind in [Kind::Text, Kind::Integer, Kind::Boolean, Kind::Document] {
+        for kind in [
+            Kind::Text,
+            Kind::Integer,
+            Kind::Boolean,
+            Kind::Document,
+            Kind::List,
+        ] {
             assert!(!kind.repeats(), "{kind:?}");
         }
         assert!(Kind::Pairs.repeats());
