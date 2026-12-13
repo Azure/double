@@ -5,7 +5,7 @@
 //! `--host-certificate` file, such as an intermediate, is only part of the listener's chain. The
 //! client refuses any other server before it sends a request.
 //! Over plain HTTP Azure Double records nothing to trust, so the client refuses every HTTPS
-//! server.
+//! server. What it trusts changes at the next start, with the listeners' certificates.
 //!
 //! The sign-in authority, Microsoft Graph, and every vault share one HTTPS port, as a run on port
 //! 443 has them. The servers outside Azure Double stand in for a test issuer that an override
@@ -364,6 +364,127 @@ fn a_providers_own_client_refuses_a_host_that_isnt_local_without_resolving_it() 
             )
         );
     }
+}
+
+/// What `azure-double start` trusts changes at the next start, for the listeners and for every
+/// provider together. Between two starts on one state directory, the installation root is
+/// replaced, as `azure-double certificate rotate` replaces it, and the file `--trust-root` names
+/// gets another root. The first server keeps running with what it read. The second presents a
+/// certificate only the new installation root issued, and its provider's own client trusts the new
+/// installation root and the new named root, and refuses the first server and a server certificate
+/// the old named root issued, without sending either a request.
+#[test]
+fn what_azure_double_trusts_changes_at_the_next_start() {
+    let state = Scratch::new("trust-next-start");
+    let old_named = OperatorAuthority::new();
+    let new_named = OperatorAuthority::new().intermediate();
+    let named_file = old_named.write_certificate(&state, "run-root.pem");
+    let named_path = named_file.display().to_string();
+    let args = [
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-origin",
+        "https://localhost:0",
+        "--authority-origin",
+        "https://localhost:0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--trust-root",
+        named_path.as_str(),
+        "--output",
+        "json",
+    ];
+    let Some(first) = Server::start_https(&state, &args) else {
+        return;
+    };
+    let old_root = export_root(&state);
+    let first_authority = https_port(&first.ready["endpoints"]["authority"], "localhost");
+    let first_url = format!("https://localhost:{first_authority}/contoso/discovery/instance");
+    let (from_old, old_key) = old_named.issue(&state, &["localhost"], false);
+    let (from_new, new_key) = new_named.issue(&state, &["localhost"], false);
+    let old_outside = Outside::start(&from_old, &old_key);
+    let old_url = format!("https://localhost:{}/keys", old_outside.port);
+    let new_outside = Outside::start(&from_new, &new_key);
+    let new_url = format!("https://localhost:{}/keys", new_outside.port);
+
+    // Before the change, the first server's provider trusts the old roots.
+    let first_resource_manager =
+        https_port(&first.ready["endpoints"]["resourceManager"], "localhost");
+    let trusts_old = client(&[&old_root]);
+    let (status, body) = own_client(&trusts_old, first_resource_manager, &old_url);
+    assert_eq!((status, body.as_str()), (200, DOCUMENT));
+
+    std::fs::remove_file(
+        state
+            .path()
+            .join("azure-double")
+            .join("installation-root.pem"),
+    )
+    .expect("the installation root is in the state directory");
+    std::fs::write(
+        &named_file,
+        pem::encode(&pem::Pem::new(
+            "CERTIFICATE",
+            new_named.certificate().to_vec(),
+        )),
+    )
+    .expect("the named root is replaced");
+    let second = Server::start_https(&state, &args).expect("HTTPS ran the first time");
+    let new_root = export_root(&state);
+    assert_ne!(
+        new_root, old_root,
+        "the next start made a new installation root"
+    );
+    let second_resource_manager =
+        https_port(&second.ready["endpoints"]["resourceManager"], "localhost");
+    let second_authority = https_port(&second.ready["endpoints"]["authority"], "localhost");
+
+    // The listener presents a certificate the new installation root issued, and only that.
+    let host = format!("localhost:{second_resource_manager}");
+    assert!(
+        https_request(
+            &trusts_old,
+            second_resource_manager,
+            "localhost",
+            &host,
+            "/example/v1.0/origins"
+        )
+        .is_err(),
+        "a client that trusts only the old installation root refuses the second server"
+    );
+    let trusts_new = client(&[&new_root]);
+
+    // The provider trusts the new roots and refuses the old ones.
+    let second_url = format!("https://localhost:{second_authority}/contoso/discovery/instance");
+    let (status, body) = own_client(&trusts_new, second_resource_manager, &second_url);
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = own_client(&trusts_new, second_resource_manager, &new_url);
+    assert_eq!((status, body.as_str()), (200, DOCUMENT));
+    for (url, refused) in [(&first_url, None), (&old_url, Some(&old_outside))] {
+        let (status, body) = own_client(&trusts_new, second_resource_manager, url);
+        assert_eq!(status, 502, "{url}: {body}");
+        assert_eq!(
+            body,
+            format!("can't read {url}: invalid peer certificate: UnknownIssuer")
+        );
+        if let Some(outside) = refused {
+            assert_eq!(outside.answered(), 1, "only the request before the change");
+        }
+    }
+    drop(first);
+}
+
+/// What the provider's own client on the Resource Manager listener at `port` answers for `url`,
+/// through a client that trusts what `trusts` does: the status and the body.
+fn own_client(trusts: &Arc<ClientConfig>, port: u16, url: &str) -> (u16, String) {
+    let host = format!("localhost:{port}");
+    let (status, _head, body) =
+        https_request(trusts, port, "localhost", &host, &own_client_path(url))
+            .expect("the Resource Manager listener answers over TLS");
+    (status, String::from_utf8(body).expect("a text body"))
 }
 
 /// Sends one plain-HTTP `GET` and returns the status code and the body.
