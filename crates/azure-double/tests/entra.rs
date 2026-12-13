@@ -397,6 +397,69 @@ fn a_confidential_client_without_a_credential_is_told_which_parameter_is_missing
     ]);
 }
 
+// The error code reference's description of AADSTS700016, which Azure.Identity's troubleshooting
+// guide shows released clients reporting as `unauthorized_client`.
+const NOT_FOUND: &str = "The application wasn't found in the directory/tenant.";
+
+#[test]
+fn a_client_the_tenant_doesnt_hold_is_told_the_application_wasnt_found() {
+    let server = Server::start();
+    let unknown = "68686868-6868-4868-8868-686868686868";
+    let not_found = |fields: &[(&str, &str)]| {
+        let answer = server.token(TENANT, fields);
+        assert_eq!(answer.status, 400, "{}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["error"], "unauthorized_client");
+        assert_eq!(body["error_codes"], json!([700_016]));
+        let description = body["error_description"].as_str().expect("description");
+        assert!(description.contains(NOT_FOUND), "{description}");
+        for field in ["timestamp", "trace_id", "correlation_id"] {
+            assert_ne!(body[field].as_str().expect("error field"), "");
+        }
+        no_tokens(&body);
+    };
+    not_found(&[
+        ("grant_type", "client_credentials"),
+        ("client_id", unknown),
+        ("client_secret", &server.secret),
+        ("scope", "api://synthetic/.default"),
+    ]);
+    let login = server.login(TENANT, SCOPE);
+    let code = parameter(login.header("location").expect("callback"), "code");
+    not_found(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", unknown),
+        ("client_secret", &server.secret),
+        ("redirect_uri", CALLBACK),
+        ("code", &code),
+        ("code_verifier", VERIFIER),
+    ]);
+
+    // The error code reference gives AADSTS900144 to a request that leaves out a parameter.
+    let missing = server.token(
+        TENANT,
+        &[
+            ("grant_type", "client_credentials"),
+            ("client_secret", &server.secret),
+            ("scope", "api://synthetic/.default"),
+        ],
+    );
+    assert_eq!(missing.status, 400, "{}", missing.body);
+    let body = missing.json();
+    assert_eq!(body["error"], "invalid_request");
+    assert_eq!(body["error_codes"], json!([900_144]));
+    let description = body["error_description"].as_str().expect("description");
+    assert!(
+        description.contains("The request body must contain the following parameter: 'client_id'."),
+        "{description}"
+    );
+    no_tokens(&body);
+
+    // Refusing the unknown client left the code for the client it was issued to.
+    let redeemed = server.redeem(TENANT, &code, VERIFIER, &server.secret);
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+}
+
 #[test]
 fn logout_returns_encoded_state_without_client_id_and_clears_session() {
     let server = Server::start();

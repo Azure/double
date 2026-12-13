@@ -18,8 +18,8 @@ pub(super) enum Authentication {
     Authenticated,
     /// A registered confidential client presented no credential.
     Missing,
-    /// The client isn't registered, its secret didn't verify, or its assertion has a defect the
-    /// error code reference gives no number of its own.
+    /// The client's secret didn't verify, or its assertion has a defect the error code reference
+    /// gives no number of its own.
     Refused,
     /// No registered certificate that the assertion names verifies its signature.
     UnverifiedSignature,
