@@ -1,0 +1,20 @@
+[package]
+name = "azure-double-monitor"
+version = "0.1.0"
+description = "A mock Azure Monitor that shows every request Azure Double accepts"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["parsing"] }
+
+[dev-dependencies]
+arc-swap = "1.9.5"
+
+[lints]
+workspace = true

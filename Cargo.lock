@@ -134,6 +134,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-monitor"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "azure-double-provider",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "azure-double-portal-extension"
 version = "0.1.0"
 dependencies = [
