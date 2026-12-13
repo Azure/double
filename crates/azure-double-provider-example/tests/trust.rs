@@ -169,7 +169,10 @@ fn a_providers_own_client_trusts_the_installation_root_with_no_setting() {
 
 /// The provider's own client trusts the certificate an operator gave with `--host-certificate`
 /// when a server outside Azure Double presents it for a name it lists, as a test issuer does that
-/// presents Microsoft Graph's certificate at `localhost`.
+/// presents Microsoft Graph's certificate at `localhost`. It trusts that certificate itself and
+/// not its issuer, which no one named with `--trust-root`: it refuses the same certificate for a
+/// name the certificate doesn't list, and another certificate the same root issued for
+/// `localhost`, and sends neither server a request.
 #[test]
 fn a_providers_own_client_trusts_an_operators_certificate() {
     let Some(shared) = start_shared("trust-operator-certificate", false) else {
@@ -181,6 +184,27 @@ fn a_providers_own_client_trusts_an_operators_certificate() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body, DOCUMENT);
     assert_eq!(outside.answered(), 1);
+
+    let unlisted = Outside::start(certificate, key);
+    let url = format!("https://127.0.0.1:{}/keys", unlisted.port);
+    let (status, body) = shared.own_client(&url);
+    assert_eq!(status, 502, "{body}");
+    assert!(
+        body.starts_with(&format!("can't read {url}: invalid peer certificate: ")),
+        "{body}"
+    );
+    assert_eq!(unlisted.answered(), 0);
+
+    let (sibling, sibling_key) = shared.operator.issue(&shared.state, &["localhost"], false);
+    let sibling = Outside::start(&sibling, &sibling_key);
+    let url = format!("https://localhost:{}/keys", sibling.port);
+    let (status, body) = shared.own_client(&url);
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(
+        body,
+        format!("can't read {url}: invalid peer certificate: UnknownIssuer")
+    );
+    assert_eq!(sibling.answered(), 0);
 }
 
 /// The provider's own client trusts a root an operator named with `--trust-root`, so it trusts a
