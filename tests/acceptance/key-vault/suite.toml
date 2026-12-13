@@ -8,6 +8,7 @@ required = [
     "secret-version-lifecycle",
     "python-latest-property-update",
     "enumerate-secret-pages",
+    "python-enumerate-secret-pages",
     "delete-recover-purge",
     "backup-restore-versions",
     "disabled-secret-transition",
@@ -15,30 +16,34 @@ required = [
     "permission-isolation",
     "https-bearer-challenge",
     "v1-v2-token-validation",
+    "key-vault-audience-alias",
     "missing-secret-error-and-request-id",
+    "malformed-backup-error",
     "retry-read-without-mutation",
+    "python-retry-read-without-mutation",
+    "dotnet-refuses-http-authentication",
+    "python-https-and-http-authentication",
     "purge-protection-preserves-recovery",
 ]
 
 [excluded]
-"advanced-authorization-evidence" = "The input leaves this case open (advanced-authorization); it is not locked."
-"api-version-rejection-details" = "The input leaves this case open (api-version-errors); it is not locked."
-"authority-key-selection-and-audience-alias" = "The input leaves this case open (keyvault-audience-and-jwks); it is not locked."
-"cli-portal-shared-secret-state" = "The input leaves this case open (product-review-surface); it is not locked."
+"advanced-authorization-evidence" = "Open investigation: advanced-authorization."
+"api-version-rejection-details" = "Open investigation: api-version-errors."
+"authority-key-selection-and-audience-alias" = "Open investigation: keyvault-authority-key-selection."
 
 [product]
 ready = 18445
 
 [[client]]
 name = "dotnet-secrets"
-image = "sha256:93ddf26127cef5f39a63d5d070f6caf96c60bb867f91fba4ab9f33231affe1af"
+image = "sha256:01ec086024c90e00c67111df6ff42429f2c828f02f2e5b48a2d77ac8a6f27597"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
-versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0" }
+versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
 
 [[client]]
 name = "python-secrets"
-image = "sha256:93ddf26127cef5f39a63d5d070f6caf96c60bb867f91fba4ab9f33231affe1af"
+image = "sha256:01ec086024c90e00c67111df6ff42429f2c828f02f2e5b48a2d77ac8a6f27597"
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
-versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1" }
+versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }
