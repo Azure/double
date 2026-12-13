@@ -380,6 +380,10 @@ const TESTS: &[(&str, fn())] = &[
         walk::unrun_authorization_holds_the_production_run,
     ),
     (
+        "in_flight_run_takes_newer_files_but_keeps_its_contract",
+        walk::in_flight_run_takes_newer_files_but_keeps_its_contract,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),
