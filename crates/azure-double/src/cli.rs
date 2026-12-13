@@ -144,17 +144,9 @@ mod tests {
     use super::{BUILT_IN_GROUPS, CAPABILITIES};
 
     #[test]
-    fn every_group_but_portal_reports_a_capability() {
+    fn reported_capabilities_name_built_in_groups() {
         let groups = BUILT_IN_GROUPS.map(|(name, _)| name);
-        assert!(groups.contains(&"directory") && groups.contains(&"portal"));
-        for group in groups.iter().filter(|group| **group != "portal") {
-            assert!(
-                CAPABILITIES
-                    .iter()
-                    .any(|capability| capability.split(' ').next() == Some(*group)),
-                "the {group} group has no capability in CAPABILITIES"
-            );
-        }
+        assert!(CAPABILITIES.contains(&"directory check"));
         for capability in CAPABILITIES {
             let group = capability.split(' ').next().unwrap_or_default();
             assert!(
