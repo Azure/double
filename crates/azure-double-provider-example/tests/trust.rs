@@ -514,3 +514,72 @@ fn plain_get(port: u16, path: &str) -> (u16, String) {
         .expect("the response has a status code");
     (status, body.to_owned())
 }
+
+/// The exact-leaf trust path matches a server's certificate byte for byte against one an operator
+/// gave with `--host-certificate`, so it never asks `WebPKI` whether the certificate chains to a
+/// root; nothing else in the handshake checks the certificate's validity period. The provider's
+/// own client refuses a server presenting that exact certificate once it's expired, and sends it
+/// no request.
+#[test]
+fn a_providers_own_client_refuses_an_expired_operators_certificate() {
+    refuses_outside_the_validity_period("trust-expired", OperatorAuthority::issue_expired);
+}
+
+/// As above, before the certificate's validity period starts.
+#[test]
+fn a_providers_own_client_refuses_an_operators_certificate_not_yet_valid() {
+    refuses_outside_the_validity_period(
+        "trust-not-yet-valid",
+        OperatorAuthority::issue_not_yet_valid,
+    );
+}
+
+/// Starts a server whose `--host-certificate` lists both `localhost` and `operator.example`, and
+/// is filed under `operator.example` so loading it doesn't refuse it as a local name the
+/// installation root alone certifies, and is outside its validity period, as `issue` makes it.
+/// Checks that the provider's own client refuses a server that presents that exact certificate
+/// for `localhost`, and sends it no request.
+fn refuses_outside_the_validity_period(
+    test: &str,
+    issue: fn(&OperatorAuthority, &Scratch, &[&str]) -> (std::path::PathBuf, std::path::PathBuf),
+) {
+    let state = Scratch::new(test);
+    let operator = OperatorAuthority::new();
+    let (certificate, key) = issue(&operator, &state, &["operator.example", "localhost"]);
+    let file = format!(
+        "operator.example={},{}",
+        certificate.display(),
+        key.display()
+    );
+    let args = [
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-origin",
+        "https://localhost:0",
+        "--authority-origin",
+        "https://localhost:0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--host-certificate",
+        file.as_str(),
+        "--output",
+        "json",
+    ];
+    let Some(server) = Server::start_https(&state, &args) else {
+        return;
+    };
+    let resource_manager = https_port(&server.ready["endpoints"]["resourceManager"], "localhost");
+    let trusts = client(&[&export_root(&state)]);
+    let outside = Outside::start(&certificate, &key);
+    let url = format!("https://localhost:{}/keys", outside.port);
+    let (status, body) = own_client(&trusts, resource_manager, &url);
+    assert_eq!(status, 502, "{body}");
+    assert!(
+        body.starts_with(&format!("can't read {url}: invalid peer certificate: ")),
+        "{body}"
+    );
+    assert_eq!(outside.answered(), 0);
+}
