@@ -1,0 +1,15 @@
+[package]
+name = "azure-double-portal-extension"
+version = "0.1.0"
+description = "What providers contribute to the Azure Double portal, and the registry that lists and serves it"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

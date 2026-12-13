@@ -24,6 +24,7 @@ graph LR
         state["azure-double-state<br/>versioned state engine"]
         ambient["azure-double-ambient<br/>time, space, and randomness sources"]
         tls["azure-double-tls<br/>installation root and TLS configuration"]
+        portalext["azure-double-portal-extension<br/>what providers add to the portal"]
     end
     experiment["experiments/state-store<br/>excluded from the workspace"]
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
@@ -56,6 +57,7 @@ graph LR
     policy -- "applies to" --> directory
     policy -- "applies to" --> ambient
     policy -- "applies to" --> tls
+    policy -- "applies to" --> portalext
     experiment -- "chose the design of" --> state
 ```
 
@@ -69,6 +71,7 @@ graph LR
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | [src/root.rs](../crates/azure-double-tls/src/root.rs) manages the installation root, a certificate authority unique to one installation and limited to `localhost` and the loopback addresses. [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks operator-supplied host certificates, and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake. The [certificates design](design/certificates.md) describes these parts, and the [CLI guide](cli.md#manage-the-installation-root) shows the commands that manage the root. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
+| `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal: [src/declaration.rs](../crates/azure-double-portal-extension/src/declaration.rs) declares the tabs, the pages, the header action, the search providers, and the files, and [src/registry.rs](../crates/azure-double-portal-extension/src/registry.rs) checks the declarations of the installed providers, leaves out and reports a provider whose declaration breaks a rule, builds the descriptor the portal reads, and looks up the files to serve. The [portal extensions design](design/portal-extensions.md) describes the declarations. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |

@@ -1,0 +1,33 @@
+{
+  "extensions": [
+    {
+      "provider": "sample",
+      "title": "Sample",
+      "summary": "A provider the tests install.",
+      "headerAction": { "id": "inbox", "label": "Inbox", "module": "./extensions/sample/inbox.js" },
+      "blades": [
+        { "id": "tags", "title": "Tags", "summary": "Labels on the resource.", "appliesTo": "all", "module": "./extensions/sample/tags.js" },
+        { "id": "rules", "title": "Rules", "summary": "Access rules for key vaults.", "appliesTo": ["Microsoft.KeyVault/vaults"], "module": "./extensions/sample/rules.js" }
+      ],
+      "pages": [
+        { "id": "board", "title": "Board", "summary": "Every task on the board, in one list, with the controls that filter it.", "module": "./extensions/sample/board.js" }
+      ],
+      "search": [
+        { "id": "names", "scope": "Resources", "label": "Resource names", "module": "./extensions/sample/search.js" }
+      ]
+    },
+    {
+      "provider": "other",
+      "title": "Other",
+      "summary": "A second provider the tests install.",
+      "blades": [
+        { "id": "access", "title": "Access", "summary": "Who can use the resource.", "appliesTo": "all", "module": "./extensions/other/access.js" }
+      ],
+      "pages": [],
+      "search": [
+        { "id": "people", "scope": "Users", "label": "Users", "module": "./extensions/other/people.js" }
+      ]
+    }
+  ],
+  "refused": []
+}
