@@ -1,4 +1,5 @@
-//! Public HTTP regression tests for the provider's local backup codec.
+//! Public HTTP regression tests for the provider's local backup codec. Tokens come from the
+//! product's own authority.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
@@ -8,35 +9,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
+const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
+const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+
 struct Server {
     _child: Running,
     address: String,
     token: String,
-    _issuer: Running,
-    _scratch: Scratch,
 }
 
-static SCRATCH_NUMBER: AtomicUsize = AtomicUsize::new(0);
-
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "azure-double-key-vault-{}-{}",
-            std::process::id(),
-            SCRATCH_NUMBER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).expect("create this test's scratch directory");
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).expect("remove only this test's scratch directory");
-    }
-}
+static SERVER_NUMBER: AtomicUsize = AtomicUsize::new(0);
 
 struct Running(Child);
 
@@ -86,76 +70,30 @@ impl Server {
         let origin = ready["endpoints"]["keyVault"]
             .as_str()
             .expect("Key Vault endpoint");
-        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/acceptance/key-vault");
-        let scratch = Scratch::new();
-        for directory in ["issuer", "dotnet"] {
-            std::fs::create_dir(scratch.0.join(directory)).expect("create test source directory");
-        }
-        for file in [
-            "issuer/Issuer.csproj",
-            "issuer/Program.cs",
-            "dotnet/Authority.cs",
-        ] {
-            std::fs::copy(source.join(file), scratch.0.join(file))
-                .expect("copy test issuer source");
-        }
-        let project = scratch.0.join("issuer/Issuer.csproj");
-        let built = Command::new("dotnet")
-            .args([
-                "build",
-                "--nologo",
-                "--verbosity",
-                "quiet",
-                "--property:UseAppHost=false",
-            ])
-            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-            .arg(&project)
-            .output()
-            .expect("the .NET 10 SDK builds the in-memory test issuer");
-        assert!(
-            built.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&built.stderr),
-            String::from_utf8_lossy(&built.stdout)
-        );
-        let assembly = project
-            .parent()
-            .expect("issuer directory")
-            .join("bin/Debug/net10.0/Issuer.dll");
-        let mut issuer = Running(
-            Command::new("dotnet")
-                .arg(assembly)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("the test issuer starts"),
-        );
-        let mut issuer_line = String::new();
-        BufReader::new(issuer.0.stdout.take().expect("issuer stdout"))
-            .read_line(&mut issuer_line)
-            .expect("issuer readiness");
-        let authority: Value = serde_json::from_str(&issuer_line).expect("issuer JSON");
-        let token = mint(&authority);
-        let server = Self {
-            _child: child,
-            address: origin
-                .strip_prefix("http://")
-                .expect("HTTP test endpoint")
-                .trim_end_matches('/')
-                .to_owned(),
-            token,
-            _issuer: issuer,
-            _scratch: scratch,
-        };
+        let authority = ready["endpoints"]["authority"]
+            .as_str()
+            .expect("authority origin");
         let portal = ready["endpoints"]["portal"]
             .as_str()
             .expect("portal origin")
             .strip_prefix("http://")
             .expect("HTTP portal")
             .trim_end_matches('/');
-        configure(portal, &authority);
-        server
+        let secret = format!(
+            "synthetic-{}-{}",
+            std::process::id(),
+            SERVER_NUMBER.fetch_add(1, Ordering::Relaxed)
+        );
+        configure(portal, authority, &secret);
+        Self {
+            _child: child,
+            address: origin
+                .strip_prefix("http://")
+                .expect("HTTP test endpoint")
+                .trim_end_matches('/')
+                .to_owned(),
+            token: token(authority, &secret),
+        }
     }
 
     fn request(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
@@ -169,22 +107,73 @@ impl Server {
     }
 }
 
-fn configure(portal: &str, authority: &Value) {
-    let tenant = "11111111-1111-4111-8111-111111111111";
-    let principal = "33333333-3333-4333-8333-333333333333";
-    assert_eq!(request_at(portal, "POST", "/api/management/tenants", &json!({
-            "document": {
-                "organization": {"id": tenant, "displayName": "Synthetic Tenant"},
-                "servicePrincipals": [{"id": principal, "appId": "22222222-2222-4222-8222-222222222222"}]
-            }
-        }), None).0, 200);
+/// Imports a tenant whose application holds a client secret and whose Key Vault service principal
+/// carries the public Key Vault application identifier, then points the vault at the product's own
+/// authority.
+fn configure(portal: &str, authority: &str, secret: &str) {
+    assert_eq!(
+        request_at(
+            portal,
+            "POST",
+            "/api/management/tenants",
+            &json!({
+                "document": {
+                    "organization": {"id": TENANT, "displayName": "Synthetic Tenant"},
+                    "applications": [{"id": "44444444-4444-4444-8444-444444444444", "appId": CLIENT,
+                        "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                            "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                            "endDateTime": "2099-01-01T00:00:00Z"}]}],
+                    "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
+                        {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION}]
+                }
+            }),
+            None
+        )
+        .0,
+        200
+    );
     assert_eq!(request_at(portal, "PUT", "/api/management/key-vault/configuration", &json!({
             "document": {
-                "tenant": tenant, "authority": authority["origin"],
-                "time": authority["time"],
-                "grants": {principal: ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]}
+                "tenant": TENANT, "authority": authority,
+                "grants": {PRINCIPAL: ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]}
             }
         }), None).0, 200);
+}
+
+/// Redeems the application's client secret at the product's authority for a Key Vault token. The
+/// scope names the Key Vault application by its identifier, which the vault accepts as an audience.
+fn token(authority: &str, secret: &str) -> String {
+    let address = authority
+        .strip_prefix("http://")
+        .expect("HTTP authority")
+        .trim_end_matches('/');
+    let body = format!(
+        "grant_type=client_credentials&client_id={CLIENT}&client_secret={secret}&scope={VAULT_APPLICATION}%2F.default"
+    );
+    let mut stream = TcpStream::connect(address).expect("connect to the authority");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("bounded response read");
+    write!(
+        stream,
+        "POST /{TENANT}/oauth2/v2.0/token HTTP/1.1\r\nHost: {address}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("send token request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("read token response");
+    let (headers, body) = response
+        .split_once("\r\n\r\n")
+        .expect("HTTP token response");
+    assert!(headers.starts_with("HTTP/1.1 200"), "{headers}\n{body}");
+    let response: Value = serde_json::from_str(body).expect("token JSON");
+    response["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned()
 }
 
 fn request_at(
@@ -224,26 +213,6 @@ fn request_at(
         serde_json::from_str(body).expect("JSON response body")
     };
     (status, body)
-}
-
-fn mint(authority: &Value) -> String {
-    let origin = authority["origin"].as_str().expect("authority origin");
-    let address = origin
-        .strip_prefix("http://")
-        .expect("local regression-test issuer")
-        .trim_end_matches('/');
-    let mut stream = TcpStream::connect(address).expect("connect to issuer");
-    write!(stream, "POST /mint HTTP/1.1\r\nHost: {address}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
-        .expect("send token request");
-    let mut response = String::new();
-    stream
-        .read_to_string(&mut response)
-        .expect("read token in memory");
-    let (_, body) = response
-        .split_once("\r\n\r\n")
-        .expect("HTTP token response");
-    let response: Value = serde_json::from_str(body).expect("token JSON");
-    response["token"].as_str().expect("signed token").to_owned()
 }
 
 #[test]
