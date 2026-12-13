@@ -379,7 +379,7 @@ Each entry has these fields:
 
 The log never records headers, bodies, tokens, or credentials.
 
-A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
+A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't in this list or in the `--request-log` file. The [monitor](monitor.md) lists it as `aborted`. A `request list` call doesn't see itself; the next call does.
 
 ### Choose the entries
 
@@ -399,7 +399,7 @@ The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A 
 
 ### How much it keeps
 
-Azure Double keeps the newest 1,000 entries in memory. When a 1,001st request is answered, the oldest entry goes. Nothing is written to disk unless you ask, and the log empties when Azure Double stops.
+Azure Double keeps the newest 1,000 entries in memory. When a 1,001st request is answered, the oldest entry goes. Nothing is written to disk unless you ask, and the log empties when Azure Double stops. Requests whose client left before an answer are kept apart, in a second ring of 1,000 that only the [monitor](monitor.md#how-much-the-monitor-keeps) reads, so they never push an answered entry out of this list.
 
 To keep every entry, start Azure Double with `--request-log <path>`. It appends each entry to that file as one line of JSON, in the same form and order as the API, and creates the file if it's missing. On Linux and macOS it creates the file readable and writable only by its owner; on Windows the new file takes the permissions of its folder. An existing file keeps its permissions and its earlier lines. If the file can't be opened, `azure-double start` stops before it binds any listener. If a later write fails, Azure Double warns once on standard error, stops writing the file, and keeps the in-memory log.
 
