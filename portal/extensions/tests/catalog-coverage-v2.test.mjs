@@ -436,6 +436,32 @@ describe("built-in roles", () => {
     assert.deepEqual(entries.map((item) => [item.scope, item.state]), [["/", "enforced"], ["/example", "not-enforced"]]);
   });
 
+  test("the label says Enforced only when every plane is enforced at every assignable scope", () => {
+    const partial = (extra) => read((raw) => {
+      raw.rows[5].definition.assignable_scopes = ["/", "/example"];
+      raw.rows[5].enforcement = [
+        { plane: "control", scope: "/", state: "enforced", evidence: "a" },
+        { plane: "data", scope: "/", state: "enforced", evidence: "b" },
+        ...extra,
+      ];
+    });
+    assert.equal(roleDefinitions(partial([]))[0].label, "Enforced on some scopes only");
+    const every = partial([{ plane: "control", scope: "/example", state: "enforced", evidence: "c" }, { plane: "data", scope: "/example", state: "enforced", evidence: "d" }]);
+    assert.equal(roleDefinitions(every)[0].label, "Enforced");
+  });
+
+  test("a full icon needs enforcement on every plane at every assignable scope", () => {
+    const full = (enforcement) => read((raw) => {
+      raw.rows[5].definition.assignable_scopes = ["/", "/example"];
+      raw.rows[5].cells[0].built.icon = "full";
+      raw.rows[5].enforcement = enforcement;
+    });
+    const some = [{ plane: "control", scope: "/", state: "enforced", evidence: "a" }, { plane: "data", scope: "/", state: "enforced", evidence: "b" }];
+    assert.match(full(some).problems.join(" "), /does not prove enforcement/i);
+    const all = [...some, { plane: "control", scope: "/example", state: "enforced", evidence: "c" }, { plane: "data", scope: "/example", state: "enforced", evidence: "d" }];
+    assert.deepEqual(full(all).problems, []);
+  });
+
   test("a role is its own domain, listed without any API version, since its definition is pinned instead", () => {
     const roles = domain(record, "example-secrets/roles");
     assert.deepEqual(roles.apis, []);

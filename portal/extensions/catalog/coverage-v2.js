@@ -155,6 +155,8 @@ function readTuples(rawTarget, apiVersions, independent, problems, name) {
 }
 
 const blockHas = (blocks, ...fields) => blocks.some((block) => fields.some((field) => list(block?.[field]).length > 0));
+// Enforcement is per plane and per assignable scope: one never covers another.
+const enforcedAt = (role, plane, scope) => role.enforcement.some((item) => item.plane === plane && item.scope === scope && item.state === "enforced");
 
 function readRole(raw, problems, name) {
   const definition = raw.definition;
@@ -254,7 +256,7 @@ function readRow(raw, problems) {
     else if (icons.includes("full") && owner.evidence_level !== "released-client passed") problems.push(`${label}: a shared-service join alone cannot earn a full icon until the owner's evidence qualifies.`);
   }
   // A role is listed from its inventory; full needs enforcement evidence on every plane it names.
-  if (role && icons.includes("full") && !role.planes.every((plane) => role.enforcement.some((item) => item.plane === plane && item.state === "enforced"))) {
+  if (role && icons.includes("full") && !role.planes.every((plane) => role.scopes.every((scope) => enforcedAt(role, plane, scope)))) {
     problems.push(`${label}: a role inventory alone does not prove enforcement, so it cannot be full.`);
   }
 
@@ -324,9 +326,12 @@ export function describeRole(row) {
       .map((scope) => ({ plane, scope, state: "not-enforced", evidence: null }));
     return [...recorded, ...missing];
   });
-  const enforced = role.planes.filter((plane) => enforcement.some((item) => item.plane === plane && item.state === "enforced"));
-  const label = enforced.length === 0 ? "Listed, not enforced"
-    : enforced.length === role.planes.length ? "Enforced" : `Enforced on the ${enforced.join(" and ")} plane only`;
+  const cells = role.planes.flatMap((plane) => role.scopes.map((scope) => ({ plane, enforced: enforcedAt(role, plane, scope) })));
+  const wholePlanes = role.planes.filter((plane) => cells.filter((cell) => cell.plane === plane).every((cell) => cell.enforced));
+  const label = !cells.some((cell) => cell.enforced) ? "Listed, not enforced"
+    : cells.every((cell) => cell.enforced) ? "Enforced"
+    : role.planes.every((plane) => wholePlanes.includes(plane) || !cells.some((cell) => cell.plane === plane && cell.enforced))
+      ? `Enforced on the ${wholePlanes.join(" and ")} plane only` : "Enforced on some scopes only";
   return {
     id: role.id, name: row.name, description: role.description, planes: role.planes, permissions: role.permissions,
     assignableScopes: role.scopes, source: role.source, enforcement, label,
