@@ -12,7 +12,7 @@ const LONGEST: usize = 254;
 ///
 /// Every check reads the key, not the text, because lowercasing can change an address's length,
 /// so an address passes only if its key does. The key is also a valid address whose key is
-/// itself, so a key finds its inbox again.
+/// itself, so a key finds its inbox again and an export that holds it imports back.
 pub(crate) fn key(field: &'static str, text: &str) -> Result<String, MailError> {
     let invalid = |reason: &'static str| MailError::InvalidAddress {
         field,

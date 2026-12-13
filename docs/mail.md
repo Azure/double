@@ -1,6 +1,6 @@
 # Mail
 
-Azure Double has a fake email system. Code that has something to tell a person, such as an alert that fired, sends a message to the *mailbox*, and the message lands in the *inbox* of each recipient's email address. A test or a provider reads the inboxes through the Rust `Mailbox`: it lists an inbox in pages and reads, marks, and deletes messages the way a mail client does. Nothing leaves the machine: the mailbox speaks no Simple Mail Transfer Protocol (SMTP), opens no connection, and sends no real mail.
+Azure Double has a fake email system. Code that has something to tell a person, such as an alert that fired, sends a message to the *mailbox*, and the message lands in the *inbox* of each recipient's email address. A test or a provider reads the inboxes through the Rust `Mailbox`: it lists an inbox in pages, reads, marks, and deletes messages the way a mail client does, and fills the inboxes from a JSON document and exports them as one. Nothing leaves the machine: the mailbox speaks no Simple Mail Transfer Protocol (SMTP), opens no connection, and sends no real mail.
 
 This page describes the Rust contract of the [`azure-double-mail` crate](../crates/azure-double-mail), which is a library. The `azure-double` program doesn't create a mailbox yet, and no emulator sends mail through one yet, so every example here is Rust code that creates its own mailbox.
 
@@ -47,7 +47,7 @@ for subject in ["Welcome to Contoso", "Alert fired: high-cpu"] {
 }
 ```
 
-An inbox appears when a message is delivered to its address, and a mailbox starts with no inboxes.
+An inbox appears when a message is delivered to its address or when a mail document lists it, and a mailbox starts with no inboxes.
 
 `addresses` returns every address that has an inbox, in address order, with how many messages it holds and how many of them are unread.
 
@@ -72,11 +72,80 @@ A list for an address that has no inbox is empty. `list`, `get`, `mark_read`, an
 
 `get(address, id)` returns one message. `mark_read(address, id)` marks it read and returns it, and marking a message that is already read changes nothing. `delete(address, id)` removes it, and the inbox stays listed after its last message is deleted. A message that isn't in the inbox returns `MailError::NoMessage`: `get`, `mark_read`, and `delete` all answer the same way for an ID that was never delivered and for one that was deleted.
 
+## Seed and export inboxes
+
+A mail document is a JSON object that fills inboxes with messages. `Mailbox::import` takes the document as a `serde_json::Map`, and `Mailbox::document` returns every inbox as a document that `import` reads back unchanged.
+
+```json
+{
+  "inboxes": [
+    {
+      "address": "alex.lee@contoso.example",
+      "messages": [
+        {
+          "from": "azure-noreply@contoso.example",
+          "subject": "Welcome to Contoso",
+          "text": "Your account is ready.",
+          "receivedAt": "2030-01-02T03:04:05Z",
+          "source": "entra",
+          "read": true
+        },
+        {
+          "from": "azure-noreply@contoso.example",
+          "cc": ["blair.ng@contoso.example"],
+          "subject": "Alert fired: high-cpu",
+          "text": "The alert rule high-cpu fired.",
+          "html": "<p>The alert rule <b>high-cpu</b> fired.</p>",
+          "receivedAt": "2030-01-02T03:10:00Z",
+          "source": "monitor",
+          "related": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-web/providers/Microsoft.Insights/metricAlerts/high-cpu"
+        }
+      ]
+    },
+    {
+      "address": "blair.ng@contoso.example"
+    }
+  ]
+}
+```
+
+```rust
+let document: serde_json::Value = serde_json::from_str(text).expect("the text is JSON");
+let imported = mailbox
+    .import(document.as_object().expect("the document is a JSON object"))
+    .expect("the document has no problem");
+assert_eq!((imported.inboxes, imported.messages), (2, 2));
+
+let exported = mailbox.document();
+```
+
+An import replaces the inbox of each address the document lists, with all its messages, and leaves every other inbox as it is. An import never lowers an inbox's next ID, so a later delivery to the inbox in the same mailbox never gets an ID that the mailbox gave it before. The document names the ID of each message, so an import can give an ID to a different message than the one that had it, and an export holds the messages that exist now and no ID that was deleted: a new mailbox that imports an export can give a deleted ID again. An import either loads the whole document or, when any part is wrong, loads nothing: it returns the first `Problem`, whose `path` is the field to fix, such as `inboxes[0].colour`, and whose `message` says what to do.
+
+### The mail document
+
+A mail document is a JSON object whose only field is `inboxes`, an array. The import refuses a field this table doesn't list, and the refusal reports the field and says which fields exist.
+
+| Field | Where | Required | Meaning |
+|---|---|---|---|
+| `address` | Inbox | Yes | The inbox's email address. The same address written twice, in any letter case, is refused at its second listing. |
+| `messages` | Inbox | No | The inbox's messages, oldest first. An inbox without messages is empty. |
+| `from` | Message | Yes | The sender's email address. |
+| `subject` | Message | Yes | The subject line. |
+| `text` | Message | Yes | The plain-text body. |
+| `html` | Message | No | The HTML body, when the message has one besides the text. |
+| `to` | Message | No | The recipients' email addresses. It defaults to the inbox's address. |
+| `cc` | Message | No | The copied recipients' email addresses. It defaults to none. |
+| `id` | Message | No | The message's number in its inbox, from 1 to 9007199254740991. It defaults to one more than the previous message's, starting at 1, and must be larger than the previous message's. A message that follows the message with the highest ID has no ID to default to and is refused. |
+| `receivedAt` | Message | No | The time the message arrived, as an RFC 3339 time such as `2030-01-02T03:04:05Z`, from 1970-01-01T00:00:00Z through the end of 9999 in UTC. An offset such as `+02:00` is accepted and the time exports in UTC with `Z`. A fraction of a second is kept to the resolution of the machine's clock. It defaults to the service clock's instant at the import. |
+| `read` | Message | No | Whether the message is read. It defaults to `false`. |
+| `source` | Message | No | The name of the emulator that sent the message. It defaults to `seed`. |
+| `related` | Message | No | The ID of the resource the message is about, such as an alert rule's resource ID. |
+
 ## Messages and inboxes
 
-An email address identifies one inbox, whatever its letter case or the space around it, and the inbox appears under the address in lowercase. The mailbox checks the address as it reads in lowercase with the surrounding space removed, because lowercasing can make an address longer: some characters, such as `İ`, become two. An address is at most 254 characters in lowercase and has one `@` with a name before it and a domain after it, with no empty label in the domain. The limit counts Unicode characters. It is the mailbox's own limit, not the octet length that SMTP allows a path. An address has no space, control character, or any of `( ) < > [ ] : ; , \ "`. The address that a delivery returns and that `addresses` lists is the inbox's key, and the key finds its inbox again. A message keeps its `from`, `to`, and `cc` addresses in the letter case the sender wrote them, with the space around each address removed, so the inbox's key is lowercase and the message's own addresses are not.
+An email address identifies one inbox, whatever its letter case or the space around it, and the inbox appears under the address in lowercase. The mailbox checks the address as it reads in lowercase with the surrounding space removed, because lowercasing can make an address longer: some characters, such as `İ`, become two. An address is at most 254 characters in lowercase and has one `@` with a name before it and a domain after it, with no empty label in the domain. The limit counts Unicode characters. It is the mailbox's own limit, not the octet length that SMTP allows a path. An address has no space, control character, or any of `( ) < > [ ] : ; , \ "`. The address that a delivery returns and that `addresses` lists is the inbox's key, and the key finds its inbox again, exports, and imports back. A message keeps its `from`, `to`, and `cc` addresses in the letter case the sender wrote them, with the space around each address removed, so the inbox's key is lowercase and the message's own addresses are not.
 
-A message to several recipients puts one copy in each recipient's inbox, with an `id` of that inbox's own. A recipient in both `to` and `cc`, or listed twice in any letter case, gets one copy. A message ID is a whole number that starts at 1 in each inbox and grows with each message, up to 9007199254740991, the highest whole number that every JSON reader reads exactly. A delivery to an inbox that has used every ID returns `MailError::NoIdLeft`, and a delivery to several recipients that includes such an inbox reaches none of them. Within one mailbox, a later delivery to an inbox never gets an ID that an earlier delivery gave it, even after that message is deleted, so a reader that holds an ID from a delivery never finds a different message under it.
+A message to several recipients puts one copy in each recipient's inbox, with an `id` of that inbox's own. A recipient in both `to` and `cc`, or listed twice in any letter case, gets one copy. A message ID is a whole number that starts at 1 in each inbox and grows with each message, up to 9007199254740991, the highest whole number that every JSON reader reads exactly. The same range holds for an ID that a delivery gives, an ID that a document gives or leaves out, and an ID that an export writes. A delivery to an inbox that has used every ID returns `MailError::NoIdLeft`, and a delivery to several recipients that includes such an inbox reaches none of them. Within one mailbox, a later delivery to an inbox never gets an ID that an earlier delivery or import gave it, even after that message is deleted, so a reader that holds an ID from a delivery never finds a different message under it. The guarantee covers deliveries only: an import gives each message the ID its document names, so it can give an ID to a different message than the one that had it, and an export holds the messages that exist now and no ID that was deleted, so a new mailbox that imports an export can give a deleted ID again.
 
 Reading a message marks that copy read and no other: the same message in another recipient's inbox stays unread.
 
@@ -84,23 +153,24 @@ The mailbox keeps every message in memory until a test deletes it or the process
 
 ### Writes to several inboxes
 
-The mailbox checks a delivery in full before it writes, so a refused one changes no inbox. The writes that follow go one inbox at a time, and each inbox is published against the version that the write read: a write that finds the inbox changed reads it again and tries once more, so two deliveries to one inbox each get their own ID and neither is lost, and a read mark or a delete keeps the delivery that came between its read and its write. A delivery to several recipients isn't one transaction across inboxes: a reader can see the new message in one inbox before the others. An inbox's next ID never moves back. The mailbox offers no cross-inbox transaction, because nothing in its contract needs one.
+The mailbox checks a delivery or an import in full before it writes, so a refused one changes no inbox. The writes that follow go one inbox at a time, and each inbox is published against the version that the write read: a write that finds the inbox changed reads it again and tries once more, so two deliveries to one inbox each get their own ID and neither is lost. A delivery to several recipients, and an import of several inboxes, aren't one transaction across inboxes. A reader can see the new message in one inbox before the others, and can see some imported inboxes replaced while the rest are not. An import that lists an inbox replaces everything in it, including a message that a delivery put there just before. An inbox's next ID never moves back, so the delivery that follows such an import gets an ID higher than any ID the inbox gave before. The mailbox offers no cross-inbox transaction, because nothing in its contract needs one.
 
 ### Time
 
-A message's received time is the service clock's instant when its provider delivers it, and every copy of one message has the same instant. A test that sets the service clock before a delivery gives the message the time the test chose, and a stopped clock gives every message sent while it is stopped the same time.
+A message's received time is the service clock's instant when its provider delivers it, and every copy of one message has the same instant. A test that sets the service clock before a delivery gives the message the time the test chose, and a stopped clock gives every message sent while it is stopped the same time. A seeded message takes its time from `receivedAt`, or from the clock when it has none.
 
-A received time is from 1970-01-01T00:00:00Z through the end of 9999 in UTC, the years that an RFC 3339 time with a four-digit year holds. A delivery while the service clock is outside those years returns `MailError::ClockOutOfRange` and changes nothing.
+A received time is from 1970-01-01T00:00:00Z through the end of 9999 in UTC, the years that an RFC 3339 time with a four-digit year holds, and an export writes it in UTC with its fraction of a second, to the resolution of the machine's clock: 1 nanosecond on Linux, and 100 nanoseconds on Windows. A delivery while the service clock is outside those years returns `MailError::ClockOutOfRange` and changes nothing, and an import that leaves out `receivedAt` is refused with the path of the message while the clock is outside them. An import that gives a time outside the range, including a time whose offset puts it before 1970 or after 9999 in UTC, is refused with the path of the field. No export holds a time that was changed to fit.
 
 ### Size and speed
 
 The mailbox sets no cap on the number of messages, the number of inboxes, or the size of a message, and no time budget or production scale exists for it, so no duration is a pass or a fail. What the mailbox does as the numbers grow follows from how it stores mail:
 
 - A delivery or a change to a message copies the list of references to the messages in that inbox, so the time of one write grows with the size of its inbox.
-- Every write also copies the shared state store's map of inboxes, so the time of one write grows with the number of inboxes.
+- Every write also copies the shared state store's map of inboxes, so the time of one write grows with the number of inboxes, and an import of many inboxes grows faster than the number of inboxes.
 - A page scans the inbox from its newest message down to the cursor, so a page deep in a large inbox takes more time than the first page.
+- An export holds every message in one JSON document in memory, and an import reads one.
 
-These costs come from reading the storage code. This page doesn't measure them.
+`crates/azure-double-mail/tests/measure.rs` delivers, pages, exports, and imports at 1,000 and 10,000 messages in one inbox and at 1,000 inboxes, checks that the answers are right at those sizes, and prints how long each took. Run `cargo test -p azure-double-mail --test measure -- --nocapture --test-threads 1` to see the timings, and add `--include-ignored` to include 10,000 inboxes, which takes tens of seconds in a debug build. The sizes are the largest that a test suite is expected to send. They are an assumption about test suites and not a limit of the mailbox.
 
 ## Send mail from an emulator
 
@@ -150,13 +220,13 @@ Azure Double states what each feature covers on five surfaces: the control plane
 
 ### Control plane
 
-The mailbox isn't an Azure resource, so this surface doesn't apply to it. No Azure Resource Manager request creates, reads, changes, or deletes a mailbox or an inbox, and the mail system adds no resource type to a subscription. An inbox exists because a message was delivered to its address.
+The mailbox isn't an Azure resource, so this surface doesn't apply to it. No Azure Resource Manager request creates, reads, changes, or deletes a mailbox or an inbox, and the mail system adds no resource type to a subscription. An inbox exists because a message was delivered to its address or a mail document listed it.
 
 Azure Communication Services email has a control plane that Azure Double doesn't cover. It needs an Email Communication resource in the subscription, separate from the Communication Services resource, with a sending domain and sender authentication settings ([Overview of Azure Communication Services email](https://learn.microsoft.com/en-us/azure/communication-services/concepts/email/email-overview)). No provider emulates those resources.
 
 ### Data plane
 
-The data-plane operations on an inbox are Azure Double's own, and they are fully emulated in Rust: deliver, list with paging, get, mark read, delete, and list addresses, all through the `Mailbox`. No Azure data-plane request reaches the mailbox.
+The data-plane operations on an inbox are Azure Double's own, and they are fully emulated in Rust: deliver, list with paging, get, mark read, delete, list addresses, import, and export, all through the `Mailbox`. No Azure data-plane request reaches the mailbox.
 
 The Azure operations that send or read mail aren't covered. Microsoft Graph [`sendMail`](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0) takes `POST /me/sendMail` or `POST /users/{id | userPrincipalName}/sendMail`, answers `202 Accepted`, and saves the message in the sender's Sent Items. The Graph emulator has no `sendMail` operation, and the Azure Communication Services email SDK and its SMTP interface reach nothing, because the mailbox speaks neither. A provider that emulates one of these APIs delivers to the mailbox through its own `Mailbox` handle, and the mailbox needs no change for it.
 
@@ -170,7 +240,7 @@ An action group's email receiver has to be verified with a one-time passcode wit
 
 ### Simulated external triggers
 
-A test plays the outside world by delivering a message from a sender of its choice: the `source`, `from`, and recipients are the test's, and the received time is the service clock's, so a test moves the clock before a delivery to give the message the time it wants. The mailbox opens no listener of its own: mail enters through a provider in the same process.
+A test plays the outside world by putting mail in an inbox. `import` takes messages with any sender, `source`, received time, and `read` state, so a test seeds mail that arrived earlier and then moves the service clock. The mailbox opens no listener of its own: mail enters through `import` or through a provider in the same process.
 
 What a person does with a real message isn't covered: replying, forwarding, or following a link. The mailbox doesn't act on a message. A test that reads a message asking for an action, such as a passcode, calls the emulator that asked.
 
