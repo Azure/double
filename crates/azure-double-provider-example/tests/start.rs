@@ -471,7 +471,10 @@ impl Server {
         let portal = self.ready["endpoints"]["portal"]
             .as_str()
             .expect("a portal endpoint");
-        for args in [&["time", "stop"][..], &["time", "set", "--instant", instant]] {
+        for args in [
+            &["time", "stop"][..],
+            &["time", "set", "--instant", instant],
+        ] {
             let output = Command::new(BIN)
                 .args(args)
                 .args(["--portal", portal])
