@@ -209,7 +209,7 @@ fn a_providers_own_client_refuses_any_other_root() {
 }
 
 /// Over plain HTTP the provider's own client reads the sign-in authority the same way, and refuses
-/// every HTTPS server, since Azure Double recorded nothing to trust.
+/// every HTTPS server without connecting to it, since Azure Double recorded nothing to trust.
 #[test]
 fn a_providers_own_client_over_plain_http_trusts_nothing() {
     let state = Scratch::new("trust-http");
@@ -259,7 +259,7 @@ fn a_providers_own_client_over_plain_http_trusts_nothing() {
         body,
         format!("can't read {url}: Azure Double recorded no root or certificate to trust")
     );
-    assert_eq!(outside.answered(), 0);
+    assert_eq!(outside.connections(), 0, "the client connected");
 }
 
 /// The provider's own client reaches only this machine: it connects to `localhost`, a name under
