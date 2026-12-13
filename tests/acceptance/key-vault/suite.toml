@@ -36,14 +36,14 @@ ready = 18445
 
 [[client]]
 name = "dotnet-secrets"
-image = "sha256:01ec086024c90e00c67111df6ff42429f2c828f02f2e5b48a2d77ac8a6f27597"
+image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
 
 [[client]]
 name = "python-secrets"
-image = "sha256:01ec086024c90e00c67111df6ff42429f2c828f02f2e5b48a2d77ac8a6f27597"
+image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc"
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
 versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }
