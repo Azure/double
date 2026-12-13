@@ -2,6 +2,7 @@
   "schema": 1,
   "service": "graph",
   "title": "Microsoft Graph",
+  "classifiedBy": "hand",
   "generatedFrom": [
     "docs/services/graph.md",
     "tests/acceptance/graph/suite.toml"

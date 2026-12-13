@@ -77,10 +77,19 @@ export function validateCatalog(raw) {
     else skipped.push({ label: isText(item?.id) ? item.id : `record ${index + 1}`, reason: problem });
   });
   const acceptance = raw.acceptance ?? {};
+  const notes = {};
+  for (const [surface, note] of Object.entries(raw.surfaceNotes ?? {})) {
+    if (SURFACE_IDS.has(surface) && note && typeof note === "object" && isText(note.reason) && isText(note.state)) {
+      notes[surface] = { state: note.state, reason: note.reason };
+    }
+  }
   return {
     catalog: {
       service: raw.service,
       title: raw.title,
+      // Surfaces come from the factory's record unless the file says the catalog's own rules placed them.
+      classifiedBy: raw.classifiedBy === "factory" ? "factory" : "hand",
+      surfaceNotes: notes,
       acceptance: {
         requiredScenarios: Number.isInteger(acceptance.requiredScenarios) ? acceptance.requiredScenarios : 0,
         passedRecorded: Number.isInteger(acceptance.passedRecorded) ? acceptance.passedRecorded : 0,

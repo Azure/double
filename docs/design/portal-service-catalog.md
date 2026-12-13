@@ -15,9 +15,20 @@ drawer. If its data is missing or wrong, only the drawer says so; the rest of th
 
 ## What a person sees
 
-![Service catalog, light theme, 1280 px](../images/portal-catalog-light-1280.png)
+![Service catalog for Microsoft Graph, light theme, 1280 px](../images/portal-catalog-graph-light-1280.png)
 
-![Service catalog, dark theme, 1280 px](../images/portal-catalog-dark-1280.png)
+![Service catalog for Microsoft Graph, dark theme, 1280 px](../images/portal-catalog-graph-dark-1280.png)
+
+A service with no record yet is listed and says so; it is never filled with guessed rows.
+
+![A service with no catalog record yet, light theme, 1280 px](../images/portal-catalog-no-record-light-1280.png)
+
+![A service with no catalog record yet, dark theme, 1280 px](../images/portal-catalog-no-record-dark-1280.png)
+
+The numbered markers, in the first picture: 1 the "Service catalog" header action, 2 the experimental notice,
+3 the version selector, 4 the service list, 5 the coverage counts, 6 released-client acceptance,
+7 the "classified by hand" notice, 8 a surface heading. The pictures are captures of the real catalog,
+generated from this repository's records.
 
 1. The "Service catalog" header action.
 2. The experimental notice, repeated in the drawer. The Portal's own banner stays visible beside it.
@@ -27,44 +38,61 @@ drawer. If its data is missing or wrong, only the drawer says so; the rest of th
 5. Two distinct states with separate counts: Fully emulated, and Discovered, not yet covered.
 6. Released-client acceptance, shown on its own line and never added into the coverage counts.
 7. Rows grouped under five headings: Control plane; Data plane operations and behavior; Observable side
-   effects; Simulated external triggers; Cross-cutting interactions.
+   effects; Simulated external triggers; Cross-cutting interactions. A surface the factory's record calls
+   not applicable, or discovered and not covered, shows its recorded reason instead of an empty note.
+8. A visible "Surfaces classified by hand" notice when no factory record placed the rows.
 
 Each control has a "?" toggle that reveals a plain-language description (keyboard operable, with
 `aria-expanded`), and the selector is described by the same text. Colors come only from Fluent theme
-tokens, so light and dark follow the Portal theme. Screenshots use fictional records.
+tokens, so light and dark follow the Portal theme. Test data are copies of real files or fictional services.
 
 ## The real data sources
 
 | Source | What it carries | Gaps |
 | --- | --- | --- |
-| `docs/services/<service>.md` operation table | operation, request, whether Azure Double serves it, documentation link | only Graph exists on this base |
-| The `coverage-matrix` block in the same page | behavior, status (Supported, Not implemented, Unsupported), evidence or reason, "Acceptance: passed with clients", source URLs, document-level API version | no surface, no per-operation acceptance, some rows lack a source link |
-| `tests/acceptance/<service>/suite.toml` | `required` scenarios, `[excluded]` reasons with source URLs, `[client.versions]` (Entra only) | Graph has no client versions |
+| `docs/services/services.yaml` (factory registry) | each service's `short` name, display name, Microsoft source page, aliases and owned paths | none for the list of services; it is the first source |
+| `docs/providers/<short>/coverage.json` (the docs step's generated coverage data, `data_version` 1) | per entry: kind, name, method and path, plane, `surface`, API versions, SDKs, `state` (`emulated` or `discovered-not-covered`), reason, source, evidence (scenarios, tests, acceptance outcomes); per provider: a state for each of the five surfaces (covered, not applicable, discovered and not covered) with reason and sources, and the API and SDK versions | the factory writes it from its five-surfaces contract; no service on this base has one yet, and it records no run-summary totals |
+| `docs/services/<service>.md` operation table and `coverage-matrix` block | operation, request, whether Azure Double serves it, behavior, status (Supported, Not implemented, Unsupported), evidence or reason, "Acceptance: passed with clients", source URLs, document-level API version | fallback only; no surface, no per-operation acceptance, some rows lack a source link |
+| `tests/acceptance/<service>/suite.toml` | `required` scenarios, `[excluded]` reasons with source URLs, `[client.versions]` (Entra only) | fallback only; Graph has no client versions |
 | Factory design docs | the factory generates a coverage matrix (behavior, client versions, evidence, acceptance results) | describes the output; it is not data |
 
-Not present on this base: a services registry, a `docs/providers` folder, and run-summary files with
-released-client acceptance counts. The catalog therefore derives acceptance totals from the suite and the
-matrix and says so. This is an Unknown to revisit when run summaries exist.
+The generator reads, per service, the registry first, then the provider's `coverage.json`, and only when
+there is none the page and suite. Surfaces come from the coverage data when it exists. When it does not,
+`catalog/surfaces.json` classifies the rows and the page says "Surfaces classified by hand".
+
+Test fixtures are copies of real files, not invented shapes: `tests/fixtures/services.yaml` is the factory
+registry at commit `c4ccf5ffc8bb`, and `tests/fixtures/arm-coverage.json` is the coverage data the docs step
+wrote for the Resource Manager provider, taken from the five-surfaces work at its head `eaae04a9`. That file
+is generated output that was not yet committed when it was copied, so its shape is a Verified copy but is
+not yet pinned by a commit; the test header lists its sha256.
+
+Not present on this base: `docs/providers`, and run-summary files with released-client acceptance counts. The
+catalog therefore derives acceptance totals from the coverage data, or from the suite and matrix, and says so.
 
 ## Data contract
 
 `extensions/catalog/generate.mjs` runs at build time and writes, under `dist/catalog/data/`:
 
 - `index.json`: one entry per registered service, `file: null` when there is no record yet.
-- `<service>.json`: `{ service, title, entries[], acceptance }`.
+- `<service>.json`: `{ service, title, classifiedBy, surfaceNotes, entries[], acceptance }`.
 
 Each entry is `{ service, apiVersion | sdkVersion, surface, operation, state, source, acceptance }`.
 `state` is `emulated` or `discovered`. `acceptance` is its own field. The service-level acceptance block is
 `{ requiredScenarios, passedRecorded, clients }`. Nothing in the Portal sums acceptance into coverage.
+`classifiedBy` is `factory` when the surfaces came from a coverage record and `hand` otherwise.
+`surfaceNotes` carries the record's reason for a surface that is not applicable or not covered.
 
-Rows are always generated from the documents above, never typed by hand. Two small inputs are maintained by
-hand and are named as such:
+Rows are always generated from the sources above, never typed by hand. Two small fallback inputs are
+maintained by hand and are named as such:
 
-- `catalog/services.json` lists the services the catalog knows about (today: Graph and Entra authority).
-- `catalog/surfaces.json` classifies rows into surfaces, because no source records a surface. The default
+- `catalog/services.json` lists services and their page and suite when no registry or coverage data names them
+  (today: Graph and Entra authority).
+- `catalog/surfaces.json` classifies rows into surfaces only for a service with no coverage record. The default
   is data plane; rules move throttling to external triggers and sign-in authority rows to cross-cutting.
+  The page marks such a service "Surfaces classified by hand".
 
-A service with no generated rows (Entra authority today) is shown as "no catalog record yet".
+A service with no generated rows (Entra authority today) is shown as "no catalog record yet". Coverage data
+the generator cannot read (an unknown `data_version`) is reported by the build and the service falls back.
 
 ## Version selection
 

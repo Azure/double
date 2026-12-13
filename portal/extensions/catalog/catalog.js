@@ -65,10 +65,15 @@ export function mount(root, context) {
     return h("td", { class: "cat-details" }, parts);
   }
 
-  function surfaceSection(service, surface, rows) {
+  function surfaceSection(service, surface, rows, notes = {}) {
     const headingId = uniqueId("cat-surface");
+    const note = notes[surface.id];
+    const empty = note
+      ? h("p", { class: "cat-none cat-surface-note", "data-note": note.state },
+        `${note.state === "not_applicable" ? "Not applicable" : note.state === "discovered_not_covered" ? STATES.discovered : "Covered"}: ${note.reason}`)
+      : h("p", { class: "cat-none" }, "Nothing recorded for this group yet.");
     const body = rows.length === 0
-      ? h("p", { class: "cat-none" }, "Nothing recorded for this group yet.")
+      ? empty
       : h("table", { class: "cat-table" },
         h("caption", {}, `${surface.title} of ${service.title}`),
         h("thead", {}, h("tr", {},
@@ -112,8 +117,12 @@ export function mount(root, context) {
         `${acceptance.passed} of ${acceptance.required} required scenarios have a recorded pass${clients}. `,
         "This is evidence about released clients and is not part of the counts above."),
       skippedReport(state.skipped),
+      state.catalog.classifiedBy === "hand"
+        ? h("p", { class: "cat-classified" }, h("strong", {}, "Surfaces classified by hand. "),
+          "No factory record places this service's rows, so the catalog's own rules grouped them. Treat the grouping as a best guess.")
+        : null,
       rows.length === 0 ? h("p", { class: "cat-none" }, "No records for this version.") : null,
-      SURFACES.map((surface) => surfaceSection(entry, surface, rows.filter((row) => row.surface === surface.id))));
+      SURFACES.map((surface) => surfaceSection(entry, surface, rows.filter((row) => row.surface === surface.id), state.catalog.surfaceNotes)));
   }
 
   function render(body, data) {

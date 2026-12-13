@@ -37,6 +37,11 @@ export const GAMMA = {
   schema: 1,
   service: "gamma",
   title: "Gamma Queue",
+  classifiedBy: "factory",
+  surfaceNotes: {
+    "side-effect": { state: "not_applicable", reason: "Sending a message calls no system outside Azure." },
+    "external-trigger": { state: "discovered_not_covered", reason: "A dead-letter timer is known but not modeled." },
+  },
   acceptance: { requiredScenarios: 1, passedRecorded: 1, clients: ["Gamma.Sdk 1.0.0"] },
   entries: [
     entry("send", "Send a message", "data-plane", "emulated", { apiVersion: "2024-01", ...passed("Gamma.Sdk 1.0.0") }),

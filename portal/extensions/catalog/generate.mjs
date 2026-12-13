@@ -121,6 +121,68 @@ export function parseSuite(toml) {
   return { required, excluded, clients };
 }
 
+/** The services a factory registry (`docs/services/services.yaml`) lists: `{ short, name }` for each. */
+export function parseRegistry(yaml) {
+  const services = [];
+  let current = null;
+  for (const line of yaml.replace(/\r\n/g, "\n").split("\n")) {
+    const short = line.match(/^\s+-\s+short:\s*(\S+)\s*$/);
+    if (short) { current = { short: short[1], name: short[1] }; services.push(current); continue; }
+    const name = line.match(/^\s{4}name:\s*(.+?)\s*$/);
+    if (name && current) current.name = name[1].replace(/^["']|["']$/g, "");
+  }
+  return services;
+}
+
+const FACTORY_SURFACES = { "control-plane": "control-plane", "data-plane": "data-plane", "side-effects": "side-effect", "external-triggers": "external-trigger", "cross-cutting": "cross-cutting" };
+const FACTORY_STATES = { emulated: "emulated", "discovered-not-covered": "discovered" };
+const clientOf = (sdk) => `${sdk.name} ${sdk.version}`;
+
+/**
+ * Reads a provider's coverage data, the generated record the factory's docs step writes beside its
+ * page. Returns `{ entries, surfaceNotes, acceptance }`, or throws an Error that says what is wrong.
+ */
+export function parseCoverage(raw) {
+  if (raw === null || typeof raw !== "object" || raw.data_version !== 1) {
+    throw new Error(`coverage data version ${String(raw?.data_version)} is not one this generator reads`);
+  }
+  const used = new Set();
+  const unique = (id) => {
+    let candidate = id;
+    for (let n = 2; used.has(candidate); n += 1) candidate = `${id}-${n}`;
+    used.add(candidate);
+    return candidate;
+  };
+  const scenarios = new Set();
+  const entries = [];
+  for (const item of raw.entries ?? []) {
+    const versions = Array.isArray(item.api_versions) && item.api_versions.length > 0 ? item.api_versions : [null];
+    const passed = (item.evidence?.acceptance ?? []).some((result) => result.outcome === "passed");
+    for (const id of item.evidence?.scenarios ?? []) scenarios.add(id);
+    for (const apiVersion of versions) {
+      entries.push({
+        id: unique(slug(item.name ?? "row") + (apiVersion ? `-${apiVersion}` : "")),
+        name: item.name,
+        ...(item.method && item.path ? { request: `${item.method} ${item.path}` } : {}),
+        apiVersion,
+        surface: FACTORY_SURFACES[item.surface] ?? item.surface,
+        state: FACTORY_STATES[item.state] ?? item.state,
+        ...(item.reason ? { reason: item.reason } : {}),
+        source: item.source || null,
+        acceptance: passed
+          ? { result: "passed", clients: (item.sdks ?? []).map(clientOf) }
+          : { result: item.state === "emulated" ? "not-recorded" : "none", clients: [] },
+      });
+    }
+  }
+  const surfaceNotes = {};
+  for (const item of raw.surfaces ?? []) {
+    const id = FACTORY_SURFACES[item.surface];
+    if (id) surfaceNotes[id] = { state: item.state, reason: item.reason ?? "", sources: item.sources ?? [] };
+  }
+  return { entries, surfaceNotes, scenarios: scenarios.size, clients: (raw.versions?.sdk ?? []).map(clientOf) };
+}
+
 async function readIfPresent(path) {
   try {
     return await readFile(path, "utf8");
@@ -135,35 +197,73 @@ async function readIfPresent(path) {
  * relative to. Returns `{ services }`, the number of records written per service.
  */
 export async function generate({ root = REPO, services = join(here, "services.json"), surfaces = join(here, "surfaces.json"), out }) {
-  const registry = JSON.parse(await readFile(services, "utf8")).services;
+  const own = JSON.parse(await readFile(services, "utf8")).services;
   const rules = JSON.parse((await readIfPresent(surfaces)) ?? "{}");
+  // The factory's registry is the first source of which services exist; the catalog's own list is
+  // the fallback, and supplies a page and suite for a registered service that has no coverage data.
+  const registryText = await readIfPresent(join(root, "docs/services/services.yaml"));
+  const registered = registryText ? parseRegistry(registryText) : [];
+  const registry = registered.length > 0
+    ? registered.map((item) => ({ ...own.find((entry) => (entry.short ?? entry.id) === item.short), id: item.short, short: item.short, title: item.name }))
+    : own;
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const index = [];
-  const report = { services: {} };
+  const report = { services: {}, problems: [] };
   for (const service of registry) {
-    const markdown = service.doc ? await readIfPresent(join(root, service.doc)) : null;
-    const parsed = markdown ? parseDocument(markdown, rules[service.id]) : { entries: [], apiVersion: null };
-    if (parsed.entries.length === 0) {
-      index.push({ id: service.id, title: service.title, file: null });
-      continue;
+    const short = service.short ?? service.id;
+    let record = null;
+    const coverageText = await readIfPresent(join(root, `docs/providers/${short}/coverage.json`));
+    if (coverageText !== null) {
+      try {
+        record = parseCoverage(JSON.parse(coverageText));
+      } catch (error) {
+        report.problems.push(`${short}: ${error.message}`);
+      }
     }
-    const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
-    const suite = suiteText ? parseSuite(suiteText) : { required: [], clients: [] };
-    const entries = parsed.entries.map((entry) => ({ service: service.id, ...entry }));
-    const named = [...new Set(entries.flatMap((entry) => entry.acceptance.clients))];
-    const catalog = {
-      schema: 1,
-      service: service.id,
-      title: service.title,
-      generatedFrom: [service.doc, service.suite].filter(Boolean),
-      acceptance: {
-        requiredScenarios: suite.required.length,
-        passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
-        clients: suite.clients.length > 0 ? suite.clients : named,
-      },
-      entries,
-    };
+    let catalog;
+    if (record) {
+      const entries = record.entries.map((entry) => ({ service: service.id, ...entry }));
+      catalog = {
+        schema: 1,
+        service: service.id,
+        title: service.title,
+        classifiedBy: "factory",
+        generatedFrom: [`docs/providers/${short}/coverage.json`],
+        acceptance: {
+          requiredScenarios: record.scenarios,
+          passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
+          clients: record.clients,
+        },
+        surfaceNotes: record.surfaceNotes,
+        entries,
+      };
+    } else {
+      const markdown = service.doc ? await readIfPresent(join(root, service.doc)) : null;
+      const parsed = markdown ? parseDocument(markdown, rules[service.id]) : { entries: [], apiVersion: null };
+      if (parsed.entries.length === 0) {
+        index.push({ id: service.id, title: service.title, file: null });
+        continue;
+      }
+      const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
+      const suite = suiteText ? parseSuite(suiteText) : { required: [], clients: [] };
+      const entries = parsed.entries.map((entry) => ({ service: service.id, ...entry }));
+      const named = [...new Set(entries.flatMap((entry) => entry.acceptance.clients))];
+      catalog = {
+        schema: 1,
+        service: service.id,
+        title: service.title,
+        classifiedBy: "hand",
+        generatedFrom: [service.doc, service.suite].filter(Boolean),
+        acceptance: {
+          requiredScenarios: suite.required.length,
+          passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
+          clients: suite.clients.length > 0 ? suite.clients : named,
+        },
+        entries,
+      };
+    }
+    const entries = catalog.entries;
     await writeFile(join(out, `${service.id}.json`), `${JSON.stringify(catalog, null, 2)}\n`);
     index.push({ id: service.id, title: service.title, file: `${service.id}.json` });
     report.services[service.id] = entries.length;
@@ -176,4 +276,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const out = join(here, "../dist/catalog/data");
   const report = await generate({ out });
   console.log(`catalog: ${Object.entries(report.services).map(([id, count]) => `${id} ${count}`).join(", ") || "no records"}`);
+  for (const problem of report.problems) console.warn(`catalog: ${problem}`);
 }

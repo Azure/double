@@ -78,6 +78,8 @@ button.cat-hint:focus-visible { outline: var(--strokeWidthThick) solid var(--col
 .cat-surface h4 { margin: 0; font-size: var(--fontSizeBase300); font-weight: var(--fontWeightSemibold); }
 .cat-surface-hint { margin: 0; color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); }
 .cat-none { margin: 0; color: var(--colorNeutralForeground2); font-style: italic; }
+.cat-classified { margin: 0; max-inline-size: 70ch; color: var(--colorNeutralForeground2); }
+.cat-classified strong { color: var(--colorNeutralForeground1); font-weight: var(--fontWeightSemibold); }
 .cat-table { inline-size: 100%; border-collapse: collapse; font-size: var(--fontSizeBase200); }
 .cat-table caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cat-table th, .cat-table td { padding: var(--spacingVerticalS) var(--spacingHorizontalS); text-align: start; vertical-align: top; border-block-end: var(--strokeWidthThin) solid var(--colorNeutralStroke2); }

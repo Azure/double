@@ -1,14 +1,14 @@
 // Writes the documentation screenshots of the service catalog into docs/images.
 //
-// Each picture is a real render of the built portal from the fixture server, using fictional
-// generated-style records (never a real service). Run it from the portal folder with PORTAL_BROWSER
+// Each picture is a real render of the built portal from the fixture server, using the real
+// records the build generates. Run it from the portal folder with PORTAL_BROWSER
 // set to a Chromium-based browser's executable:
 //   node extensions/catalog/screenshots.mjs
 
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { launch, openPortal } from "../tests/harness.mjs";
-import { DESCRIPTOR, catalogRoutes } from "../tests/catalog-samples.mjs";
+import { DESCRIPTOR } from "../tests/catalog-samples.mjs";
 import { installed } from "../tests/samples.mjs";
 
 const out = fileURLToPath(new URL("../../../docs/images/", import.meta.url));
@@ -42,16 +42,32 @@ async function annotate(page, selectors) {
   }, selectors);
 }
 
+// The real catalog, from the records this repository generates: Microsoft Graph, which has a
+// record, and the sign-in authority, which has none yet.
+const open = async (scheme) => {
+  const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), scheme, reducedMotion: "reduce", width: 1280, height: 900 });
+  await page.locator("[data-extension-slot='catalog/catalog'] fluent-button").click();
+  await page.waitForFunction(() => document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog?.open === true);
+  await page.locator(".cat-service").first().waitFor();
+  return page;
+};
+const shoot = async (page, name, callouts) => {
+  await page.waitForTimeout(700);
+  await annotate(page, callouts);
+  await page.screenshot({ path: `${out}${name}.png` });
+  console.log(`wrote docs/images/${name}.png`);
+};
+
 try {
   for (const scheme of ["light", "dark"]) {
-    const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), routes: catalogRoutes(), scheme, reducedMotion: "reduce", width: 1280, height: 900 });
-    await page.locator("[data-extension-slot='catalog/catalog'] fluent-button").click();
-    await page.waitForFunction(() => document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog?.open === true);
-    await page.locator(".cat-service tr[data-id]").first().waitFor();
-    await page.waitForTimeout(700);
-    await annotate(page, ["[data-extension-slot='catalog/catalog'] fluent-button", ".cat-note", ".cat-version", "fluent-tablist", ".cat-count", ".cat-acceptance", ".cat-service section[data-surface] h4"]);
-    await page.screenshot({ path: `${out}portal-catalog-${scheme}-1280.png` });
-    console.log(`wrote docs/images/portal-catalog-${scheme}-1280.png`);
+    const graph = await open(scheme);
+    await graph.locator("fluent-tab", { hasText: "Microsoft Graph" }).click();
+    await graph.locator(".cat-service[data-title='Microsoft Graph'] tr[data-id]").first().waitFor();
+    await shoot(graph, `portal-catalog-graph-${scheme}-1280`, ["[data-extension-slot='catalog/catalog'] fluent-button", ".cat-note", ".cat-version", "fluent-tablist", ".cat-count", ".cat-acceptance", ".cat-classified", ".cat-service section[data-surface] h4"]);
+    const none = await open(scheme);
+    await none.locator("fluent-tab", { hasText: "Entra" }).click();
+    await none.locator(".cat-norecord").waitFor();
+    await shoot(none, `portal-catalog-no-record-${scheme}-1280`, ["fluent-tablist", ".cat-norecord"]);
   }
 } finally {
   for (const cleanup of cleanups.reverse()) await cleanup();

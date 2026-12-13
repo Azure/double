@@ -171,6 +171,26 @@ describe("when something is wrong", () => {
   });
 });
 
+describe("where the surfaces came from", () => {
+  test("a service whose surfaces the catalog's own rules placed says so, and one the factory placed does not", async (t) => {
+    const { page } = await openCatalog(t);
+    const alpha = page.locator(".cat-service[data-title='Alpha Store']");
+    assert.match(await alpha.locator(".cat-classified").innerText(), /classified by hand/i);
+    await openService(page, "Gamma Queue");
+    assert.equal(await page.locator(".cat-service[data-title='Gamma Queue'] .cat-classified").count(), 0);
+  });
+
+  test("a surface the record calls not applicable, or discovered and not covered, shows its reason instead of an empty note", async (t) => {
+    const { page } = await openCatalog(t);
+    await openService(page, "Gamma Queue");
+    const gamma = page.locator(".cat-service[data-title='Gamma Queue']");
+    assert.match(await gamma.locator("section[data-surface='side-effect']").innerText(), /Not applicable: Sending a message calls no system outside Azure\./);
+    assert.match(await gamma.locator("section[data-surface='external-trigger']").innerText(), /Discovered, not yet covered: A dead-letter timer is known but not modeled\./);
+    assert.doesNotMatch(await gamma.locator("section[data-surface='side-effect']").innerText(), /Nothing recorded/);
+    assert.match(await gamma.locator("section[data-surface='cross-cutting']").innerText(), /Nothing recorded for this group yet/);
+  });
+});
+
 describe("controls", () => {
   test("every control has a name, and a help button explains the version drop-down from the keyboard", async (t) => {
     const { page } = await openCatalog(t);
