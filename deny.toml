@@ -33,6 +33,12 @@ allow = [
     # it requires keeping the copyright notice and not using the authors'
     # names to endorse a product.
     "BSD-3-Clause",
+    # unicode-ident, used by serde's derive macros for the DevOps fixture schema.
+    # Its Unicode data requires this permissive attribution license alongside MIT.
+    "Unicode-3.0",
+    # zlib-rs, the memory-safe DEFLATE backend used to read local VSIX archives.
+    # This permissive license requires preserving its notice.
+    "Zlib",
 ]
 
 [bans]

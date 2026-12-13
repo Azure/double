@@ -20,6 +20,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource show` | `GET /api/management/tenants/{tenant}/{collection}/{id}` | no |
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
+| `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
+| `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
 | `azure-double time show` | `GET /api/management/time` | no |
 | `azure-double time set` | `PUT /api/management/time` | yes |
 | `azure-double time stop` | `POST /api/management/time/stop` | yes |
@@ -192,6 +194,52 @@ Delete a resource that nothing else refers to, at the version you read.
 | `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
 
 Returns nothing (`204 No Content`).
+
+## `azure-double devops scenario import`
+
+Create a local repository and pull-request fixture in an existing project, not a Git history or real Azure resource.
+
+- Request: `POST /api/management/devops/scenarios/{organization}/{projectId}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
+| `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/azure-devops.md. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `projectId` | string | An existing project's ID. |
+| `repositoryId` | string | The imported repository's ID. |
+| `pullRequestId` | integer | The imported pull request's number. |
+
+## `azure-double devops extension install`
+
+Install a trusted local VSIX package in memory, without contacting the Marketplace.
+
+- Request: `POST /api/management/devops/extensions/{organization}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--package <file>` | `package` | body | object | yes | A JSON object with base64 containing the original VSIX bytes. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `publisherId` | string | The VSIX publisher. |
+| `extensionId` | string | The extension ID. |
+| `version` | string | The packaged version. |
+| `displayName` | string | The extension's display name. |
+| `contributionId` | string | The qualified PR tab contribution ID. |
+| `tabName` | string | The PR tab's label. |
+| `baseUri` | string | The local base URL for the original packaged assets. |
+| `uri` | string | The local tab URL. |
 
 ## `azure-double time show`
 

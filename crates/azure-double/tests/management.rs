@@ -8,9 +8,9 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: the directory's, then the built-in fault rules', the request log's, and the host
-/// names list.
-const DECLARED: [(&str, &str, &str); 19] = [
+/// produces: the directory and DevOps operations, then the built-in clock, faults, request log,
+/// and host names.
+const DECLARED: [(&str, &str, &str); 21] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -38,6 +38,16 @@ const DECLARED: [(&str, &str, &str); 19] = [
         "DELETE",
         "/api/management/tenants/{tenant}/{collection}/{id}",
         "tenant resource delete",
+    ),
+    (
+        "POST",
+        "/api/management/devops/scenarios/{organization}/{projectId}",
+        "devops scenario import",
+    ),
+    (
+        "POST",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension install",
     ),
     ("GET", "/api/management/time", "time show"),
     ("PUT", "/api/management/time", "time set"),

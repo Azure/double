@@ -37,6 +37,20 @@ pub(crate) fn organization_url(call: &Call<'_>) -> String {
     )
 }
 
+pub(crate) fn origin(call: &Call<'_>, host: Host) -> String {
+    let uri: azure_double_provider::http::Uri = call
+        .origins
+        .get(host)
+        .expect("the listener is running")
+        .parse()
+        .expect("origins are validated URLs");
+    format!(
+        "{}://{}",
+        uri.scheme_str().expect("an origin has a scheme"),
+        uri.authority().expect("an origin has an authority")
+    )
+}
+
 pub(crate) fn query<'a>(call: &'a Call<'_>, name: &str) -> Option<&'a str> {
     call.request.uri().query()?.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
