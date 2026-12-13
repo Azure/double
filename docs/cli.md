@@ -332,7 +332,7 @@ subject=O=Azure Double, CN=Azure Double Local Root D731635B
 
 `trust`, `untrust`, and `rotate` change the trust store of a Linux system: the directories and bundle files that Debian's `update-ca-certificates` or the `update-ca-trust` of Fedora and Azure Linux maintain. On a Linux system with neither tool, they name the tools they support and exit with status `1`. They run only as the root user. `trust` and `rotate` refuse to run through `sudo`, because `sudo` can change `HOME` and so trust a different installation root from the one the user's programs use. Use them where the root user runs Azure Double, as in a container. On other systems, they say that they change a trust store only on Linux, suggest `env`, and exit with status `1`.
 
-Before it changes anything, each command prints three lines: `Change` says what it changes, `Affects` says which programs notice, and `Undo` gives the command that reverses it. In these runs, the commands run as root, whose `HOME` is `/root`, in an Azure Linux container:
+Before it changes anything, each command prints three lines: `Change` says what it changes, `Affects` says which programs notice, and `Undo` gives the command that reverses it. To follow these examples, run the commands as root in an Azure Linux 4 container, with `HOME` set to `/root`:
 
 ```console
 # azure-double certificate trust
