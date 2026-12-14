@@ -8,9 +8,9 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: the directory's, then Key Vault's, then the built-in time, fault rules', request log,
-/// the monitor's, and host names list.
-const DECLARED: [(&str, &str, &str); 25] = [
+/// produces: the directory's, then Key Vault's, then mail's, then the built-in time, fault rules',
+/// request log, the monitor's, and host names list.
+const DECLARED: [(&str, &str, &str); 32] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -49,6 +49,29 @@ const DECLARED: [(&str, &str, &str); 25] = [
         "/api/management/key-vault/configuration",
         "key vault show",
     ),
+    (
+        "GET",
+        "/api/management/mail/{address}/messages",
+        "mail list",
+    ),
+    (
+        "GET",
+        "/api/management/mail/{address}/messages/{id}",
+        "mail show",
+    ),
+    (
+        "POST",
+        "/api/management/mail/{address}/messages/{id}/read",
+        "mail read",
+    ),
+    (
+        "DELETE",
+        "/api/management/mail/{address}/messages/{id}",
+        "mail delete",
+    ),
+    ("GET", "/api/management/mail/addresses", "mail address list"),
+    ("POST", "/api/management/mail", "mail import"),
+    ("GET", "/api/management/mail", "mail export"),
     ("GET", "/api/management/monitor/requests", "monitor list"),
     (
         "GET",
