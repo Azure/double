@@ -18,7 +18,7 @@ use azure_double_ambient::ServiceClock;
 use azure_double_mail::{Draft, Mail, Mailbox};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::{
-    Bytes, Call, Host, Manage, Origins, Provider, Reply, Request, Response, Route,
+    Bytes, Call, Gate, Host, Manage, Origins, Provider, Reply, Request, Response, Route,
 };
 use serde_json::{Map, Value, json};
 
@@ -144,12 +144,13 @@ fn post(provider: &dyn Provider, route: &'static str, name: &'static str, value:
         .uri("/")
         .body(Bytes::new())
         .expect("a request");
-    provider.handle(&Call {
+    provider.handle(&Call::new(
         route,
-        params: &[(name, value.to_owned())],
-        request: &request,
-        origins: &Origins::default(),
-    })
+        &[(name, value.to_owned())],
+        &request,
+        &Origins::default(),
+        &Gate::standard(),
+    ))
 }
 
 fn body(response: &Response) -> Value {
