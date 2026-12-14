@@ -86,7 +86,7 @@ async fn answer(
     let (entry, captured) = match catalog.find(&parts.method, path) {
         Lookup::Operation { entry, captured } => (entry, captured),
         Lookup::OtherMethods(methods) => return Ok(method_not_allowed(&methods)),
-        Lookup::Nothing => return Err(unknown_operation(&parts.method, parts.uri.path())),
+        Lookup::Nothing => return Err(unknown_operation(catalog, &parts.method, parts.uri.path())),
     };
     let operation = &entry.operation;
 
@@ -400,7 +400,22 @@ fn item(record: Record) -> Value {
     Value::Object(fields)
 }
 
-fn unknown_operation(method: &Method, path: &str) -> ManagementError {
+fn unknown_operation(catalog: &Catalog, method: &Method, path: &str) -> ManagementError {
+    // The first segment after the prefix names the service a request is for.
+    let root = path
+        .strip_prefix(MANAGEMENT_PREFIX)
+        .unwrap_or_default()
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if let Some(service) = catalog.roster().not_started_managing(root) {
+        return ManagementError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ServiceNotStarted",
+            service.message(),
+        );
+    }
     ManagementError::new(
         StatusCode::NOT_FOUND,
         "UnknownOperation",

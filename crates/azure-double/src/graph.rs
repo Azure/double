@@ -4,11 +4,12 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_directory::{Collection, Directory, Resource, Tenant};
+use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
 };
+use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
@@ -16,6 +17,19 @@ use serde_json::{Map, Value, json};
 mod auth;
 mod membership;
 mod query;
+
+/// Microsoft Graph's declaration: the service `graph`, which needs the tenant store and the
+/// service clock and serves the Microsoft Graph listener.
+pub(crate) fn declaration() -> Declaration {
+    Declaration::new("graph", "Microsoft Graph v1.0 reads.", |handles| {
+        let directory = handles.require(&DIRECTORY)?;
+        let clock = handles.require(&CLOCK)?;
+        Ok(Built::new().provider(Box::new(Graph::with_clock(directory, clock))))
+    })
+    .needs(&DIRECTORY)
+    .needs(&CLOCK)
+    .hosts(&[Host::Graph])
+}
 
 pub struct Graph {
     directory: Arc<Directory>,

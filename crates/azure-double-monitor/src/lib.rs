@@ -17,12 +17,14 @@ use azure_double_provider::{
 };
 
 mod activity_log;
+mod declaration;
 mod entry;
 mod filter;
 mod instant;
 mod manage;
 
 pub use activity_log::{ActivityFilter, ActivityListing};
+pub use declaration::{CAPTURE, declaration};
 pub use entry::{ANSWERED_BY_LIMIT, Entry, METHOD_LIMIT, Outcome, PATH_LIMIT};
 pub use filter::{DEFAULT_PAGE_SIZE, Filter, Listing, Page, StatusClass};
 

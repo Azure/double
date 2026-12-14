@@ -10,7 +10,7 @@ use serde_json::Value;
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces: the directory's, then Key Vault's, then the built-in time, fault rules', request log,
 /// the monitor's, and host names list.
-const DECLARED: [(&str, &str, &str); 24] = [
+const DECLARED: [(&str, &str, &str); 25] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -49,6 +49,17 @@ const DECLARED: [(&str, &str, &str); 24] = [
         "/api/management/key-vault/configuration",
         "key vault show",
     ),
+    ("GET", "/api/management/monitor/requests", "monitor list"),
+    (
+        "GET",
+        "/api/management/monitor/requests/{sequence}",
+        "monitor show",
+    ),
+    (
+        "GET",
+        "/api/management/monitor/activity-log",
+        "monitor activity-log list",
+    ),
     ("GET", "/api/management/time", "time show"),
     ("PUT", "/api/management/time", "time set"),
     ("POST", "/api/management/time/stop", "time stop"),
@@ -63,17 +74,7 @@ const DECLARED: [(&str, &str, &str); 24] = [
     ("PUT", "/api/management/faults/{name}", "fault set"),
     ("DELETE", "/api/management/faults/{name}", "fault delete"),
     ("GET", "/api/management/requests", "request list"),
-    ("GET", "/api/management/monitor/requests", "monitor list"),
-    (
-        "GET",
-        "/api/management/monitor/requests/{sequence}",
-        "monitor show",
-    ),
-    (
-        "GET",
-        "/api/management/monitor/activity-log",
-        "monitor activity-log list",
-    ),
+    ("GET", "/api/management/service", "service show"),
     ("GET", "/api/management/host-names", "host name list"),
 ];
 

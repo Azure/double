@@ -1,38 +1,34 @@
 //! The `azure-double` command-line entry point.
 
-use std::process::ExitCode;
-use std::sync::Arc;
-
-use azure_double_ambient::ServiceClock;
-use azure_double_directory::{Directory, Management};
-use azure_double_entra::Entra;
-use azure_double_keyvault::KeyVault;
-use azure_double_provider::Provider;
+use azure_double_provider::registry::Declaration;
 
 mod graph;
 
-/// The providers this build serves. Adding a provider adds one entry here.
-///
-/// `Management` serves the management operations of the one tenant store, `directory`.
-/// Every provider that reads the Microsoft Entra directory, such as Microsoft Graph and the
-/// sign-in authority, gets a clone of the same `directory`, so they all see one tenant store.
-/// A provider that issues or checks anything with a lifetime takes a clone of `clock`, the
-/// instance's one service clock, such as `Box::new(Issuer::with_clock(clock.clone()))`.
-fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
-    let directory = Arc::new(Directory::new());
-    vec![
-        Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
-        Box::new(Management::new(Arc::clone(&directory))),
-        Box::new(graph::Graph::with_clock(
-            Arc::clone(&directory),
-            clock.clone(),
-        )),
-        Box::new(KeyVault::with_clock(directory, clock.clone())),
-    ]
+include!(concat!(env!("OUT_DIR"), "/declarations.rs"));
+
+/// The declarations of providers that still live inside this crate. This list is frozen: a new
+/// provider is its own crate, with `provider = true` in its manifest, and never an entry here.
+/// An entry leaves when its module becomes a crate.
+fn in_executable() -> Vec<Declaration> {
+    vec![graph::declaration()]
 }
 
-fn main() -> ExitCode {
-    let clock = ServiceClock::new();
-    let providers = providers(&clock);
-    azure_double::run(clock, providers)
+fn main() -> std::process::ExitCode {
+    let mut all = declarations();
+    all.extend(in_executable());
+    azure_double::run(all)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Fails when someone adds to the frozen list. Extract the provider into its own crate
+    /// instead, so adding a provider never edits this file.
+    #[test]
+    fn the_list_of_providers_inside_the_executable_stays_frozen() {
+        let names: Vec<&str> = super::in_executable()
+            .iter()
+            .map(azure_double_provider::registry::Declaration::name)
+            .collect();
+        assert_eq!(names, ["graph"]);
+    }
 }

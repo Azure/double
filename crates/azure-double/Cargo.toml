@@ -14,6 +14,7 @@ azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
 azure-double-keyvault = { version = "0.1.0", path = "../azure-double-keyvault" }
+azure-double-mail = { version = "0.1.0", path = "../azure-double-mail" }
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
@@ -30,6 +31,10 @@ socket2 = "0.6.5"
 time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.54.1", features = ["net", "rt", "signal", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false }
+
+[build-dependencies]
+# Reads the manifests that declare each service, to generate the list of declarations.
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "process", "std"] }
