@@ -1055,10 +1055,7 @@ fn help_lists_the_generated_commands() {
 /// A command with no running instance to call says how to start one.
 #[test]
 fn a_command_without_a_running_instance_says_how_to_start_one() {
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
-    let port = unused.local_addr().expect("an address").port();
-    drop(unused);
-    let url = format!("http://127.0.0.1:{port}/");
+    let url = unused_portal();
     let output = run(&["example", "item", "list", "--portal", &url]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
@@ -1119,6 +1116,31 @@ fn run(args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output()
         .expect("azure-double-example starts")
+}
+
+/// A fixed block below the OS ephemeral range, so no `bind(0)` anywhere in this process can ever
+/// be handed a number from it.
+static NEXT_UNUSED_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(10_000);
+
+/// The portal address of a port nothing listens on, as before the first start.
+///
+/// A plain `bind(0)` then `drop` races every other test (in this process or a concurrent one)
+/// that binds an ephemeral port: the OS can hand the just-freed number straight back out before
+/// the command under test gets to it. Drawing from a fixed block this test binary owns alone
+/// removes that race instead of relying on timing.
+fn unused_portal() -> String {
+    let port = NEXT_UNUSED_PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Confirm the port is actually free (an earlier run's process could in principle still be
+    // holding it, however briefly) and release it immediately: nothing else in this binary will
+    // ever be handed this exact port number afterwards, for the reasons above.
+    drop(
+        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|error| {
+            panic!(
+                "port {port}, reserved for this process alone, is somehow already in use: {error}"
+            )
+        }),
+    );
+    format!("http://127.0.0.1:{port}/")
 }
 
 /// An instance started by a test, with the JSON object from its first line. Dropping it kills
