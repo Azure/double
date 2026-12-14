@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_monitor::{CAPTURE, Capture};
-use azure_double_provider::{Provider, Standard};
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handles, Registry};
+use azure_double_provider::{Provider, Standard};
 
 use crate::faults::Faults;
 use crate::management::Catalog;
