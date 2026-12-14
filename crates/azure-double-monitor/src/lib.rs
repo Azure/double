@@ -1,9 +1,12 @@
-//! A mock Azure Monitor that shows every request that enters Azure Double.
+//! A view of the requests the server parsed, and an Activity Log projected from them.
 //!
 //! [`Monitor`] is a [`Provider`] that serves no routes and keeps no requests of its own. It reads
-//! the requests that a [`Capture`] holds, which is the server's request recorder, and shows them
-//! as a request view and as an Activity Log. A person reads them to review the side effects of a
-//! test that can't be hermetic: which requests arrived, on which listener, and how each ended.
+//! the requests that a [`Capture`] holds, which is the server's request recorder, and shows the
+//! Resource Manager writes among them as Microsoft.Insights Activity Log events. The request
+//! view is a Rust API; the list a person reads is `azure-double request list`. A person reads the
+//! events to review the side effects of a test that can't be hermetic: which writes arrived and
+//! how each ended. A request the server never parsed as HTTP is not in the recorder, so it is
+//! not here.
 //!
 //! The monitor shows no header, no credential, no query string, and no body, because an
 //! [`Entry`] has no place for any of them.
@@ -37,7 +40,8 @@ pub trait Capture: Send + Sync + fmt::Debug {
     fn entries(&self) -> Vec<Entry>;
 }
 
-/// The mock Azure Monitor: the request view and the Activity Log over a [`Capture`].
+/// The Activity Log over a [`Capture`]: Resource Manager writes as Microsoft.Insights events,
+/// with the request view as a Rust API.
 #[derive(Debug)]
 pub struct Monitor {
     capture: Arc<dyn Capture>,

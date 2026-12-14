@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-monitor"
 version = "0.1.0"
-description = "A mock Azure Monitor that shows every request Azure Double accepts"
+description = "An Activity Log projected from the Resource Manager requests Azure Double recorded"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
