@@ -189,8 +189,8 @@ fn list_text(fields: &[Field], items: &[Value]) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// The names of the fields to print on one line each: the declared fields, except JSON documents,
-/// then `etag`.
+/// The names of the fields to print on one line each: the declared fields, except JSON documents
+/// and lists, then `etag`.
 fn columns(fields: &[Field]) -> impl Iterator<Item = &str> {
     fields
         .iter()
