@@ -46,6 +46,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | --- | --- | --- |
 | `name` | string | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `value` | string | The item's value. |
+| `tags` | array | The item's value split on spaces, as a JSON array. |
 
 ## `azure-double example item show`
 
@@ -64,6 +65,7 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | --- | --- | --- |
 | `name` | string | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `value` | string | The item's value. |
+| `tags` | array | The item's value split on spaces, as a JSON array. |
 
 ## `azure-double example item set`
 
@@ -83,6 +85,7 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | --- | --- | --- |
 | `name` | string | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `value` | string | The item's value. |
+| `tags` | array | The item's value split on spaces, as a JSON array. |
 
 ## `azure-double example item import`
 
@@ -101,6 +104,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | --- | --- | --- |
 | `name` | string | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `value` | string | The item's value. |
+| `tags` | array | The item's value split on spaces, as a JSON array. |
 
 ## `azure-double example item delete`
 

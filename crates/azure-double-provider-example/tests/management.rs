@@ -286,7 +286,7 @@ fn api_without_portal_or_cli() {
     let listed = api.call("GET", "/api/management/example/items", None, None);
     assert_eq!(
         listed.json(),
-        json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
+        json!([{ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" }])
     );
 }
 
@@ -614,7 +614,7 @@ fn actionable_errors() {
     let item = server.call("GET", "/api/management/example/items/alpha", None, None);
     assert_eq!(
         item.json(),
-        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+        json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
     );
 }
 
@@ -684,8 +684,8 @@ fn documents_come_from_a_file_or_standard_input() {
     assert_eq!(
         listed.json(),
         json!([
-            { "name": "delta", "value": "teal", "etag": "\"1\"" },
-            { "name": "gamma", "value": "gold", "etag": "\"2\"" },
+            { "name": "delta", "value": "teal", "tags": ["teal"], "etag": "\"1\"" },
+            { "name": "gamma", "value": "gold", "tags": ["gold"], "etag": "\"2\"" },
         ])
     );
 
@@ -739,7 +739,7 @@ fn conditional_write() {
     let read = server.call("GET", alpha, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+        json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
     );
 
     // The command line first, then HTTP, both from version 3.
@@ -765,7 +765,7 @@ fn conditional_write() {
     let read = server.call("GET", beta, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "beta", "value": "two", "etag": "\"4\"" })
+        json!({ "name": "beta", "value": "two", "tags": ["two"], "etag": "\"4\"" })
     );
 
     // Eight writers race from the same read version, and exactly one wins.
@@ -964,7 +964,7 @@ fn other_origins_refused() {
     let read = server.call("GET", alpha, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "alpha", "value": "blue", "etag": "\"1\"" })
+        json!({ "name": "alpha", "value": "blue", "tags": ["blue"], "etag": "\"1\"" })
     );
     own_pages_get_through(port, alpha);
 }
@@ -1186,7 +1186,7 @@ fn commands_print_text_by_default() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).expect("UTF-8"),
-        "name   alpha\nvalue  blue\netag   \"1\"\n"
+        "name   alpha\nvalue  blue\netag   \"1\"\n\ntags:\n  [\n    \"blue\"\n  ]\n"
     );
     let output = server.run(&[
         "example",

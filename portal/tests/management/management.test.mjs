@@ -54,7 +54,10 @@ test("same_change_both_ways", async (t) => {
   assert.deepEqual(sentByPortal, sentByCli);
 
   // The same final state.
-  const expected = [{ name: "alpha", value: "green", etag: '"2"' }, { name: "gamma", value: "teal", etag: '"4"' }];
+  const expected = [
+    { name: "alpha", value: "green", tags: ["green"], etag: '"2"' },
+    { name: "gamma", value: "teal", tags: ["teal"], etag: '"4"' },
+  ];
   for (const instance of [viaPortal, viaCli]) {
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
@@ -204,7 +207,7 @@ test("conditional_write", async (t) => {
 
   const first = await portalRun(page, SET, { name: "alpha", value: "green", "if-match": '"1"' });
   assert.equal(first.outcome, "ok", first.text);
-  assert.deepEqual(first.value, { name: "alpha", value: "green", etag: '"2"' });
+  assert.deepEqual(first.value, { name: "alpha", value: "green", tags: ["green"], etag: '"2"' });
   const second = await cli(["example", "item", "set", "--name", "alpha", "--value", "red", "--if-match", "1"], instance.portal);
   assert.equal(second.code, 1);
   assert.match(second.stderr, /^PreconditionFailed: .*version 2.*--if-match 2/);
@@ -217,7 +220,7 @@ test("conditional_write", async (t) => {
   const required = await portalRun(page, SET, { name: "alpha", value: "purple" });
   assert.match(required.text, /^VersionRequired: .*--if-match 3/);
   assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items/alpha`),
-    { status: 200, body: { name: "alpha", value: "red", etag: '"3"' } });
+    { status: 200, body: { name: "alpha", value: "red", tags: ["red"], etag: '"3"' } });
 });
 
 test("reference_page", async (t) => {

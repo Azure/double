@@ -28,7 +28,17 @@ const VALUE: Field = Field {
     summary: "The item's value.",
 };
 
-const ITEM: &[Field] = &[NAME, VALUE];
+/// An output-only field: the item's value split on spaces, as a JSON array. It exists so this
+/// layer's management API and command line are each exercised with a declared `Kind::List`
+/// output field, the way an input field can't be (see `an_input_field_cannot_be_a_list`).
+const TAGS: Field = Field {
+    name: "tags",
+    kind: Kind::List,
+    required: false,
+    summary: "The item's value split on spaces, as a JSON array.",
+};
+
+const ITEM: &[Field] = &[NAME, VALUE, TAGS];
 
 const ITEMS: Field = Field {
     name: "items",
@@ -205,6 +215,12 @@ fn record(name: &str, value: &str, version: Version) -> Record {
     let mut fields = Map::new();
     fields.insert(NAME.name.to_owned(), Value::from(name));
     fields.insert(VALUE.name.to_owned(), Value::from(value));
+    let tags: Vec<Value> = value
+        .split(' ')
+        .filter(|word| !word.is_empty())
+        .map(Value::from)
+        .collect();
+    fields.insert(TAGS.name.to_owned(), Value::from(tags));
     Record {
         fields,
         version: Some(version.get()),

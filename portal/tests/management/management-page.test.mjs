@@ -47,9 +47,9 @@ test("document_field_reads_a_file", async (t) => {
   assert.equal(await form.locator("[data-command-line]").innerText(), `${IMPORT} --items colors.json`);
   const ran = await portalRun(page, IMPORT, { items: await form.locator('textarea[name="items"]').inputValue() });
   assert.equal(ran.outcome, "ok", ran.text);
-  assert.deepEqual(ran.value, [{ name: "delta", value: "gold", etag: '"1"' }]);
+  assert.deepEqual(ran.value, [{ name: "delta", value: "gold", tags: ["gold"], etag: '"1"' }]);
   const listed = await cli(["example", "item", "list", "--output", "json"], instance.portal);
-  assert.deepEqual(JSON.parse(listed.stdout), [{ name: "delta", value: "gold", etag: '"1"' }]);
+  assert.deepEqual(JSON.parse(listed.stdout), [{ name: "delta", value: "gold", tags: ["gold"], etag: '"1"' }]);
 });
 
 test("wrong_input_is_refused_before_sending", async (t) => {
