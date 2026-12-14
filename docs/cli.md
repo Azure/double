@@ -275,6 +275,8 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
+By default every service starts. `--service <name>` starts only that service and the services it needs, and can repeat. `azure-double service show` lists what is running, and why. A request for a service that isn't running gets an error that names the `--service` option that would start it. A name that isn't a service, a need nothing offers, and conflicting services fail before any listener binds. [Services](registry.md) describes the registry.
+
 Every listener records each request it answers in a log that `azure-double request list` shows, keeping the newest 1,000 in memory. `--request-log <path>` also appends each entry to a file as JSON Lines. [Request log](management.md#request-log) describes the entries and how to read them when a client fails.
 
 In this run, `timeout` sends SIGINT after two seconds, as Ctrl+C does:
