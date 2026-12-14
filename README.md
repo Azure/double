@@ -1,10 +1,53 @@
+<div align="center">
+
+<img src="assets/azure-double.svg" alt="Azure Double mark: a blue tilted cube with a half-filled white circle" width="180">
+
 # Azure Double
 
-**Double** is a locally runnable emulator for Azure Services that allows you to test Azure solutions hermetically. Its name references the concept of Test Doubles given its aim to allow developers to test their changes locally before deployment. It implements fakes for portions of the Azure control plane and data plane that are not already covered by existing emulators (e.g., Azurite) and has a single executable and management experience. With Azure Double you can develop locally, and deploy globally.
+**Real tests. Fake cloud.**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.TXT)
+
+</div>
+
+**Local test doubles for Azure applications.**
+
+Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints.
+
+The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
+
+> **For development and testing only. Do not use in production or as a substitute for Azure services. Never enter production credentials.**
 
 ## Project status
 
 This repository currently contains project documentation and community contribution templates only. The description above outlines the project's goals; no emulator implementation, executable, installation instructions, or automated tests are available yet.
+
+## Releases and coverage
+
+Each release lists the services, API versions, and clients it supports on the [releases page](https://github.com/Azure/double/releases). Azure Double supports only what a release's support matrix shows.
+
+## Project scope
+
+The project's plan has two parts:
+
+- A local environment with one CLI and management experience for Azure control-plane and data-plane fakes.
+- An installable Copilot plugin to help contributors research service contracts, build additional emulators, and verify them with real clients.
+
+The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access. The [factory design](docs/design/factory.md) describes how the factory builds an emulator and proves it with real clients.
+
+The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
+
+When Microsoft provides an emulator or local runtime, the factory is designed to [integrate it](docs/design/workflows/official-integration.md). Examples include [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage and the local host for Azure Functions.
+
+## Tech stack
+
+The planned implementation uses this stack:
+
+- [Rust](https://www.rust-lang.org/) is the implementation language.
+- [Podman](https://podman.io/) is the container runtime. Azure Double uses it for its own development and testing and wherever it starts a container for a person.
+- [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
+- A [Dev Container](https://containers.dev/) based on Azure Linux 4 is the planned development environment for building Azure Double and running the complete local end-to-end experience.
+- [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](docs/design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
 
 ## Contributing
 
