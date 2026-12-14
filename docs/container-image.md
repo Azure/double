@@ -47,11 +47,13 @@ Successfully tagged localhost/azure-double:latest
 
 ## Run the image
 
-Run it with a read-only root file system and publish the four service ports:
+Run it with a read-only root file system and publish the four service ports on the loopback address of the host:
 
 ```console
-$ podman run --detach --name double --read-only --publish 7401-7404:7401-7404 azure-double
+$ podman run --detach --name double --read-only --publish 127.0.0.1:7401-7404:7401-7404 azure-double
 ```
+
+Naming `127.0.0.1` keeps the ports reachable from the host only. A `--publish` without a host address, or with `0.0.0.0`, exposes the sign-in authority, Microsoft Graph, Key Vault and Resource Manager emulators to every machine that reaches the host, and any of those machines can call them, so publish on a wider address only on purpose.
 
 Add `--network none` and the container still starts, and nothing outside it can reach it.
 
