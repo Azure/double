@@ -25,5 +25,5 @@ fn main() -> ExitCode {
         Host::Authority,
         Host::Graph,
     ]);
-    azure_double::run(vec![example])
+    azure_double::run(vec![example, azure_double_monitor::declaration()])
 }
