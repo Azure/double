@@ -108,8 +108,21 @@ The following table lists what a `Call` holds.
 | `param(name)` | The segment that `{name}` captured, still percent-encoded as the client sent it, or `None` if the route has no such segment |
 | `request` | The request as an `http::Request<Bytes>`, with its body read in full |
 | `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes. `origins.fetch(url)` calls another host, as [call another host](#call-another-host) describes. |
+| `gate` | The one authorization point, as a `&Gate`. A provider that decides who may call it asks the gate, as [ask the authorization point](#ask-the-authorization-point) describes. |
+
+`Call` is `#[non_exhaustive]`, so a field added later doesn't break a provider. A test that calls a provider without the server builds the call with `Call::new(route, params, request, origins, gate)` and passes `&Gate::standard()` for the gate.
 
 `handle` is synchronous and runs on a thread of its own, so the server keeps answering other requests while it runs. A provider can therefore wait on another host, even its own listener, with `call.origins.fetch`. Calls on separate connections run at the same time, and a management operation can run while they do. `Provider` requires `Send + Sync`, so the compiler refuses a provider whose data two calls could change without synchronization. That rules out data races. Two calls can still both read an item and both write it, so a provider keeps its data in a store that checks each change against the version it read, such as the state engine's `Store`. The example provider's [concurrent test](../crates/azure-double-provider-example/tests/concurrent.rs) sends creates and reads from eight clients at once, with a management list running, and checks that every item is kept and that exactly one client creates an item they all race to create.
+
+### Ask the authorization point
+
+A provider that decides who may call it keeps its own checks, because each service has its own tokens, challenges, and error bodies, and a released client depends on each. The provider no longer makes the final decision alone. It hands what its checks found to the core's one authorization point, and answers as the point's decision says.
+
+1. Build a `Verdict` from what the checks found. `Verdict::Accepted(principal)` means they accepted the request and found the caller. Build the principal with `Principal::verified`. `Verdict::Refused(Refusal { response, stage, accept_all })` means they refused it. The `response` is the `401` or `403` that the service's released clients expect, the `stage` is `Stage::Authentication` or `Stage::Authorization`, and `accept_all` is the identity the request runs as if the authorizer overrides the refusal, or `None` when the provider can't serve a request without a caller it found.
+2. Call `call.gate.decide(Ask { .. })`. The `Ask` also holds the `Plane`, which is `Plane::Control` or `Plane::Data`, the `Host`, the request, the action, and the scope. Until an authorizer defines a vocabulary of actions, the action is the provider's own name for the operation: Key Vault passes the permission's name, and Microsoft Graph passes the route's `id`.
+3. Answer as the `Decision` says. `Decision::Allow { principal, reason }` means the request goes on as `principal`, and `Decision::Deny { response, reason }` means the provider sends `response`. `Decision` is `#[must_use]`, so the compiler warns about a provider that ignores one.
+
+The authorizer an instance starts with, `Standard`, returns the provider's verdict unchanged. A request that the provider accepted goes on as the caller it found, and a request that it refused gets the provider's own response, with the status, headers, and body it wrote. A provider answers exactly as it did before it asked. Key Vault and Microsoft Graph ask the gate this way.
 
 ### Read the service time
 

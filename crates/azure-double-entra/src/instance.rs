@@ -138,7 +138,7 @@ mod tests {
     use std::sync::Arc;
 
     use azure_double_directory::Directory;
-    use azure_double_provider::{Bytes, Call, Host, Origins, Provider as _, Request, http};
+    use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider as _, Request, http};
     use serde_json::{Value, json};
 
     use crate::Entra;
@@ -157,12 +157,13 @@ mod tests {
             .body(Bytes::new())
             .expect("request builds");
         let origins = Origins::new(vec![(Host::Authority, origin.to_owned())]);
-        let response = Entra::new(Arc::new(Directory::new())).handle(&Call {
-            route: "instance",
-            params: &[],
-            request: &request,
-            origins: &origins,
-        });
+        let response = Entra::new(Arc::new(Directory::new())).handle(&Call::new(
+            "instance",
+            &[],
+            &request,
+            &origins,
+            &Gate::standard(),
+        ));
         let body = serde_json::from_slice(response.body()).expect("JSON body");
         (response.status().as_u16(), body)
     }

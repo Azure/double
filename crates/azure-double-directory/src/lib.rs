@@ -325,6 +325,23 @@ impl Directory {
             .map(|entry| Arc::clone(&*entry.value))
     }
 
+    /// The tenant that `hint` names, ignoring case, else the directory's only tenant, else
+    /// `None`. A hint that names no tenant falls back to the only tenant, and with more than one
+    /// tenant and no match there is no answer.
+    ///
+    /// The hint is not verified. A caller uses this to choose among the tenants an operator has
+    /// already imported, never to learn of one, and never to trust a name for who the caller is.
+    #[must_use]
+    pub fn tenant_or_only(&self, hint: Option<&str>) -> Option<Arc<Tenant>> {
+        if let Some(tenant) = hint.and_then(|id| self.tenant(id)) {
+            return Some(tenant);
+        }
+        let snapshot = self.tenants.snapshot();
+        let mut tenants = snapshot.iter();
+        let (_, only) = tenants.next()?;
+        tenants.next().is_none().then(|| Arc::clone(&*only.value))
+    }
+
     /// The tenant whose organization lists `domain` in its `verifiedDomains`, ignoring case, or
     /// `None`. A sign-in authority uses it for a tenant named by domain, and for the domain of a
     /// user principal name.

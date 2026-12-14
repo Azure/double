@@ -9,9 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 use azure_double_provider::http::Method;
-use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route};
+use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route, Standard};
 
-use super::{Listener, Transport, run};
+use super::{Listener, Services, Transport, run};
 use crate::faults::Faults;
 use crate::management::Catalog;
 use crate::requests::Requests;
@@ -80,8 +80,11 @@ fn start() -> SocketAddr {
             listeners,
             &providers,
             catalog,
-            Arc::new(Faults::default()),
-            Arc::new(Requests::default()),
+            Services {
+                faults: Arc::new(Faults::default()),
+                requests: Arc::new(Requests::default()),
+                authorizer: Arc::new(Standard),
+            },
             None,
             ready,
         )
