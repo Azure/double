@@ -7,7 +7,7 @@
 //! [`PortalExtensions`]. [`PortalExtensions::descriptor`] builds the JSON for
 //! `GET /api/portal/extensions`, and [`PortalExtensions::file`] finds the file for
 //! `GET /extensions/{path}`. A provider that is not installed has no entry, so none of its parts
-//! is listed and none of its files is found. Nothing in the executable calls the crate yet.
+//! is listed and none of its files is found.
 //!
 //! One provider's bad declaration does not stop the others. [`PortalExtensions::gather`] leaves a
 //! refused provider out and never fails, and [`PortalExtensions::refused`] and the descriptor's

@@ -16,7 +16,7 @@ A provider describes its contribution with a `PortalExtension`. The portal lists
 | Search provider (`SearchProvider`) | A place the search box looks, with an `id`, a `scope` that heads its results, a `label` that says what it covers, and the path of its module | A group of results in the search box |
 | Files (`File`) | The provider's built files, including every module the declarations point to | Served under `/extensions/` only while the provider is installed |
 
-A module is a script. A declaration that gives a header action's, a page's, a tab's, or a search provider's module must point at one of the provider's own files, and the path must end in `.js` or `.mjs`. The extension is compared exactly, so `Tags.JS` and `tags.js.map` aren't scripts. A file that isn't a script is a supporting asset: a stylesheet, a data file, an image, or a source map. The crate gives it its own content type, and no declaration can use it as a module, because the host imports a module as a script.
+A module is a script. A declaration that gives a header action's, a page's, a tab's, or a search provider's module must point at one of the provider's own files, and the path must end in `.js` or `.mjs`. The extension is compared exactly, so `Tags.JS` and `tags.js.map` aren't scripts. A file that isn't a script is a supporting asset: a stylesheet, a data file, an image, or a source map. The crate gives a stylesheet, a JSON data file, an SVG image, or a text file its own content type, and any other file `application/octet-stream`. No declaration can use a supporting asset as a module, because the host imports a module as a script.
 
 ## Fluent UI and accessibility
 
