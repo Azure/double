@@ -2,7 +2,7 @@
 
 Azure Double has a fake email system. Code that has something to tell a person, such as an alert that fired, sends a message to the *mailbox*, and the message lands in the *inbox* of each recipient's email address. A test or a provider reads the inboxes through the Rust `Mailbox`: it lists an inbox in pages, reads, marks, and deletes messages the way a mail client does, and fills the inboxes from a JSON document and exports them as one. Nothing leaves the machine: the mailbox speaks no Simple Mail Transfer Protocol (SMTP), opens no connection, and sends no real mail.
 
-This page describes the Rust contract of the [`azure-double-mail` crate](../crates/azure-double-mail), which is a library. The `azure-double` program doesn't create a mailbox yet, and no emulator sends mail through one yet, so every example here is Rust code that creates its own mailbox.
+This page describes the Rust contract of the [`azure-double-mail` crate](../crates/azure-double-mail), which is a library. The crate also has `Mail`, a [provider](providers.md) that declares the mailbox's management operations, which [The `Mail` provider](#the-mail-provider) lists. The `azure-double` program doesn't create a mailbox or serve `Mail` yet, and no emulator sends mail through one yet, so every example here is Rust code that creates its own mailbox.
 
 A test that checks a notification reads the inbox instead of waiting for a delivery. The message is there when `deliver` returns, with the instant of the [service clock](management.md#service-time) as its received time, so a test that moves the clock gets the time it chose.
 
@@ -213,6 +213,24 @@ impl Monitor {
 `Draft::new` takes the sender's emulator name, which becomes the message's `source`, the `from` address, the subject, and the text. `to`, `cc`, `html`, and `related` add the rest. `deliver` returns the inbox address and message ID of each copy in recipient order.
 
 `deliver` checks everything before it changes anything. It returns a `MailError` and delivers nothing when the draft has no `source`, has no `to` or `cc` address, or has an address that isn't an email address, even when other recipients are fine. Each error message says what failed and what to do. What the provider does with the error is its own decision, such as answering its caller with a `400`.
+
+## The `Mail` provider
+
+`Mail::new(mailbox)` is a [provider](providers.md) that serves one mailbox through the [management API](management.md). It has no route of its own and declares seven management operations, each of which reads or changes only the mailbox it was created with:
+
+| Operation | Request | What it does |
+| --- | --- | --- |
+| mail list | `GET /api/management/mail/{address}/messages` | Lists an inbox newest first. `limit` (1 to 200, 50 when absent) and `before` (a message ID) page through it. |
+| mail show | `GET /api/management/mail/{address}/messages/{id}` | Returns one message with its text and HTML bodies. |
+| mail read | `POST /api/management/mail/{address}/messages/{id}/read` | Marks a message read and returns it. Marking it again changes nothing. |
+| mail delete | `DELETE /api/management/mail/{address}/messages/{id}` | Deletes a message. Deleting it again answers not found. |
+| mail address list | `GET /api/management/mail/addresses` | Lists the addresses that have inboxes, with how many messages each holds and how many are unread. |
+| mail import | `POST /api/management/mail` | Replaces the inbox of each address that a [mail document](#the-mail-document) lists and leaves the other inboxes as they are. A document with a bad field changes nothing. |
+| mail export | `GET /api/management/mail` | Returns every inbox as a mail document. |
+
+A message keeps no version, so the provider names each write in `Provider::unversioned_operations`, a read needs no entry, and no operation takes an `If-Match`. An address or ID that isn't valid, or a `limit` or `before` out of range, answers an `InvalidInput` error that says which value to change, and a message that isn't in the inbox answers `NotFound`.
+
+The tests in `crates/azure-double-mail/tests/manage.rs` call each operation through the provider contract and check the JSON it returns. A build serves these operations when it constructs `Mail` from a mailbox and lists it with its other providers. The `azure-double` program doesn't do that yet.
 
 ## What the mail system emulates
 
