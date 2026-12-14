@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in Azure Double. This repository currently contains documentation and community templates, with no application code or build and test commands.
+Thank you for your interest in Azure Double. The [documentation overview](docs/overview.md) links to every page, and the [agent instructions](AGENTS.md) hold the rules for people and coding agents who change the repository.
 
 ## Before you start
 

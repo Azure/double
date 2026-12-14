@@ -16,6 +16,8 @@ Azure Double is a project for testing Azure applications locally, with control o
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
+The [documentation overview](docs/overview.md) explains the emulators and the factory that builds them, and links to every page.
+
 > **For development and testing only. Do not use in production or as a substitute for Azure services. Never enter production credentials.**
 
 ## Project status
@@ -57,7 +59,7 @@ This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT
 
 ## Support and security
 
-See [support](SUPPORT.md) for questions and bug reports. Report security vulnerabilities privately using the instructions in [SECURITY.md](SECURITY.md), not through public issues.
+See [support](SUPPORT.md) for questions and bug reports. Report security vulnerabilities privately using the instructions in [SECURITY.md](SECURITY.md). Never report one in a public issue.
 
 ## License
 

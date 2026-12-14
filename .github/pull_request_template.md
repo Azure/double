@@ -2,6 +2,10 @@
 
 <!-- Explain the motivation, what changed, and any effect on contributors. -->
 
+## Principles
+
+<!-- Name each principle this change touches, link its friendly name, and answer its test question. -->
+
 ## Related issues
 
 <!-- Link related issues. Use "Closes #123" only when this PR fully resolves one. -->
