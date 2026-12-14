@@ -12,15 +12,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use azure_double_provider::{Host, Provider, usage_error};
+use azure_double_provider::registry::Registry;
+use azure_double_provider::{Host, usage_error};
 use azure_double_tls::{
     HostCertificate, HostResolver, InstallationRoot, host_matches, server_config,
 };
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
-use crate::management::Catalog;
+use crate::assembly::Assembly;
 use crate::requests;
-use crate::server::{self, Failure, Listener, Services, Transport};
+use crate::server::{self, Failure, Listener, Transport};
 
 mod managed_identity;
 mod origin;
@@ -115,6 +116,7 @@ enum StartOption {
     Output,
     RequestLog,
     Bind,
+    Service,
 }
 
 impl StartOption {
@@ -146,6 +148,9 @@ impl StartOption {
         if arg == "--bind" {
             return Some(Self::Bind);
         }
+        if arg == "--service" {
+            return Some(Self::Service);
+        }
         (arg == "--output").then_some(Self::Output)
     }
 }
@@ -163,17 +168,31 @@ struct Arguments {
     request_log: Option<PathBuf>,
     /// The addresses `--bind` names, in order.
     binds: Vec<IpAddr>,
+    /// The services --service names, in order. Empty starts every service.
+    services: Vec<String>,
 }
 
 pub(super) fn run(
     args: impl Iterator<Item = OsString>,
-    providers: &[Arc<dyn Provider>],
-    catalog: Catalog,
-    services: Services,
+    registry: Registry,
 ) -> io::Result<ExitCode> {
     let plan = match parse(args).and_then(plan) {
         Ok(plan) => plan,
         Err(exit) => return exit,
+    };
+    // The services are resolved, and each is built, before any listener binds, so a plan that can't
+    // run fails with its reason and no port taken.
+    let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
+    let Assembly {
+        providers,
+        catalog,
+        services,
+    } = match Assembly::new(registry, &selection) {
+        Ok(assembly) => assembly,
+        Err(message) => {
+            writeln!(io::stderr().lock(), "{message}")?;
+            return Ok(ExitCode::FAILURE);
+        }
     };
     if let Some(path) = &plan.request_log {
         match requests::open_file(path) {
@@ -217,7 +236,7 @@ pub(super) fn run(
     let reported =
         server::run(
             listeners,
-            providers,
+            &providers,
             catalog,
             services,
             secret.clone(),
@@ -418,6 +437,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         json: false,
         request_log: None,
         binds: Vec::new(),
+        services: Vec::new(),
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
@@ -478,6 +498,13 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 arguments.request_log = Some(PathBuf::from(value));
                 continue;
             }
+            StartOption::Service => match text.filter(|text| !text.is_empty()) {
+                Some(name) => {
+                    arguments.services.push(name.to_owned());
+                    continue;
+                }
+                None => "Invalid service name",
+            },
             StartOption::Bind => match text.and_then(|text| text.parse().ok()) {
                 // An IPv4-mapped address names an IPv4 address (RFC 4291, section 2.5.5.2), and
                 // an IPv6-only socket can't bind it.

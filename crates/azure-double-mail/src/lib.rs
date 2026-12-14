@@ -57,12 +57,14 @@
 //! ```
 
 mod address;
+mod declaration;
 mod document;
 mod error;
 mod mailbox;
 mod manage;
 mod message;
 
+pub use declaration::{MAILBOX, declaration};
 pub use document::{Imported, Problem};
 pub use error::MailError;
 pub use mailbox::{AddressSummary, Delivery, Mailbox, Page};

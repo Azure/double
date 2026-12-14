@@ -2,19 +2,13 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
-use azure_double_monitor::{Capture, Monitor};
-use azure_double_provider::{CommandGroup, Provider, Standard, usage_error};
+use azure_double_provider::registry::Registry;
+use azure_double_provider::{CommandGroup, usage_error};
 
+use crate::assembly::Assembly;
 use crate::banner;
-use crate::faults::Faults;
 use crate::management::Catalog;
-use crate::names::HostNames;
-use crate::requests::Requests;
-use crate::server::Services;
-use crate::time::Time;
 
 mod certificate;
 mod directory;
@@ -73,31 +67,20 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 
 const HELP_COMMAND: &str = "azure-double --help";
 
-pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let faults = Arc::new(Faults::new(clock.clone()));
-    let requests = Arc::new(Requests::default());
-    let services = Services {
-        faults: Arc::clone(&faults),
-        requests: Arc::clone(&requests),
-        authorizer: Arc::new(Standard),
-    };
-    // The service clock, fault rules, and the request log are part of every instance, and their
-    // operations list after the providers'. The monitor reads the request log and lists after it.
-    let mut providers: Vec<Arc<dyn Provider>> = providers
-        .into_iter()
-        .map(Arc::from)
-        .chain([
-            Arc::new(Time::new(clock)) as Arc<dyn Provider>,
-            Arc::clone(&faults) as Arc<dyn Provider>,
-            Arc::clone(&requests) as Arc<dyn Provider>,
-            Arc::new(Monitor::new(Arc::clone(&requests) as Arc<dyn Capture>)) as Arc<dyn Provider>,
-        ])
-        .collect();
-    // So are host names, which ask every other provider for its names, and list last.
-    let names = HostNames::new(providers.clone());
-    providers.push(Arc::new(names));
-    let catalog = match Catalog::new(&providers) {
-        Ok(catalog) => catalog,
+pub(crate) fn run(registry: Registry) -> io::Result<ExitCode> {
+    let mut args = env::args_os().skip(1);
+    let option = args.next();
+    // `start` selects the services it starts, so it assembles them itself, after it reads the
+    // command line and before it binds a listener.
+    if option.as_deref().is_some_and(|command| command == "start") {
+        return start::run(args, registry);
+    }
+    let Assembly {
+        providers,
+        catalog,
+        services,
+    } = match Assembly::new(registry, &[]) {
+        Ok(assembly) => assembly,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
             return Ok(ExitCode::FAILURE);
@@ -107,15 +90,10 @@ pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io:
         .iter()
         .filter_map(|provider| provider.command_group())
         .collect();
-    let mut args = env::args_os().skip(1);
-    let option = args.next();
     let help = match option.as_deref() {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog, services);
-        }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "hosts" => return hosts::run(args),

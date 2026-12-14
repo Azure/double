@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 
 mod authentication;
 mod authority;
+mod declaration;
+
+pub use declaration::declaration;
 
 const DOCUMENT: Field = Field {
     name: "document",

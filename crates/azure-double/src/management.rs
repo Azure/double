@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::http::Method;
+use azure_double_provider::registry::Roster;
 use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
 use serde_json::{Value, json};
 
@@ -46,6 +47,8 @@ pub(crate) struct Entry {
 /// order each declares them.
 pub(crate) struct Catalog {
     entries: Vec<Entry>,
+    /// Which services run, so a request for one that doesn't can say so.
+    roster: Roster,
 }
 
 /// What a management request's method and path select.
@@ -108,7 +111,20 @@ impl Catalog {
                 }
             }
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            roster: Roster::default(),
+        })
+    }
+
+    /// The same catalog, with the roster of the services that run.
+    pub(crate) fn with_roster(self, roster: Roster) -> Self {
+        Self { roster, ..self }
+    }
+
+    /// Which services run.
+    pub(crate) fn roster(&self) -> &Roster {
+        &self.roster
     }
 
     /// The operations, in order, with whether each keeps versions.
