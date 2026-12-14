@@ -14,7 +14,7 @@ Each row pairs an event or request with the workflow it starts, where that workf
 | A contributor selects a released SDK or API version, or an online version check finds one outside the tested set | [Check a version](version-update.md) | A worktree for the affected service. Returns a compatibility result for the exact version. |
 | A maintainer requests a release candidate at a specific commit | [Prepare a release](release.md) | A release checkout and isolated test environments. Returns the checked package, coverage, and upgrade guidance. |
 | Release testing selects a supported source format, or a user requests an upgrade of a saved environment | [Upgrade saved state](state-upgrade.md) | A disposable copy in release testing; the user's machine for an explicitly requested upgrade. Returns verified state or an error. |
-| The weekly GitHub schedule fires, a maintainer dispatches it manually, or a contributor requests a local audit | [Audit a revision](audit.md) | A GitHub Actions runner or a local checkout, with acceptance offline. Returns a report for the pinned revision. |
+| A weekly scheduled run, a maintainer's manual dispatch, or a contributor's request for a local audit | [Audit a revision](audit.md) | A GitHub Actions runner or a local checkout, with acceptance offline. Returns a report for the pinned revision. |
 
 ## From a request to a stack
 
