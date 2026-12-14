@@ -678,3 +678,207 @@ fn gathering_leaves_out_the_provider_whose_page_is_refused_and_keeps_the_others(
     assert!(portal.file("sample/board.js").is_none());
     assert!(portal.file("other/access.js").is_some());
 }
+
+static NOT_PLAIN_FILES: [File; 1] = [File::new("../escape.js", b"")];
+static REPEATED_FILES: [File; 2] = [File::new("a.js", b""), File::new("a.js", b"")];
+static STYLE_FILES: [File; 1] = [File::new("host.css", b"")];
+
+/// Every way a declaration can be refused, with the provider name it is offered under, the
+/// declaration, and the refusal `gather` records.
+fn every_refusal() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
+    let mut no_title = other();
+    no_title.title = "";
+    let mut bad_id = other();
+    bad_id.header = Some(HeaderAction {
+        id: "Not A Word",
+        label: "Go",
+        module: "access.js",
+    });
+    let mut repeated_id = other();
+    repeated_id.pages = &[
+        Page {
+            id: "board",
+            title: "Board",
+            summary: "One.",
+            module: "access.js",
+        },
+        Page {
+            id: "board",
+            title: "Board again",
+            summary: "Two.",
+            module: "access.js",
+        },
+    ];
+    let mut bad_path = other();
+    bad_path.files = &NOT_PLAIN_FILES;
+    bad_path.resource_views = &[];
+    bad_path.search = &[];
+    let mut repeated_path = other();
+    repeated_path.files = &REPEATED_FILES;
+    repeated_path.resource_views = &[];
+    repeated_path.search = &[];
+    let mut missing = other();
+    missing.header = Some(HeaderAction {
+        id: "go",
+        label: "Go",
+        module: "gone.js",
+    });
+    let mut style = other();
+    style.files = &STYLE_FILES;
+    style.resource_views = &[];
+    style.search = &[];
+    style.header = Some(HeaderAction {
+        id: "go",
+        label: "Go",
+        module: "host.css",
+    });
+    let mut no_types = other();
+    no_types.resource_views = &[ResourceView {
+        applies_to: AppliesTo::Types(&[]),
+        blades: &[],
+    }];
+    let text = |provider: &str, id: &str, field| ExtensionError::MissingText {
+        provider: provider.into(),
+        id: id.into(),
+        field,
+    };
+    vec![
+        (
+            "Bad Name",
+            other(),
+            ExtensionError::InvalidProvider("Bad Name".into()),
+        ),
+        (
+            "../up",
+            other(),
+            ExtensionError::InvalidProvider("../up".into()),
+        ),
+        ("", other(), ExtensionError::InvalidProvider(String::new())),
+        (
+            "sample",
+            other(),
+            ExtensionError::DuplicateProvider("sample".into()),
+        ),
+        ("notitle", no_title, text("notitle", "notitle", "title")),
+        (
+            "badid",
+            bad_id,
+            ExtensionError::InvalidId {
+                provider: "badid".into(),
+                id: "Not A Word".into(),
+            },
+        ),
+        (
+            "twice",
+            repeated_id,
+            ExtensionError::DuplicateId {
+                provider: "twice".into(),
+                id: "board".into(),
+            },
+        ),
+        (
+            "badpath",
+            bad_path,
+            ExtensionError::InvalidFilePath {
+                provider: "badpath".into(),
+                path: "../escape.js".into(),
+            },
+        ),
+        (
+            "repeatpath",
+            repeated_path,
+            ExtensionError::DuplicateFile {
+                provider: "repeatpath".into(),
+                path: "a.js".into(),
+            },
+        ),
+        (
+            "missing",
+            missing,
+            ExtensionError::MissingFile {
+                provider: "missing".into(),
+                module: "gone.js".into(),
+            },
+        ),
+        (
+            "style",
+            style,
+            ExtensionError::NotAScript {
+                provider: "style".into(),
+                module: "host.css".into(),
+            },
+        ),
+        (
+            "notypes",
+            no_types,
+            ExtensionError::NoResourceTypes {
+                provider: "notypes".into(),
+            },
+        ),
+    ]
+}
+
+#[test]
+fn a_refused_declaration_of_any_kind_degrades_the_portal_and_never_stops_it() {
+    for (name, broken, expected) in every_refusal() {
+        let portal =
+            PortalExtensions::gather([("sample", sample()), (name, broken), ("other", other())]);
+
+        assert_eq!(
+            portal.providers().collect::<Vec<_>>(),
+            ["sample", "other"],
+            "{name:?}: the providers around the refused one stay installed"
+        );
+        let refused: Vec<_> = portal.refused().collect();
+        assert_eq!(refused, [(name, &expected)], "{name:?}: one refusal, named");
+        assert!(
+            portal.file("sample/inbox.js").is_some() && portal.file("other/access.js").is_some(),
+            "{name:?}: the neighbors still serve their files"
+        );
+        if name != "sample" {
+            assert!(
+                portal.file(&format!("{name}/access.js")).is_none(),
+                "{name:?}: a refused provider serves nothing"
+            );
+        }
+
+        let descriptor = portal.descriptor();
+        assert_eq!(descriptor["extensions"].as_array().unwrap().len(), 2);
+        assert_eq!(descriptor["refused"][0]["provider"], name);
+        assert_eq!(
+            descriptor["refused"][0]["problem"],
+            expected.to_string().as_str(),
+            "{name:?}: the portal is told why"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_does_not_depend_on_where_the_provider_is_offered() {
+    for (name, broken, expected) in every_refusal() {
+        if name == "sample" {
+            continue;
+        }
+        let portal = PortalExtensions::gather([(name, broken), ("sample", sample())]);
+        assert_eq!(
+            portal.providers().collect::<Vec<_>>(),
+            ["sample"],
+            "{name:?}"
+        );
+        assert_eq!(
+            portal.refused().collect::<Vec<_>>(),
+            [(name, &expected)],
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn the_strict_constructor_returns_the_first_refusal_of_any_kind() {
+    for (name, broken, expected) in every_refusal() {
+        let error =
+            PortalExtensions::new([("sample", sample()), (name, broken), ("other", other())])
+                .unwrap_err();
+        assert_eq!(error, expected, "{name:?}");
+    }
+}

@@ -15,8 +15,8 @@ pub struct PortalExtensions {
     refused: Vec<(String, ExtensionError)>,
 }
 
-/// Why a provider's extension is refused. [`PortalExtensions::gather`] records it and the portal
-/// shows it; [`PortalExtensions::new`] returns it.
+/// Why a provider's extension is refused. [`PortalExtensions::gather`] records it and lists it in
+/// the descriptor's `refused` list; [`PortalExtensions::new`] returns it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ExtensionError {
     /// A provider's name is not a lowercase word, so it cannot name a folder or a route.
