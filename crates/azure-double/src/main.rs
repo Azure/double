@@ -7,15 +7,21 @@ use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Directory, Management};
 use azure_double_provider::Provider;
 
+mod graph;
+
 /// The providers this build serves. Adding a provider adds one entry here.
 ///
-/// `Management` serves the management operations of the one tenant store, `directory`. A provider
-/// that issues or checks anything with a lifetime takes a clone of `clock`, the instance's one
-/// service clock, such as `Box::new(Issuer::with_clock(clock.clone()))`. None in this build does
-/// yet; the built-in fault rules and `azure-double time` already share it.
-fn providers(_clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
+/// `Management` serves the management operations of the one tenant store, `directory`.
+/// Every provider that reads the Microsoft Entra directory, such as Microsoft Graph and the
+/// sign-in authority, gets a clone of the same `directory`, so they all see one tenant store.
+/// A provider that issues or checks anything with a lifetime takes a clone of `clock`, the
+/// instance's one service clock, such as `Box::new(Issuer::with_clock(clock.clone()))`.
+fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    vec![Box::new(Management::new(directory))]
+    vec![
+        Box::new(Management::new(Arc::clone(&directory))),
+        Box::new(graph::Graph::with_clock(directory, clock.clone())),
+    ]
 }
 
 fn main() -> ExitCode {

@@ -429,7 +429,7 @@ Each behavior of the listener, whether Azure Double supports it, the source it f
 
 ### Serve a listener over HTTPS
 
-Some released clients refuse plain HTTP. They ask for sign-in metadata, keys, and tokens only over HTTPS. The Microsoft Graph .NET client takes a base address from the application ([`GraphServiceClient` constructors at 5.99.0](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93)), but when the application's code passes none, it calls `https://graph.microsoft.com/v1.0` ([`BaseGraphServiceClient.cs`](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/Generated/BaseGraphServiceClient.cs#L477-L480)). Such an application reaches Azure Double only through a listener at `graph.microsoft.com` with a certificate for that name. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes them. For these clients, give a listener an *origin*, the scheme, host, and port that clients use to reach it, in place of its port option. The listener then speaks HTTPS, and each listener without an origin keeps speaking plain HTTP. The portal has no origin option, because the [management commands](#manage-a-running-azure-double) reach it only over plain HTTP.
+Some released clients refuse plain HTTP. They ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the [Microsoft Graph .NET client](graph.md#local-authentication) with the listener's localhost HTTPS base URL rather than the SDK default. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes this requirement. Give each HTTPS listener an *origin*, the scheme, host, and port that clients use to reach it, in place of its port option. Each listener without an origin keeps speaking plain HTTP. The portal has no origin option, because the [management commands](#manage-a-running-azure-double) reach it only over plain HTTP.
 
 | Listener | Option |
 |---|---|
@@ -447,50 +447,18 @@ In each TLS handshake, the client names the host it wants, through *server name 
 
 Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Each HTTPS listener presents an operator's certificate only for the hosts of its own services. The sign-in authority also has the host `login.microsoftonline.com`, whatever its origin, so with a certificate for that name, the authority's listener completes a handshake for it on the authority's own port. A client that reaches a listener through another listener's host gets the installation root's certificate instead, and rejects it if it checks the name. A listener with one service serves that service's routes, whatever name the client connects with, such as `localhost`, a name under `vault.localhost`, or an IP address. A listener that several services share chooses the service by name, as [Share a port among HTTPS services](#share-a-port-among-https-services) describes.
 
-In this run, the root user starts Azure Double in a Linux container. `login.pem` and `graph.pem` are certificates for `login.microsoftonline.com` and `graph.microsoft.com` that the test run's own root, `run-root.pem`, issued, and `login-key.pem` and `graph-key.pem` hold their keys:
+This capture shows Graph answering `401` with no bearer token. Azure Double runs as an unprivileged user with a localhost certificate issued by the installation root. Run `start` in one shell, then use the Graph port it reports (`33307` in the capture) in the client shell. `--resolve` selects IPv4 or IPv6 loopback without editing the hosts file:
 
 ```console
-# azure-double certificate export > root.pem
-# azure-double start --authority-origin https://localhost:18443 --graph-origin https://graph.microsoft.com --key-vault-origin https://localhost:18444 --host-certificate login.microsoftonline.com=login.pem,login-key.pem --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
-Azure Double is running on this machine. It never stands in for Azure in production.
-
-  Portal             http://127.0.0.1:7400/
-  Resource Manager   http://127.0.0.1:7401/
-  Sign-in authority  https://localhost:18443/
-  Microsoft Graph    https://graph.microsoft.com/
-  Key Vault          https://localhost:18444/
-
-To use the Azure CLI with Azure Double, register it as a cloud and select it:
-
-  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory https://localhost:18443 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://graph.microsoft.com/ --suffix-keyvault-dns .vault.localhost:18444 --skip-endpoint-discovery
-  az cloud set --name AzureDouble
-
-Press Ctrl+C to stop.
+$ azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --key-vault-port 0 --graph-origin https://localhost:0 --output json
+$ azure-double certificate export > root.pem
+$ curl -q -4 --noproxy '*' --cacert root.pem --resolve 'localhost:33307:127.0.0.1' -sS -o /dev/null -w '%{http_code}\n' https://localhost:33307/v1.0/me
+401
+$ curl -q -6 --noproxy '*' --cacert root.pem --resolve 'localhost:33307:[::1]' -sS -o /dev/null -w '%{http_code}\n' https://localhost:33307/v1.0/me
+401
 ```
 
-From another shell in the same container, curl reaches each HTTPS listener and checks its certificate against the root that issued it. `--resolve` sends a name to `127.0.0.1` without a hosts file entry. This build has no providers, so each listener answers `501` with an Azure error body that names the method and path. The last request trusts only the installation root, which never certifies `graph.microsoft.com`, so curl refuses the connection and exits with status `60`:
-
-```console
-# curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem https://localhost:18443/
-501
-# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve login.microsoftonline.com:18443:127.0.0.1 https://login.microsoftonline.com:18443/
-501
-# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
-501
-# curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
-501
-# curl -sS --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
-{"error":{"code":"NotImplemented","message":"Azure Double doesn't emulate GET /v1.0/me."}}
-# curl -sS -o /dev/null --cacert root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
-curl: (60) SSL certificate problem: unable to get local issuer certificate
-More details here: https://curl.se/docs/sslcerts.html
-
-curl failed to verify the legitimacy of the server and therefore could not
-establish a secure connection to it. To learn more about this situation and
-how to fix it, please visit the webpage mentioned above.
-# echo $?
-60
-```
+This walkthrough does not configure a token issuer. [Local authentication](graph.md#local-authentication) explains how tests configure a local issuer separately.
 
 For scripts, `--output json` reports each HTTPS endpoint by its origin, such as `"authority":"https://localhost:18443/"`.
 
@@ -618,7 +586,7 @@ Warning: --bind :: lets any machine that reaches this address call the emulated 
 
 Each plain-HTTP endpoint names an address that clients on the same machine reach, and `bind` lists every address that the listener binds. A client on another machine uses an address of this machine in its place.
 
-In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. Then curl, trusting the installation root in `root.pem` that `azure-double certificate export` wrote, reaches it over IPv6 and over IPv4. This build has no Microsoft Graph provider, so the listener answers `501`:
+In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. Then curl, trusting the installation root in `root.pem` that `azure-double certificate export` wrote, reaches it over IPv6 and over IPv4. With no bearer token, the listener answers `401`:
 
 ```console
 $ ./target/debug/azure-double start --graph-origin https://localhost:18443 --output json
@@ -627,9 +595,9 @@ $ ./target/debug/azure-double start --graph-origin https://localhost:18443 --out
 
 ```console
 $ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -6 https://localhost:18443/v1.0/me
-501
+401
 $ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -4 https://localhost:18443/v1.0/me
-501
+401
 ```
 
 These problems are usage errors, which exit with status `2`:
@@ -750,12 +718,10 @@ $ tail -n 5 /etc/hosts
 # END azure-double hosts
 ```
 
-curl now reaches each name with no `--resolve` and no `--cacert`. This build has no routes for these services, so each one answers `501`, and `azure-double request list` shows that the requests reached Azure Double:
+curl reaches the sign-in authority with no `--resolve` and no `--cacert`. The authority has no provider, so it answers `501`. For the Graph request, use the [local HTTPS listener capture](#serve-a-listener-over-https) instead.
 
 ```console
 $ curl -sS -o /dev/null -w '%{http_code}\n' 'https://login.microsoftonline.com/common/discovery/instance?api-version=1.1'
-501
-$ curl -sS -o /dev/null -w '%{http_code}\n' https://graph.microsoft.com/v1.0/me
 501
 ```
 

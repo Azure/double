@@ -4,6 +4,8 @@ This page describes the code of the Azure Double emulators and Portal as it exis
 
 ## Workspace
 
+The [Microsoft Graph provider](graph.md) in [src/graph.rs](../crates/azure-double/src/graph.rs) reads the same `Arc<Directory>` as the management API. Each request retains one tenant snapshot. Token validation fetches discovery and signing keys over HTTP rather than calling an identity provider's Rust code. Synchronous provider calls run on blocking workers so a provider can request another listener without stopping the listener runtime.
+
 Azure Double is one Cargo workspace, defined in the root [Cargo.toml](../Cargo.toml). The workspace members are every crate under [crates](../crates) plus [xtask](../xtask). The [lint fixtures](../tests/lint-fixtures) crate sits outside the workspace, so its deliberate lint violations never fail a workspace build. The [state store experiment](../experiments/state-store) also sits outside it, so its SQLite dependency never enters the emulator's dependency graph.
 
 The graph shows the workspace members, the code outside the workspace, and how they relate:
