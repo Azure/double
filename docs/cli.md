@@ -170,6 +170,7 @@ Management commands:
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   request list            List the requests the listeners answered, oldest first, with what answered each.
+  monitor activity-log list  List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.
   host name list          List the host names that clients on this machine resolve to Azure Double's listeners with azure-double hosts apply.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
@@ -1096,6 +1097,7 @@ Management commands:
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   request list            List the requests the listeners answered, oldest first, with what answered each.
+  monitor activity-log list  List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.
   host name list          List the host names that clients on this machine resolve to Azure Double's listeners with azure-double hosts apply.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.

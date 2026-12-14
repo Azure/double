@@ -35,7 +35,7 @@ pub struct ActivityListing {
     /// The events on this page, oldest first, each an `EventData` object.
     pub events: Vec<Value>,
     /// The cursor for the next page, or `None` when no matching event follows this page. It is a
-    /// request sequence, so it also reads the request view from the same point.
+    /// request sequence, which `request list` entries share.
     pub next: Option<u64>,
 }
 
