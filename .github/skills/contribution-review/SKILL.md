@@ -76,6 +76,7 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - Docs use present tense. Events in the description use past tense.
    - One source line per Markdown paragraph.
 
+## Return the report
 
 Every report uses the same format, whoever runs the review. Return the report without posting it or submitting a review decision.
 
@@ -148,6 +149,7 @@ Write for a new contributor:
 - Use plain words and short sentences. Explain a term or replace it.
 - Put code, paths, commands, and SHAs in backticks. Write repository paths with forward slashes.
 - State each finding once, without filler or hedging.
+- Hold the report to the same writing rules as step 7. Lead with the result, and give each finding's rewrite in the same plain words.
 - Leave out local paths, user names, and machine names.
 
 Before you return the report, check that every repository path in it, including each Where cell, uses forward slashes.
