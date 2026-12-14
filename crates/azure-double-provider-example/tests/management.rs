@@ -1259,10 +1259,18 @@ fn help_lists_the_generated_commands() {
 /// A command with no running instance to call says how to start one.
 #[test]
 fn a_command_without_a_running_instance_says_how_to_start_one() {
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
-    let port = unused.local_addr().expect("an address").port();
-    drop(unused);
-    let url = format!("http://127.0.0.1:{port}/");
+    // A port below the kernel's ephemeral range. A test that starts a `Server` binds port 0 and
+    // is handed a port inside that range, so a concurrent test can never be handed this one, which
+    // a port bound and dropped here could be. Nothing listens on it in the test container, and the
+    // check says so if that ever stops being true.
+    const CLOSED_PORT: u16 = 1;
+    let closed: SocketAddr = ([127, 0, 0, 1], CLOSED_PORT).into();
+    let attempt = TcpStream::connect_timeout(&closed, HANG_LIMIT);
+    assert!(
+        matches!(&attempt, Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused),
+        "port {CLOSED_PORT} on loopback must refuse connections for this test: {attempt:?}"
+    );
+    let url = format!("http://127.0.0.1:{CLOSED_PORT}/");
     let output = run(&["example", "item", "list", "--portal", &url]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
