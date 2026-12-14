@@ -14,7 +14,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 ## The factory
 
-The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin.
+The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](design/factory.md#delivering-services-in-a-pull-request-stack) for maintainers to review.
 
 | Page | What it covers |
 |---|---|

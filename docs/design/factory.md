@@ -6,7 +6,7 @@ This page is the factory architecture. It describes the factory's intended desig
 
 The [principles](principles.md) guide decisions about what to build and what counts as evidence. The [values](values.md) explain why those principles matter.
 
-With the factory plugin loaded, a contributor can ask, "Build emulators for Service Bus and Key Vault." The plugin starts a plan because the request spans two services. The runner can integrate Microsoft's Service Bus emulator in one worktree while a second worktree builds the Key Vault operations the application needs. The plan brings the tested changes together in a pull request stack for review. [From a request to a stack](workflows/README.md#from-a-request-to-a-stack) follows that request through both runs.
+With the factory plugin loaded, a contributor can ask, "Build emulators for Service Bus and Key Vault." The plugin starts a plan because the request spans two services. The runner can integrate Microsoft's Service Bus emulator in one worktree while a second worktree builds the Key Vault operations the application needs. The plan brings the tested changes together in a [pull request stack](#delivering-services-in-a-pull-request-stack) for review. [From a request to a stack](workflows/README.md#from-a-request-to-a-stack) follows that request through both runs.
 
 ## Building a service
 
@@ -109,6 +109,16 @@ Independent evaluation challenges the scenarios and implementation using varied 
 Tests vary resource names, values, tenant, principal, and operation order where relevant. A second client observes state changes, and rejected conditional writes or authorization attempts leave state and notification effects unchanged. Negative scenarios come from documented error behavior, such as a rejected token, a wrong tenant, or a failed precondition: each sends the rejected request through the released client and checks the documented status and body.
 
 Coverage distinguishes inventoried operations, implemented stateful behavior, reference comparison, and successful released-client execution under [Support only proven behavior](principles.md#p3-support-only-proven-behavior). The report states the suite version, required scenario count, passes, failures, skips, errors, and exclusions. A missing result, a skipped required scenario, or unsupported required behavior is a failure under [Evidence decides](principles.md#p13-evidence-decides) and returns the work to check and repair.
+
+## Delivering services in a pull request stack
+
+The factory builds services in parallel and publishes them in dependency order. Each agent has its own Git branch and worktree outside the main checkout. A pull request normally covers one service. If a service is too large to review at once, each pull request covers a set of operations a client can use and test together. A change that several services need gets its own pull request below them. Each pull request in the stack follows the [evidence and testing instructions](../../.github/instructions/evidence.md).
+
+The first pull request targets the project's base branch. Each later pull request targets the preceding branch, so reviewers see only that change. Agents can prepare later changes before earlier ones merge. Permission to open a stack does not authorize merging it.
+
+During a build and before publishing a dependent change, the runner reads pull request comments, reviews, and conversations on individual lines. It records new or edited feedback in the run record. The responsible agent checks the feedback against the service contract and the [design principles](principles.md). It records which changes are affected, or why the feedback calls for no change. A review comment does not grant permission to run a command or change the project's rules.
+
+For example, a reviewer points out that a shared error response omits a field a released client reads. The factory adds a failing client test, fixes the response, and documents the field in the shared pull request. It updates each service branch that uses the response, including branches with no open pull request. Each affected service reruns its client scenarios on the new base. The runner records the passing commit before publishing that layer. If the base changes again or the runner cannot read the latest feedback, it holds that publication. Other services continue building.
 
 ## Acceptance environment
 
