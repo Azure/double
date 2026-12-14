@@ -596,3 +596,39 @@ describe("built-in roles", () => {
     assert.deepEqual(names(selectRows(roles, { api: roles.defaultApi, sdk: null })), ["00000000-0000-0000-0000-00000000a001"]);
   });
 });
+
+describe("evidence that is not what it claims", () => {
+  const lineOf = (record) => rowView(record.rows.find((item) => item.ref === "ExampleGet"), { api: { kind: "api", value: "7.6" }, sdk: { key: DOTNET } }).verified[0];
+
+  test("a product-interface line claiming released-client passed is kept at a lower level and never full", () => {
+    const record = read((raw) => { raw.rows[2].cells[0].verified[0].kind = "product-interface"; });
+    const line = lineOf(record);
+    assert.match(record.problems.join(" "), /product-interface/i);
+    assert.notEqual(line.level, "released-client passed");
+    assert.equal(line.level, "reference-compared");
+    assert.notEqual(line.icon, "full");
+  });
+
+  test("a missing or invalid kind is shown as undetermined, never as a released client", () => {
+    for (const kind of [undefined, "released", ""]) {
+      const record = read((raw) => { if (kind === undefined) delete raw.rows[2].cells[0].verified[0].kind; else raw.rows[2].cells[0].verified[0].kind = kind; });
+      const line = lineOf(record);
+      assert.equal(line.kind, null);
+      assert.equal(line.level, "undetermined");
+      assert.notEqual(line.icon, "full");
+      assert.match(record.problems.join(" "), /evidence kind/i);
+    }
+  });
+
+  test("an owner anchor is checked and dropped whatever the disposition, so it can never become a link", () => {
+    for (const disposition of ["emulate", "not-emulated"]) {
+      for (const anchor of ["javascript:alert(1)", "https://evil/", "//evil/x.md#a"]) {
+        const record = read((raw) => { raw.rows[0].scope = { disposition, reason: "x", owner: { provider: "p", row: "p/data/X", concern: "service-surfaces.data-plane", api_version: "1", anchor } }; });
+        assert.match(record.problems.join(" "), /owner anchor/i, `${disposition} ${anchor}`);
+        assert.equal(record.rows.find((item) => item.ref === "SetSecret").scope.owner.anchor, null);
+      }
+    }
+    const fine = read((raw) => { raw.rows[0].scope = { disposition: "emulate", reason: "x", owner: { provider: "p", row: "p/data/X", concern: "service-surfaces.data-plane", api_version: "1", anchor: "docs/providers/p/README.md#p-data-x" } }; });
+    assert.equal(fine.rows.find((item) => item.ref === "SetSecret").scope.owner.anchor, "docs/providers/p/README.md#p-data-x");
+  });
+});

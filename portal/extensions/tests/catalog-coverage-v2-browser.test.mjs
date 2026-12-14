@@ -333,6 +333,36 @@ describe("keyboard and accessibility", () => {
 // What a keyboard and the accessibility tree give a person, as far as a machine can check. The
 // reading order of a screen reader and Windows high contrast themselves still need a person.
 describe("the field shapes the format owner named", () => {
+  test("a product-interface line that claims released-client passed shows neither that level nor a full mark", async (t) => {
+    const record = fixture();
+    const line = record.rows[2].cells[0].verified[0];
+    line.kind = "product-interface";
+    const { page } = await openCoverage(t, { record });
+    const target = row(page, "ExampleGet");
+    await page.locator("details[id^='cov-']").evaluateAll((list) => list.forEach((item) => { item.open = true; }));
+    const text = await page.locator(".cat-service").innerText();
+    const details = await page.locator("details", { hasText: "Get an example" }).first().innerText();
+    assert.doesNotMatch(details, /released-client passed/i);
+    assert.match(text, /Product interface evidence/);
+    assert.equal(await target.locator(".cat2-verified [data-icon='full']").count(), 0);
+  });
+
+  test("a line with no valid kind is shown as evidence kind unknown, not as a released client", async (t) => {
+    const record = fixture();
+    delete record.rows[2].cells[0].verified[0].kind;
+    const { page } = await openCoverage(t, { record });
+    const cell = await row(page, "ExampleGet").locator(".cat2-verified").innerText();
+    assert.match(cell, /Evidence kind unknown/);
+    assert.doesNotMatch(cell, /Released-client passed/i);
+  });
+
+  test("an unsafe owner anchor on a row that is not shared is not a link", async (t) => {
+    const record = fixture();
+    record.rows[0].scope = { disposition: "emulate", reason: "x", owner: { provider: "p", row: "p/data/X", concern: "service-surfaces.data-plane", api_version: "1", anchor: "javascript:alert(1)" } };
+    const { page } = await openCoverage(t, { record });
+    assert.equal(await page.locator(".cat2-scope a[href^='javascript'], .cat2-scope a[aria-label^='Owner']").count(), 0);
+  });
+
   test("a product-interface line is labelled as such and never shown as released-client passed", async (t) => {
     const { page } = await openCoverage(t);
     const text = await row(page, "soft-delete-retention").innerText();

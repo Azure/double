@@ -6,7 +6,7 @@
 // This file only draws what coverage-v2.js read. It never works out an icon or a level; a cell the
 // record does not carry is shown as missing evidence, with the reason, never as support.
 
-import { CONCEPTS, ICONS, LEVELS, describeRole, domainsOf, rowView, sdkChoices, selectRows } from "./coverage-v2.js";
+import { CONCEPTS, ICONS, LEVELS, describeRole, domainsOf, isOwnerAnchor, rowView, sdkChoices, selectRows } from "./coverage-v2.js";
 import { skippedSentence } from "./model.js";
 
 const API_HINT = "Choose the API release to see what it contains for this part of the service. Rows that do not depend on a release stay in view, and rows whose release is not recorded are listed under their own choice, never mixed into a release.";
@@ -72,7 +72,7 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
     if (view.scope.owner) {
       const owner = view.scope.owner;
       parts.push(h("p", { class: "cat2-scope" }, "Owner's row: ",
-        owner.anchor ? h("a", { href: owner.anchor, "aria-label": `Owner's row for ${row.name}: ${owner.row}` }, owner.row) : owner.row,
+        isOwnerAnchor(owner.anchor) ? h("a", { href: owner.anchor, "aria-label": `Owner's row for ${row.name}: ${owner.row}` }, owner.row) : owner.row,
         `, version ${owner.api_version}. A shared service alone is never a full result.`));
     }
     if (view.gap) {
@@ -86,7 +86,8 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
     return h("td", { class: "cat2-verified", "data-label": "Verified" }, h("ul", { class: "cat2-lines" }, view.verified.map((line) => h("li", {},
       line.sdk ? h("span", { class: "cat2-sdk-name" }, line.sdk.label) : null,
       line.kind === "product-interface" ? h("span", { class: "cat2-note" }, "Product interface evidence, not a released client") : null,
-      h("span", {}, icon("Verified evidence", line, row, domain, line), levelText(line.level) && line.kind !== "product-interface" ? h("span", { class: "cat2-level" }, levelText(line.level)) : null),
+      line.kind === null ? h("span", { class: "cat2-note" }, "Evidence kind unknown") : null,
+      h("span", {}, icon("Verified evidence", line, row, domain, line), levelText(line.level) ? h("span", { class: "cat2-level" }, levelText(line.level)) : null),
       line.pins && line.pins.length > 0 ? h("span", { class: "cat2-note" }, `Pinned: ${line.pins.map((pin) => `${pin.name} ${pin.version}`).join(", ")}`) : null,
       line.conditions && line.conditions.length > 0 ? h("span", { class: "cat2-note" }, `Conditions: ${line.conditions.join("; ")}`) : null,
       line.exception ? h("span", { class: "cat2-note" }, line.exception) : null,
@@ -99,8 +100,8 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
   function detailsFor(row, view) {
     const lines = view.verified.map((line) => h("div", { class: "cat2-evidence" },
       h("h5", {}, line.sdk ? line.sdk.label : "No SDK named"),
-      field("Kind", line.kind === "product-interface" ? "Product interface" : "Released client"),
-      field("Level", line.kind === "product-interface" ? line.level : levelText(line.level)),
+      field("Kind", line.kind === "product-interface" ? "Product interface" : line.kind === "released-client" ? "Released client" : "Evidence kind unknown"),
+      field("Level", levelText(line.level)),
       line.pins && line.pins.length > 0 ? field("Pins", line.pins.map((pin) => `${pin.name} ${pin.version}`).join(", ")) : null,
       line.conditions && line.conditions.length > 0 ? field("Conditions", line.conditions.join("; ")) : null,
       field("Assertion", line.assertion), field("Case", line.case), field("Result", line.result),

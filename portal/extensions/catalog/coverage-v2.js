@@ -36,6 +36,8 @@ const DISPOSITIONS = new Set(["emulate", "not-emulated", "provided-by-shared-ser
 const SHARED = "provided-by-shared-service";
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_.:-]*$/;
 const OWNER_ANCHOR = /^(?![./])(?!.*\.\.)[A-Za-z0-9_./-]+\.md#[A-Za-z][A-Za-z0-9_.:-]*$/;
+/** True only for a repo-relative provider page path, then #, then the row anchor; the view checks it again before an href. */
+export const isOwnerAnchor = (value) => typeof value === "string" && OWNER_ANCHOR.test(value);
 
 const isText = (value) => typeof value === "string" && value.trim().length > 0;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -133,11 +135,22 @@ function readLine(raw, problems, name) {
   if (sdk.problem) return sdk;
   const icon = readIcon(raw.icon);
   if (icon.problem) return icon;
-  const level = readLevel(raw.level);
-  if (level.problem) return level;
-  if (!KINDS.has(raw.kind)) problems.push(`${name}: the evidence kind ${JSON.stringify(raw.kind)} is not released-client or product-interface.`);
-  if (raw.kind === "product-interface" && level.level === "released-client passed") {
-    problems.push(`${name}: product-interface evidence is never shown as released-client passed.`);
+  const level0 = readLevel(raw.level);
+  if (level0.problem) return level0;
+  let kind = KINDS.has(raw.kind) ? raw.kind : null;
+  let level = level0.level;
+  let iconValue = icon.icon;
+  let reason = text(raw.reason);
+  if (kind === null) {
+    problems.push(`${name}: the evidence kind ${JSON.stringify(raw.kind)} is not released-client or product-interface, so the line is shown as undetermined.`);
+    level = "undetermined";
+    if (iconValue === "full") iconValue = "partial";
+  }
+  if (kind === "product-interface" && level === "released-client passed") {
+    problems.push(`${name}: product-interface evidence is never shown as released-client passed, so it is shown as reference-compared and never full.`);
+    level = "reference-compared";
+    if (iconValue === "full") iconValue = "partial";
+    reason = reason ?? "Product-interface evidence is labelled apart from a released client result.";
   }
   const control = isObject(raw.negative_control) ? { reference: text(raw.negative_control.reference), result: text(raw.negative_control.result) } : null;
   if (control && !CONTROL_RESULTS.has(control.result)) {
@@ -145,7 +158,7 @@ function readLine(raw, problems, name) {
   }
   return {
     line: {
-      sdk: sdk.sdk, kind: KINDS.has(raw.kind) ? raw.kind : null, icon: icon.icon, level: level.level, reason: text(raw.reason), assertion: text(raw.assertion), case: text(raw.case),
+      sdk: sdk.sdk, kind, icon: iconValue, level, reason, assertion: text(raw.assertion), case: text(raw.case),
       result: text(raw.result), exception: text(raw.exception), test: text(raw.test), productDigest: text(raw.product_digest),
       negativeControl: control,
       source: readLink(raw.source, "source", problems, name), resultRef: readLink(raw.result_ref, "result", problems, name), missing: false,
@@ -309,7 +322,11 @@ function readRow(raw, problems) {
     const owner = scope.owner;
     if (!owner || ![owner.provider, owner.row, owner.concern, owner.api_version].every(isText)) problems.push(`${label}: a shared-service row must name the owner row: its provider, exact row, concern and version.`);
     if (owner && !OWNER_ANCHOR.test(owner.anchor ?? "")) problems.push(`${label}: the owner anchor must be a repo-relative provider page path, then #, then the row anchor.`);
+  } else if (scope.owner && scope.owner.anchor !== undefined && scope.owner.anchor !== null && !OWNER_ANCHOR.test(scope.owner.anchor)) {
+    problems.push(`${label}: the owner anchor must be a repo-relative provider page path, then #, then the row anchor, so it was not made a link.`);
   }
+  // A refused anchor is never carried forward, so it cannot become a link.
+  if (scope.owner && !isOwnerAnchor(scope.owner.anchor)) scope.owner = { ...scope.owner, anchor: null };
   // A role is listed from its inventory; full needs enforcement evidence on every plane it names.
   if (role && icons.includes("full") && !role.planes.every((plane) => role.scopes.every((scope) => enforcedAt(role, plane, scope)))) {
     problems.push(`${label}: a role inventory alone does not prove enforcement, so it cannot be full.`);
