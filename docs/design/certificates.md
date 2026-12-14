@@ -145,7 +145,7 @@ Some applications call a Microsoft host name, such as `graph.microsoft.com`, bec
 | Check | Error |
 |---|---|
 | The name is a DNS name, or `*.` followed by a DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NotADnsName` |
-| The root's constraints don't cover the name. Only the installation root certifies those names, and today it issues only the authority leaf. | `LocalName` |
+| The name is `localhost` or is outside the installation root's DNS constraints. Names under `localhost` are reserved for the installation root. | `LocalName` |
 | The certificate file can be read and holds valid PEM. | `Unreadable` |
 | The certificate file holds at least one certificate. | `NoCertificate` |
 | The key file can be read and holds valid PEM. | `Unreadable` |
@@ -173,7 +173,7 @@ flowchart TD
     A -->|"No SNI"| D
 ```
 
-An exact name therefore wins over a wildcard that also covers it. A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf, even when a host certificate covers that name but the resolver doesn't serve it. The client then rejects it, because the leaf doesn't certify that name.
+An exact name therefore wins over a wildcard that also covers it. This includes an explicit `localhost` certificate on a listener that serves `localhost`. A handshake without a matching host certificate, including one without SNI such as a connection by IP, gets the authority leaf. The client rejects that leaf if it doesn't certify the name the client asked for.
 
 `server_config` builds the rustls server configuration around the resolver. It uses the ring cryptography provider, the TLS 1.2 and 1.3 protocol versions that rustls enables by default, and no client certificates. The caller sets the ALPN protocols.
 

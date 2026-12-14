@@ -43,11 +43,12 @@ With a port of 0, the operating system picks a free port.
 
 An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. Clients must
 resolve <host> to an address the listener listens on. When <host> is localhost or ends in
-.localhost, the listener also listens on ::1, if this machine has it. Its certificate comes
+.localhost, the listener also listens on ::1, if this machine has it. Its default certificate comes
 from the installation root, which certifies localhost, 127.0.0.1, and <vault>.vault.localhost;
 'azure-double certificate --help' shows how clients can trust it. Any other host needs the
-operator's own certificate and key, as PEM files, through --host-certificate. Each HTTPS listener
-presents the certificate for the host name the client asks for.
+operator's own certificate and key, as PEM files, through --host-certificate. Use
+--host-certificate localhost=<certificate>,<key> to override the default for localhost.
+Each HTTPS listener presents the certificate for the host name the client asks for.
 
 An origin's host can be *.<domain>, such as *.vault.azure.net, to serve every name one label
 under <domain>. Its certificate must list the same wildcard. HTTPS origins with the same port
