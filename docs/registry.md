@@ -10,7 +10,10 @@ A declaration names the service, says what it needs and what it offers, and hold
 pub fn declaration() -> Declaration {
     Declaration::new("mail", "The fake email system.", |handles| {
         let clock = handles.require(&CLOCK)?;
-        Ok(Built::new().offer(&MAILBOX, Mailbox::with_clock(clock)))
+        let mailbox = Mailbox::with_clock(clock);
+        Ok(Built::new()
+            .offer(&MAILBOX, mailbox.clone())
+            .provider(Box::new(Mail::new(mailbox))))
     })
     .needs(&CLOCK)
     .offers(&MAILBOX)
