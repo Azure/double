@@ -60,9 +60,11 @@ mod address;
 mod document;
 mod error;
 mod mailbox;
+mod manage;
 mod message;
 
 pub use document::{Imported, Problem};
 pub use error::MailError;
 pub use mailbox::{AddressSummary, Delivery, Mailbox, Page};
+pub use manage::Mail;
 pub use message::{Draft, Message};
