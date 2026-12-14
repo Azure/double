@@ -44,7 +44,7 @@ struct Step {
 /// Uses every management operation the example binary declares at least once: the example
 /// provider's and the built-in fault rules', service clock's, request log's, and monitor's.
 /// Leaves one item and no fault rule behind.
-const STEPS: [Step; 21] = [
+const STEPS: [Step; 22] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -222,6 +222,14 @@ const STEPS: [Step; 21] = [
         args: &["host", "name", "list"],
         method: "GET",
         path: "/api/management/host-names",
+        if_match: None,
+        body: None,
+    },
+    // The registry's report of the running services is the same on both instances.
+    Step {
+        args: &["service", "show"],
+        method: "GET",
+        path: "/api/management/service",
         if_match: None,
         body: None,
     },
@@ -1185,9 +1193,9 @@ fn loopback_only() {
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
     // The example provider's five operations, the five service clock operations, the four
-    // built-in fault rule operations, the request log's one, the monitor's three, and the
+    // built-in fault rule operations, the request log's one, the monitor's three, the service report, and the
     // built-in host name list.
-    assert_eq!(operations(&server).len(), 19);
+    assert_eq!(operations(&server).len(), 20);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

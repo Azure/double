@@ -182,6 +182,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double",
  "azure-double-ambient",
+ "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
  "base64",
