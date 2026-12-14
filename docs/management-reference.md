@@ -23,6 +23,13 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double key vault configure` | `PUT /api/management/key-vault/configuration` | yes |
 | `azure-double key vault show` | `GET /api/management/key-vault/configuration` | no |
+| `azure-double mail list` | `GET /api/management/mail/{address}/messages` | no |
+| `azure-double mail show` | `GET /api/management/mail/{address}/messages/{id}` | no |
+| `azure-double mail read` | `POST /api/management/mail/{address}/messages/{id}/read` | yes |
+| `azure-double mail delete` | `DELETE /api/management/mail/{address}/messages/{id}` | yes |
+| `azure-double mail address list` | `GET /api/management/mail/addresses` | no |
+| `azure-double mail import` | `POST /api/management/mail` | yes |
+| `azure-double mail export` | `GET /api/management/mail` | no |
 | `azure-double monitor list` | `GET /api/management/monitor/requests` | no |
 | `azure-double monitor show` | `GET /api/management/monitor/requests/{sequence}` | no |
 | `azure-double monitor activity-log list` | `GET /api/management/monitor/activity-log` | no |
@@ -230,6 +237,153 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | Field | Type | Description |
 | --- | --- | --- |
 | `document` | object | The local vault's tenant, authority, grants and optional clock override. |
+
+## `azure-double mail list`
+
+List the messages in an inbox, newest first, in pages.
+
+- Request: `GET /api/management/mail/{address}/messages`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--limit <integer>` | `limit` | query | integer | no | How many messages to return, from 1 to 200. The default is 50. |
+| `--before <integer>` | `before` | query | integer | no | Return only messages with an id below this one, newest first. To read the next page, pass the smallest id the last page returned. A whole number from 1. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The message's id in its inbox, a whole number. |
+| `from` | string | The sender's email address. |
+| `to` | array | A JSON array of the email addresses in 'to'. |
+| `subject` | string | The subject line. |
+| `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
+| `read` | boolean | Whether the message is marked read. |
+| `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
+| `related` | string | The id of the Azure resource the message is about, when the sender gave one. |
+
+## `azure-double mail show`
+
+Show one message in an inbox, with its text and HTML bodies.
+
+- Request: `GET /api/management/mail/{address}/messages/{id}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The message's id in its inbox, a whole number. |
+| `from` | string | The sender's email address. |
+| `to` | array | A JSON array of the email addresses in 'to'. |
+| `cc` | array | A JSON array of the email addresses in 'cc', empty when there are none. |
+| `subject` | string | The subject line. |
+| `text` | string | The plain-text body. |
+| `html` | string | The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page. |
+| `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
+| `read` | boolean | Whether the message is marked read. |
+| `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
+| `related` | string | The id of the Azure resource the message is about, when the sender gave one. |
+
+## `azure-double mail read`
+
+Mark a message read and show it. Reading a message that is read changes nothing.
+
+- Request: `POST /api/management/mail/{address}/messages/{id}/read`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The message's id in its inbox, a whole number. |
+| `from` | string | The sender's email address. |
+| `to` | array | A JSON array of the email addresses in 'to'. |
+| `cc` | array | A JSON array of the email addresses in 'cc', empty when there are none. |
+| `subject` | string | The subject line. |
+| `text` | string | The plain-text body. |
+| `html` | string | The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page. |
+| `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
+| `read` | boolean | Whether the message is marked read. |
+| `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
+| `related` | string | The id of the Azure resource the message is about, when the sender gave one. |
+
+## `azure-double mail delete`
+
+Delete a message from an inbox.
+
+- Request: `DELETE /api/management/mail/{address}/messages/{id}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double mail address list`
+
+List the addresses that have inboxes, with how many messages each holds and how many are unread.
+
+- Request: `GET /api/management/mail/addresses`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `address` | string | The inbox's address, in lowercase. |
+| `messages` | integer | How many messages the inbox holds. |
+| `unread` | integer | How many of them are unread. |
+
+## `azure-double mail import`
+
+Fill inboxes from a JSON mail document, replacing the inbox of each address it lists and leaving the others as they are.
+
+- Request: `POST /api/management/mail`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--document <file>` | `document` | body | object | yes | The inboxes as a mail document: {"inboxes": [{"address": "alex.lee@contoso.example", "messages": [{"from": "...", "subject": "...", "text": "..."}]}]}. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `inboxes` | integer | How many inboxes the document held. |
+| `messages` | integer | How many messages the document held. |
+
+## `azure-double mail export`
+
+Show every inbox as a mail document, which 'azure-double mail import' reads back.
+
+- Request: `GET /api/management/mail`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `inboxes` | array | A JSON array of every inbox with its messages. The whole reply is a mail document, so 'azure-double mail export --output json' output imports as it is, unless it is too large to import: an import takes at most 16 MiB, wrapper included, and an export that would not fit is refused with 413 TooLarge. |
 
 ## `azure-double monitor list`
 
