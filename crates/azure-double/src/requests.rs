@@ -7,17 +7,11 @@
 //! long the answer took, and what answered it. An entry never holds a header, a body, or any
 //! other part of a request, so tokens and credentials never reach it. The one value taken from a
 //! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a 128-bit number and
-//! shown only by the monitor.
+//! read only by the monitor.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operation for any generated page. `azure-double start
 //! --request-log <path>` also appends each entry to a file as one line of JSON.
-//!
-//! A request whose connection ends before the server has a status for it, such as a client that
-//! leaves while its request is in flight, is not an answered request. The log keeps it in a second
-//! ring of its own, with the same size, that only the monitor reads: the listing, the API, and the
-//! file hold answered requests alone, and a burst of aborted requests can't push an answered one
-//! out. Both rings number their entries from one sequence.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -40,8 +34,8 @@ use serde_json::{Map, Value, json};
 use crate::faults::host_names;
 use crate::utc;
 
-/// How many entries each ring keeps by default, one for the requests that were answered and one
-/// for those that weren't. A new entry replaces the oldest in its ring once the ring is full.
+/// How many entries the ring keeps by default. A new entry replaces the oldest once the ring is
+/// full.
 pub(crate) const RING_SIZE: usize = 1000;
 
 /// The query parameter whose value an entry keeps.
@@ -181,7 +175,7 @@ pub(crate) struct Arrival {
 /// One answered request.
 #[derive(Debug)]
 struct Entry {
-    /// The order in which requests ended, starting at 0.
+    /// The order in which requests were answered, starting at 0.
     sequence: u64,
     /// Milliseconds since the Unix epoch when the request arrived.
     time: u64,
@@ -214,36 +208,6 @@ impl Entry {
     }
 }
 
-/// One request whose connection ended before the server had a status for it. Nothing lists it but
-/// the monitor, so it can't reach the request list, the API, or the file.
-#[derive(Debug)]
-struct Aborted {
-    /// The order in which requests ended, from the same sequence as answered requests.
-    sequence: u64,
-    /// The service time when the connection ended.
-    service_time: SystemTime,
-    host: Host,
-    method: Method,
-    path: String,
-}
-
-/// An entry with a place in the order requests ended.
-trait Numbered {
-    fn sequence(&self) -> u64;
-}
-
-impl Numbered for Entry {
-    fn sequence(&self) -> u64 {
-        self.sequence
-    }
-}
-
-impl Numbered for Aborted {
-    fn sequence(&self) -> u64 {
-        self.sequence
-    }
-}
-
 /// How an answered request ended, beyond its status.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ending {
@@ -255,64 +219,18 @@ pub(crate) struct Ending {
     pub(crate) correlation_id: Option<u128>,
 }
 
-/// A ring of the last entries of one kind. Each new entry takes the next slot in turn and
-/// replaces what the slot held, so the ring never grows.
-#[derive(Debug)]
-struct Lane<T> {
-    slots: Box<[ArcSwapOption<T>]>,
-    /// How many entries the lane has taken, which names the next slot.
-    taken: AtomicU64,
-}
-
-impl<T: Numbered> Lane<T> {
-    fn new(capacity: usize) -> Self {
-        Self {
-            slots: (0..capacity.max(1))
-                .map(|_| ArcSwapOption::empty())
-                .collect(),
-            taken: AtomicU64::new(0),
-        }
-    }
-
-    /// Puts `entry` in the next slot, keeping a newer entry that got there first.
-    fn place(&self, entry: &Arc<T>) {
-        let slot =
-            &self.slots[slot_index(self.taken.fetch_add(1, Ordering::Relaxed), self.slots.len())];
-        slot.rcu(|current| match current {
-            Some(newer) if newer.sequence() > entry.sequence() => Some(Arc::clone(newer)),
-            _ => Some(Arc::clone(entry)),
-        });
-    }
-
-    /// The entries in the ring, in the order their requests ended.
-    fn entries(&self) -> Vec<Arc<T>> {
-        let mut entries: Vec<Arc<T>> = self
-            .slots
-            .iter()
-            .filter_map(ArcSwapOption::load_full)
-            .collect();
-        entries.sort_by_key(|entry| entry.sequence());
-        entries
-    }
-}
-
 /// The request log of one instance.
 ///
 /// Recording takes no lock. Each entry claims the next sequence number from a counter and swaps
-/// itself into a slot of its ring, keeping a newer entry that got there first, so racing listeners
-/// lose no entry while fewer than the ring's size are in flight.
+/// itself into the slot the number names, keeping a newer entry that got there first, so racing
+/// listeners lose no entry while fewer than the ring's size are in flight.
 ///
 /// An entry writes its file line right after it claims its number, with nothing between them that
 /// yields. The server records every request on its one thread, so the file holds entries in the
-/// order the ring lists them. A request that ended without a status writes no line.
+/// order the ring lists them.
 #[derive(Debug)]
 pub(crate) struct Requests {
-    /// The requests the server answered with a status.
-    answered: Lane<Entry>,
-    /// The requests whose connection ended before the server had a status. They fill only this
-    /// ring, so no number of them pushes an answered request out of the other.
-    aborted: Lane<Aborted>,
-    /// The next sequence number, shared by both rings.
+    slots: Box<[ArcSwapOption<Entry>]>,
     next: AtomicU64,
     /// The file `--request-log` names, if any.
     file: ArcSwapOption<File>,
@@ -325,12 +243,12 @@ impl Default for Requests {
 }
 
 impl Requests {
-    /// A log whose two rings each keep the last `capacity` entries, at least one, in memory
-    /// only.
+    /// A log that keeps the last `capacity` entries, at least one, in memory only.
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
-            answered: Lane::new(capacity),
-            aborted: Lane::new(capacity),
+            slots: (0..capacity.max(1))
+                .map(|_| ArcSwapOption::empty())
+                .collect(),
             next: AtomicU64::new(0),
             file: ArcSwapOption::empty(),
         }
@@ -382,23 +300,11 @@ impl Requests {
         if let Some(file) = self.file.load().as_deref() {
             self.append(file, &entry);
         }
-        self.answered.place(&entry);
-    }
-
-    /// Records a request that arrived as `arrival` and whose connection ended at the service time
-    /// `at`, before the server had a status for it.
-    ///
-    /// It allocates one entry and takes no lock. It reads no clock, writes no file, and calls
-    /// nothing else, so it is safe to call as a request's future is dropped.
-    pub(crate) fn record_aborted(&self, arrival: Arrival, at: SystemTime) {
-        let sequence = self.next.fetch_add(1, Ordering::Relaxed);
-        self.aborted.place(&Arc::new(Aborted {
-            sequence,
-            service_time: at,
-            host: arrival.host,
-            method: arrival.method,
-            path: arrival.path,
-        }));
+        let slot = &self.slots[slot_index(sequence, self.slots.len())];
+        slot.rcu(|current| match current {
+            Some(newer) if newer.sequence > sequence => Some(Arc::clone(newer)),
+            _ => Some(Arc::clone(&entry)),
+        });
     }
 
     /// Writes `entry` to `file` as one line of JSON. The first write that fails detaches the file
@@ -415,6 +321,17 @@ impl Requests {
                 "warning: the request log file can't be written, so it stops recording here; the API still lists requests: {error}"
             );
         }
+    }
+
+    /// The entries in the ring, in the order their requests were answered.
+    fn entries(&self) -> Vec<Arc<Entry>> {
+        let mut entries: Vec<Arc<Entry>> = self
+            .slots
+            .iter()
+            .filter_map(ArcSwapOption::load_full)
+            .collect();
+        entries.sort_by_key(|entry| entry.sequence);
+        entries
     }
 
     fn list(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
@@ -466,7 +383,6 @@ impl Requests {
             })
             .transpose()?;
         let mut entries: Vec<Arc<Entry>> = self
-            .answered
             .entries()
             .into_iter()
             .filter(|entry| host.is_none_or(|host| entry.host == host))
@@ -603,37 +519,27 @@ impl Provider for Requests {
 }
 
 impl Capture for Requests {
-    /// The answered and the aborted requests as the monitor reads them, oldest first. The
-    /// monitor numbers requests from 1, so each sequence is the log's plus one.
+    /// The answered requests as the monitor reads them, oldest first. The monitor numbers
+    /// requests from 1, so each sequence is the log's plus one.
     fn entries(&self) -> Vec<monitor::Entry> {
-        let answered = self.answered.entries().into_iter().map(|entry| {
-            let seen = monitor::Entry::new(
-                entry.sequence + 1,
-                entry.service_time,
-                entry.host,
-                entry.method.as_str(),
-                &entry.path,
-                monitor::Outcome::Status(entry.status),
-            )
-            .answered(&entry.answered_by, Duration::from_millis(entry.duration_ms));
-            match entry.correlation_id {
-                Some(id) => seen.correlated(id),
-                None => seen,
-            }
-        });
-        let aborted = self.aborted.entries().into_iter().map(|entry| {
-            monitor::Entry::new(
-                entry.sequence + 1,
-                entry.service_time,
-                entry.host,
-                entry.method.as_str(),
-                &entry.path,
-                monitor::Outcome::Aborted,
-            )
-        });
-        let mut entries: Vec<monitor::Entry> = answered.chain(aborted).collect();
-        entries.sort_by_key(monitor::Entry::sequence);
-        entries
+        self.entries()
+            .into_iter()
+            .map(|entry| {
+                let seen = monitor::Entry::new(
+                    entry.sequence + 1,
+                    entry.service_time,
+                    entry.host,
+                    entry.method.as_str(),
+                    &entry.path,
+                    monitor::Outcome::Status(entry.status),
+                )
+                .answered(&entry.answered_by, Duration::from_millis(entry.duration_ms));
+                match entry.correlation_id {
+                    Some(id) => seen.correlated(id),
+                    None => seen,
+                }
+            })
+            .collect()
     }
 }
 
@@ -650,16 +556,6 @@ mod tests {
         }
     }
 
-    fn arrival(path: &str, millis: u64) -> Arrival {
-        Arrival {
-            host: Host::Graph,
-            method: Method::GET,
-            path: path.to_owned(),
-            query: None,
-            at: at(millis),
-        }
-    }
-
     /// An ending at `done`, on the same service time as the host's, with no correlation ID.
     fn ending(done: HostTime) -> Ending {
         Ending {
@@ -669,31 +565,14 @@ mod tests {
         }
     }
 
-    /// What the monitor reads: each request's sequence, path, and status, oldest first.
-    fn seen(requests: &Requests) -> Vec<(u64, String, Option<u16>)> {
-        Capture::entries(requests)
-            .iter()
-            .map(|entry| {
-                (
-                    entry.sequence(),
-                    entry.path().to_owned(),
-                    entry.status().map(|status| status.as_u16()),
-                )
-            })
-            .collect()
-    }
-
-    fn answer(requests: &Requests, path: &str) {
-        requests.record(
-            arrival(path, 0),
-            ending(at(0)),
-            StatusCode::OK,
-            &Answerer::Unrouted,
-        );
-    }
-
-    fn abort(requests: &Requests, path: &str) {
-        requests.record_aborted(arrival(path, 0), SystemTime::UNIX_EPOCH);
+    fn arrival(path: &str, millis: u64) -> Arrival {
+        Arrival {
+            host: Host::Graph,
+            method: Method::GET,
+            path: path.to_owned(),
+            query: None,
+            at: at(millis),
+        }
     }
 
     fn list(requests: &Requests, input: &Map<String, Value>) -> Vec<Map<String, Value>> {
@@ -784,72 +663,6 @@ mod tests {
     }
 
     #[test]
-    fn an_aborted_request_is_not_in_the_request_list() {
-        let requests = Requests::new(3);
-        answer(&requests, "/answered");
-
-        abort(&requests, "/aborted");
-
-        let entries = list(&requests, &Map::new());
-        let paths: Vec<&Value> = entries.iter().map(|entry| &entry["path"]).collect();
-        assert_eq!(paths, ["/answered"]);
-        assert_eq!(
-            seen(&requests),
-            [
-                (1, "/answered".to_owned(), Some(200)),
-                (2, "/aborted".to_owned(), None)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_burst_of_aborted_requests_pushes_out_no_answered_request() {
-        let requests = Requests::new(3);
-        for index in 0..3 {
-            answer(&requests, &format!("/answered/{index}"));
-        }
-
-        for index in 0..10 {
-            abort(&requests, &format!("/aborted/{index}"));
-        }
-
-        let entries = list(&requests, &Map::new());
-        let paths: Vec<&Value> = entries.iter().map(|entry| &entry["path"]).collect();
-        assert_eq!(paths, ["/answered/0", "/answered/1", "/answered/2"]);
-        let aborted: Vec<String> = seen(&requests)
-            .into_iter()
-            .filter_map(|(_, path, status)| status.is_none().then_some(path))
-            .collect();
-        assert_eq!(
-            aborted,
-            ["/aborted/7", "/aborted/8", "/aborted/9"],
-            "a full ring of aborted requests drops its own oldest"
-        );
-    }
-
-    #[test]
-    fn a_full_ring_of_answered_requests_drops_only_its_own_oldest() {
-        let requests = Requests::new(2);
-
-        answer(&requests, "/a0");
-        abort(&requests, "/x1");
-        answer(&requests, "/a2");
-        abort(&requests, "/x3");
-        answer(&requests, "/a4");
-
-        assert_eq!(
-            seen(&requests),
-            [
-                (2, "/x1".to_owned(), None),
-                (3, "/a2".to_owned(), Some(200)),
-                (4, "/x3".to_owned(), None),
-                (5, "/a4".to_owned(), Some(200)),
-            ],
-            "one sequence numbers both rings, and only the first answered request is gone"
-        );
-    }
-
-    #[test]
     fn a_correlation_id_is_kept_as_a_number_only_when_it_is_a_guid() {
         assert_eq!(
             guid("9b2d6c52-0000-4000-8000-000000000042"),
@@ -893,6 +706,7 @@ mod tests {
         );
 
         let entries = Capture::entries(&requests);
+        assert_eq!(entries[0].sequence(), 1);
         assert_eq!(entries[0].at(), service_time);
         assert_eq!(
             entries[0].correlation_id().as_deref(),
@@ -906,6 +720,129 @@ mod tests {
             listed[0].get("correlationId").is_none(),
             "the request list shows the fields it always has"
         );
+    }
+
+    #[test]
+    fn the_monitor_reads_the_requests_the_ring_still_holds_oldest_first() {
+        let requests = Requests::new(2);
+        for path in ["/a", "/b", "/c"] {
+            requests.record(
+                arrival(path, 0),
+                ending(at(0)),
+                StatusCode::OK,
+                &Answerer::Unrouted,
+            );
+        }
+
+        let seen: Vec<(u64, String)> = Capture::entries(&requests)
+            .iter()
+            .map(|entry| (entry.sequence(), entry.path().to_owned()))
+            .collect();
+
+        assert_eq!(seen, [(2, "/b".to_owned()), (3, "/c".to_owned())]);
+    }
+
+    #[test]
+    fn a_write_a_route_answered_is_an_activity_log_event_and_one_nothing_served_is_not() {
+        let requests = Arc::new(Requests::new(10));
+        let service_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_893_553_445);
+        let group = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
+        for (method, by, status) in [
+            (Method::PUT, Answerer::Route("groups"), StatusCode::CREATED),
+            (Method::PUT, Answerer::Unrouted, StatusCode::NOT_FOUND),
+            (
+                Method::DELETE,
+                Answerer::Misdirected,
+                StatusCode::MISDIRECTED_REQUEST,
+            ),
+            (Method::GET, Answerer::Route("groups"), StatusCode::OK),
+            (
+                Method::DELETE,
+                Answerer::Route("groups"),
+                StatusCode::NOT_FOUND,
+            ),
+        ] {
+            let mut arrival = arrival(group, 0);
+            arrival.host = Host::ResourceManager;
+            arrival.method = method;
+            requests.record(
+                arrival,
+                Ending {
+                    done: at(1),
+                    service_time,
+                    correlation_id: guid("9b2d6c52-0000-4000-8000-000000000042"),
+                },
+                status,
+                &by,
+            );
+        }
+
+        let monitor = monitor::Monitor::new(Arc::clone(&requests) as Arc<dyn Capture>);
+        let events = monitor
+            .activity_log(
+                &monitor::ActivityFilter::default(),
+                monitor::Page::default(),
+            )
+            .events;
+
+        let seen: Vec<(&Value, &Value, &Value)> = events
+            .iter()
+            .map(|event| {
+                (
+                    &event["properties"]["requestSequence"],
+                    &event["operationName"]["value"],
+                    &event["status"]["value"],
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    &json!("1"),
+                    &json!("Microsoft.Resources/subscriptions/resourceGroups/write"),
+                    &json!("Succeeded")
+                ),
+                (
+                    &json!("5"),
+                    &json!("Microsoft.Resources/subscriptions/resourceGroups/delete"),
+                    &json!("Failed")
+                ),
+            ]
+        );
+        assert_eq!(
+            events[0]["correlationId"],
+            "9b2d6c52-0000-4000-8000-000000000042"
+        );
+        assert_eq!(events[0]["eventTimestamp"], "2030-01-02T03:04:05.0000000Z");
+    }
+
+    #[test]
+    fn no_query_value_reaches_what_the_monitor_reads() {
+        let requests = Requests::new(3);
+        let mut arrival = arrival("/subscriptions/s/resourceGroups/rg1", 0);
+        arrival.host = Host::ResourceManager;
+        arrival.method = Method::PUT;
+        arrival.query = Some("api-version=2020-01-01&sig=QUERY-SECRET-5d2e".to_owned());
+        requests.record(
+            arrival,
+            ending(at(0)),
+            StatusCode::OK,
+            &Answerer::Route("groups"),
+        );
+
+        let monitor = monitor::Monitor::new(Arc::new(requests) as Arc<dyn Capture>);
+        let events = monitor
+            .activity_log(
+                &monitor::ActivityFilter::default(),
+                monitor::Page::default(),
+            )
+            .events;
+        let entries = monitor.list(&monitor::Filter::default(), monitor::Page::default());
+
+        assert_eq!(events.len(), 1);
+        let seen = format!("{events:?} {:?}", entries.entries);
+        assert!(!seen.contains("QUERY-SECRET-5d2e"), "{seen}");
     }
 
     #[test]

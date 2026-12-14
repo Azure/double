@@ -3,8 +3,7 @@
 //! A fault rule that matches the request answers it before any provider route does. On the managed
 //! identity listener, an App Service token request without the `IDENTITY_HEADER` secret gets a JSON
 //! 401, and an IMDS token request without the `Metadata: true` header gets a JSON 400, before any
-//! provider route sees it. Each answered request is recorded in the request log, and a request
-//! whose future drops before it has a status is recorded there as aborted.
+//! provider route sees it. Each answered request is recorded in the request log.
 
 use std::sync::Arc;
 
@@ -15,7 +14,6 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 
-use super::pending::Pending;
 use super::routes::{Found, Routes};
 use super::{assets, manage};
 use crate::cli;
@@ -78,43 +76,40 @@ impl Served {
     }
 
     /// Answers a request that arrived on the listener for `host`, and records it in the request
-    /// log before the client can see the answer. A request whose future drops before it has a
-    /// status is recorded as aborted by `pending` instead.
+    /// log before the client can see the answer.
     pub(super) async fn respond(
         &self,
         host: Host,
-        mut pending: Pending,
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
+        let arrival = self.arrival(host, &request);
         let (response, by) = self.answer(host, request).await;
-        self.answered(&mut pending, &response, &by);
+        self.answered(arrival, &response, &by);
         response
     }
 
     /// Answers a request for a name the connection can't serve with 421 (Misdirected Request),
     /// which tells the client to retry on a new connection (RFC 9110, sections 7.4 and 15.5.20),
-    /// and records it in the request log under the host `pending` holds. Like every answer no
-    /// provider gives, it comes after the body is read, unless the client waits for `100
-    /// Continue`.
+    /// and records it in the request log under `host`. Like every answer no provider gives, it
+    /// comes after the body is read, unless the client waits for `100 Continue`.
     pub(super) async fn misdirected(
         &self,
-        mut pending: Pending,
+        host: Host,
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
+        let arrival = self.arrival(host, &request);
         let response = answer_unread(
             request,
             text(StatusCode::MISDIRECTED_REQUEST, "Misdirected request.\n"),
         )
         .await;
-        self.answered(&mut pending, &response, &Answerer::Misdirected);
+        self.answered(arrival, &response, &Answerer::Misdirected);
         response
     }
 
-    /// Records the request `pending` holds as answered by `response`, which `by` produced.
-    fn answered(&self, pending: &mut Pending, response: &Response<Full<Bytes>>, by: &Answerer) {
-        let Some(arrival) = pending.finish() else {
-            return;
-        };
+    /// Records the request that arrived as `arrival` as answered by `response`, which `by`
+    /// produced. The log keeps the service time and the answer's correlation ID for the monitor.
+    fn answered(&self, arrival: Arrival, response: &Response<Full<Bytes>>, by: &Answerer) {
         let correlation_id = response
             .headers()
             .get(CORRELATION_ID)
@@ -128,14 +123,8 @@ impl Served {
         self.requests.record(arrival, ending, response.status(), by);
     }
 
-    /// Records a request whose future dropped before the server had a status for it.
-    pub(super) fn record_aborted(&self, arrival: Arrival) {
-        self.requests
-            .record_aborted(arrival, self.faults.service_now());
-    }
-
     /// The request as it arrived on the listener for `host`, for the request log.
-    pub(super) fn arrival<B>(&self, host: Host, request: &Request<B>) -> Arrival {
+    fn arrival<B>(&self, host: Host, request: &Request<B>) -> Arrival {
         Arrival {
             host,
             method: request.method().clone(),
