@@ -14,6 +14,7 @@
       "method": "PUT",
       "path": "/secrets/{secret-name}",
       "name": "Set a secret",
+      "id": "example-secrets/data/SetSecret",
       "concerns": ["service-surfaces.data-plane"],
       "concept": "Service surfaces",
       "surface": "data-plane",
@@ -37,6 +38,7 @@
               "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" },
               "icon": "partial",
               "level": "released-client passed",
+              "kind": "released-client",
               "assertion": "set-secret-returns-created-version",
               "case": "secret-version-lifecycle",
               "result": "passed",
@@ -48,6 +50,7 @@
             {
               "sdk": { "ecosystem": "python", "package": "azure-keyvault-secrets", "release": "4.12.0" },
               "icon": "partial",
+              "kind": "released-client",
               "level": "undetermined",
               "reason": "No named assertion is recorded for this API and SDK pair."
             }
@@ -63,6 +66,7 @@
       "method": "PUT",
       "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
       "name": "Create or update a vault",
+      "id": "example-secrets/control/Vaults_CreateOrUpdate",
       "concerns": ["service-surfaces.control-plane"],
       "concept": "Service surfaces",
       "surface": "control-plane",
@@ -83,7 +87,7 @@
           "api_version": "2024-11-01",
           "built": { "icon": "none", "level": "inventoried", "reason": "Known and not implemented for this unit." },
           "verified": [
-            { "sdk": { "ecosystem": "dotnet", "package": "Azure.ResourceManager.KeyVault", "release": "1.5.0" }, "icon": "none", "level": "inventoried", "reason": "Not implemented here, so nothing is verified." }
+            { "sdk": { "ecosystem": "dotnet", "package": "Azure.ResourceManager.KeyVault", "release": "1.5.0" }, "kind": "released-client", "icon": "none", "level": "inventoried", "reason": "Not implemented here, so nothing is verified." }
           ]
         }
       ]
@@ -96,6 +100,7 @@
       "method": "GET",
       "path": "/examples/{name}",
       "name": "Get an example (invented row)",
+      "id": "example-secrets/data/ExampleGet",
       "concerns": ["service-surfaces.data-plane"],
       "concept": "Service surfaces",
       "surface": "data-plane",
@@ -115,6 +120,7 @@
               "sdk": { "ecosystem": "dotnet", "package": "Azure.Security.KeyVault.Secrets", "release": "4.12.0" },
               "icon": "full",
               "level": "released-client passed",
+              "kind": "released-client",
               "assertion": "get-example-returns-body",
               "case": "example-lifecycle",
               "result": "passed",
@@ -133,6 +139,7 @@
       "namespace": "Microsoft.Example",
       "key": "soft-delete-retention",
       "name": "Soft-delete retention window (invented row)",
+      "id": "Microsoft.Example/soft-delete-retention",
       "concerns": ["service-surfaces.soft-delete-retention"],
       "concept": "Service surfaces",
       "surface": "data-plane",
@@ -149,7 +156,7 @@
           "api_version": null,
           "built": { "icon": "partial", "level": "implemented", "reason": "The window is stored but not enforced." },
           "verified": [
-            { "sdk": null, "icon": "partial", "level": "disputed", "reason": "Two sources disagree about the default window.", "case": "retention-window", "result": "failed" }
+            { "sdk": null, "kind": "product-interface", "icon": "partial", "level": "disputed", "reason": "Two sources disagree about the default window.", "case": "retention-window", "result": "failed" }
           ]
         }
       ]
@@ -160,6 +167,7 @@
       "namespace": "Microsoft.Example",
       "key": "private-endpoint-resolution",
       "name": "Private endpoint name resolution (invented row)",
+      "id": "Microsoft.Example/private-endpoint-resolution",
       "concerns": ["shared-platform.network-access"],
       "concept": "Shared platform",
       "surface": "control-plane",
@@ -178,6 +186,8 @@
       "service": "example-secrets",
       "role_id": "00000000-0000-0000-0000-00000000a001",
       "name": "Example Secrets Reader (synthetic role)",
+      "namespace": "Microsoft.Example",
+      "id": "Microsoft.Example/00000000-0000-0000-0000-00000000a001",
       "concerns": ["shared-platform.rbac-role-definitions"],
       "description": "Reads secrets in an example vault. Synthetic.",
       "concept": "Shared platform",

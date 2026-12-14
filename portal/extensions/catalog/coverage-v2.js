@@ -35,6 +35,7 @@ export const SURFACE_LABELS = new Map([
 const DISPOSITIONS = new Set(["emulate", "not-emulated", "provided-by-shared-service"]);
 const SHARED = "provided-by-shared-service";
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_.:-]*$/;
+const OWNER_ANCHOR = /^(?![./])(?!.*\.\.)[A-Za-z0-9_./-]+\.md#[A-Za-z][A-Za-z0-9_.:-]*$/;
 
 const isText = (value) => typeof value === "string" && value.trim().length > 0;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -82,8 +83,8 @@ function readIdentity(raw) {
     return { key: `${raw.namespace}/${raw.key}`, ref: raw.key, domain: { key: `${raw.service}/capability`, title: "Capabilities" } };
   }
   if (raw.kind === "role") {
-    if (!isText(raw.role_id)) return { problem: "A built-in role needs its published role definition ID to be identified." };
-    return { key: `${raw.service}/role/${raw.role_id}`, ref: raw.role_id, domain: { key: `${raw.service}/roles`, title: "Built-in roles" } };
+    if (!isText(raw.role_id) || !isText(raw.namespace)) return { problem: "A built-in role needs its namespace and published role definition ID to be identified." };
+    return { key: `${raw.namespace}/${raw.role_id}`, ref: raw.role_id, domain: { key: `${raw.service}/roles`, title: "Built-in roles" } };
   }
   if (!isText(raw.plane)) return { problem: "The row names no plane, so it cannot be identified." };
   const domain = { key: `${raw.service}/${raw.plane}`, title: raw.plane === "data" ? "Data plane" : raw.plane === "control" ? "Control plane" : `${raw.plane} plane` };
@@ -123,6 +124,9 @@ function readBuilt(raw) {
 
 const text = (value) => (isText(value) ? value : null);
 
+const KINDS = new Set(["released-client", "product-interface"]);
+const CONTROL_RESULTS = new Set(["rejected-as-expected", "accepted-unexpectedly", "not-run"]);
+
 function readLine(raw, problems, name) {
   if (!isObject(raw)) return { problem: "A verified entry is not an object." };
   const sdk = readSdk(raw.sdk);
@@ -131,15 +135,39 @@ function readLine(raw, problems, name) {
   if (icon.problem) return icon;
   const level = readLevel(raw.level);
   if (level.problem) return level;
+  if (!KINDS.has(raw.kind)) problems.push(`${name}: the evidence kind ${JSON.stringify(raw.kind)} is not released-client or product-interface.`);
+  if (raw.kind === "product-interface" && level.level === "released-client passed") {
+    problems.push(`${name}: product-interface evidence is never shown as released-client passed.`);
+  }
   const control = isObject(raw.negative_control) ? { reference: text(raw.negative_control.reference), result: text(raw.negative_control.result) } : null;
+  if (control && !CONTROL_RESULTS.has(control.result)) {
+    problems.push(`${name}: the negative control result ${JSON.stringify(raw.negative_control.result)} is not rejected-as-expected, accepted-unexpectedly or not-run.`);
+  }
   return {
     line: {
-      sdk: sdk.sdk, icon: icon.icon, level: level.level, reason: text(raw.reason), assertion: text(raw.assertion), case: text(raw.case),
+      sdk: sdk.sdk, kind: KINDS.has(raw.kind) ? raw.kind : null, icon: icon.icon, level: level.level, reason: text(raw.reason), assertion: text(raw.assertion), case: text(raw.case),
       result: text(raw.result), exception: text(raw.exception), test: text(raw.test), productDigest: text(raw.product_digest),
       negativeControl: control,
       source: readLink(raw.source, "source", problems, name), resultRef: readLink(raw.result_ref, "result", problems, name), missing: false,
     },
   };
+}
+
+/** The client pins and environment conditions that applied to a tuple; a malformed one is diagnosed and left out. */
+function readEnvironment(item, problems, name) {
+  let pins = [];
+  let conditions = [];
+  if (item.pins !== undefined) {
+    const ok = Array.isArray(item.pins) && item.pins.every((pin) => isObject(pin) && isText(pin.name) && isText(pin.version))
+      && item.pins.every((pin, index) => index === 0 || item.pins[index - 1].name <= pin.name);
+    if (ok) pins = item.pins.map((pin) => ({ name: pin.name, version: pin.version }));
+    else problems.push(`${name}: the pins are not a list of name and version objects sorted by name, so they were left out.`);
+  }
+  if (item.conditions !== undefined) {
+    if (Array.isArray(item.conditions) && item.conditions.every(isText)) conditions = [...item.conditions];
+    else problems.push(`${name}: the conditions are not a list of text, so they were left out.`);
+  }
+  return { pins, conditions };
 }
 
 function readTuples(rawTarget, apiVersions, independent, problems, name) {
@@ -152,7 +180,7 @@ function readTuples(rawTarget, apiVersions, independent, problems, name) {
       problems.push(`${name}: the pair ${sdk.sdk.label} with ${version ?? "no API version"} is not an applicable release of this row, so it was left out.`);
       continue;
     }
-    tuples.push({ apiVersion: version, sdk: sdk.sdk });
+    tuples.push({ apiVersion: version, sdk: sdk.sdk, ...readEnvironment(item, problems, name) });
   }
   return tuples;
 }
@@ -220,6 +248,7 @@ function readRow(raw, problems) {
   const identity = readIdentity(raw);
   const label = isText(raw.name) ? raw.name : identity.ref ?? "(unnamed row)";
   if (identity.problem) return { label, problem: identity.problem };
+  if (raw.id !== identity.key) return { label, problem: `The row id ${isText(raw.id) ? JSON.stringify(raw.id) : "is missing"}; it must be ${identity.key}, the row's identity.` };
   if (!isText(raw.name)) return { label, problem: "The row has no name to show." };
   const isRole = raw.kind === "role";
   if (!isObject(raw.target) && !isRole) return { label, problem: "The row has no target." };
@@ -270,15 +299,16 @@ function readRow(raw, problems) {
     if (line.icon === "full" && !(line.assertion && line.negativeControl?.reference)) {
       problems.push(`${label}: a full icon needs the product assertion and the independent negative control, and one is missing.`);
     }
-    // The control accepts and closes. If the product case passes on it too, the case is inert and proves nothing.
-    if (line.icon === "full" && line.negativeControl?.result === "passed") {
-      problems.push(`${label}: the negative control passed the product case, so the assertion is inert and cannot earn a full icon.`);
+    // Only a control that rejected the product case lets a row cite that case; any other result leaves the assertion inert.
+    if (line.icon === "full" && line.negativeControl?.reference && line.negativeControl.result !== "rejected-as-expected") {
+      problems.push(`${label}: the negative control result is ${line.negativeControl.result ?? "missing"}, so the row cannot cite its product case and the assertion is inert.`);
     }
   }
   // A shared-service row names the owner's exact row, concern and version; the join is resolved once all rows are read.
   if (scope.disposition === SHARED) {
     const owner = scope.owner;
     if (!owner || ![owner.provider, owner.row, owner.concern, owner.api_version].every(isText)) problems.push(`${label}: a shared-service row must name the owner row: its provider, exact row, concern and version.`);
+    if (owner && !OWNER_ANCHOR.test(owner.anchor ?? "")) problems.push(`${label}: the owner anchor must be a repo-relative provider page path, then #, then the row anchor.`);
   }
   // A role is listed from its inventory; full needs enforcement evidence on every plane it names.
   if (role && icons.includes("full") && !role.planes.every((plane) => role.scopes.every((scope) => enforcedAt(role, plane, scope)))) {
@@ -449,6 +479,12 @@ export function selectRows(domain, { api, sdk }) {
     && (!sdk || sdk.key === "any" || tupleSdks(row, apiValue).some((tuple) => tuple.sdk.key === sdk.key)));
 }
 
+/** The pins and conditions of the target tuple a verified line belongs to. */
+function environmentOf(row, apiValue, line) {
+  const tuple = row.target.tuples.find((item) => item.apiVersion === apiValue && item.sdk.key === line.sdk?.key);
+  return { pins: tuple?.pins ?? [], conditions: tuple?.conditions ?? [] };
+}
+
 export function rowView(row, { api, sdk }) {
   const specific = sdk && sdk.key !== "any" ? sdk : null;
   const apiValue = api?.kind === "api" ? api.value : null;
@@ -460,7 +496,8 @@ export function rowView(row, { api, sdk }) {
     assertion: null, case: null, result: null, exception: null, test: null, productDigest: null, negativeControl: null, source: null, resultRef: null,
   });
   const pairs = tupleSdks(row, apiValue).map((tuple) => tuple.sdk);
-  const lines = cell ? cell.verified.filter((line) => !specific || line.sdk?.key === specific.key) : [];
+  const lines = (cell ? cell.verified.filter((line) => !specific || line.sdk?.key === specific.key) : [])
+    .map((line) => ({ ...line, ...environmentOf(row, apiValue, line) }));
   let verified = [...lines];
   if (specific) {
     if (verified.length === 0) verified = [missing(specific, "No evidence is recorded for this SDK on this API version.")];

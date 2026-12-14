@@ -332,6 +332,33 @@ describe("keyboard and accessibility", () => {
 
 // What a keyboard and the accessibility tree give a person, as far as a machine can check. The
 // reading order of a screen reader and Windows high contrast themselves still need a person.
+describe("the field shapes the format owner named", () => {
+  test("a product-interface line is labelled as such and never shown as released-client passed", async (t) => {
+    const { page } = await openCoverage(t);
+    const text = await row(page, "soft-delete-retention").innerText();
+    assert.match(text, /Product interface evidence, not a released client/);
+    assert.doesNotMatch(text, /Released-client passed/i);
+  });
+
+  test("a shared-service owner is a named link to the owner's provider page row", async (t) => {
+    const record = fixture();
+    record.rows[4].scope = { disposition: "provided-by-shared-service", reason: "The shared network service supplies this.", owner: { provider: "shared-network", row: "shared-network/data/ExampleGet", concern: "shared-platform.network-access", api_version: "7.6", anchor: "docs/providers/shared-network/README.md#shared-network-data-exampleget" } };
+    record.rows[4].concerns = ["shared-platform.network-access"];
+    delete record.rows[4].gap;
+    const ownerRecord = fixture();
+    ownerRecord.provider = "shared-network";
+    ownerRecord.rows = [ownerRecord.rows[2]];
+    Object.assign(ownerRecord.rows[0], { service: "shared-network", id: "shared-network/data/ExampleGet", concerns: ["shared-platform.network-access"], concept: "Shared platform", surface: "data-plane" });
+    const { page } = await openCoverage(t, { record, extra: [{ entry: { id: "shared-network", title: "Shared network", file: "shared-network.json" }, record: ownerRecord }] });
+    const link = page.locator(".cat2-scope a[aria-label^='Owner']").first();
+    await page.locator("fluent-tab", { hasText: "Example Secrets" }).click();
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), "docs/providers/shared-network/README.md#shared-network-data-exampleget");
+    assert.match(await link.getAttribute("aria-label"), /Owner's row for .*shared-network\/data\/ExampleGet/);
+    assert.deepEqual(await axeViolations(page), []);
+  });
+});
+
 describe("keyboard order, the accessibility tree and forced colors", () => {
   const stopsOf = async (page) => {
     const stops = [];

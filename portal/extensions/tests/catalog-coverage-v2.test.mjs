@@ -95,6 +95,7 @@ describe("row identity", () => {
       delete row.operation_id;
       row.method = "put";
       row.path = "/vaults/{vaultName}/secrets/{secret-name}";
+      row.id = "example-secrets/data/PUT /vaults/{1}/secrets/{2}";
     });
     assert.equal(record.rows[0].key, "example-secrets/data/PUT /vaults/{1}/secrets/{2}");
   });
@@ -103,10 +104,10 @@ describe("row identity", () => {
     assert.equal(read().rows[0].key, read((raw) => { raw.rows[0].name = "A different label"; }).rows[0].key);
   });
 
-  test("a capability is keyed by its namespace and registry key, and a role by its definition ID", () => {
+  test("a capability is keyed by its namespace and registry key, and a role by its namespace and definition ID", () => {
     const record = read();
     assert.equal(record.rows.find((row) => row.kind === "capability").key, "Microsoft.Example/soft-delete-retention");
-    assert.equal(record.rows.find((row) => row.kind === "role").key, "example-secrets/role/00000000-0000-0000-0000-00000000a001");
+    assert.equal(record.rows.find((row) => row.kind === "role").key, "Microsoft.Example/00000000-0000-0000-0000-00000000a001");
   });
 
   test("a collision shows neither row, since only a source-backed resolution may choose one", () => {
@@ -322,10 +323,10 @@ describe("a full icon needs two proofs, and a join never earns one", () => {
   });
 });
 
-const OWNER = { provider: "shared-network", row: "shared-network/data/ExampleGet", concern: "shared-platform.network-access", api_version: "7.6" };
+const OWNER = { provider: "shared-network", row: "shared-network/data/ExampleGet", concern: "shared-platform.network-access", api_version: "7.6", anchor: "docs/providers/shared-network/README.md#shared-network-data-exampleget" };
 function shared(mutate) {
   const raw = fixture();
-  raw.rows[4].scope = { disposition: "provided-by-shared-service", reason: "The shared network service supplies this.", owner: OWNER };
+  raw.rows[4].scope = { disposition: "provided-by-shared-service", reason: "The shared network service supplies this.", owner: { ...OWNER } };
   raw.rows[4].concerns = ["shared-platform.network-access"];
   delete raw.rows[4].gap;
   mutate?.(raw);
@@ -336,6 +337,7 @@ function owner(mutate) {
   raw.provider = "shared-network";
   raw.rows = [raw.rows[2]];
   raw.rows[0].service = "shared-network";
+  raw.rows[0].id = "shared-network/data/ExampleGet";
   raw.rows[0].concerns = ["shared-platform.network-access"];
   raw.rows[0].concept = "Shared platform";
   raw.rows[0].surface = "data-plane";
@@ -393,9 +395,66 @@ describe("the final format: concern keys, dispositions, surfaces and owners", ()
     assert.match(record.problems.join(" "), /join alone/i);
   });
 
-  test("a negative control that passed the product case makes the assertion inert, and the icon cannot be full", () => {
-    const record = read((raw) => { raw.rows[2].cells[0].verified[0].negative_control.result = "passed"; });
-    assert.match(record.problems.join(" "), /inert/i);
+  test("a negative control that did not reject the product case makes the assertion inert, and the icon cannot be full", () => {
+    for (const result of ["accepted-unexpectedly", "not-run"]) {
+      const record = read((raw) => { raw.rows[2].cells[0].verified[0].negative_control.result = result; });
+      assert.match(record.problems.join(" "), /cannot cite its product case/i, result);
+    }
+  });
+});
+
+describe("the field shapes the format owner named", () => {
+  const SDK = { ecosystem: "dotnet", package: "Azure.Security.KeyVault.Secrets", release: "4.12.0" };
+  const lineOf = (record) => rowView(record.rows.find((item) => item.ref === "ExampleGet"), { api: { kind: "api", value: "7.6" }, sdk: { key: DOTNET } }).verified[0];
+
+  test("a control result outside the three values is refused, and passed is one of them", () => {
+    for (const result of ["passed", "ok", "", null]) {
+      const record = read((raw) => { raw.rows[2].cells[0].verified[0].negative_control.result = result; });
+      assert.match(record.problems.join(" "), /negative control result/i, String(result));
+      assert.equal(record.status, "rejected");
+    }
+    assert.deepEqual(read().problems, []);
+  });
+
+  test("pins are objects with a name and a version sorted by name, conditions are text, and both reach the evidence", () => {
+    const pins = [{ name: "azure-core", version: "1.30.0" }, { name: "azure-identity", version: "1.16.0" }];
+    const record = read((raw) => { Object.assign(raw.rows[2].target.tuples[0], { pins, conditions: ["windows 11", "image sha256:abc"] }); });
+    assert.deepEqual(record.problems, []);
+    assert.deepEqual(lineOf(record).pins, pins);
+    assert.deepEqual(lineOf(record).conditions, ["windows 11", "image sha256:abc"]);
+    assert.match(read((raw) => { raw.rows[2].target.tuples[0].pins = [...pins].reverse(); }).problems.join(" "), /pins/i);
+    assert.match(read((raw) => { raw.rows[2].target.tuples[0].pins = ["azure-core 1.30.0"]; }).problems.join(" "), /pins/i);
+    assert.match(read((raw) => { raw.rows[2].target.tuples[0].conditions = [3]; }).problems.join(" "), /conditions/i);
+  });
+
+  test("a line's kind is released-client or product-interface, and product-interface never carries the released-client level", () => {
+    assert.equal(lineOf(read()).kind, "released-client");
+    assert.match(read((raw) => { delete raw.rows[2].cells[0].verified[0].kind; }).problems.join(" "), /kind/i);
+    assert.match(read((raw) => { raw.rows[2].cells[0].verified[0].kind = "client"; }).problems.join(" "), /kind/i);
+    const product = read((raw) => { raw.rows[2].cells[0].verified[0].kind = "product-interface"; });
+    assert.equal(lineOf(product).kind, "product-interface");
+    assert.match(product.problems.join(" "), /product-interface.*released-client passed/i);
+  });
+
+  test("a row's id is its identity: a wrong or missing id is refused, and a role is identified by namespace and ID", () => {
+    assert.ok(read().skipped.length === 0);
+    assert.match(read((raw) => { raw.rows[0].id = "example-secrets/data/set-a-secret"; }).skipped.map((item) => item.reason).join(" "), /row id/i);
+    assert.match(read((raw) => { delete raw.rows[0].id; }).skipped.map((item) => item.reason).join(" "), /row id/i);
+    assert.equal(read().rows[5].key, "Microsoft.Example/00000000-0000-0000-0000-00000000a001");
+  });
+
+  test("an owner row that is a label rather than a row id does not resolve", () => {
+    const record = readCoverageV2(shared((raw) => { raw.rows[4].scope.owner.row = "Get an example"; }), { shipped: [owner()] });
+    assert.match(record.problems.join(" "), /owner row/i);
+  });
+
+  test("the owner's anchor is a repo-relative page path and a row anchor, and the reader keeps it for the link", () => {
+    const record = readCoverageV2(shared(), { shipped: [owner()] });
+    assert.equal(record.rows[4].scope.owner.anchor, OWNER.anchor);
+    for (const anchor of [undefined, "https://example.test/page#x", "/docs/page.md#x", "docs/../page.md#x", "docs/page.md", "docs/page.md#"]) {
+      const bad = readCoverageV2(shared((raw) => { raw.rows[4].scope.owner.anchor = anchor; }), { shipped: [owner()] });
+      assert.match(bad.problems.join(" "), /owner anchor/i, String(anchor));
+    }
   });
 });
 

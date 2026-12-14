@@ -69,7 +69,12 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
     const parts = [h("p", {}, icon("Built", view.built, row, domain, null), levelText(view.built.level) ? h("span", { class: "cat2-level" }, levelText(view.built.level)) : null)];
     if (view.built.reason) parts.push(h("p", {}, view.built.reason));
     if (view.scope.disposition !== "emulate" || view.scope.reason) parts.push(h("p", { class: "cat2-scope" }, `${DISPOSITIONS[view.scope.disposition]}${view.scope.reason ? `: ${view.scope.reason}` : "."}`));
-    if (view.scope.owner) parts.push(h("p", { class: "cat2-scope" }, `Owner's row: ${view.scope.owner.row}, version ${view.scope.owner.api_version}, evidence ${view.scope.owner.evidence_level}. A shared service alone is never a full result.`));
+    if (view.scope.owner) {
+      const owner = view.scope.owner;
+      parts.push(h("p", { class: "cat2-scope" }, "Owner's row: ",
+        owner.anchor ? h("a", { href: owner.anchor, "aria-label": `Owner's row for ${row.name}: ${owner.row}` }, owner.row) : owner.row,
+        `, version ${owner.api_version}. A shared service alone is never a full result.`));
+    }
     if (view.gap) {
       parts.push(h("p", { class: "cat2-scope cat2-gap-note" }, `Known gap: ${view.gap.reason ?? "the exact gap is not named"}. `,
         view.gap.issue ? external(view.gap.issue, "Tracked issue", { "aria-label": `Tracked issue for the gap in ${row.name}` }) : "No issue link yet."));
@@ -80,7 +85,10 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
   function verifiedCell(row, view, domain) {
     return h("td", { class: "cat2-verified", "data-label": "Verified" }, h("ul", { class: "cat2-lines" }, view.verified.map((line) => h("li", {},
       line.sdk ? h("span", { class: "cat2-sdk-name" }, line.sdk.label) : null,
-      h("span", {}, icon("Verified evidence", line, row, domain, line), levelText(line.level) ? h("span", { class: "cat2-level" }, levelText(line.level)) : null),
+      line.kind === "product-interface" ? h("span", { class: "cat2-note" }, "Product interface evidence, not a released client") : null,
+      h("span", {}, icon("Verified evidence", line, row, domain, line), levelText(line.level) && line.kind !== "product-interface" ? h("span", { class: "cat2-level" }, levelText(line.level)) : null),
+      line.pins && line.pins.length > 0 ? h("span", { class: "cat2-note" }, `Pinned: ${line.pins.map((pin) => `${pin.name} ${pin.version}`).join(", ")}`) : null,
+      line.conditions && line.conditions.length > 0 ? h("span", { class: "cat2-note" }, `Conditions: ${line.conditions.join("; ")}`) : null,
       line.exception ? h("span", { class: "cat2-note" }, line.exception) : null,
       line.reason ? h("span", { class: "cat2-note" }, line.reason) : null))));
   }
@@ -91,7 +99,11 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
   function detailsFor(row, view) {
     const lines = view.verified.map((line) => h("div", { class: "cat2-evidence" },
       h("h5", {}, line.sdk ? line.sdk.label : "No SDK named"),
-      field("Level", levelText(line.level)), field("Assertion", line.assertion), field("Case", line.case), field("Result", line.result),
+      field("Kind", line.kind === "product-interface" ? "Product interface" : "Released client"),
+      field("Level", line.kind === "product-interface" ? line.level : levelText(line.level)),
+      line.pins && line.pins.length > 0 ? field("Pins", line.pins.map((pin) => `${pin.name} ${pin.version}`).join(", ")) : null,
+      line.conditions && line.conditions.length > 0 ? field("Conditions", line.conditions.join("; ")) : null,
+      field("Assertion", line.assertion), field("Case", line.case), field("Result", line.result),
       line.exception ? field("Exception", line.exception) : null, line.missing ? field("Missing", line.reason) : null,
       field("Test", line.test), field("Product build", line.productDigest),
       field("Negative control", line.negativeControl?.reference ? `${line.negativeControl.reference}${line.negativeControl.result ? ` (${line.negativeControl.result})` : ""}` : null),

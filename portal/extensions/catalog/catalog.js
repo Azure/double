@@ -198,7 +198,8 @@ export function mount(root, context) {
     for (const entry of entries.filter((item) => typeof item.file === "string")) {
       try {
         if (!(entry.id in records)) throw new Error("The bundle has no record for this service.");
-        if (records[entry.id]?.data_version === 2) { services[entry.id] = { v2: readCoverageV2(records[entry.id]) }; continue; }
+        if (records[entry.id]?.data_version === 2) { const shipped = Object.entries(records).filter(([id, item]) => id !== entry.id && item?.data_version === 2).map(([, item]) => readCoverageV2(item));
+          services[entry.id] = { v2: readCoverageV2(records[entry.id], { shipped }) }; continue; }
         const { catalog, skipped } = validateCatalog(records[entry.id]);
         services[entry.id] = { catalog, skipped };
       } catch (error) {
