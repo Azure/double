@@ -566,6 +566,33 @@ fn an_event_carries_neither_what_answered_the_write_nor_how_long_the_answer_took
 }
 
 #[test]
+fn a_write_that_no_provider_answered_is_not_an_event() {
+    let monitor = Watched::new();
+    let method = Method::PUT;
+    let answer = |by: &str| {
+        monitor.observe_answered(
+            &Exchange {
+                host: Host::ResourceManager,
+                method: &method,
+                path: ACCOUNT,
+                outcome: status(404),
+                at: stopped(),
+                correlation_id: None,
+            },
+            by,
+            Duration::from_millis(1),
+        );
+    };
+
+    answer("unrouted");
+    answer("misdirected");
+    answer("route:storage-accounts");
+    answer("fault:slow");
+
+    assert_eq!(sequences(&events(&monitor)), vec![3, 4]);
+}
+
+#[test]
 fn an_event_keeps_its_request_sequence_after_the_recorder_drops_earlier_requests() {
     let monitor = Watched::new();
     for _ in 0..4 {
