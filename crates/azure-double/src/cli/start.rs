@@ -18,10 +18,9 @@ use azure_double_tls::{
 };
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
-use crate::faults::Faults;
 use crate::management::Catalog;
-use crate::requests::{self, Requests};
-use crate::server::{self, Failure, Listener, Transport};
+use crate::requests;
+use crate::server::{self, Failure, Listener, Services, Transport};
 
 mod managed_identity;
 mod origin;
@@ -170,8 +169,7 @@ pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    faults: Arc<Faults>,
-    requests: Arc<Requests>,
+    services: Services,
 ) -> io::Result<ExitCode> {
     let plan = match parse(args).and_then(plan) {
         Ok(plan) => plan,
@@ -179,7 +177,7 @@ pub(super) fn run(
     };
     if let Some(path) = &plan.request_log {
         match requests::open_file(path) {
-            Ok(file) => requests.append_to(file),
+            Ok(file) => services.requests.append_to(file),
             Err(error) => {
                 writeln!(
                     io::stderr().lock(),
@@ -221,8 +219,7 @@ pub(super) fn run(
             listeners,
             providers,
             catalog,
-            faults,
-            requests,
+            services,
             secret.clone(),
             |origins, bound| {
                 warn_beyond_loopback(&plan.binds)?;

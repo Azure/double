@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
 use azure_double_provider::{
-    Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
-    Reply, Response, Route,
+    Ask, Bytes, Call, Decision, Field, Host, Kind, Manage, ManagementError, Operation, Output,
+    Plane, Provider, Record, Reply, Response, Route,
     http::{Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store};
@@ -769,9 +769,17 @@ impl Provider for KeyVault {
         let configuration = configuration
             .as_ref()
             .map_or(&Value::Null, |entry| &*entry.value);
-        if let Err(response) =
-            authentication::authorize(&self.directory, call, configuration, self.now())
-        {
+        let (action, verdict) =
+            authentication::judge(&self.directory, call, configuration, self.now());
+        let decision = call.gate.decide(Ask {
+            plane: Plane::Data,
+            host: Host::KeyVault,
+            request: call.request,
+            action,
+            scope: call.request.uri().path(),
+            verdict,
+        });
+        if let Decision::Deny { response, .. } = decision {
             return response;
         }
         let name = call.param("name").unwrap_or_default();

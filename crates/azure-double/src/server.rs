@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use azure_double_provider::{Host, Origins, Provider};
+use azure_double_provider::{Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::rt::{Read, Write};
@@ -74,6 +74,16 @@ const PORT_ATTEMPTS: usize = 8;
 
 /// The hosts a listener serves, each with the name clients reach it at.
 type Hosts = Arc<[(Host, String)]>;
+
+/// The core services every request reaches, whichever listener it arrives on.
+pub(crate) struct Services {
+    /// The fault rules, which answer a matching request before any provider route does.
+    pub(crate) faults: Arc<Faults>,
+    /// The request log, which records each answered request.
+    pub(crate) requests: Arc<Requests>,
+    /// The one authorization point. Each provider call receives a gate over it.
+    pub(crate) authorizer: Arc<dyn Authorizer>,
+}
 
 /// One listener the server runs.
 pub(crate) struct Listener {
@@ -138,9 +148,10 @@ impl From<io::Error> for Failure {
 
 /// Serves the providers' routes, and the portal and the management operations in `catalog` on
 /// [`Host::Portal`], on each of `listeners`, until a stop request arrives. The fault rules in
-/// `faults` answer matching requests before any provider route does, and each answered request is
-/// recorded in `requests`. `identity_header` is the App Service secret that the managed identity
-/// listener checks, or `None` when it isn't running.
+/// `services` answer matching requests before any provider route does, each answered request is
+/// recorded in its request log, and each provider call receives a gate over its authorizer.
+/// `identity_header` is the App Service secret that the managed identity listener checks, or
+/// `None` when it isn't running.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host and, for each listener in the
@@ -151,8 +162,7 @@ pub(crate) fn run(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    faults: Arc<Faults>,
-    requests: Arc<Requests>,
+    services: Services,
     identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
@@ -164,8 +174,7 @@ pub(crate) fn run(
         listeners,
         providers,
         catalog,
-        faults,
-        requests,
+        services,
         identity_header,
         ready,
     ));
@@ -218,8 +227,7 @@ async fn serve(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    faults: Arc<Faults>,
-    requests: Arc<Requests>,
+    services: Services,
     identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
@@ -268,8 +276,7 @@ async fn serve(
             .with_addresses(reached)
             .with_roots(roots)
             .with_certificates(certificates),
-        faults,
-        requests,
+        services,
         identity_header,
     ));
     ready(served.origins(), &addresses)?;

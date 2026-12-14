@@ -171,7 +171,7 @@ mod tests {
     use std::sync::Arc;
 
     use azure_double_directory::Directory;
-    use azure_double_provider::{Bytes, Call, Host, Origins, Provider as _, Request, http};
+    use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider as _, Request, http};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ring::signature;
     use serde_json::{Value, json};
@@ -228,12 +228,13 @@ mod tests {
             .body(Bytes::new())
             .expect("request builds");
         let origins = Origins::new(vec![(Host::Authority, AUTHORITY.to_owned())]);
-        let response = entra.handle(&Call {
-            route: "keys",
-            params: &[("tenant", TENANT.to_owned())],
-            request: &request,
-            origins: &origins,
-        });
+        let response = entra.handle(&Call::new(
+            "keys",
+            &[("tenant", TENANT.to_owned())],
+            &request,
+            &origins,
+            &Gate::standard(),
+        ));
         let keys: Value = serde_json::from_slice(response.body()).expect("JWKS");
         let parts: Vec<_> = token.split('.').collect();
         assert_eq!(parts.len(), 3);

@@ -13,14 +13,14 @@ use std::time::Duration;
 use azure_double_monitor::{Capture, Entry};
 use azure_double_provider::http::header::{HeaderName, HeaderValue};
 use azure_double_provider::http::{Method, Request, StatusCode};
-use azure_double_provider::{Bytes, Call, Host, Origins, Provider, Response, Route};
+use azure_double_provider::{Bytes, Call, Host, Origins, Provider, Response, Route, Standard};
 use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::GracefulShutdown;
 
 use super::pending::Pending;
 use super::respond::Served;
 use super::routes::Routes;
-use super::{Hosts, Listener, Transport, run, serve_connection};
+use super::{Hosts, Listener, Services, Transport, run, serve_connection};
 use crate::faults::Faults;
 use crate::management::Catalog;
 use crate::requests::Requests;
@@ -105,8 +105,11 @@ fn start() -> (Arc<Requests>, SocketAddr) {
             listeners,
             &providers,
             catalog,
-            Arc::new(Faults::default()),
-            log,
+            Services {
+                faults: Arc::new(Faults::default()),
+                requests: log,
+                authorizer: Arc::new(Standard),
+            },
             None,
             ready,
         )
@@ -333,8 +336,11 @@ fn shared(providers: &[Arc<dyn Provider>], requests: &Arc<Requests>) -> Served {
         Routes::new(providers),
         Catalog::new(providers).expect("the provider declares no operations"),
         Origins::new(Vec::new()),
-        Arc::new(Faults::default()),
-        Arc::clone(requests),
+        Services {
+            faults: Arc::new(Faults::default()),
+            requests: Arc::clone(requests),
+            authorizer: Arc::new(Standard),
+        },
         None,
     )
 }
