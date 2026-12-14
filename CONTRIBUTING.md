@@ -105,6 +105,15 @@ The check prints `ok` for each of its 12 checks and exits with status 0. [Develo
 cargo test --locked -p xtask --features engine --test artifact
 ```
 
+The [`container_image`](xtask/tests/container_image.rs) test checks the [container image](docs/container-image.md) that [`container/Containerfile`](container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with `--network none` and a read-only root file system, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
+
+```shell
+cargo build --release --locked --package azure-double
+AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xtask --features engine --test container_image
+```
+
+The target reports `test result: ok. 1 passed`.
+
 After a change to the [getting-started guide](docs/getting-started.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
 
 ## Continuous integration
