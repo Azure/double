@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- A Portal service catalog that lists, for each service and each API or SDK version, the target, what is built and what a released client has verified. ([#128](https://github.com/Azure/double/pull/128) by [@nihaue](https://github.com/nihaue))
 - Design documents for the factory, the design principles and values, and the ambient conditions a test can control. ([#7](https://github.com/Azure/double/pull/7) by [@nihaue](https://github.com/nihaue))
 - A design section on how the factory delivers services as a stack of small, dependent pull requests. ([#12](https://github.com/Azure/double/pull/12) by [@nihaue](https://github.com/nihaue))
 - A contribution review agent for maintainers, with Rust review guidance. ([#13](https://github.com/Azure/double/pull/13) by [@nihaue](https://github.com/nihaue))
