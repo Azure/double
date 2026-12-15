@@ -27,7 +27,7 @@ The [Rust workspace](../CONTRIBUTING.md#build-and-check-the-rust-workspace) buil
 
 ## Show help
 
-The help starts with a notice that Azure Double never stands in for Azure in production. `Usage` lists the options, `Commands` lists the commands that stand alone, `Command groups` lists the groups and the syntax that each one uses, and `Options` describes each option.
+The help starts with a notice that Azure Double never stands in for Azure in production. `Usage` lists the options, `Commands` lists the commands that stand alone, `Command groups` lists the groups and the syntax that each one uses, and `Options` describes each option. When a provider declares management operations, a `Management commands` section before `Options` lists the commands that read or change a running Azure Double.
 
 ```console
 $ ./target/debug/azure-double --help
@@ -40,8 +40,9 @@ Commands:
   Run 'azure-double start --help' for its options.
 
 Command groups:
-  directory  Check directory configuration.
-  portal     Run the Azure Double portal on this machine.
+  directory   Check directory configuration.
+  management  Print the reference for the management commands and API.
+  portal      Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -230,7 +231,7 @@ The command serves the portal pages and scripts embedded in the executable. It r
 
 Direct requests to `/` and `/about` open the Overview and About pages. The live status view reads `GET /api/status`. That JSON response reports the running portal address, Azure Double package version, and available CLI capabilities. It contains no configuration values or credentials.
 
-`GET` serves pages and built assets, and `HEAD` returns the same status and headers without the body. Unknown paths return `404`; other methods return `405` with `Allow: GET, HEAD`. If a selected port is already in use, the command prints an actionable error to standard error and exits with status `1`. The [Portal guide](portal.md) describes the pages and status view.
+Requests under `/api/management` go to the management API, which [Manage Azure Double](management.md) describes. For pages and built assets, `GET` serves the content and `HEAD` returns the same status and headers without the body. Unknown paths return `404`; other methods return `405` with `Allow: GET, HEAD`. If a selected port is already in use, the command prints an actionable error to standard error and exits with status `1`. The [Portal guide](portal.md) describes the pages and status view.
 
 In this run, the portal starts on a free port, which differs on each run:
 
@@ -254,6 +255,10 @@ Port 34449 is already in use. Stop the program that uses it, or choose another p
 $ echo "exit $?"
 exit 1
 ```
+
+## Manage a running Azure Double
+
+The management commands read or change the data of a running Azure Double through its management API. The `azure-double` executable doesn't declare any yet; the example provider's executable, `azure-double-example`, has `example item list`, `show`, `set`, `import`, and `delete`. Each one sends one HTTP request to the portal listener, at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address, and prints the answer as text, or as the API's JSON with `--output json`. The portal sends the same requests. `azure-double management reference` prints every management command with its request and options. [Manage Azure Double](management.md) describes how to use them and how a provider declares them.
 
 ## Banner
 When standard error is an interactive terminal, `azure-double` and `azure-double --help` write a small banner to standard error before the help. The banner shows the Azure Double mark, a blue cube tilted on its corner with a half-filled white circle, beside the name and a one-line description. It takes eight lines of art followed by one blank line before the help. The art is 16 columns wide, and the widest line, the one with the description, is 59 columns. The banner is written in one piece and never waits for input. Other invocations, including `--version` and usage errors, never show it, and standard output never contains the banner, color, or escape sequences.
@@ -301,8 +306,9 @@ Commands:
   Run 'azure-double start --help' for its options.
 
 Command groups:
-  directory  Check directory configuration.
-  portal     Run the Azure Double portal on this machine.
+  directory   Check directory configuration.
+  management  Print the reference for the management commands and API.
+  portal      Run the Azure Double portal on this machine.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -372,6 +378,7 @@ flowchart TD
     first -- "--version" --> extra
     first -- "start" --> startcmd["Start command<br/>see Start Azure Double"]
     first -- "directory" --> dircmd["Directory command<br/>see Check a directory configuration"]
+    first -- "a management command" --> mgmtcmd["Management command<br/>see Manage a running Azure Double"]
     first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
     extra -- "yes" --> usage
     extra -- "no" --> write{"Output written?"}
@@ -381,8 +388,8 @@ flowchart TD
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output, `directory check` found the file valid, or `start` or `portal start` stopped after Ctrl+C. |
-| `1` | `directory check` found the file unreadable or invalid, or `start` or `portal start` couldn't bind a listener, and reported it on standard error, or the CLI couldn't write its output and printed no message. |
+| `0` | Help or version was written to standard output, `directory check` found the file valid, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
+| `1` | `directory check` found the file unreadable or invalid, `start` or `portal start` couldn't bind a listener, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
@@ -395,7 +402,7 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs) check the `management` group and the generated reference, and the example provider's [management tests](../crates/azure-double-provider-example/tests/management.rs) start its executable, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli

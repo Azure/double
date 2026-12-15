@@ -4,10 +4,12 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_provider::{Host, Origins, Provider, usage_error};
 use serde_json::{Map, Value, json};
 
+use crate::management::Catalog;
 use crate::server::{self, Failure};
 
 /// One listener that `start` runs.
@@ -102,7 +104,8 @@ const HELP_COMMAND: &str = "azure-double start --help";
 
 pub(super) fn run(
     mut args: impl Iterator<Item = OsString>,
-    providers: Vec<Box<dyn Provider>>,
+    providers: &[Arc<dyn Provider>],
+    catalog: Catalog,
 ) -> io::Result<ExitCode> {
     let mut ports = SERVICES.map(|service| service.port);
     let mut json = false;
@@ -141,7 +144,7 @@ pub(super) fn run(
         .zip(ports)
         .map(|(service, port)| (service.host, port))
         .collect();
-    let reported = server::run(&listeners, providers, |origins| {
+    let reported = server::run(&listeners, providers, catalog, |origins| {
         let text = if json {
             ready_json(origins)
         } else {

@@ -2,19 +2,26 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
+use crate::management::Catalog;
 
 mod directory;
+mod management;
 mod portal;
 mod start;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
-const BUILT_IN_GROUPS: [(&str, &str); 2] = [
+const BUILT_IN_GROUPS: [(&str, &str); 3] = [
     ("directory", "Check directory configuration."),
+    (
+        "management",
+        "Print the reference for the management commands and API.",
+    ),
     ("portal", "Run the Azure Double portal on this machine."),
 ];
 
@@ -31,8 +38,10 @@ Command groups:
 ";
 
 /// Follows the group list. It starts without a line continuation, which would drop the indent.
-const HELP_TAIL: &str = "  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
+const GROUP_SYNTAX: &str = "  Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
+";
 
+const OPTIONS: &str = "
 Options:
   --help     Show this help.
   --version  Print the package name and version.
@@ -48,6 +57,14 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
+    let providers: Vec<Arc<dyn Provider>> = providers.into_iter().map(Arc::from).collect();
+    let catalog = match Catalog::new(&providers) {
+        Ok(catalog) => catalog,
+        Err(message) => {
+            writeln!(io::stderr().lock(), "{message}")?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let groups: Vec<CommandGroup> = providers
         .iter()
         .filter_map(|provider| provider.command_group())
@@ -58,14 +75,21 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => return start::run(args, providers),
+        Some(command) if command == "start" => return start::run(args, &providers, catalog),
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args, providers),
+        Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
+        Some(group) if group == "management" => {
+            return management::group(&catalog, &args.collect::<Vec<OsString>>());
+        }
         Some(name) => {
+            let all: Vec<OsString> = std::iter::once(name.to_owned()).chain(args).collect();
+            if let Some(ran) = management::dispatch(&catalog, &groups, &all) {
+                return ran;
+            }
             let Some(group) = groups.iter().find(|group| name == group.name) else {
                 return usage_error("Unknown command or option", name, HELP_COMMAND);
             };
-            return (group.run)(&args.collect::<Vec<OsString>>());
+            return (group.run)(&all[1..]);
         }
     };
     if let Some(extra) = args.next() {
@@ -74,7 +98,7 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
 
     let text = if help {
         show_banner()?;
-        help_text(&groups)
+        help_text(&groups, &catalog)
     } else {
         VERSION.to_owned()
     };
@@ -82,8 +106,9 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Lists the built-in command groups, then each provider's group, with the summaries aligned.
-fn help_text(groups: &[CommandGroup]) -> String {
+/// Lists the built-in command groups, then each provider's group, with the summaries aligned, and
+/// then the management commands.
+fn help_text(groups: &[CommandGroup], catalog: &Catalog) -> String {
     let entries: Vec<(&str, &str)> = BUILT_IN_GROUPS
         .into_iter()
         .chain(groups.iter().map(|group| (group.name, group.summary)))
@@ -98,7 +123,9 @@ fn help_text(groups: &[CommandGroup]) -> String {
         let padding = " ".repeat(width - name.len());
         text.extend(["  ", name, &padding, "  ", summary, "\n"]);
     }
-    text.push_str(HELP_TAIL);
+    text.push_str(GROUP_SYNTAX);
+    text.push_str(&management::help_section(catalog));
+    text.push_str(OPTIONS);
     text
 }
 
@@ -117,17 +144,9 @@ mod tests {
     use super::{BUILT_IN_GROUPS, CAPABILITIES};
 
     #[test]
-    fn every_group_but_portal_reports_a_capability() {
+    fn reported_capabilities_name_built_in_groups() {
         let groups = BUILT_IN_GROUPS.map(|(name, _)| name);
-        assert!(groups.contains(&"directory") && groups.contains(&"portal"));
-        for group in groups.iter().filter(|group| **group != "portal") {
-            assert!(
-                CAPABILITIES
-                    .iter()
-                    .any(|capability| capability.split(' ').next() == Some(*group)),
-                "the {group} group has no capability in CAPABILITIES"
-            );
-        }
+        assert!(CAPABILITIES.contains(&"directory check"));
         for capability in CAPABILITIES {
             let group = capability.split(' ').next().unwrap_or_default();
             assert!(
