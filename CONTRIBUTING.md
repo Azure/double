@@ -42,6 +42,8 @@ On Linux, the [CLI tests](crates/azure-double/tests/cli.rs) whose names start wi
 
 If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
 
+The [bind tests](crates/azure-double/tests/bind.rs) start servers in parallel and check both accepted and refused connections. Each server gets distinct port numbers, chosen at run time across all IPv4 addresses and reserved with UDP sockets until that server exits. UDP reservations leave those numbers available to the TCP listeners. This keeps another test's listener from answering a connection the test expects its own server to refuse. Run `cargo test --locked -p azure-double --test bind` to check the bindings.
+
 The [OpenSSL certificate tests](crates/azure-double-tls/tests/name_constraint_openssl.rs) check the installation root with the `openssl` command. They build only with the `engine` feature of `azure-double-tls`. `cargo xtask ci` compiles them for Clippy but doesn't run them. When `openssl` isn't on the `PATH`, each test fails with a panic message that starts with `could not start openssl`. To run them, run this command from the repository root:
 
 ```shell
