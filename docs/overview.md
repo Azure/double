@@ -32,5 +32,6 @@ The [design principles](design/principles.md) decide Azure Double's design, the 
 | Page | What it covers |
 |---|---|
 | [Contribution guide](../CONTRIBUTING.md) | How to open an issue or pull request, and the Contributor License Agreement |
+| [Contribution review](../CONTRIBUTING.md#review-your-change-with-the-contribution-review-agent) | How to run the `contribution-review` custom agent, which reviews a pull request, a local change, a feature request, or selected Rust files and returns a report without posting it. Its [skill](../.github/skills/contribution-review/SKILL.md) defines the checks and the report format |
 | [Agent instructions](../AGENTS.md) | The rules for people and coding agents who change the repository, with links to the instructions for each task |
 | [Documentation instructions](../.github/instructions/documentation.instructions.md) | Where pages live and how to write them, including diagrams, screenshots, and terminal output |
