@@ -15,7 +15,7 @@ pub(crate) fn backup(vault: &KeyVault, name: &str) -> Response {
     let Some(secret) = vault.secret(name) else {
         return vault.response(
             StatusCode::NOT_FOUND,
-            &json!({"error":{"code":"SecretNotFound"}}),
+            &json!({"error":{"code":"SecretNotFound","message":format!("BackupSecret: secret '{name}' was not found.")}}),
         );
     };
     let versions = secret
@@ -50,7 +50,7 @@ pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>) -> Response {
     let Some(encoded) = input.get("value").and_then(Value::as_str) else {
         return vault.response(
             StatusCode::BAD_REQUEST,
-            &json!({"error":{"code":"InvalidRequest"}}),
+            &json!({"error":{"code":"InvalidRequest","message":"RestoreSecret requires a string backup 'value'."}}),
         );
     };
     let Ok(bytes) = URL_SAFE_NO_PAD.decode(encoded) else {
@@ -89,7 +89,7 @@ pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>) -> Response {
     let Some(latest) = secret.versions.last() else {
         return vault.response(
             StatusCode::BAD_REQUEST,
-            &json!({"error":{"code":"InvalidRequest","message":"The backup has no secret versions."}}),
+            &json!({"error":{"code":"InvalidRequest","message":"RestoreSecret: the backup has no secret versions."}}),
         );
     };
     let item = vault.item(call, &secret, latest, false, true);

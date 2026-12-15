@@ -236,7 +236,7 @@ impl KeyVault {
         serde_json::from_slice(call.request.body()).map_err(|_error| {
             self.response(
                 StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"InvalidRequest"}}),
+                &json!({"error":{"code":"InvalidRequest","message":format!("The {} request body must be valid JSON.", call.route)}}),
             )
         })
     }

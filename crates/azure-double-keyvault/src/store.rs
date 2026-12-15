@@ -22,7 +22,7 @@ pub(crate) fn set(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response {
     let Some(value) = input.get("value").and_then(Value::as_str) else {
         return vault.response(
             StatusCode::BAD_REQUEST,
-            &json!({"error":{"code":"InvalidRequest"}}),
+            &json!({"error":{"code":"InvalidRequest","message":"SetSecret requires a string 'value'."}}),
         );
     };
     // Reads the current entry and writes with the precondition that it hasn't changed since,
@@ -99,13 +99,13 @@ pub(crate) fn get(
     let Some(secret) = vault.secret(name) else {
         return vault.response(
             StatusCode::NOT_FOUND,
-            &json!({"error":{"code":"SecretNotFound","message":"The requested secret was not found."}}),
+            &json!({"error":{"code":"SecretNotFound","message":"GetSecret: The requested secret was not found."}}),
         );
     };
     let Some(version) = find(&secret, version) else {
         return vault.response(
             StatusCode::NOT_FOUND,
-            &json!({"error":{"code":"SecretNotFound","message":"The requested secret version was not found."}}),
+            &json!({"error":{"code":"SecretNotFound","message":"GetSecret: The requested secret version was not found."}}),
         );
     };
     if !version.enabled {
@@ -136,13 +136,13 @@ pub(crate) fn update(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         let Some(entry) = vault.secrets.get(name) else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: secret '{name}' was not found.")}}),
             );
         };
         let SecretState::Live(mut secret) = (*entry.value).clone() else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: live secret '{name}' was not found.")}}),
             );
         };
         let version = call
@@ -152,7 +152,7 @@ pub(crate) fn update(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         let Some(version) = version else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: secret '{name}' has no versions.")}}),
             );
         };
         let Some(item) = secret
@@ -162,7 +162,7 @@ pub(crate) fn update(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: version '{version}' of secret '{name}' was not found.")}}),
             );
         };
         if let Some(tags) = input.get("tags") {
@@ -211,13 +211,13 @@ pub(crate) fn delete(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         let Some(entry) = vault.secrets.get(name) else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("DeleteSecret: live secret '{name}' was not found.")}}),
             );
         };
         let SecretState::Live(secret) = (*entry.value).clone() else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("DeleteSecret: live secret '{name}' was not found.")}}),
             );
         };
         let deleted = DeletedSecret {
@@ -288,7 +288,7 @@ pub(crate) fn deleted(vault: &KeyVault, call: &Call<'_>, name: Option<&str>) -> 
                 || {
                     vault.response(
                         StatusCode::NOT_FOUND,
-                        &json!({"error":{"code":"SecretNotFound"}}),
+                        &json!({"error":{"code":"SecretNotFound","message":format!("GetDeletedSecret: deleted secret '{name}' was not found.")}}),
                     )
                 },
                 |entry| {
@@ -321,7 +321,7 @@ pub(crate) fn recover(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response
         let Some(entry) = vault.secrets.get(name) else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("RecoverDeletedSecret: deleted secret '{name}' was not found.")}}),
             );
         };
         let SecretState::Deleted(deleted) = &*entry.value else {
@@ -365,7 +365,7 @@ pub(crate) fn purge(vault: &KeyVault, name: &str) -> Response {
         else {
             return vault.response(
                 StatusCode::NOT_FOUND,
-                &json!({"error":{"code":"SecretNotFound"}}),
+                &json!({"error":{"code":"SecretNotFound","message":format!("PurgeDeletedSecret: deleted secret '{name}' was not found.")}}),
             );
         };
         if vault

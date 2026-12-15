@@ -16,4 +16,3 @@ Each row names an emulated service, its status, the listener that receives its r
 
 - Azure RBAC: no provider emulates it. There are no role definitions, role assignments at any scope, scope inheritance or deny assignments. Key Vault's `grants` emulate its access-policy model.
 - Regions: no provider has a region concept or a regional endpoint.
-

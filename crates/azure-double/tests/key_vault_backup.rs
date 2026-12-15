@@ -359,7 +359,11 @@ fn backup_restores_each_version_and_its_optional_properties() {
             404
         );
         server.pin_clock("2026-01-01T00:00:01Z");
-        assert_eq!(server.request("POST", "/secrets/restore", &backup).0, 200);
+        let (status, restored_item) = server.request("POST", "/secrets/restore", &backup);
+        assert_eq!(status, 200, "{restored_item}");
+        // RestoreSecret-example.json in the pinned 2026-04-01 contract returns metadata,
+        // not the saved secret value.
+        assert!(restored_item.get("value").is_none(), "{restored_item}");
         let (status, restored_backup) =
             server.request("POST", &format!("/secrets/{name}/backup"), &json!({}));
         assert_eq!(status, 200);
@@ -891,6 +895,7 @@ fn deleted_list_id_is_unversioned_and_deleted_get_is_versioned() {
 
     let (status, got) = server.request("GET", "/deletedsecrets/sample-secret", &json!({}));
     assert_eq!(status, 200, "{got}");
+    assert!(got.get("value").is_none(), "{got}");
     let got_id = got["id"].as_str().expect("a deleted-get id");
     assert_eq!(
         got_id.rsplit('/').next().expect("segment").len(),
@@ -908,6 +913,118 @@ fn deleted_list_id_is_unversioned_and_deleted_get_is_versioned() {
         "sample-secret",
         "GetDeletedSecrets must return an unversioned id, not {listed_id}"
     );
+}
+
+/// Every operation uses the pinned secrets contract's KeyVaultError/Error envelope.
+/// Error.message is descriptive text, not a prescribed Azure sentence:
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json>
+#[test]
+fn operation_errors_include_actionable_context() {
+    let server = Server::start();
+    for (method, path, status, code, context) in [
+        (
+            "PUT",
+            "/secrets/missing-value",
+            400,
+            "InvalidRequest",
+            "value",
+        ),
+        ("POST", "/secrets/restore", 400, "InvalidRequest", "backup"),
+        ("GET", "/secrets/absent", 404, "SecretNotFound", "secret"),
+        (
+            "PATCH",
+            "/secrets/absent/version",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        ("DELETE", "/secrets/absent", 404, "SecretNotFound", "absent"),
+        (
+            "GET",
+            "/deletedsecrets/absent",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        (
+            "POST",
+            "/deletedsecrets/absent/recover",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        (
+            "DELETE",
+            "/deletedsecrets/absent",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        (
+            "POST",
+            "/secrets/absent/backup",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+    ] {
+        let (actual, error) = server.request(method, path, &json!({}));
+        assert_eq!(actual, status, "{method} {path}: {error}");
+        assert_eq!(error["error"]["code"], code, "{error}");
+        let message = error["error"]["message"].as_str().expect("error message");
+        assert!(message.contains(context), "{method} {path}: {error}");
+    }
+    let (status, _) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic-do-not-echo"}),
+    );
+    assert_eq!(status, 200);
+    for deleted in [false, true] {
+        if deleted {
+            assert_eq!(
+                server
+                    .request("DELETE", "/secrets/sample-secret", &json!({}))
+                    .0,
+                200
+            );
+        }
+        let (status, error) = server.request(
+            "PATCH",
+            "/secrets/sample-secret/unknown-version",
+            &json!({}),
+        );
+        assert_eq!(status, 404, "{error}");
+        assert_eq!(error["error"]["code"], "SecretNotFound");
+        let message = error["error"]["message"].as_str().expect("error message");
+        assert!(message.contains("sample-secret"), "{error}");
+        assert!(!message.contains("synthetic-do-not-echo"), "{error}");
+    }
+}
+
+#[test]
+fn malformed_json_error_explains_the_input_without_echoing_it() {
+    let server = Server::start();
+    let mut stream = TcpStream::connect(&server.address).expect("connect to vault");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("bounded response read");
+    let body = r#"{"value":"synthetic-do-not-echo""#;
+    write!(
+        stream,
+        "PUT /secrets/sample-secret?api-version=7.5 HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        server.address, server.token, body.len()
+    )
+    .expect("send malformed JSON");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read error");
+    let (headers, body) = response.split_once("\r\n\r\n").expect("HTTP response");
+    assert!(headers.starts_with("HTTP/1.1 400"), "{headers}");
+    let error: Value = serde_json::from_str(body).expect("JSON error");
+    assert_eq!(error["error"]["code"], "InvalidRequest");
+    let message = error["error"]["message"].as_str().expect("error message");
+    assert!(message.contains("JSON"), "{error}");
+    assert!(!message.contains("synthetic-do-not-echo"), "{error}");
 }
 
 /// Item 4: Restore refuses to overwrite an existing live secret of the same name instead of
