@@ -6,7 +6,8 @@ Each operation below is one HTTP request to a running Azure Double's portal list
 `http://127.0.0.1:7400` unless `azure-double start` printed another address, and one command that
 sends the same request. A request that reads sends its fields in the path and the query string. A
 request that changes state sends them as a JSON body with `Content-Type: application/json`. To
-change something that already exists, it sends the `etag` it last read in the `If-Match` header. A
+change something that already exists, it sends the `etag` it last read in the `If-Match` header,
+except an operation that says it keeps no versions: that one refuses the header. A
 command takes each field as an option, prints text by default, and prints the API's JSON with
 `--output json`. `docs/management.md` explains how to use them.
 
@@ -93,6 +94,7 @@ Create several example items at once from a JSON file.
 
 - Request: `POST /api/management/example/items`
 - Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |

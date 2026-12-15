@@ -12,7 +12,9 @@
 //!
 //! Writes are conditional. A response carries each item's version as an `ETag`, such as `"3"`, and
 //! a change to an existing item must send that version back in `If-Match`. A change made from a
-//! stale version fails instead of overwriting someone else's change.
+//! stale version fails instead of overwriting someone else's change. A provider names an
+//! operation that keeps no versions in [`Provider::unversioned_operations`](crate::Provider::unversioned_operations),
+//! and that operation refuses `If-Match` instead.
 
 use std::fmt;
 
@@ -56,6 +58,19 @@ impl Operation {
     #[must_use]
     pub fn changes_state(&self) -> bool {
         self.method != Method::GET
+    }
+
+    /// Reports whether a request to the operation can send `If-Match`: it changes state and keeps
+    /// versions. `versioned` is `false` when the provider names [`Operation::id`] in its
+    /// [`Provider::unversioned_operations`](crate::Provider::unversioned_operations); a read's
+    /// value here is never used (its request never carries `If-Match`, whatever it is), so a
+    /// caller asking for a read passes `true` or `false`, either way. The server, the command
+    /// line, and the portal all ask this one question, with the one `versioned` the catalog
+    /// looked up for the operation, so the three never disagree about which operations keep no
+    /// versions.
+    #[must_use]
+    pub fn takes_if_match(&self, versioned: bool) -> bool {
+        self.changes_state() && versioned
     }
 
     /// Reports whether the input field `name` is captured by the path rather than sent in the
@@ -209,7 +224,10 @@ pub struct Manage<'a> {
     /// percent-decoded.
     pub input: &'a Map<String, Value>,
     /// The version in the request's `If-Match` header, or `None` when it sent none. A change to an
-    /// existing item without it fails with [`ManagementError::stale`].
+    /// existing item without it fails with [`ManagementError::stale`]. It is always `None` for an
+    /// operation the provider names in
+    /// [`Provider::unversioned_operations`](crate::Provider::unversioned_operations), because the
+    /// server answers `400 InvalidInput` to a request that sends the header to one.
     pub if_match: Option<u64>,
     /// The origin of every running host, as a provider route's [`Call`](crate::Call) receives
     /// them.
@@ -386,6 +404,37 @@ mod tests {
             input: &[NAME, DISPLAY_NAME],
             output: Output::Item(&[NAME, DISPLAY_NAME]),
         }
+    }
+
+    /// Only a write that keeps versions takes `If-Match`: a read ignores the header, and a write
+    /// that keeps no versions refuses it.
+    #[test]
+    fn only_a_write_that_keeps_versions_takes_if_match() {
+        assert!(operation(Method::PUT).takes_if_match(true));
+        assert!(operation(Method::DELETE).takes_if_match(true));
+        assert!(!operation(Method::PUT).takes_if_match(false));
+        assert!(!operation(Method::POST).takes_if_match(false));
+        assert!(!operation(Method::GET).takes_if_match(false));
+        assert!(!operation(Method::GET).takes_if_match(true));
+    }
+
+    /// A declaration names every field of `Operation`, in order, with no `..Default::default()`
+    /// spread, because `Operation` has no field for versions. Such a declaration compiles as it
+    /// is, and the catalog treats it as keeping versions until its provider names its `id` in
+    /// `unversioned_operations`.
+    #[test]
+    fn a_pre_existing_operation_literal_still_compiles_and_still_keeps_versions() {
+        let import = Operation {
+            id: "thing-import",
+            summary: "Import things.",
+            noun: "example thing",
+            verb: "import",
+            method: Method::POST,
+            path: "/example/things/import",
+            input: &[NAME],
+            output: Output::Nothing,
+        };
+        assert!(import.takes_if_match(true));
     }
 
     #[test]

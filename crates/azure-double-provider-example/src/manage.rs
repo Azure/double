@@ -11,7 +11,8 @@ use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
 const LIST: &str = "item-list";
 const SHOW: &str = "item-show";
 const SET: &str = "item-set";
-const IMPORT: &str = "item-import";
+/// Shared with [`crate::Example::unversioned_operations`], which names it as keeping no version.
+pub(crate) const IMPORT: &str = "item-import";
 const DELETE: &str = "item-delete";
 
 const NAME: Field = Field {
@@ -156,11 +157,6 @@ pub(crate) fn run(items: &Store<String>, call: &Manage<'_>) -> Result<Reply, Man
 /// has no transaction across items, so an item that another call creates while the import runs
 /// stops it, and the error names the items it already created.
 fn import(items: &Store<String>, call: &Manage<'_>) -> Result<Reply, ManagementError> {
-    if call.if_match.is_some() {
-        return Err(ManagementError::invalid_input(
-            "'azure-double example item import' only creates items, so it takes no If-Match. To change an item, run 'azure-double example item set --name <name> --value <text> --if-match <etag>'.",
-        ));
-    }
     let empty = Map::new();
     let document = call.document(ITEMS.name).unwrap_or(&empty);
     let mut entries = Vec::new();
@@ -358,8 +354,6 @@ mod tests {
         assert!(items.get("beta").is_none());
         let bad = input(json!({ "items": { "gamma": 5 } }));
         let error = run(&items, &call(IMPORT, &bad, None)).expect_err("not text");
-        assert_eq!(error.code, "InvalidInput");
-        let error = run(&items, &call(IMPORT, &bad, Some(1))).expect_err("no If-Match");
         assert_eq!(error.code, "InvalidInput");
         let fresh = input(json!({ "items": { "beta": "red", "gamma": "gold" } }));
         assert_eq!(

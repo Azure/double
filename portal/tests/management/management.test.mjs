@@ -245,6 +245,6 @@ test("reference_page", async (t) => {
     for (const input of operation.input) {
       assert.equal(await form.getByLabel(input.name, { exact: false }).count() >= 1, true, `${operation.command} ${input.name}`);
     }
-    assert.equal(await form.locator('input[name="if-match"]').count(), operation.changesState ? 1 : 0, operation.command);
+    assert.equal(await form.locator('input[name="if-match"]').count(), operation.versioned ? 1 : 0, operation.command);
   }
 });

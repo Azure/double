@@ -132,7 +132,7 @@ export function request(operation, values, ifMatch) {
   const body = operation.changesState
     ? Object.fromEntries(given.filter((input) => input.in === "body").map((input) => [input.name, value.get(input.name)]))
     : undefined;
-  return { method: operation.method, path: query ? `${path}?${query}` : path, body, ifMatch: operation.changesState && ifMatch ? version(ifMatch) : undefined };
+  return { method: operation.method, path: query ? `${path}?${query}` : path, body, ifMatch: operation.versioned && ifMatch ? version(ifMatch) : undefined };
 }
 
 export function call(operation, values, ifMatch) {

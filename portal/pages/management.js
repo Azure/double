@@ -49,7 +49,7 @@ function form(operation) {
   const version = () => element.elements["if-match"]?.value ?? "";
   const changed = () => { line.textContent = commandLine(operation, values(), version(), files); };
   for (const input of operation.input) element.append(...control(input, changed, files));
-  if (operation.changesState) {
+  if (operation.versioned) {
     const match = h("input", { type: "text", name: "if-match", autocomplete: "off", spellcheck: "false" });
     match.addEventListener("input", changed);
     element.append(field("Version (if-match)", match, "The etag that list or show returned, such as 3. Leave it empty to create something new."));

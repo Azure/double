@@ -76,3 +76,32 @@ jobs:
           podman run --rm --network none --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
             double-ci bash -euo pipefail -c "$SUITE"
+
+  portal-browser-tests:
+    name: Check the built portal pages
+    runs-on: ubuntu-24.04
+    env:
+      RUST_IMAGE: mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca
+      BASE_IMAGE: mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the portal check image
+        run: |
+          podman pull "$RUST_IMAGE" "$BASE_IMAGE"
+          image="localhost/portal-check:$(git rev-parse --short HEAD)"
+          echo "PORTAL_CHECK_IMAGE=$image" >> "$GITHUB_ENV"
+          podman build --pull=never --ignorefile portal/test.containerignore \
+            -f portal/Containerfile.test \
+            --build-arg "NPM_REGISTRY=https://registry.npmjs.org/" \
+            --build-arg "CARGO_REGISTRY=sparse+https://index.crates.io/" \
+            -t "$image" .
+
+      - name: Check the built portal pages and management browser tests
+        run: podman run --rm --pull=never --network none --user dev "$PORTAL_CHECK_IMAGE"

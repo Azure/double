@@ -261,6 +261,11 @@ impl Provider for Example {
         manage::operations()
     }
 
+    /// Importing only creates items, so it keeps no version worth sending back in `If-Match`.
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[manage::IMPORT]
+    }
+
     /// Gives each item a host name on the Key Vault listener, the way Key Vault gives each vault
     /// its own: the item's name in place of the `*` of a wildcard origin such as
     /// `https://*.vault.azure.net/`, or `<item>.example.test` when the origin has no wildcard.
