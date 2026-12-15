@@ -887,17 +887,7 @@ fn a_late_body_to_a_management_route_gets_the_error_answer() {
 #[test]
 fn loopback_only() {
     let server = Server::start();
-    let mut ports = BTreeSet::new();
-    for host in HOSTS {
-        let endpoint = server.ready["endpoints"][host]
-            .as_str()
-            .expect("an endpoint");
-        assert!(
-            endpoint.starts_with("http://127.0.0.1:"),
-            "{host}: {endpoint}"
-        );
-        ports.insert(server.port(host));
-    }
+    let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
     assert_eq!(operations(&server).len(), 5);
@@ -1193,14 +1183,20 @@ impl Server {
         Self { child, ready }
     }
 
+    /// Reads the port from the exact advertised URL, independently of the socket's bind address.
     fn port(&self, host: &str) -> u16 {
         let endpoint = &self.ready["endpoints"][host];
+        let prefix = if host == "portal" {
+            "http://127.0.0.1:"
+        } else {
+            "http://localhost:"
+        };
         endpoint
             .as_str()
-            .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
+            .and_then(|url| url.strip_prefix(prefix))
             .and_then(|rest| rest.strip_suffix('/'))
             .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{endpoint} is http://127.0.0.1:<port>/"))
+            .unwrap_or_else(|| panic!("{host} advertised {endpoint}; expected {prefix}<port>/"))
     }
 
     fn call(&self, method: &str, path: &str, if_match: Option<&str>, body: Option<&str>) -> Answer {
