@@ -1,0 +1,6 @@
+[package]
+name = "alternate-dependency"
+version = "0.1.0"
+description = "Stands in for a release from another registry"
+edition = "2024"
+license = "MIT"

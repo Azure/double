@@ -1,0 +1,6 @@
+[package]
+name = "smallvec"
+version = "1.6.0"
+description = "Stands in for a crates.io release with a vulnerability advisory"
+edition = "2024"
+license = "MIT"

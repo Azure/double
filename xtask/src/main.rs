@@ -1,24 +1,33 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
 
+mod deny;
 mod lint_fixtures;
 mod portal_assets;
 mod workspace_lints;
 
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::process::ExitCode;
+use std::path::Path;
+use std::process::{ExitCode, Output};
 
 const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  deny           Check dependency licenses, bans, sources, and advisories
+                 against deny.toml and print the advisory database commit.
+                 --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   portal-assets  Build the static portal in portal/dist";
 
 fn main() -> ExitCode {
-    let result = match env::args().nth(1).as_deref() {
+    let mut args = env::args_os().skip(1);
+    let task = args.next();
+    let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("portal-assets") => portal_assets::run(),
         _ => Err(USAGE.into()),
@@ -33,4 +42,25 @@ fn fail(error: &dyn Error) -> ExitCode {
     // The exit code reports the failure even when standard error is closed.
     let _ = writeln!(io::stderr(), "{error}");
     ExitCode::FAILURE
+}
+
+fn workspace_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the xtask crate sits in the workspace root")
+}
+
+fn cargo() -> OsString {
+    env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
+/// Returns the standard output of a command that succeeded, or an error with
+/// its status and standard error.
+fn succeeded(output: Output, command: &str) -> Result<String, Box<dyn Error>> {
+    if output.status.success() {
+        Ok(String::from_utf8(output.stdout)?)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!("{command} failed with {}:\n{stderr}", output.status).into())
+    }
 }

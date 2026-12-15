@@ -1,0 +1,10 @@
+[package]
+name = "terminal-dependency"
+version = "0.1.0"
+description = "Stands in for a crates.io release that depends on releases with unmaintained and unsound advisories"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ansi_term = "=0.12.1"
+atty = "=0.2.14"

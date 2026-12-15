@@ -8,17 +8,24 @@ Run `cargo xtask <task>` from the repository root. Without a task name, `cargo x
 
 ```console
 $ cargo xtask
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask`
 Usage: cargo xtask <task>
 
 Tasks:
+  deny           Check dependency licenses, bans, sources, and advisories
+                 against deny.toml and print the advisory database commit.
+                 --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   portal-assets  Build the static portal in portal/dist
 $ echo "exit $?"
 exit 1
 ```
+
+## cargo xtask deny
+
+This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it.
 
 ## cargo xtask lint-fixtures
 

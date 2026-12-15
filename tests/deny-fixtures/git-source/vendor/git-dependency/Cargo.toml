@@ -1,0 +1,6 @@
+[package]
+name = "git-dependency"
+version = "0.1.0"
+description = "A crate served from a Git repository"
+edition = "2024"
+license = "MIT"

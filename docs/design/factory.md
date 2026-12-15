@@ -240,7 +240,7 @@ The implementation also runs these checks:
 - `cargo build --workspace --locked` builds the Rust workspace with its locked dependency versions.
 - `cargo test --workspace --locked` runs the Rust workspace tests.
 - `cargo clippy --workspace --all-targets --locked -- -D warnings` fails on any Rust lint warning.
-- `cargo deny check licenses bans sources advisories` checks dependency licenses, banned crates, sources, and security advisories against a reviewed `deny.toml` and a recorded advisory database revision.
+- `cargo deny check licenses bans sources advisories` checks dependency licenses, duplicate crate versions and wildcard version requirements, sources, and security advisories against a reviewed `deny.toml` and a recorded advisory database revision.
 - Configured GitHub secret scanning and security review provide separate evidence about secrets. No agent decides whether a suspected secret is real.
 - A `factory/checks/source-similarity` finding starts a maintainer review and does not prove copying.
 - The [AI-Scan CLI](https://github.com/microsoft/accessibility-insights-service/blob/main/packages/cli/README.md) checks each portal page, and the run records its version and results.

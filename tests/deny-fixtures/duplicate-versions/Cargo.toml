@@ -1,0 +1,15 @@
+[package]
+name = "duplicate-versions"
+version = "0.1.0"
+description = "Builds two versions of one crate"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dev-dependencies]
+duplicate-dependency = "1"
+
+[build-dependencies]
+duplicate-dependency = "2"
+
+[workspace]

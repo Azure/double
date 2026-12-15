@@ -1,0 +1,44 @@
+# Dependency policy for every crate in the workspace's Cargo.lock, checked by
+# `cargo xtask deny`.
+
+[graph]
+# Include the dependencies of optional features, so enabling a feature can't
+# bring in a crate the policy hasn't checked.
+all-features = true
+
+[advisories]
+# The check reads the RustSec advisory database already on disk and never
+# fetches it. `cargo xtask deny` prints the database commit it read, and
+# cargo-deny rejects a database fetched more than 90 days ago. A vulnerability,
+# an unmaintained or unsound crate anywhere in the graph, or a yanked version
+# fails the check.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[licenses]
+# A crate passes when its license expression is satisfied by these licenses.
+allow = [
+    # The workspace's own license. Every dependency offers it, alone or as one
+    # choice in an OR expression.
+    "MIT",
+    # Offered with MIT by serde, serde_json, toml, and most other dependencies.
+    # It is permissive and includes a patent grant.
+    "Apache-2.0",
+]
+
+[bans]
+# Two versions of one crate anywhere in the graph, including development and
+# build dependencies, fail the check.
+multiple-versions = "deny"
+multiple-versions-include-dev = true
+# A version requirement of `*` accepts any future release. Path dependencies
+# between unpublished crates have no version and are allowed.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Every crate comes from crates.io, where a published version never changes.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

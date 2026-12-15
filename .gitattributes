@@ -13,3 +13,7 @@ LICENSE text eol=lf
 Cargo.lock text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Byte-for-byte copies of advisories from rustsec/advisory-db at commit
+# 9af89d8dc6de67777f9d58b78106c8add835ea2b, trailing whitespace included.
+tests/deny-fixtures/advisory-db/** -whitespace
