@@ -43,6 +43,7 @@ These changes are waiting for the next release.
 - `cargo xtask ci --runtime podman` runs the standard CI suite on the committed `HEAD` in a pinned Azure Linux container with no network and no host mounts. A CI job checks that two of these runs from separate worktrees can overlap without sharing container names, ports, or run records. ([#37](https://github.com/Azure/double/pull/37) by [@nihaue](https://github.com/nihaue))
 - An opt-in pre-commit hook runs rustfmt and Clippy on the staged files before each commit. `cargo xtask lint-map`, a new step in the standard CI suite, checks that the review guide's map from guidelines to lints lists exactly the lints the workspace configures. ([#38](https://github.com/Azure/double/pull/38) by [@nihaue](https://github.com/nihaue))
 - A dev container on Azure Linux 4, pinned by digest and run as the `dev` account, builds the workspace and runs `cargo xtask ci` with the network off. The contribution guide shows how to build it with Podman, and `cargo xtask dev-container-pins` checks that its version pins match the ones CI uses. ([#39](https://github.com/Azure/double/pull/39) by [@nihaue](https://github.com/nihaue))
+- A Copilot CLI plugin for contributors, `azure-double` in `factory/`, and a marketplace catalog that installs it from a checkout. Installation tests check the plugin manifest against the pinned Agent Plugins 1.0.0 schema and install the plugin in an offline container with a fresh Copilot profile. ([#40](https://github.com/Azure/double/pull/40) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
