@@ -627,9 +627,6 @@ fn load_resolver(
     host_certificates: &[HostCertificateFiles],
     trust_roots: &[PathBuf],
 ) -> Result<Resolver, Box<dyn Error>> {
-    let now = now();
-    let root = InstallationRoot::load_or_create(state, now)?;
-    let leaf = root.issue_authority_leaf(now)?;
     let hosts = host_certificates
         .iter()
         .map(|files| {
@@ -637,6 +634,10 @@ fn load_resolver(
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    HostResolver::check_distinct(&hosts)?;
+    let now = now();
+    let root = InstallationRoot::load_or_create(state, now)?;
+    let leaf = root.issue_authority_leaf(now)?;
     let certificates = hosts
         .iter()
         .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
