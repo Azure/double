@@ -149,10 +149,10 @@ describe("target, built and verified stay three separate things", () => {
   const catalog = validateCatalog({ schema: 1, service: "s", title: "S", acceptance: { requiredScenarios: 3, passedRecorded: 1, clients: [] }, entries }).catalog;
   const option = versionOptions([catalog])[0];
 
-  test("the target keeps the gap row; the built count ignores acceptance", () => {
+  test("the target keeps the gap row; the counts name a row served when no client pass is recorded for it", () => {
     const rows = selectRows(catalog, option);
     assert.equal(rows.length, 3);
-    assert.deepEqual(countRows(rows), { emulated: 2, discovered: 1 });
+    assert.deepEqual(countRows(rows), { emulated: 1, served: 1, discovered: 1 });
   });
 
   test("verified counts only exact passes, and scenario-only results are reported on their own", () => {

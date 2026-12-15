@@ -1,10 +1,11 @@
 // The catalog's rules, free of the page: which records are accepted, how a version choice selects
 // rows, and how coverage counts are kept apart from released-client acceptance.
 //
-// A record is one thing a service does or does not do. Its state is `emulated` (a released client
-// has shown it working against Azure Double) or `discovered` (known from documentation or client
-// code, not emulated yet). Acceptance is evidence about released clients, kept in its own field
-// with its own counts; nothing here ever adds it to a coverage count.
+// A record is one thing a service does or does not do. Its state is `emulated` (Azure Double
+// answers it) or `discovered` (known from documentation or client code, not answered yet). What the
+// page says about an emulated row depends on the acceptance evidence: only a recorded pass by a
+// released client is called "Fully emulated" (see claimOf). Acceptance is evidence about released
+// clients, kept in its own field with its own counts; nothing here adds it to a coverage count.
 
 export const SURFACES = Object.freeze([
   { id: "control-plane", title: "Control plane", hint: "Operations that create and configure the service's resources." },
@@ -148,12 +149,29 @@ export function selectRows(catalog, option) {
     .map(({ row }) => row);
 }
 
-/** Coverage counts: how many rows are in each state. Acceptance is not counted here. */
+/**
+ * What a row claims, in three kinds: `emulated` is a row Azure Double answers and a released
+ * client has a recorded pass on; `served` is a row Azure Double answers with no recorded client
+ * pass (a scenario passed without a recorded client, or nothing recorded); `discovered` is a row
+ * known to exist and not answered yet. The stored state stays `emulated` or `discovered`; this
+ * is derived from it and the acceptance evidence, so the page never says more than the record does.
+ */
+export function claimOf(row) {
+  if (row.state === "discovered") return "discovered";
+  return row.acceptance.result === "passed" ? "emulated" : "served";
+}
+
+export const CLAIMS = Object.freeze({
+  emulated: STATES.emulated,
+  served: "Served, no client result recorded",
+  discovered: STATES.discovered,
+});
+
+/** Coverage counts: how many rows make each kind of claim. Acceptance totals are not counted here. */
 export function countRows(rows) {
-  return {
-    emulated: rows.filter((row) => row.state === "emulated").length,
-    discovered: rows.filter((row) => row.state === "discovered").length,
-  };
+  const counts = { emulated: 0, served: 0, discovered: 0 };
+  for (const row of rows) counts[claimOf(row)] += 1;
+  return counts;
 }
 
 /**

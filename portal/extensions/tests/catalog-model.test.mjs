@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { SURFACES, countRows, emptyGroupText, skippedSentence, latestOption, selectRows, acceptanceSummary, validateCatalog, versionOptions } from "../catalog/model.js";
+import { CLAIMS, SURFACES, claimOf, countRows, emptyGroupText, skippedSentence, latestOption, selectRows, acceptanceSummary, validateCatalog, versionOptions } from "../catalog/model.js";
 import { ALPHA, GAMMA } from "./catalog-samples.mjs";
 
 describe("reading a catalog", () => {
@@ -62,13 +62,31 @@ describe("choosing a version", () => {
   });
 });
 
+describe("what a row claims", () => {
+  const row = (state, result, clients = []) => ({ state, acceptance: { result, clients } });
+
+  test("only a recorded released-client pass is called fully emulated", () => {
+    assert.equal(claimOf(row("emulated", "passed", ["Alpha.Client 3.1.0"])), "emulated");
+    assert.equal(claimOf(row("emulated", "scenario-only")), "served");
+    assert.equal(claimOf(row("emulated", "not-recorded")), "served");
+    assert.equal(claimOf(row("emulated", "none")), "served");
+    assert.equal(claimOf(row("discovered", "none")), "discovered");
+    assert.equal(CLAIMS.served, "Served, no client result recorded");
+  });
+
+  test("the counts have one number for each kind, from a row of each", () => {
+    const rows = [row("emulated", "passed", ["Alpha.Client 3.1.0"]), row("emulated", "not-recorded"), row("discovered", "none")];
+    assert.deepEqual(countRows(rows), { emulated: 1, served: 1, discovered: 1 });
+  });
+});
+
 describe("counts", () => {
   const { catalog } = validateCatalog(ALPHA);
   const [latest, older] = versionOptions([catalog]);
 
   test("coverage counts only count states, and acceptance has its own numbers", () => {
     const rows = selectRows(catalog, older);
-    assert.deepEqual(countRows(rows), { emulated: 3, discovered: 2 });
+    assert.deepEqual(countRows(rows), { emulated: 2, served: 1, discovered: 2 });
     const acceptance = acceptanceSummary(catalog, older);
     assert.deepEqual({ required: acceptance.required, passed: acceptance.passed }, { required: 5, passed: 2 });
     assert.deepEqual(acceptance.clients, ["Alpha.Client 3.1.0"]);
