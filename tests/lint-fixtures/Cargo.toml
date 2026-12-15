@@ -1,0 +1,6 @@
+[package]
+name = "lint-fixtures"
+version = "0.1.0"
+description = "Code with patterns carried over from other languages, which the workspace lints reject"
+edition = "2024"
+publish = false

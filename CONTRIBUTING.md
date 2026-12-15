@@ -8,6 +8,20 @@ Search [existing issues](https://github.com/Azure/double/issues) and [pull reque
 
 Do not post credentials, private customer data, or security vulnerabilities in issues or pull requests. Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
+## Build and check the Rust workspace
+
+Run these commands from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml):
+
+```shell
+cargo build --workspace --locked
+cargo test --workspace --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo xtask lint-fixtures
+```
+
+The version test starts the built executable and checks its output against the package version. The last command runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
+
 ## Submitting a pull request
 
 1. Fork the repository and create a branch for your change.

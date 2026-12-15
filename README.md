@@ -22,7 +22,7 @@ The [documentation overview](docs/overview.md) explains the emulators and the fa
 
 ## Project status
 
-This repository currently contains project documentation and community contribution templates only. The description above outlines the project's goals; no emulator implementation, executable, installation instructions, or automated tests are available yet.
+The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. No emulator, release, or installation instructions are available yet.
 
 ## Releases and coverage
 
@@ -53,7 +53,7 @@ The planned implementation uses this stack:
 
 ## Contributing
 
-Contributions to documentation and project discussions are welcome. Read the [contribution guide](CONTRIBUTING.md) before opening an issue or pull request.
+Read the [contribution guide](CONTRIBUTING.md) to build the workspace, run its checks, or open an issue or pull request.
 
 This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
 
