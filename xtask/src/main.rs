@@ -4,6 +4,7 @@ mod artifact_check;
 mod ci;
 mod deny;
 mod dev_container;
+mod guide_check;
 mod lint_fixtures;
 mod lint_map;
 mod notices;
@@ -35,6 +36,9 @@ Tasks:
   dev-container-pins [<file>]
                  Check that the version pins in .devcontainer/Containerfile,
                  or in <file>, match the files CI reads them from
+  guide-check    Run each command in docs/getting-started.md, or in the given
+                 guide, on a fresh Azure Linux 4 machine with Podman, and check
+                 its output against the guide
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -65,6 +69,7 @@ fn main() -> ExitCode {
             (containerfile, None) => dev_container::run(containerfile.as_deref().map(Path::new)),
             (_, Some(_)) => Err(USAGE.into()),
         },
+        Some("guide-check") => guide_check::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("lint-map") => match (args.next(), args.next()) {
             (reference, None) => lint_map::run(reference.as_deref().map(Path::new)),

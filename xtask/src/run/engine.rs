@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use super::{Kind, Resource, Result, Runtime};
 
-const LABEL: &str = "org.azure.double.run";
+/// The label that marks an engine resource with the ID of the run that created it.
+pub(crate) const LABEL: &str = "org.azure.double.run";
 /// Starts of a published container, counting the first one.
 const PUBLISH_ATTEMPTS: usize = 3;
 
