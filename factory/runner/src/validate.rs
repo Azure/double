@@ -14,10 +14,15 @@ use std::{
 pub(crate) fn validate(path: &Path) -> Result<String, Vec<String>> {
     let text = fs::read_to_string(path)
         .map_err(|error| vec![format!("cannot read the workflow: {error}")])?;
-    let workflow: Workflow = yaml::parse(&text)
+    validate_text(&text, path.parent().unwrap_or_else(|| Path::new(".")))
+}
+
+/// Checks workflow `text` whose files are found relative to `dir`, returning a summary or
+/// every finding.
+pub(crate) fn validate_text(text: &str, dir: &Path) -> Result<String, Vec<String>> {
+    let workflow: Workflow = yaml::parse(text)
         .and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
         .map_err(|error| vec![format!("invalid workflow: {error}")])?;
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut findings = names(&workflow);
     for step in &workflow.steps {
         let prefix = format!("step `{}`", step.id);

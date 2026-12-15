@@ -2,6 +2,8 @@
 
 The `runner` executable checks a factory workflow definition before any of its steps run, as [Workflow execution](../../docs/design/factory.md#workflow-execution) describes.
 
+If an option is not defined for the selected command, the runner prints that command's usage to standard error and exits with status `2`. Missing or extra arguments also produce this result. These invocations print nothing to standard output and leave run state unchanged.
+
 ## Validate a workflow definition
 
 The `runner` executable checks a workflow definition before any of its steps run. The runner decides each transition from check results, so the definition itself must bound every step and route every way to completion through the required checks ([Workflow execution](../../docs/design/factory.md#workflow-execution)). A definition is a YAML file that names the workflow, lists the inputs its caller supplies, names the checks every completed run passes, and gives the start step and the steps. The [workflow schema](src/schema/workflow.schema.json) describes the format. The [service build fixture](tests/fixtures/service-build.yaml) expresses [Build one service](../../docs/design/workflows/service-build.md) in it.
@@ -29,7 +31,7 @@ $ echo $?
 0
 ```
 
-An invalid definition exits with status `1` and writes every finding to standard error, each prefixed with the file name. A missing or extra argument prints the usage line and exits with status `2`. The validator reports:
+An invalid definition exits with status `1` and writes every finding to standard error, each prefixed with the file name. The validator reports:
 
 - A file that isn't exactly one YAML document, a key that appears twice in the same mapping, an anchor or alias, and a key that isn't a string.
 - A null or empty value, and a number that isn't a whole number in the signed 64-bit range. No field accepts null or a fraction. A float that equals a whole number, such as `2.0`, counts as that number.
@@ -73,3 +75,19 @@ The same test target keeps the [schema](src/schema/workflow.schema.json) and the
 - A path that skips a required check, a workflow with no path to `complete`, and an unreachable step.
 
 The schema test compares numbers as floats, so it checks the spending bound with a value far beyond 2^63; the validator's own test checks 2^63 exactly.
+
+## Keep a run record
+
+The `runner` executable also starts a run of a valid definition and keeps its durable run record ([Recovery and spending](../../docs/design/factory.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` resolves `..` and symbolic links in the path, then refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
+
+```text
+runner start --state STATE --run RUN --workflow FILE [--input NAME=FILE]...
+runner supply --state STATE --run RUN --input NAME=FILE
+runner status --state STATE --run RUN
+```
+
+`start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. `start` checks every input name and reads every input file before it creates the run directory, and each supplied input is copied into the run. If `start` stops after it creates `STATE/runs/RUN/` but before it writes the first record version, running `start` again with the same `RUN` takes that directory over. `supply` keeps a new version of an input when its contents differ and records that version.
+
+The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. Inputs are kept at `runs/RUN/inputs/NAME/VERSION` and are claimed the same way, so a kept input is never replaced. A version number that another writer, or a command that stopped early, already holds with different contents is skipped, so a record can cite version 3 of an input while version 2 holds bytes that no record cites. `status` prints the latest record as JSON.
+
+Run `cargo test --locked -p factory-runner --test run` to check the record.
