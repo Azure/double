@@ -65,6 +65,7 @@ skip = [
     "hashbrown@0.14.5",
     "windows-sys@0.52.0",
     "base64@0.22.1",
+    "syn@2.0.119",
 ]
 # A version requirement of `*` accepts any future release. Path dependencies
 # between unpublished crates have no version and are allowed.

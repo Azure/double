@@ -41,6 +41,12 @@ Version 0.6 of [boon](https://docs.rs/boon), the JSON Schema validator that the 
 |---|---|---|
 | `base64` 0.22.1 | boon 0.6.1 requires `base64` ^0.22. | `base64` 0.23, which `pem` 4 requires through `azure-double-tls` |
 
+Version 9.9 of [zip](https://docs.rs/zip), which the DevOps experiment uses to read VSIX archives, requires one more older version. `zip` requires `zeroize` with its `derive` feature, and the newest `zeroize_derive`, 1.5.0, requires `syn` ^2. No newer release of `zip` or `zeroize_derive` accepts `syn` 3, which the rest of the graph uses.
+
+| Allowed version | Required by | Newer version beside it |
+|---|---|---|
+| `syn` 2.0.119 | `zip` 9.9.0 requires `zeroize` with `derive`, which requires `zeroize_derive` 1.5.0, which requires `syn` ^2. | `syn` 3, which `serde_derive` and the `icu` crates that boon requires through `idna` use |
+
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
 1. Run `cargo tree --locked --duplicates --edges all --target all` to see each duplicated crate and the crates that require each version.
