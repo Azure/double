@@ -38,6 +38,7 @@ test("same_change_both_ways", async (t) => {
     ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
     ["azure-double host name list", {}],
+    ["azure-double service show", {}],
     // The clock ends synchronized with the host again, so no later step reads a set time.
     ["azure-double time show", {}],
     ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],
