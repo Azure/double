@@ -686,6 +686,36 @@ static STYLE_FILES: [File; 1] = [File::new("host.css", b"")];
 /// Every way a declaration can be refused, with the provider name it is offered under, the
 /// declaration, and the refusal `gather` records.
 fn every_refusal() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
+    let mut refusals = refused_names();
+    refusals.extend(refused_declarations());
+    refusals.extend(refused_files());
+    refusals
+}
+
+/// The refusals that come from the name a provider is offered under.
+fn refused_names() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
+    vec![
+        (
+            "Bad Name",
+            other(),
+            ExtensionError::InvalidProvider("Bad Name".into()),
+        ),
+        (
+            "../up",
+            other(),
+            ExtensionError::InvalidProvider("../up".into()),
+        ),
+        ("", other(), ExtensionError::InvalidProvider(String::new())),
+        (
+            "sample",
+            other(),
+            ExtensionError::DuplicateProvider("sample".into()),
+        ),
+    ]
+}
+
+/// The refusals that come from what a provider declares.
+fn refused_declarations() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
     let mut no_title = other();
     no_title.title = "";
     let mut bad_id = other();
@@ -709,6 +739,46 @@ fn every_refusal() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
             module: "access.js",
         },
     ];
+    let mut no_types = other();
+    no_types.resource_views = &[ResourceView {
+        applies_to: AppliesTo::Types(&[]),
+        blades: &[],
+    }];
+    let text = |provider: &str, id: &str, field| ExtensionError::MissingText {
+        provider: provider.into(),
+        id: id.into(),
+        field,
+    };
+    vec![
+        ("notitle", no_title, text("notitle", "notitle", "title")),
+        (
+            "badid",
+            bad_id,
+            ExtensionError::InvalidId {
+                provider: "badid".into(),
+                id: "Not A Word".into(),
+            },
+        ),
+        (
+            "twice",
+            repeated_id,
+            ExtensionError::DuplicateId {
+                provider: "twice".into(),
+                id: "board".into(),
+            },
+        ),
+        (
+            "notypes",
+            no_types,
+            ExtensionError::NoResourceTypes {
+                provider: "notypes".into(),
+            },
+        ),
+    ]
+}
+
+/// The refusals that come from a provider's files and the modules that name them.
+fn refused_files() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
     let mut bad_path = other();
     bad_path.files = &NOT_PLAIN_FILES;
     bad_path.resource_views = &[];
@@ -732,50 +802,7 @@ fn every_refusal() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
         label: "Go",
         module: "host.css",
     });
-    let mut no_types = other();
-    no_types.resource_views = &[ResourceView {
-        applies_to: AppliesTo::Types(&[]),
-        blades: &[],
-    }];
-    let text = |provider: &str, id: &str, field| ExtensionError::MissingText {
-        provider: provider.into(),
-        id: id.into(),
-        field,
-    };
     vec![
-        (
-            "Bad Name",
-            other(),
-            ExtensionError::InvalidProvider("Bad Name".into()),
-        ),
-        (
-            "../up",
-            other(),
-            ExtensionError::InvalidProvider("../up".into()),
-        ),
-        ("", other(), ExtensionError::InvalidProvider(String::new())),
-        (
-            "sample",
-            other(),
-            ExtensionError::DuplicateProvider("sample".into()),
-        ),
-        ("notitle", no_title, text("notitle", "notitle", "title")),
-        (
-            "badid",
-            bad_id,
-            ExtensionError::InvalidId {
-                provider: "badid".into(),
-                id: "Not A Word".into(),
-            },
-        ),
-        (
-            "twice",
-            repeated_id,
-            ExtensionError::DuplicateId {
-                provider: "twice".into(),
-                id: "board".into(),
-            },
-        ),
         (
             "badpath",
             bad_path,
@@ -806,13 +833,6 @@ fn every_refusal() -> Vec<(&'static str, PortalExtension, ExtensionError)> {
             ExtensionError::NotAScript {
                 provider: "style".into(),
                 module: "host.css".into(),
-            },
-        ),
-        (
-            "notypes",
-            no_types,
-            ExtensionError::NoResourceTypes {
-                provider: "notypes".into(),
             },
         ),
     ]
