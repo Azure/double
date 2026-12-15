@@ -650,6 +650,8 @@ fn failed_write_blocks_paid_dispatch() {
         failed.stdout.is_empty(),
         "dispatched without a durable reservation"
     );
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("cannot write the run record"), "{stderr}");
 
     fs::remove_dir(&obstruction).unwrap();
     let status = s.status("r");
@@ -691,6 +693,46 @@ steps:
     limits: { attempts: 1, minutes: 5, spending: 1 }
     after_interruption: { mode: rerun }
 "#;
+
+/// Only files are versions of the record, so a stray directory with a version's name
+/// doesn't stop the run from being read or advanced.
+#[test]
+fn stray_directory_is_not_a_record_version() {
+    let s = Scratch::new("stray");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    fs::create_dir(s.state.join("runs/r/record/99.json")).unwrap();
+    assert_eq!(s.status("r")["run"], "r");
+    assert_eq!(s.next("r")["step"], "write");
+}
+
+/// A symbolic link at the next version's name blocks the write for good, so the command says
+/// it cannot write the record instead of asking for a retry that fails the same way.
+#[cfg(unix)]
+#[test]
+fn symbolic_link_at_the_next_record_version_is_a_write_error() {
+    let s = Scratch::new("version-link");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    let record = s.state.join("runs/r/record");
+    let latest = fs::read_dir(&record).unwrap().count();
+    let blocked = record.join(format!("{}.json", latest + 1));
+    std::os::unix::fs::symlink(record.join("1.json"), &blocked).unwrap();
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+
+    let state = s.state.to_str().unwrap();
+    let out = s.runner(&[
+        "supply",
+        "--state",
+        state,
+        "--run",
+        "r",
+        "--input",
+        "scope=scope.txt",
+    ]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot write the run record"), "{stderr}");
+}
 
 #[test]
 fn reuse_checks_inputs() {
@@ -850,6 +892,45 @@ fn routed_back_command_step_runs_again() {
         .any(|t| t["reused"] == true);
     assert!(!reused, "{}", status["transitions"]);
 }
+
+#[test]
+fn changed_input_keeps_cited_outputs() {
+    let s = Scratch::new("cited");
+    let any_output = SAMPLE.replace(
+        r#"[git, diff, --no-index, --quiet, expected.json, "{output}"]"#,
+        r#"[git, hash-object, "{output}"]"#,
+    );
+    s.start("r", &any_output, "9", &["scope=scope.txt"]);
+    s.next("r");
+    s.submit("r", "write", "first\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["attempt"], 1);
+    s.submit("r", "write", "second\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    let records = s.results("r", "record");
+    assert_eq!(
+        records.len(),
+        2,
+        "the dependent step was reused with a stale input"
+    );
+    let writes = s.results("r", "write");
+    let cited: Vec<&str> = writes
+        .iter()
+        .map(|r| r["output"].as_str().unwrap())
+        .collect();
+    assert_eq!(writes[1]["attempt"], 1);
+    assert_ne!(cited[0], cited[1], "a new result replaced a cited output");
+    assert_eq!(
+        fs::read_to_string(s.state.join(cited[0])).unwrap(),
+        "first\n"
+    );
+    assert_eq!(records[1]["inputs"]["write"], cited[1]);
+}
+
 /// Acceptance failures go to Ellis for triage, which routes a wrong expectation to Sage.
 const TRIAGE: &str = r#"
 name: triage
@@ -1257,6 +1338,65 @@ fn supply_never_replaces_an_input_version_another_writer_kept() {
     let cited = s.status("r")["inputs"]["scope"].as_u64().unwrap();
     let kept = s.state.join(format!("runs/r/inputs/scope/{cited}"));
     assert_eq!(fs::read_to_string(kept).unwrap(), "gadgets\n");
+}
+
+#[test]
+fn submit_never_replaces_an_output_another_writer_kept() {
+    let s = Scratch::new("kept-output");
+    s.start("r", SAMPLE, "9", &["scope=scope.txt"]);
+    s.next("r");
+    // Another `submit` for the same step kept its output and hasn't written its record yet.
+    let other = s.state.join("runs/r/steps/write/1");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other\n").unwrap();
+
+    s.submit("r", "write", "{\"scenarios\": 1}\n", "2");
+
+    assert_eq!(fs::read_to_string(&other).unwrap(), "other\n");
+    let cited = s.results("r", "write")[0]["output"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(cited, "runs/r/steps/write/1");
+    let kept = fs::read_to_string(s.state.join(&cited)).unwrap();
+    assert_eq!(kept, "{\"scenarios\": 1}\n");
+}
+
+/// A result cites a location no earlier result cites, even after a skipped number: the next
+/// result starts after the highest number the step's results cite.
+#[test]
+fn identical_output_after_a_skipped_number_cites_a_new_location() {
+    let s = Scratch::new("skipped");
+    let any_output = SAMPLE.replace(
+        r#"[git, diff, --no-index, --quiet, expected.json, "{output}"]"#,
+        r#"[git, hash-object, "{output}"]"#,
+    );
+    s.start("r", &any_output, "9", &["scope=scope.txt"]);
+    s.next("r");
+    // Another `submit` for the step kept location 1 with other bytes and never recorded it.
+    let other = s.state.join("runs/r/steps/write/1");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other\n").unwrap();
+    s.submit("r", "write", "same\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    s.next("r");
+    s.submit("r", "write", "same\n", "2");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    let cited: Vec<String> = s
+        .results("r", "write")
+        .iter()
+        .map(|r| r["output"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(cited, ["runs/r/steps/write/2", "runs/r/steps/write/3"]);
+    assert_eq!(
+        s.results("r", "record").len(),
+        2,
+        "the dependent step ran again"
+    );
 }
 
 /// Starts run `r` with the state directory given exactly as `state`, from the working tree.
