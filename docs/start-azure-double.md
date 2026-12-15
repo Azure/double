@@ -66,7 +66,7 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 
 ## Serve a listener over HTTPS
 
-Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. The Microsoft Graph .NET client takes a base address from the application ([`GraphServiceClient` constructors at 5.99.0](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93)), but when the application passes none, it calls `https://graph.microsoft.com/v1.0` ([`BaseGraphServiceClient.cs`](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/Generated/BaseGraphServiceClient.cs#L477-L480)). Such an application reaches Azure Double only through a listener serving `graph.microsoft.com` with a certificate for that name. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
+Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
 
 Give a service one of the following options in place of its port option. The [management commands](cli.md#manage-a-running-azure-double) reach the portal only over plain HTTP, so the portal has no origin option.
 
@@ -77,22 +77,21 @@ Give a service one of the following options in place of its port option. The [ma
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
 
-An origin is `https://<host>` or `https://<host>:<port>`. The port defaults to 443. A port of `0` lets the operating system choose a free port; the banner and `--output json` report the chosen port and HTTPS origin. The socket still binds to `127.0.0.1`; use a hosts entry or `curl --resolve` to send another name there. Binding port 443 may require privileges.
+An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, a concrete name under `.localhost`, or `127.0.0.1`, where the listener binds. Azure Double refuses public names even if they resolve locally. It does not look up the name or read or change the hosts file. The port defaults to 443, which may require privileges. Port `0` lets the operating system choose a free port; the banner and `--output json` report that port and the HTTPS origin.
 
-During the TLS handshake, the listener presents the operator's certificate for the requested host, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys for multiple names. Every HTTPS listener presents every supplied certificate and continues to serve only its own service's routes. See the [host certificate checks](design/certificates.md#host-certificates).
+During the TLS handshake, the listener presents the operator's certificate for the requested local DNS name, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys, including an explicit certificate for `localhost`. Every HTTPS listener selects from the same certificates and continues to serve only its own service's routes. See the [host certificate checks](design/certificates.md#host-certificates).
 
-Otherwise, the listener presents a fresh leaf from the installation root for `localhost`, one label below `vault.localhost`, `127.0.0.1`, or `::1`. HTTPS startup creates the root if needed; HTTP-only startup does not. Trust the root for the client process with [`certificate env` or `certificate export`](cli.md#manage-the-installation-root). Azure Double never issues a certificate for other names, including Microsoft names; use a certificate issued by a root that the client trusts for those names.
+Otherwise, the listener presents a fresh leaf from the installation root for `localhost`, one label below `vault.localhost`, and `127.0.0.1`. Other `.localhost` names need an explicit certificate from an issuer the client trusts. HTTPS startup creates the installation root if needed; HTTP-only startup does not. Trust the root for the client process with [`certificate env` or `certificate export`](cli.md#manage-the-installation-root).
 
-The following curl requests validate certificates against the issuing roots without changing the system's trust store. Run them in the same network namespace as Azure Double. On an executable without providers, a successful handshake still gets an HTTP `501` for an unrouted path.
+This curl example validates the certificate with the exported installation root, without changing the system trust store. Run the commands in the same network namespace as Azure Double, and run curl from another shell while `start` is running. A successful handshake still gets HTTP `501` for an unrouted path.
 
 ```console
-$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
-501
-$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+$ azure-double start --key-vault-origin https://contoso.vault.localhost:18444
+$ curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
 501
 ```
 
-An invalid origin, a port and origin for the same listener, an unsupported host without its own certificate, or a host certificate without an HTTPS listener is a usage error (exit `2`). Origins take DNS names or IPv4 addresses, not IPv6 literals. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
+A nonlocal or malformed origin, a port and origin for the same listener, or a local name without a suitable certificate is a usage error (exit `2`). IPv6 origins are not supported by this IPv4 listener. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
 
 ## Register with the Azure CLI
 

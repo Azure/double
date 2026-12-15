@@ -3,6 +3,7 @@
 use std::net::Ipv6Addr;
 
 use rcgen::{CidrSubnet, GeneralSubtree, NameConstraints};
+use rustls::pki_types::ServerName;
 
 /// The DNS name of the authority host.
 const LOCAL_DNS_NAME: &str = "localhost";
@@ -37,6 +38,29 @@ pub(crate) fn covers_dns_name(name: &str) -> bool {
         || name
             .strip_suffix(LOCAL_DNS_NAME)
             .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+/// Whether a concrete DNS name belongs to `localhost` without a DNS lookup.
+#[must_use]
+pub fn is_local_dns_name(name: &str) -> bool {
+    !name.ends_with('.')
+        && matches!(ServerName::try_from(name), Ok(ServerName::DnsName(_)))
+        && covers_dns_name(name)
+}
+
+/// Whether the default listener leaf covers this host, not just its root's constraints.
+#[must_use]
+pub fn authority_leaf_covers(host: &str) -> bool {
+    AUTHORITY_NAMES.iter().any(|name| {
+        name.strip_prefix("*.").map_or_else(
+            || host.eq_ignore_ascii_case(name),
+            |suffix| {
+                host.split_once('.').is_some_and(|(label, rest)| {
+                    !label.is_empty() && rest.eq_ignore_ascii_case(suffix)
+                })
+            },
+        )
+    })
 }
 
 #[cfg(test)]

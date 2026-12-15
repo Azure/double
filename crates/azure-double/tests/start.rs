@@ -400,28 +400,44 @@ fn the_portal_has_no_origin_option() {
     );
 }
 
-/// Azure Double issues certificates only for localhost and the loopback addresses, so an origin
-/// for another name needs the operator's certificate for it.
+/// A certificate never makes an external name eligible to become an advertised endpoint.
+#[cfg(unix)]
 #[test]
-fn an_origin_for_a_name_without_a_certificate_is_refused() {
-    let (status, stdout, stderr) = run_start(&["--graph-origin", "https://graph.microsoft.com"]);
-    assert_eq!(status.code(), Some(2), "{stderr}");
-    assert_eq!(stdout, "");
-    assert_eq!(
-        stderr,
-        "The Microsoft Graph origin https://graph.microsoft.com names a host Azure Double has no \
-         certificate for. Give its certificate with --host-certificate \
-         graph.microsoft.com=<certificate>,<key>, or use localhost or 127.0.0.1. Run \
-         'azure-double start --help' for usage.\n"
-    );
+fn a_non_local_origin_is_refused_before_tls_setup_even_with_a_certificate_option() {
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("non-local-origin");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    for (option, host) in [
+        ("--graph-origin", "graph.microsoft.com"),
+        ("--authority-origin", "login.microsoftonline.com"),
+        ("--resource-manager-origin", "192.0.2.1"),
+        ("--key-vault-origin", "localhost.example.invalid"),
+    ] {
+        let origin = format!("https://{host}:0");
+        let certificate = format!("{host}=missing.pem,missing-key.pem");
+        let (status, stdout, stderr) = run_start_in(
+            &state,
+            &[
+                option,
+                &origin,
+                "--host-certificate",
+                &certificate,
+                "--output",
+                "json",
+            ],
+        );
+        assert_eq!(status.code(), Some(2), "{stderr}");
+        assert_eq!(stdout, "", "nothing is reported ready");
+        assert!(stderr.contains("must use localhost"), "{stderr}");
+        assert!(!state.exists(), "TLS setup must not create state");
+    }
 }
 
 #[test]
 fn a_host_certificate_needs_an_https_listener() {
-    let (status, stdout, stderr) = run_start(&[
-        "--host-certificate",
-        "graph.microsoft.com=graph.pem,graph-key.pem",
-    ]);
+    let (status, stdout, stderr) =
+        run_start(&["--host-certificate", "localhost=local.pem,local-key.pem"]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -429,6 +445,27 @@ fn a_host_certificate_needs_an_https_listener() {
         "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
          option, such as --graph-origin. Run 'azure-double start --help' for usage.\n"
     );
+}
+
+#[test]
+fn a_local_origin_outside_the_default_leaf_needs_an_explicit_certificate() {
+    let (status, stdout, stderr) = run_start(&["--graph-origin", "https://graph.localhost:0"]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("no certificate for"), "{stderr}");
+}
+
+#[test]
+fn a_public_certificate_mapping_is_refused_even_on_a_local_listener() {
+    let (status, stdout, stderr) = run_start(&[
+        "--graph-origin",
+        "https://localhost:0",
+        "--host-certificate",
+        "graph.microsoft.com=missing.pem,missing-key.pem",
+    ]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("must use localhost"), "{stderr}");
 }
 
 /// A host certificate is read when `start` sets up HTTPS, before any listener binds, so a file
@@ -444,7 +481,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     let certificate = state.join("missing.pem");
     let key = state.join("missing-key.pem");
     let files = format!(
-        "graph.microsoft.com={},{}",
+        "graph.localhost={},{}",
         certificate.display(),
         key.display()
     );
@@ -452,7 +489,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
         &state,
         &[
             "--graph-origin",
-            "https://graph.microsoft.com:0",
+            "https://graph.localhost:0",
             "--host-certificate",
             &files,
         ],
@@ -460,7 +497,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
     let expected = format!(
-        "Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot read {}: ",
+        "Azure Double can't serve HTTPS: host certificate for graph.localhost: cannot read {}: ",
         certificate.display()
     );
     assert!(stderr.starts_with(&expected), "{stderr}");

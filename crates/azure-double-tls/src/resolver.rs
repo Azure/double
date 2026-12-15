@@ -13,9 +13,8 @@ use crate::host_certificate::{HostCertificate, HostCertificateError};
 /// Picks the certificate for each TLS handshake from the client's server name indication (SNI).
 ///
 /// An exact match on a named host's name, ignoring case, picks that host's certificate. Every
-/// other handshake, including one for `localhost`, one for an IP address, and one without a
-/// server name, gets the authority leaf. A client that asked for another name then rejects the
-/// authority leaf through its own name check.
+/// other handshake, including one for an IP address or without a server name, gets the authority
+/// leaf. A client whose name isn't covered by that leaf rejects it through its own name check.
 #[derive(Debug)]
 pub struct HostResolver {
     authority: Arc<CertifiedKey>,

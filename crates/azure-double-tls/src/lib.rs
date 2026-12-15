@@ -5,8 +5,8 @@
 //!   operating system's random source.
 //! - [`InstallationRoot::issue_authority_leaf`] issues the server certificate for the authority
 //!   host.
-//! - [`HostCertificate`] loads a certificate an operator supplies for a named host, such as
-//!   `graph.microsoft.com`. Azure Double never creates certificates for those names.
+//! - [`HostCertificate`] loads a certificate an operator supplies. Service startup uses its
+//!   local DNS loader.
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
 //!   [`server_config`] builds the rustls server configuration around it.
 //!
@@ -38,6 +38,7 @@ mod subject_hash;
 mod test_support;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
+pub use local_names::{authority_leaf_covers, is_local_dns_name};
 #[cfg(unix)]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};

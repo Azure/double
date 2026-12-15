@@ -9,7 +9,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double_provider::{Host, Origins, Provider, usage_error};
-use azure_double_tls::{HostCertificate, HostResolver, InstallationRoot, server_config};
+use azure_double_tls::{
+    HostCertificate, HostResolver, InstallationRoot, authority_leaf_covers, is_local_dns_name,
+    server_config,
+};
 use serde_json::{Map, Value, json};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
@@ -113,12 +116,11 @@ Options:
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
 
-An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. The listener
-still listens on 127.0.0.1, so clients must resolve <host> to 127.0.0.1. Its certificate comes
-from the installation root, which certifies localhost, 127.0.0.1, and <vault>.vault.localhost;
-'azure-double certificate --help' shows how clients can trust it. Any other host needs the
-operator's own certificate and key, as PEM files, through --host-certificate. Each HTTPS listener
-presents the certificate for the host name the client asks for.
+An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. The host
+must be localhost, a concrete .localhost subdomain, or 127.0.0.1, where every listener binds.
+The installation root certifies localhost, 127.0.0.1, and <vault>.vault.localhost.
+'azure-double certificate --help' shows how clients can trust it. For a local DNS name,
+--host-certificate supplies an explicit PEM certificate and key. Public names are not accepted.
 ";
 
 const HELP_COMMAND: &str = "azure-double start --help";
@@ -390,7 +392,13 @@ fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     }
     for (service, origin) in SERVICES.iter().zip(&origins) {
         let Some((_, origin)) = origin else { continue };
-        let certified = matches!(origin.host.as_str(), "localhost" | "127.0.0.1")
+        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) {
+            return Err(usage_problem(&format!(
+                "The {} origin {} must use localhost, a .localhost subdomain, or 127.0.0.1.",
+                service.listener, origin.given
+            )));
+        }
+        let certified = authority_leaf_covers(&origin.host)
             || host_certificates
                 .iter()
                 .any(|files| files.name == origin.host);
@@ -402,6 +410,15 @@ fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
                 service.listener, origin.given, origin.host
             )));
         }
+    }
+    if let Some(files) = host_certificates
+        .iter()
+        .find(|files| !is_local_dns_name(&files.name))
+    {
+        return Err(usage_problem(&format!(
+            "--host-certificate name {} must use localhost or a .localhost subdomain.",
+            files.name
+        )));
     }
     let mut listeners = Vec::with_capacity(SERVICES.len());
     let mut chosen_by = Vec::with_capacity(SERVICES.len());
@@ -460,7 +477,7 @@ fn https_acceptor(
     let hosts = host_certificates
         .iter()
         .map(|files| {
-            HostCertificate::load(&files.name, &files.certificate, &files.key)
+            HostCertificate::load_local(&files.name, &files.certificate, &files.key)
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;

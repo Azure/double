@@ -293,8 +293,8 @@ mod tests {
             "https://localhost:18443/"
         );
         assert_eq!(
-            origin(Host::Graph, &https("graph.microsoft.com"), 443),
-            "https://graph.microsoft.com/"
+            origin(Host::Graph, &https("graph.localhost"), 443),
+            "https://graph.localhost/"
         );
         assert_eq!(
             origin(Host::Authority, &https("localhost"), 80),

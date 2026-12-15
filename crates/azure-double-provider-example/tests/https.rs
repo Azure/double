@@ -4,9 +4,8 @@
 //! over plain HTTP.
 //!
 //! The clients are rustls clients that trust only the root a test names: the installation root
-//! that `azure-double certificate export` prints, or an operator's own root, as the acceptance
-//! harness creates for the Microsoft host names. Azure Double never issues certificates for those
-//! names.
+//! that `azure-double certificate export` prints, or an operator's own root for explicit
+//! local DNS certificates.
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -31,8 +30,7 @@ use serde_json::Value;
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
-const LOGIN: &str = "login.microsoftonline.com";
-const GRAPH: &str = "graph.microsoft.com";
+const GRAPH: &str = "graph.localhost";
 
 /// With port 0 in each origin, every listener reports the port it's bound to. A provider sees
 /// the same origins, and each HTTPS listener serves its routes over TLS with the installation
@@ -53,7 +51,7 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
             "--graph-origin",
             "https://127.0.0.1:0",
             "--key-vault-origin",
-            "https://localhost:0",
+            "https://contoso.vault.localhost:0",
             "--output",
             "json",
         ],
@@ -64,7 +62,7 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
     let authority = https_port(&endpoints["authority"], "localhost");
     let graph = https_port(&endpoints["graph"], "127.0.0.1");
-    let key_vault = https_port(&endpoints["keyVault"], "localhost");
+    let key_vault = https_port(&endpoints["keyVault"], "contoso.vault.localhost");
     let trusts_root = client(&[&export_root(&state)]);
 
     let host = format!("localhost:{resource_manager}");
@@ -136,17 +134,13 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     );
 }
 
-/// The sign-in authority listener serves an operator's certificate for
-/// `login.microsoftonline.com` on its own port, chosen by the server name, and still serves the
-/// installation root's leaf for `localhost`. MSAL.NET 4.90.0 keeps the authority's port when it
-/// asks `login.microsoftonline.com` for instance discovery. The Microsoft Graph listener answers
-/// at `graph.microsoft.com`, the address the Microsoft Graph .NET client calls when the
-/// application passes it no base address.
+/// Explicit certificates for local DNS names take precedence by server name. A client reaching
+/// the same listener by IP sends no DNS server name and still sees the installation root's leaf.
 #[test]
 fn https_listeners_serve_operator_certificates_by_server_name() {
     let state = Scratch::new("operator");
     let operator = OperatorAuthority::new();
-    let login = operator.issue_files(&state, LOGIN);
+    let login = operator.issue_files(&state, "localhost");
     let graph_files = operator.issue_files(&state, GRAPH);
     let Some(server) = Server::start_https(
         &state,
@@ -159,7 +153,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
             "--authority-origin",
             "https://localhost:0",
             "--graph-origin",
-            "https://graph.microsoft.com:0",
+            "https://graph.localhost:0",
             "--key-vault-port",
             "0",
             "--host-certificate",
@@ -178,38 +172,38 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     let trusts_operator = client(&[operator.certificate()]);
     let trusts_root = client(&[&export_root(&state)]);
 
-    let host = format!("{LOGIN}:{authority}");
+    let host = format!("localhost:{authority}");
     let (status, head, body) = https_request(
         &trusts_operator,
-        authority,
-        LOGIN,
-        &host,
-        "/example/v1.0/authority/host",
-    )
-    .expect("the authority listener answers for login.microsoftonline.com");
-    assert_eq!(status, 200, "{head}");
-    assert_eq!(body, host.as_bytes());
-
-    let host = format!("localhost:{authority}");
-    let (status, head, _) = https_request(
-        &trusts_root,
         authority,
         "localhost",
         &host,
         "/example/v1.0/authority/host",
     )
-    .expect("the authority listener still answers for localhost");
+    .expect("the authority listener presents the operator's localhost certificate");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(body, host.as_bytes());
+
+    let host = format!("127.0.0.1:{authority}");
+    let (status, head, _) = https_request(
+        &trusts_root,
+        authority,
+        "127.0.0.1",
+        &host,
+        "/example/v1.0/authority/host",
+    )
+    .expect("the authority listener still presents the built-in leaf without a DNS server name");
     assert_eq!(status, 200, "{head}");
     let refused = https_request(
         &trusts_operator,
         authority,
-        "localhost",
+        "127.0.0.1",
         &host,
         "/example/v1.0/authority/host",
     );
     assert!(
         refused.is_err(),
-        "localhost gets the installation root's leaf, not the operator's certificate"
+        "the loopback IP gets the installation root's leaf, not the operator's certificate"
     );
 
     let host = format!("{GRAPH}:{graph}");
@@ -220,7 +214,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
         &host,
         "/example/v1.0/graph/host",
     )
-    .expect("the Microsoft Graph listener answers for graph.microsoft.com");
+    .expect("the Microsoft Graph listener answers for graph.localhost");
     assert_eq!(status, 200, "{head}");
     assert_eq!(body, host.as_bytes());
 }

@@ -135,16 +135,15 @@ Before a command changes the trust store, it prints three lines: `Change:` names
 
 397 days is under the 825-day limit that [Apple platforms set](https://support.apple.com/en-us/103769) for every TLS server certificate, including certificates from roots that a person adds. The leaf's chain holds only the leaf, because the client must already have the root.
 
-The Azure CLI reaches a vault at its name followed by the cloud's Key Vault suffix, so with the suffix `.vault.localhost` the vault `contoso` is `contoso.vault.localhost` ([CLI guide](../cli.md#register-with-the-azure-cli)). The wildcard name covers each such name. A wildcard matches exactly one label ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)), so the leaf doesn't certify `a.contoso.vault.localhost`. The root's `localhost` constraint covers the wildcard, because a DNS name constraint covers every subdomain. rustls-webpki and `openssl verify` both accept the leaf for `contoso.vault.localhost`.
+The Azure CLI reaches a vault at its name followed by the cloud's Key Vault suffix, so with the suffix `.vault.localhost` the vault `contoso` is `contoso.vault.localhost` ([start guide](../start-azure-double.md#register-with-the-azure-cli)). The wildcard name covers each such name. A wildcard matches exactly one label ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)), so the leaf doesn't certify `a.contoso.vault.localhost`. The root's `localhost` constraint covers the wildcard, because a DNS name constraint covers every subdomain. rustls-webpki and `openssl verify` both accept the leaf for `contoso.vault.localhost`.
 
 ## Host certificates
 
-Some applications call a Microsoft host name, such as `graph.microsoft.com`, because their code gives the client no other address, as the [CLI guide](../cli.md#serve-a-listener-over-https) describes for Microsoft Graph. Azure Double never creates a certificate for a name outside the root's constraints. An operator supplies the certificate and key, and `HostCertificate::load` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) checks them. The checks run in the following order, and the first failure returns its error.
+For a service listener, an operator can supply a certificate and key for `localhost` or a concrete `.localhost` name. The startup plan refuses nonlocal names without resolving them. `HostCertificate::load_local` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) also checks the name before loading files. The checks run in the following order, and the first failure returns its error.
 
 | Check | Error |
 |---|---|
-| The name is a DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NotADnsName` |
-| The root's constraints don't cover the name. Only the installation root certifies those names, and today it issues only the authority leaf. | `LocalName` |
+| The name is `localhost` or a concrete `.localhost` DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NonLocalName` |
 | The certificate file can be read and holds valid PEM. | `Unreadable` |
 | The certificate file holds at least one certificate. | `NoCertificate` |
 | The key file can be read and holds valid PEM. | `Unreadable` |
@@ -167,7 +166,7 @@ flowchart TD
     B -->|"No, or no SNI"| D["Authority leaf"]
 ```
 
-A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf. The client then rejects it, because the leaf doesn't certify that name.
+A handshake for `localhost` gets the explicit certificate if configured; otherwise it gets the authority leaf. A handshake for an IP address or without a server name gets the authority leaf. If no explicit certificate matches and the authority leaf does not cover the name, the client's normal name validation rejects it.
 
 `server_config` builds the rustls server configuration around the resolver. It uses the ring cryptography provider, the TLS 1.2 and 1.3 protocol versions that rustls enables by default, and no client certificates. The caller sets the ALPN protocols.
 
@@ -181,7 +180,7 @@ rustls's default provider is [aws-lc-rs](https://github.com/aws/aws-lc-rs). It a
 
 ## HTTPS listeners
 
-`azure-double start` serves HTTPS on each listener that the operator gives an `https://` origin ([CLI guide](../cli.md#serve-a-listener-over-https)). Every other listener serves plain HTTP. Only when at least one listener has an origin does the command load or create the root. It then issues one authority leaf, loads each `--host-certificate`, and builds one resolver and one server configuration, which every HTTPS listener shares. Every HTTPS listener therefore presents every host certificate, and a listener serves its own service's routes whatever name the client sent.
+`azure-double start` serves HTTPS on each listener that the operator gives a [local HTTPS origin](../start-azure-double.md#serve-a-listener-over-https). Every other listener serves plain HTTP. The startup plan validates origins before touching TLS state or binding. Only when at least one listener has an origin does the command load or create the root. It issues one authority leaf, loads each `--host-certificate`, and builds one resolver and one server configuration, which every HTTPS listener shares. A listener serves only its own service's routes.
 
 The configuration offers only `http/1.1` through *application-layer protocol negotiation* (ALPN), because the server speaks only HTTP/1.1. Each accepted connection has 10 seconds to complete its handshake. A handshake that fails or stalls closes only its own connection. After the handshake, the connection is served the same way as a plain HTTP connection.
 
@@ -195,7 +194,7 @@ Each HTTPS listener still binds `127.0.0.1`, and its reported endpoint is its or
 
 The [CLI guide](../cli.md#test-the-cli) describes the tests of the certificate commands, including the container-only trust-store tests.
 
-[`tests/https.rs`](../../crates/azure-double-provider-example/tests/https.rs) runs `azure-double start` with HTTPS origins and connects with rustls clients. One client trusts only the root that `azure-double certificate export` writes. It checks that the reported endpoints name the bound ports, that a provider sees the same endpoints, and that each HTTPS listener serves its own service, including at two names under `vault.localhost`. It also checks that the portal stays on plain HTTP and that an HTTPS listener doesn't answer plain HTTP. Another client trusts only a test root that issued host certificates for `login.microsoftonline.com` and `graph.microsoft.com`. It checks that the authority listener presents the certificate for `login.microsoftonline.com` on its own port and still presents the authority leaf for `localhost`, and that the Microsoft Graph listener answers at `graph.microsoft.com`.
+[`tests/https.rs`](../../crates/azure-double-provider-example/tests/https.rs) runs `azure-double start` with local HTTPS origins and connects with rustls clients. It checks the reported bound ports, the origins given to providers, the authority leaf at a loopback IP and at names below `vault.localhost`, and that the portal stays on plain HTTP. It also checks that explicit certificates for `localhost` and `graph.localhost` take precedence for those DNS names. [`tests/start.rs`](../../crates/azure-double/tests/start.rs) checks that nonlocal origins are rejected before creating TLS state, even with a certificate option.
 
 Two tests check the name constraints in real verifiers. They sign a certificate for `graph.microsoft.com` with the root's key, bypassing the crate's own checks, and confirm that the verifier rejects it:
 
