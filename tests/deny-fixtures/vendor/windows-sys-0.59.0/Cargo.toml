@@ -1,0 +1,6 @@
+[package]
+name = "windows-sys"
+version = "0.59.0"
+description = "Stands in for the older crates.io release that shuttle 0.9 requires"
+edition = "2024"
+license = "MIT"
