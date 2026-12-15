@@ -9,7 +9,7 @@ mod run {
 }
 mod validate;
 
-use run::machine::Run;
+use run::machine::{Run, Stop};
 use std::{
     env, fmt,
     io::{self, Write},
@@ -17,11 +17,18 @@ use std::{
     process::ExitCode,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arity {
+    Required,
+    Optional,
+    Repeated,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FlagSpec {
     name: &'static str,
     value: &'static str,
-    optional_repeated: bool,
+    arity: Arity,
 }
 
 impl FlagSpec {
@@ -29,7 +36,7 @@ impl FlagSpec {
         Self {
             name,
             value,
-            optional_repeated: false,
+            arity: Arity::Required,
         }
     }
 }
@@ -38,6 +45,12 @@ const STATE: FlagSpec = FlagSpec::required("--state", "<dir>");
 const RUN: FlagSpec = FlagSpec::required("--run", "<id>");
 const WORKFLOW: FlagSpec = FlagSpec::required("--workflow", "<file>");
 const INPUT: FlagSpec = FlagSpec::required("--input", "<name>=<file>");
+const WORKDIR: FlagSpec = FlagSpec {
+    arity: Arity::Optional,
+    ..FlagSpec::required("--workdir", "<dir>")
+};
+const STEP: FlagSpec = FlagSpec::required("--step", "<step>");
+const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
 
 #[derive(Debug)]
 struct Command {
@@ -58,12 +71,23 @@ const COMMANDS: &[Command] = &[
             STATE,
             RUN,
             WORKFLOW,
+            WORKDIR,
             FlagSpec {
-                optional_repeated: true,
+                arity: Arity::Repeated,
                 ..INPUT
             },
         ],
         execute: start,
+    },
+    Command {
+        name: "next",
+        options: &[STATE, RUN],
+        execute: next,
+    },
+    Command {
+        name: "submit",
+        options: &[STATE, RUN, STEP, OUTPUT],
+        execute: submit,
     },
     Command {
         name: "supply",
@@ -81,11 +105,11 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "runner {}", self.name)?;
         for option in self.options {
-            let FlagSpec { name, value, .. } = option;
-            if option.optional_repeated {
-                write!(f, " [{name} {value}]...")?;
-            } else {
-                write!(f, " {name} {value}")?;
+            let FlagSpec { name, value, arity } = option;
+            match arity {
+                Arity::Required => write!(f, " {name} {value}")?,
+                Arity::Optional => write!(f, " [{name} {value}]")?,
+                Arity::Repeated => write!(f, " [{name} {value}]...")?,
             }
         }
         Ok(())
@@ -129,12 +153,34 @@ fn start(flags: &Flags<'_>) -> Result<String, String> {
     let state = Path::new(flags.one(STATE));
     let id = flags.one(RUN);
     let workflow = Path::new(flags.one(WORKFLOW));
+    let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
-    let run = Run::start(state, id, workflow, &inputs)?;
+    let run = Run::start(state, id, workflow, workdir, &inputs)?;
     Ok(format!(
         "run `{id}` started at step `{}`",
         run.record.current
     ))
+}
+
+fn next(flags: &Flags<'_>) -> Result<String, String> {
+    let id = flags.one(RUN);
+    Ok(match Run::open(Path::new(flags.one(STATE)), id)?.next()? {
+        Stop::Dispatch(order) => order.to_string(),
+        Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
+        Stop::Complete => format!("run `{id}` is complete"),
+    })
+}
+
+fn submit(flags: &Flags<'_>) -> Result<String, String> {
+    let step = flags.one(STEP);
+    let output = Path::new(flags.one(OUTPUT));
+    let passed = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?.submit(step, output)?;
+    let verdict = if passed {
+        "passed its check"
+    } else {
+        "failed its check"
+    };
+    Ok(format!("step `{step}` {verdict}"))
 }
 
 fn supply(flags: &Flags<'_>) -> Result<String, String> {
@@ -161,7 +207,8 @@ impl<'a> Flags<'a> {
                 return None;
             };
             let option = options.iter().find(|option| option.name == name)?;
-            if !option.optional_repeated && pairs.iter().any(|(name, _)| *name == option.name) {
+            if option.arity != Arity::Repeated && pairs.iter().any(|(name, _)| *name == option.name)
+            {
                 return None;
             }
             pairs.push((option.name, value.as_str()));
@@ -169,13 +216,18 @@ impl<'a> Flags<'a> {
         options
             .iter()
             .all(|option| {
-                option.optional_repeated || pairs.iter().any(|(name, _)| *name == option.name)
+                option.arity != Arity::Required
+                    || pairs.iter().any(|(name, _)| *name == option.name)
             })
             .then_some(Self(pairs))
     }
 
     fn one(&self, option: FlagSpec) -> &str {
-        self.all(option).next().expect("parsed required option")
+        self.optional(option).expect("parsed required option")
+    }
+
+    fn optional(&self, option: FlagSpec) -> Option<&str> {
+        self.all(option).next()
     }
 
     fn all(&self, option: FlagSpec) -> impl Iterator<Item = &str> {
