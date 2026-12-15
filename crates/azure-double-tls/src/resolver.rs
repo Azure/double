@@ -16,11 +16,10 @@ use crate::host_name::{host_matches, preferred_for};
 /// A resolver presents a named host's certificate only for a server name it serves: any name a
 /// certificate covers, for a resolver from [`HostResolver::new`], or the names given to
 /// [`HostResolver::for_names`]. For such a name, an exact match on a named host's name, ignoring
-/// case, picks that host's certificate. Otherwise a wildcard host such as `*.vault.azure.net`
-/// picks its certificate for a name one label under it. Every other handshake, including one for
-/// `localhost`, one for an IP address, one without a server name, and one for a name the resolver
-/// doesn't serve, gets the authority leaf. A client that asked for another name then rejects the
-/// authority leaf through its own name check.
+/// case, picks that host's certificate, including an explicit `localhost` certificate. Otherwise
+/// a wildcard host such as `*.vault.azure.net` picks its certificate for a name one label under
+/// it. Every other handshake, including one for an IP address or without a server name, gets the
+/// authority leaf. The client checks that the leaf certifies the name it asked for.
 #[derive(Debug)]
 pub struct HostResolver {
     authority: Arc<CertifiedKey>,

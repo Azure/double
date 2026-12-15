@@ -299,6 +299,54 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     assert_eq!(body, host.as_bytes());
 }
 
+#[test]
+fn a_localhost_certificate_overrides_sni_but_not_the_ip_fallback() {
+    let state = Scratch::new("localhost-certificate");
+    let operator = OperatorAuthority::new();
+    let certificate = operator.issue_files(&state, "localhost");
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-origin",
+            "https://localhost:0",
+            "--key-vault-port",
+            "0",
+            "--host-certificate",
+            &certificate,
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let port = https_port(&server.ready["endpoints"]["graph"], "localhost");
+    let trusts_operator = client(&[operator.certificate()]);
+    let trusts_installation = client(&[&export_root(&state)]);
+    let path = "/example/v1.0/graph/host";
+
+    for (name, trusted, untrusted) in [
+        ("localhost", &trusts_operator, &trusts_installation),
+        ("127.0.0.1", &trusts_installation, &trusts_operator),
+    ] {
+        let host = format!("{name}:{port}");
+        let (status, head, body) = https_request(trusted, port, name, &host, path)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(status, 200, "{head}");
+        assert_eq!(body, host.as_bytes());
+        assert!(
+            https_request(untrusted, port, name, &host, path).is_err(),
+            "{name} must not serve a certificate from the other root"
+        );
+    }
+}
+
 /// A client that connects and never sends a `ClientHello` doesn't hold up another client, and the
 /// server closes its connection once the 10-second handshake limit passes. The checks use read
 /// timeouts: the connection is still open 9 seconds after it was made, and closed by 16 seconds.

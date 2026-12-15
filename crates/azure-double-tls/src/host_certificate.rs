@@ -38,10 +38,10 @@ impl HostCertificate {
     /// # Errors
     ///
     /// Returns the [`HostCertificateError`] for the first check that fails, in this order: the name
-    /// is a DNS name outside the installation root's constraints, the certificate file loads and
-    /// holds a certificate, the key file loads and holds a private key, the key is a supported RSA,
-    /// ECDSA, or Ed25519 key, the first certificate parses, the key matches the certificate, and the
-    /// certificate's subject alternative names cover the name.
+    /// is `localhost` or a DNS name outside the installation root's constraints, the certificate
+    /// file loads and holds a certificate, the key file loads and holds a private key, the key is
+    /// a supported RSA, ECDSA, or Ed25519 key, the first certificate parses, the key matches the
+    /// certificate, and the certificate's subject alternative names cover the name.
     pub fn load(name: &str, certificate: &Path, key: &Path) -> Result<Self, HostCertificateError> {
         let given = name;
         // A wildcard name is `*.` and a DNS name, and covers each name one label under it.
@@ -65,7 +65,7 @@ impl HostCertificate {
             dns.as_ref().to_owned()
         };
         let server_name = ServerName::DnsName(dns);
-        if covers_dns_name(&name) {
+        if name != "localhost" && covers_dns_name(&name) {
             return Err(HostCertificateError::LocalName {
                 name: given.to_owned(),
             });
@@ -223,10 +223,14 @@ mod tests {
     }
 
     #[test]
-    fn refuses_names_the_root_covers() {
+    fn refuses_other_names_the_root_covers() {
         let directory = ScratchDirectory::new("host-local");
         let authority = OperatorAuthority::new();
-        for name in ["localhost", "login.localhost", "localhost."] {
+        for name in [
+            "login.localhost",
+            "example.vault.localhost",
+            "login.localhost.",
+        ] {
             let issued = authority.issue(&[name.trim_end_matches('.')]);
             let refused = load(&directory, name, &issued.certificate, &issued.key);
             assert!(

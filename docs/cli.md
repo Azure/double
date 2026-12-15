@@ -447,6 +447,8 @@ In each TLS handshake, the client names the host it wants, through *server name 
 
 Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Each HTTPS listener presents an operator's certificate only for the hosts of its own services. The sign-in authority also has the host `login.microsoftonline.com`, whatever its origin, so with a certificate for that name, the authority's listener completes a handshake for it on the authority's own port. A client that reaches a listener through another listener's host gets the installation root's certificate instead, and rejects it if it checks the name. A listener with one service serves that service's routes, whatever name the client connects with, such as `localhost`, a name under `vault.localhost`, or an IP address. A listener that several services share chooses the service by name, as [Share a port among HTTPS services](#share-a-port-among-https-services) describes.
 
+To use a development CA that the browser and backend already trust, set an HTTPS origin with `localhost` and pass `--host-certificate localhost=localhost.pem,localhost-key.pem`. Supply the server certificate for `localhost` and its matching private key, not the CA's signing key. The override applies when a client sends `localhost` as the TLS server name to that listener. Without the override, or when a client connects by IP without a server name, the listener still presents the installation root's certificate. Names under `.localhost` remain reserved for the installation root.
+
 In this run, the root user starts Azure Double in a Linux container. `login.pem` and `graph.pem` are certificates for `login.microsoftonline.com` and `graph.microsoft.com` that the test run's own root, `run-root.pem`, issued, and `login-key.pem` and `graph-key.pem` hold their keys:
 
 ```console
@@ -520,7 +522,7 @@ Azure Double can't serve HTTPS: host certificate for graph.microsoft.com: cannot
 
 Azure Double's own services, such as an emulator that reads the sign-in authority's signing keys to check a token, call HTTPS servers with no trust setting of their own. Every service trusts the same things, and nothing else, not even the system trust store:
 
-- The installation root, which issues the certificates for `localhost` that the listeners present, as [Manage the installation root](#manage-the-installation-root) describes.
+- The installation root, described in [Manage the installation root](#manage-the-installation-root).
 - Each certificate given with `--host-certificate`, for the names it lists. A server that presents exactly that certificate is trusted, whoever issued it, such as a test issuer outside Azure Double that presents the same certificate at `localhost`.
 - Each root in a file given with `--trust-root`. Every service trusts any server certificate that root issued, on any port, including servers outside Azure Double. The option is repeatable, and a file can hold more than one root.
 

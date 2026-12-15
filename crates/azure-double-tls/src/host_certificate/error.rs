@@ -15,8 +15,7 @@ pub enum HostCertificateError {
         /// The name as given.
         name: String,
     },
-    /// The installation root's constraints cover the name, and only the installation root certifies
-    /// those names.
+    /// The name is under `localhost` and reserved for the installation root.
     LocalName {
         /// The name as given.
         name: String,
@@ -93,7 +92,7 @@ impl fmt::Display for HostCertificateError {
             }
             Self::LocalName { name } => write!(
                 f,
-                "host certificate for {name}: only the installation root certifies local names"
+                "host certificate for {name}: names under localhost are reserved for the installation root"
             ),
             Self::Unreadable { name, path, source } => write!(
                 f,
