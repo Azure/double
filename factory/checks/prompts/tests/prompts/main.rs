@@ -25,13 +25,17 @@ mod digest;
 mod docs;
 mod early;
 mod external;
+mod forms;
 mod late;
 mod owned;
+mod pack;
 mod proof;
 mod providers;
 mod stand_in;
 mod support;
 mod usecase;
+mod version;
+mod version_walk;
 mod walk;
 
 use std::{env, panic, process::ExitCode};
@@ -264,6 +268,34 @@ const TESTS: &[(&str, fn())] = &[
         usecase::scenarios_cover_every_use_case_item,
     ),
     (
+        "every_credential_form_is_locked_or_unsupported",
+        forms::every_credential_form_is_locked_or_unsupported,
+    ),
+    (
+        "credential_bearing_scenario_names_its_form",
+        forms::credential_bearing_scenario_names_its_form,
+    ),
+    (
+        "credential_form_cites_its_client_source",
+        forms::credential_form_cites_its_client_source,
+    ),
+    (
+        "in_flight_runs_keep_their_credential_contract",
+        forms::in_flight_runs_keep_their_credential_contract,
+    ),
+    (
+        "scenarios_pass_the_pack_validator",
+        pack::scenarios_pass_the_pack_validator,
+    ),
+    (
+        "locked_required_case_without_client_fails",
+        pack::locked_required_case_without_client_fails,
+    ),
+    (
+        "in_flight_runs_keep_their_pack_contract",
+        pack::in_flight_runs_keep_their_pack_contract,
+    ),
+    (
         "other_service_operation_is_recorded_as_provided",
         external::other_service_operation_is_recorded_as_provided,
     ),
@@ -386,6 +418,54 @@ const TESTS: &[(&str, fn())] = &[
     (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
+    ),
+    (
+        "version_update_workflow_is_valid",
+        version::version_update_workflow_is_valid,
+    ),
+    (
+        "every_version_step_fixture_passes",
+        version::every_version_step_fixture_passes,
+    ),
+    (
+        "comparison_matches_the_versions_given",
+        version::comparison_matches_the_versions_given,
+    ),
+    (
+        "comparison_cites_both_sides",
+        version::comparison_cites_both_sides,
+    ),
+    (
+        "behavior_change_needs_a_resolution",
+        version::behavior_change_needs_a_resolution,
+    ),
+    (
+        "candidate_keeps_every_required_scenario",
+        version::candidate_keeps_every_required_scenario,
+    ),
+    (
+        "candidate_run_uses_the_candidate_client",
+        version::candidate_run_uses_the_candidate_client,
+    ),
+    (
+        "resolution_reports_the_candidate_or_a_gap",
+        version::resolution_reports_the_candidate_or_a_gap,
+    ),
+    (
+        "coverage_keeps_prior_results",
+        version::coverage_keeps_prior_results,
+    ),
+    (
+        "unchanged_candidate_records_support",
+        version_walk::unchanged_candidate_records_support,
+    ),
+    (
+        "failed_candidate_resolves_through_the_service_build",
+        version_walk::failed_candidate_resolves_through_the_service_build,
+    ),
+    (
+        "resolution_gap_blocks_the_update",
+        version_walk::resolution_gap_blocks_the_update,
     ),
 ];
 

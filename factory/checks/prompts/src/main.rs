@@ -1,4 +1,5 @@
-//! `prompts` checks the evidence a service-build step returns against that step's contract.
+//! `prompts` checks the evidence a service-build or version-update step returns against that
+//! step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]...` checks one step's output. It validates the output against the schema
@@ -8,7 +9,7 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 4` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 5` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -18,6 +19,11 @@
 //!   change. A path is a repository-relative file, or a directory followed by `/**`. Contract 4
 //!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
 //!   discover-behavior to list each client's documentation pages in `documentation`.
+//!
+//!   From contract 5, discover-behavior records each credential form the pinned clients send in
+//!   `credential_forms`, and the scenarios send each form or list it as unsupported. From
+//!   contract 5 the scenarios also pass the pack validator acceptance runs. A run that started
+//!   under contract 4 or earlier is not asked for either.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON.
@@ -38,6 +44,7 @@ mod coverage;
 mod digest;
 mod docs;
 mod external;
+mod forms;
 mod late;
 mod markdown;
 mod proof;
@@ -49,6 +56,7 @@ mod schema;
 mod scope;
 mod sources;
 mod usecase;
+mod version;
 mod workflow;
 
 use registry::Registry;
@@ -84,7 +92,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 4;
+const CURRENT: u8 = 5;
 
 /// What the command line asks for.
 enum Mode {
@@ -191,6 +199,27 @@ pub(crate) fn read_json(path: &Path) -> Result<Result<Value, String>, String> {
     Ok(serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
 }
 
+/// Reads each named input; an input that isn't JSON becomes a defect. The use case is text.
+fn read_inputs(
+    inputs: &[(String, PathBuf)],
+    defects: &mut Vec<Defect>,
+) -> Result<Vec<(String, Value)>, String> {
+    let mut read = Vec::new();
+    for (name, path) in inputs {
+        if name == "use-case" {
+            let text = fs::read_to_string(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            read.push((name.clone(), Value::String(text)));
+            continue;
+        }
+        match read_json(path)? {
+            Ok(value) => read.push((name.clone(), value)),
+            Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
+        }
+    }
+    Ok(read)
+}
+
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
 fn check_step(
     workflow: &Path,
@@ -207,19 +236,7 @@ fn check_step(
         Ok(value) => value,
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
     };
-    let mut read = Vec::new();
-    for (name, path) in inputs {
-        if name == "use-case" {
-            let text = fs::read_to_string(path)
-                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-            read.push((name.clone(), Value::String(text)));
-            continue;
-        }
-        match read_json(path)? {
-            Ok(value) => read.push((name.clone(), value)),
-            Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
-        }
-    }
+    let read = read_inputs(inputs, &mut defects)?;
     defects.extend(schema::validate(&schema, &output, contract)?);
     let current = contract >= 2;
     let input = |name: &str| {
@@ -238,6 +255,9 @@ fn check_step(
             let registry = Registry::load(workflow)?;
             let scope = input("select-scope");
             defects.extend(scope::discover(&output, scope, &conditions, &registry));
+            if contract >= 5 {
+                defects.extend(forms::discovered(&output, scope, &registry));
+            }
         }
         "write-and-validate-scenarios" => {
             defects.extend(scenarios::check(
@@ -245,6 +265,10 @@ fn check_step(
                 input("references"),
                 input("discover-behavior"),
             ));
+            if contract >= 5 {
+                defects.extend(scenarios::pack(&output));
+                defects.extend(forms::covered(&output, input("discover-behavior")));
+            }
             if let Some(scope) = input("select-scope") {
                 if current {
                     defects.extend(coverage::check(
@@ -281,6 +305,9 @@ fn check_step(
             ));
         }
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
+        step if version::STEPS.contains(&step) => {
+            defects.extend(version::check(step, &output, workflow, contract, &input)?);
+        }
         "write-service-docs" => {
             let registry = Registry::load(workflow)?;
             defects.extend(docs::check(&registry, &output, workflow, input));

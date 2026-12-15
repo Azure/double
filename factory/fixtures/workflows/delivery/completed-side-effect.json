@@ -1,0 +1,19 @@
+{
+  "description": "The runner stops after the publish commit lands. Its check finds the commit, so the step completes without a second commit.",
+  "budget": 10,
+  "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
+  "actions": [
+    {"run": {"argv": ["git", "init", "--quiet"]}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1, "reserved": 2}}},
+    {"submit": {"step": "plan", "output": "workdir/plan.json", "spent": 2, "passed": true}},
+    {"next": {"dispatch": {"step": "write", "attempt": 1, "reserved": 3}}},
+    {"submit": {"step": "write", "output": "files/change-plain.json", "spent": 3, "passed": true}},
+    {"interrupt": "publish"},
+    {"run": {"argv": ["git", "rev-list", "--count", "HEAD"], "stdout": "1"}},
+    {"next": "complete"},
+    {"run": {"argv": ["git", "rev-list", "--count", "HEAD"], "stdout": "1"}},
+    {"budget": {"spent": 6, "reserved": 0}}
+  ],
+  "transitions": ["plan -> write", "write -> publish", "publish -> complete"],
+  "repairs": []
+}

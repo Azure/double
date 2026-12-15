@@ -1,0 +1,20 @@
+{
+  "description": "The runner stops during publish, and its check cannot read the repository. The run waits for diagnosis and does not publish again.",
+  "budget": 10,
+  "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
+  "actions": [
+    {"run": {"argv": ["git", "init", "--quiet"]}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1, "reserved": 2}}},
+    {"submit": {"step": "plan", "output": "workdir/plan.json", "spent": 2, "passed": true}},
+    {"next": {"dispatch": {"step": "write", "attempt": 1, "reserved": 3}}},
+    {"submit": {"step": "write", "output": "files/change-plain.json", "spent": 3, "passed": true}},
+    {"interrupt": "publish"},
+    {"run": {"argv": ["git", "config", "core.repositoryformatversion", "99"]}},
+    {"next": {"blocked": {"cause": "unknown-outcome", "step": "publish", "role": "Noor"}}},
+    {"run": {"argv": ["git", "config", "--file", ".git/config", "core.repositoryformatversion", "0"]}},
+    {"budget": {"spent": 6, "reserved": 0}},
+    {"run": {"argv": ["git", "rev-list", "--count", "HEAD"], "stdout": "1"}}
+  ],
+  "transitions": ["plan -> write", "write -> publish"],
+  "repairs": []
+}

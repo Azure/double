@@ -1,0 +1,240 @@
+//! The version-update workflow under the real runner, with stand-ins for agents, the child
+//! service build, and acceptance.
+use crate::{
+    stand_in,
+    support::{Tree, checked},
+    version::{RESOLVED_COMMIT, WORKFLOW, changed, fixture, tree},
+    walk::install_runner,
+};
+use serde_json::{Map, Value, json};
+use std::{
+    env, fs,
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+};
+
+/// The steps the dispatch program answers: the agents and the child service build.
+const DISPATCHED: &[&str] = &[
+    "compare-versions",
+    "prepare-candidate",
+    "resolve-difference",
+    "record-coverage",
+];
+
+/// The suite a service build that resolved the difference wrote for the candidate client.
+const RESOLVED_SUITE: &str =
+    "tests/acceptance/resource-groups/azure-mgmt-resource-23.3.0/resolved/suite.toml";
+
+/// The image that service build packaged.
+const RESOLVED_IMAGE: &str =
+    "sha256:2b7e9c4a1d6f3e8b0c5a9d2f7e4b1c8a6d3f0e9b2c5a8d1f4e7b0c3a6d9f2e5b";
+
+/// A run of the version-update workflow in a private tree.
+struct Walk {
+    tree: Tree,
+    script: PathBuf,
+    inputs: Vec<String>,
+}
+
+impl Walk {
+    /// Agents answer with each step's fixture unless `answers` lists other outputs for it.
+    fn new(test: &str, answers: &[(&str, Vec<Value>)]) -> Self {
+        let tree = tree(test);
+        install_runner(&tree.root.join("bin"));
+        stand_in::install_acceptance(&tree.root.join("bin"));
+        let mut script = Map::new();
+        for step in DISPATCHED {
+            let given = answers.iter().find(|(name, _)| name == step);
+            let outputs = given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
+            script.insert((*step).to_owned(), Value::Array(outputs));
+        }
+        let script = tree.write("answers", &Value::Object(script));
+        let mut inputs = Vec::new();
+        for (name, text) in [
+            ("service", "Azure Resource Manager resource groups\n"),
+            ("target-base", "main\n"),
+        ] {
+            let path = tree.root.join("files").join(format!("{name}.txt"));
+            fs::write(&path, text).unwrap();
+            inputs.push(format!("{name}={}", path.display()));
+        }
+        for name in ["candidate", "tested", "references"] {
+            let path = tree.write(&format!("given-{name}"), &fixture(name));
+            inputs.push(format!("{name}={}", path.display()));
+        }
+        Self {
+            tree,
+            script,
+            inputs,
+        }
+    }
+
+    /// Scripts the acceptance stand-in for `suite`: it exits with `exit` and reports `report`.
+    fn suite(&self, suite: &str, exit: u8, report: &Value) {
+        let path = self.tree.work().join(suite);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "# The required scenarios for azure-mgmt-resource 23.3.0.\n",
+        )
+        .unwrap();
+        let script = json!({ "exit": exit, "report": report });
+        fs::write(
+            path.with_extension("toml.stand-in.json"),
+            script.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn run(&self, run: &str) -> Output {
+        let state = self.tree.root.join("state");
+        let mut command = Command::new("runner");
+        command
+            .env("PATH", self.tree.path())
+            .env("HOME", &self.tree.root)
+            .env("USERPROFILE", &self.tree.root)
+            .current_dir(self.tree.work())
+            .stdin(Stdio::null())
+            .arg("run")
+            .arg("--state")
+            .arg(&state)
+            .args(["--run", run, "--workflow", WORKFLOW, "--budget", "1000"])
+            .arg("--workdir")
+            .arg(self.tree.work());
+        for input in &self.inputs {
+            command.args(["--input", input]);
+        }
+        command
+            .arg("--")
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
+            .arg(&self.script);
+        command.output().unwrap()
+    }
+
+    /// The work orders the dispatch stand-in received, in order.
+    fn orders(&self) -> Vec<Value> {
+        fs::read_to_string(self.script.with_extension("json.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn steps(&self) -> Vec<String> {
+        self.orders()
+            .iter()
+            .map(|order| order["step"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+/// A candidate with no behavior change runs its required scenarios with the released 23.3.0
+/// client against the packaged product and records support beside the tested version.
+pub(crate) fn unchanged_candidate_records_support() {
+    let walk = Walk::new("version-walk-same", &[]);
+    let prepared = fixture("prepare-candidate");
+    let suite = prepared["package"]["suite"].as_str().unwrap();
+    walk.suite(suite, 0, &fixture("exercise-candidate"));
+    let out = checked(&walk.run("rg-v1"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-v1` is complete"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        walk.steps(),
+        ["compare-versions", "prepare-candidate", "record-coverage"]
+    );
+    let record = &walk.orders()[2];
+    let prompt = fs::read_to_string(record["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{input:"), "unexpanded input in {record}");
+    let inputs = record["inputs"].as_object().unwrap();
+    let report: Value =
+        serde_json::from_slice(&fs::read(inputs["exercise-candidate"].as_str().unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(report["product"], prepared["package"]["image"]);
+    assert_eq!(
+        report["clients"][0]["versions"]["azure-mgmt-resource"],
+        "23.3.0"
+    );
+}
+
+/// A candidate run that fails returns to the comparison, which finds the behavior change and
+/// calls the service build for the candidate versions; the rebuilt product then passes and the
+/// coverage records the resolved commit.
+pub(crate) fn failed_candidate_resolves_through_the_service_build() {
+    let failing = fixture("prepare-candidate");
+    let mut rebuilt = failing.clone();
+    rebuilt["commit"] = json!(RESOLVED_COMMIT);
+    rebuilt["package"]["image"] = json!(RESOLVED_IMAGE);
+    rebuilt["package"]["suite"] = json!(RESOLVED_SUITE);
+    let mut record = fixture("record-coverage");
+    record["commit"] = json!(RESOLVED_COMMIT);
+    record["matrix"][1]["commit"] = json!(RESOLVED_COMMIT);
+    let answers = [
+        (
+            "compare-versions",
+            vec![fixture("compare-versions"), changed()],
+        ),
+        ("prepare-candidate", vec![failing.clone(), rebuilt.clone()]),
+        ("record-coverage", vec![record]),
+    ];
+    let walk = Walk::new("version-walk-resolve", &answers);
+    let mut rejected = fixture("exercise-candidate");
+    rejected["scenarios"][4]["outcome"] = json!("failed");
+    rejected["scenarios"][4]["detail"] =
+        json!("begin_delete(...).result() didn't reach a terminal state");
+    rejected["passed"] = json!(4);
+    rejected["failed"] = json!(1);
+    rejected["accepted"] = json!(false);
+    rejected["reasons"] = json!(["required scenario rg-delete failed"]);
+    walk.suite(failing["package"]["suite"].as_str().unwrap(), 1, &rejected);
+    walk.suite(RESOLVED_SUITE, 0, &fixture("exercise-candidate"));
+    let out = checked(&walk.run("rg-v2"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        walk.steps(),
+        [
+            "compare-versions",
+            "prepare-candidate",
+            "compare-versions",
+            "resolve-difference",
+            "prepare-candidate",
+            "record-coverage",
+        ]
+    );
+    let resolve = &walk.orders()[3];
+    assert_eq!(resolve["workflow"], "service-build");
+    let inputs = resolve["inputs"].as_object().unwrap();
+    for name in ["service", "compare-versions", "target-base", "references"] {
+        assert!(inputs.contains_key(name), "{name} missing from {resolve}");
+    }
+    let record = &walk.orders()[5];
+    let report = record["inputs"]["exercise-candidate"].as_str().unwrap();
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["product"], rebuilt["package"]["image"]);
+    assert_eq!(report["accepted"], true);
+}
+
+/// A service build that returns a gap instead of a tested change stops the update before any
+/// coverage is recorded.
+pub(crate) fn resolution_gap_blocks_the_update() {
+    let mut gap = fixture("resolve-difference");
+    gap["gap"] = json!(true);
+    gap["passed"] = json!(4);
+    gap["gaps"] = json!([
+        "No recorded Azure session shows ResourceGroups_Delete's 202 at api-version 2024-11-01, and no reference run is authorized, so the changed expectation can't be validated."
+    ]);
+    let answers = [
+        ("compare-versions", vec![changed()]),
+        ("resolve-difference", vec![gap]),
+    ];
+    let walk = Walk::new("version-walk-gap", &answers);
+    let out = checked(&walk.run("rg-v3"));
+    assert_eq!(out.code, Some(3), "{}", out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], "resolve-difference");
+    assert_eq!(walk.steps(), ["compare-versions", "resolve-difference"]);
+}
