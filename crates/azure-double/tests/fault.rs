@@ -457,13 +457,19 @@ impl Server {
             .unwrap_or_else(|| panic!("an endpoint for {host}: {}", self.endpoints))
     }
 
+    /// Reads the advertised HTTP port; the raw client still connects to IPv4 loopback.
     fn port(&self, host: &str) -> u16 {
         let endpoint = self.endpoint(host);
+        let prefix = if host == "portal" {
+            "http://127.0.0.1:"
+        } else {
+            "http://localhost:"
+        };
         endpoint
-            .strip_prefix("http://127.0.0.1:")
+            .strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix('/'))
             .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{endpoint} is http://127.0.0.1:<port>/"))
+            .unwrap_or_else(|| panic!("{host} advertised {endpoint}; expected {prefix}<port>/"))
     }
 
     /// Sends a request to the listener of `host`.
