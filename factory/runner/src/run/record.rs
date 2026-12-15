@@ -27,6 +27,85 @@ pub(crate) struct Record {
     pub(crate) results: Vec<StepResult>,
     pub(crate) transitions: Vec<Transition>,
     pub(crate) repairs: Vec<Repair>,
+    /// The commands that started the run and each that resumed it, in order.
+    #[serde(default)]
+    pub(crate) invocations: Vec<Invocation>,
+    /// What people did after the run ended, in order. Entries are only ever added.
+    #[serde(default)]
+    pub(crate) actions: Vec<Followup>,
+}
+
+/// A runner command that started, resumed, or changed the run, with every argument as it was
+/// given.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Invocation {
+    pub(crate) command: Vec<String>,
+    /// When the runner received the command, in RFC 3339 UTC form to the second. Absent in
+    /// records written before the runner kept the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) at: Option<String>,
+    /// What a command other than `start` or `run` changed in the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) changed: Option<Change>,
+}
+
+/// A change made to a run from outside it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Change {
+    /// `supply`: the input's latest version before and after. `from` is absent for an input
+    /// that had no version, and equals `to` when the file matched the latest version.
+    Input {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<u32>,
+        to: u32,
+    },
+    /// `authorize`: the authorized spending before and after.
+    Budget { from: u64, to: u64 },
+    /// `settle`: the attempt a stopped runner left pending, and what it was charged.
+    Settled {
+        step: String,
+        attempt: u32,
+        spent: u64,
+    },
+    /// `submit`: the dispatched attempt it ended, and the spending it reported.
+    Submitted {
+        step: String,
+        attempt: u32,
+        spent: u64,
+    },
+    /// `act`: the number of the action it added, counting from 1.
+    Acted { action: usize },
+}
+
+/// Something done after the run ended, such as a recovery or a service-specific addition.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Followup {
+    pub(crate) by: String,
+    pub(crate) action: String,
+    pub(crate) reason: String,
+    /// The full ID of the commit the action produced in the run's working directory.
+    pub(crate) commit: String,
+    /// The state the run had ended in when the action was recorded.
+    pub(crate) after: Ending,
+}
+
+/// The state a run ended in, as a reviewer reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Ending {
+    Completed,
+    /// A step's check failed with no way forward, or the step used all its attempts.
+    Failed,
+    StoppedOverBudget,
+    /// Waiting for an input, a result whose outcome is unknown, or a required check.
+    Blocked,
+    /// The runner stopped before the run completed or was blocked, with work pending.
+    Interrupted,
+    /// The run was started or paused and has no work pending, so it continues when the runner
+    /// is run again.
+    NotFinished,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

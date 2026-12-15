@@ -1,5 +1,7 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
+mod changes;
+mod evidence;
 mod interruption;
 mod process;
 mod work;
@@ -50,6 +52,8 @@ pub(crate) struct Start<'a> {
     pub(crate) workdir: &'a Path,
     /// Each named input and the file that supplies it.
     pub(crate) inputs: &'a [(String, PathBuf)],
+    /// The whole command line that starts the run, as the runner received it.
+    pub(crate) command: &'a [String],
 }
 
 /// A loaded run: the store, the record's version, and the workflow it was started with.
@@ -61,6 +65,8 @@ pub(crate) struct Run {
     workflow: Workflow,
     /// The step this process stops before, for `runner run --stop-before`. Not recorded.
     stop_before: Option<String>,
+    /// Whether the record holds a resuming command that no saved version has yet.
+    resumed_unsaved: bool,
 }
 
 impl Run {
@@ -74,6 +80,7 @@ impl Run {
             record,
             workflow,
             stop_before: None,
+            resumed_unsaved: false,
         })
     }
 
@@ -96,8 +103,9 @@ impl Run {
         }
     }
 
-    /// Starts a run from a valid workflow. The state directory must be outside every Git
-    /// working tree, so the run never writes into the repository.
+    /// Starts a run from a valid workflow, recording the start command as the command that
+    /// started it. The state directory must be outside every Git working tree, so the run never
+    /// writes into the repository.
     pub(crate) fn start(options: &Start<'_>) -> Result<Self, String> {
         let Start {
             state,
@@ -106,6 +114,7 @@ impl Run {
             budget,
             workdir,
             inputs,
+            command,
         } = *options;
         let text = fs::read_to_string(definition)
             .map_err(|error| format!("cannot read the workflow: {error}"))?;
@@ -149,9 +158,12 @@ impl Run {
                 results: Vec::new(),
                 transitions: Vec::new(),
                 repairs: Vec::new(),
+                invocations: vec![evidence::invocation(command.to_vec(), None)?],
+                actions: Vec::new(),
             },
             workflow,
             stop_before: None,
+            resumed_unsaved: false,
         };
         for (name, bytes) in supplied {
             run.retain_input(name, &bytes)?;
@@ -163,6 +175,7 @@ impl Run {
     fn save(&mut self) -> Result<(), String> {
         self.store.save(self.version + 1, &self.record)?;
         self.version += 1;
+        self.resumed_unsaved = false;
         Ok(())
     }
 
@@ -536,61 +549,6 @@ impl Run {
             .filter(|check| !passed.contains(check))
             .map(|check| format!("`{check}`"))
             .collect()
-    }
-
-    /// Supplies or changes a workflow input. A change restarts the walk from the start step, so
-    /// results whose inputs still match are reused and only dependent steps run again.
-    pub(crate) fn supply(&mut self, name: &str, file: &Path) -> Result<bool, String> {
-        if let Some(pending) = &self.record.pending {
-            return Err(format!(
-                "step `{}` is awaiting its result; {} before changing inputs",
-                pending.step,
-                if self.step(&pending.step)?.kind == Some(Kind::Command) {
-                    "run `next` to settle it"
-                } else {
-                    "submit it, or end it with `runner settle` if no process will"
-                }
-            ));
-        }
-        let bytes = read_input(&self.workflow, name, file)?;
-        if !self.retain_input(name, &bytes)? {
-            return Ok(false);
-        }
-        self.record.current = self.workflow.start.clone();
-        self.record.status = Status::Running;
-        self.record.blocked = None;
-        self.save()?;
-        Ok(true)
-    }
-
-    /// Retains a new version of an input when its contents differ from the latest version.
-    fn retain_input(&mut self, name: &str, bytes: &[u8]) -> Result<bool, String> {
-        let latest = self.record.inputs.get(name).copied();
-        if let Some(version) = latest {
-            let cited = format!("runs/{}/inputs/{name}/{version}", self.record.run);
-            if fs::read(self.store.path(&cited)).is_ok_and(|retained| retained == bytes) {
-                return Ok(false);
-            }
-        }
-        let first = latest.map_or(1, |version| version + 1);
-        let version = self.store.retain_input(name, first, bytes)?;
-        self.record.inputs.insert(name.to_owned(), version);
-        Ok(true)
-    }
-
-    /// Adds spending authorization and lifts a block that was waiting for it.
-    pub(crate) fn authorize(&mut self, amount: u64) -> Result<(), String> {
-        self.record.budget.authorize(amount)?;
-        if self
-            .record
-            .blocked
-            .as_ref()
-            .is_some_and(|block| block.cause == Cause::Spending)
-        {
-            self.record.blocked = None;
-            self.record.status = Status::Running;
-        }
-        self.save()
     }
 }
 

@@ -10,7 +10,9 @@
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+mod evidence;
 mod interruption;
+mod older_records;
 mod pinned;
 mod run;
 mod stand_in;
@@ -73,6 +75,62 @@ const TESTS: &[(&str, fn())] = &[
     (
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
         pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
+    ),
+    (
+        "summary_lists_commands_state_and_actions",
+        evidence::summary_lists_commands_state_and_actions,
+    ),
+    (
+        "summary_names_each_terminal_state",
+        evidence::summary_names_each_terminal_state,
+    ),
+    (
+        "summary_hides_forwarded_arguments",
+        evidence::summary_hides_forwarded_arguments,
+    ),
+    (
+        "summary_names_a_run_that_has_not_finished",
+        evidence::summary_names_a_run_that_has_not_finished,
+    ),
+    (
+        "summary_separates_a_blocked_pass_from_a_failure",
+        evidence::summary_separates_a_blocked_pass_from_a_failure,
+    ),
+    (
+        "test_git_ignores_host_configuration",
+        evidence::test_git_ignores_host_configuration,
+    ),
+    (
+        "action_needs_a_commit_from_the_workdir",
+        evidence::action_needs_a_commit_from_the_workdir,
+    ),
+    (
+        "supply_and_authorize_are_recorded",
+        evidence::supply_and_authorize_are_recorded,
+    ),
+    (
+        "next_submit_and_act_are_recorded",
+        evidence::next_submit_and_act_are_recorded,
+    ),
+    (
+        "next_that_fails_is_not_recorded",
+        evidence::next_that_fails_is_not_recorded,
+    ),
+    (
+        "supply_refused_for_the_clock_leaves_nothing_behind",
+        evidence::supply_refused_for_the_clock_leaves_nothing_behind,
+    ),
+    (
+        "malformed_clock_is_refused",
+        evidence::malformed_clock_is_refused,
+    ),
+    (
+        "commands_recorded_without_a_time_still_read",
+        older_records::commands_recorded_without_a_time_still_read,
+    ),
+    (
+        "the_first_command_of_an_older_record_is_not_a_start",
+        older_records::the_first_command_of_an_older_record_is_not_a_start,
     ),
 ];
 

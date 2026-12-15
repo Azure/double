@@ -1,7 +1,7 @@
 //! Agent and child-workflow work: its work order and prompt, and how the dispatched work ends.
 use super::{Recovered, Run};
 use crate::{
-    run::record::Pending,
+    run::record::{Change, Pending},
     schema::workflow::{Kind, Step},
 };
 use serde_json::{Value, json};
@@ -87,10 +87,24 @@ impl Run {
         }
     }
 
-    /// Records an agent's output for its dispatched step and checks it.
-    pub(crate) fn submit(&mut self, id: &str, output: &Path, spent: u64) -> Result<bool, String> {
-        self.dispatched(id)?;
+    /// Records an agent's output for its dispatched step and checks it. `command` is recorded
+    /// with the attempt it ends and the spending it reports, in the same save as the result.
+    pub(crate) fn submit(
+        &mut self,
+        id: &str,
+        output: &Path,
+        spent: u64,
+        command: Vec<String>,
+    ) -> Result<bool, String> {
+        let pending = self.dispatched(id)?;
         let bytes = fs::read(output).map_err(|error| format!("cannot read the output: {error}"))?;
+        let changed = Change::Submitted {
+            step: pending.step,
+            attempt: pending.attempt,
+            spent,
+        };
+        let submitted = super::evidence::invocation(command, Some(changed))?;
+        self.record.invocations.push(submitted);
         self.complete(id, Some(&bytes), Some(spent), None)
     }
 
