@@ -82,10 +82,11 @@ The schema test compares numbers as floats, so it checks the spending bound with
 The `runner` executable also runs a valid definition and keeps its durable run record ([Recovery and spending](../../docs/design/factory.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` resolves `..` and symbolic links in the path, then refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
 
 ```text
-runner start --state STATE --run RUN --workflow FILE [--workdir DIR] [--input NAME=FILE]...
+runner start --state STATE --run RUN --workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...
 runner next --state STATE --run RUN
-runner submit --state STATE --run RUN --step STEP --output FILE
+runner submit --state STATE --run RUN --step STEP --output FILE --spent UNITS
 runner supply --state STATE --run RUN --input NAME=FILE
+runner authorize --state STATE --run RUN --amount UNITS
 runner status --state STATE --run RUN
 ```
 
@@ -94,15 +95,15 @@ runner status --state STATE --run RUN
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
 - A `command` step runs its program, and its standard output becomes the step's output.
-- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, and time limit in `minutes`. Running `next` again before the result arrives prints the same order and starts no other attempt.
+- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, reserved spending, and time limit in `minutes`. Running `next` again before the result arrives prints the same order and reserves nothing more.
 - A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
 - A complete run prints ``run `RUN` is complete``.
 
-`submit` records the output of a dispatched step. The runner then runs the step's validation command with the retained output on standard input. In command arguments, `{output}` becomes the retained output's path and `{input:NAME}` the path of the step's input `NAME`. Exit status 0 takes the `success` transition, or the first branch whose `when` pointer is `true` in the output. Any other status takes the `failure` transition. Nothing in the output itself, such as `"status": "success"`, advances a step.
+`submit` records the output of a dispatched step and what it spent. The runner then runs the step's validation command with the retained output on standard input. In command arguments, `{output}` becomes the retained output's path and `{input:NAME}` the path of the step's input `NAME`. Exit status 0 takes the `success` transition, or the first branch whose `when` pointer is `true` in the output. Any other status takes the `failure` transition. Nothing in the output itself, such as `"status": "success"`, advances a step.
 
 A step's `minutes` limit bounds each program the runner starts for the step: its command and its validation command. A program runs until it exits and its standard output closes, so a background process that keeps that output open is part of it. The runner stops a program that is still running at the limit, and the step takes its `failure` transition. On Unix each program starts in its own process group, and stopping it stops every process in the group.
 
-To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
+A failed check adds a repair task with the attempt's inputs, the expected result, the validator's actual exit status and output or the time limit it ran past, the retained output, and the responsible role. The role is the agent of the step that the failure transition leads to, otherwise the failing step's agent, otherwise Noor for diagnosis. To send a wrong test expectation to scenario review instead of to the implementer, route the failure to an evaluator step that branches on its checked output, as in this excerpt:
 
 ```yaml
   - id: triage
@@ -123,13 +124,16 @@ A run blocks for one of these causes:
 | `missing-input` | A workflow input wasn't supplied. A step's output can't be missing, because `start` refuses a definition in which a step reads it before that step passes. | `supply` the input. |
 | `attempts` | The step used its attempt limit on the same inputs. | A corrected input after diagnosis by Noor. |
 | `failure-transition` | A failed check's transition is `blocked`. | A corrected input. When a program of the step couldn't start, the block names the start error, and a new run whose step programs start. |
-| `unknown-outcome` | A `{ mode: verify, ... }` command step was running when its process stopped. | Diagnosis by Noor of whether the interrupted action took effect. |
+| `unknown-outcome` | An interrupted step's verification command exited with a status other than 0 or 1, or ran past the step's time limit. | A corrected input after diagnosis by Noor. |
 | `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |
+| `spending` | The step's authorized spending is more than the remaining budget. | `authorize`. Only this cause carries a `decision` for the operator. |
 
-A blocked run consumes no attempts while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. A change lifts a block, and the blocked step runs again with the latest version of each input.
+A blocked run consumes no attempts or spending while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt or charge, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result.
 
-When `next` finds a command step that was running when its process stopped, it runs the step again as the same attempt when its mode is `{ mode: rerun }`. A step in `{ mode: verify, command: [...] }` mode changes something outside the run, so running it again could repeat that change; `next` blocks it with `unknown-outcome` for diagnosis instead, and doesn't run its action again.
+`next` reserves a step's authorized spending before it dispatches or runs the step. `submit` replaces the reservation with what the agent reports, and a command step is charged its whole reservation. `authorize` adds to the authorized total; recorded spending and outstanding reservations stay as they are.
 
-The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. A failed write stops the command before any dispatch, so no work starts without its recorded attempt. Inputs are kept at `runs/RUN/inputs/NAME/VERSION` and outputs at `runs/RUN/steps/STEP/ATTEMPT`, which is the path a coverage matrix cites as evidence ([specification packs](../schemas/README.md#add-evidence)). Inputs are claimed the same way, so a kept input is never replaced. A version number that another writer, or a command that stopped early, already holds with different contents is skipped, so a record can cite version 3 of an input while version 2 holds bytes that no record cites. `status` prints the latest record as JSON.
+When `next` finds a command step that was running when its process stopped, it counts the reservation as spent. With `{ mode: rerun }`, it starts another attempt. With `{ mode: verify, command: [...] }`, it runs the command: status 0 means the action took effect and the command's output is checked as the step's output, status 1 means it didn't and the step runs again, and any other status, or running past the step's time limit, blocks the step for diagnosis.
+
+The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. A failed write stops the command before any dispatch, so no paid work starts without its recorded reservation. Inputs are kept at `runs/RUN/inputs/NAME/VERSION` and outputs at `runs/RUN/steps/STEP/ATTEMPT`, which is the path a coverage matrix cites as evidence ([specification packs](../schemas/README.md#add-evidence)). Inputs are claimed the same way, so a kept input is never replaced. A version number that another writer, or a command that stopped early, already holds with different contents is skipped, so a record can cite version 3 of an input while version 2 holds bytes that no record cites. `status` prints the latest record as JSON.
 
 The runner doesn't dispatch agents through Conductor or expand prompts; it prints the work order for the agent host, which applies the time limit to agent work. Run `cargo test --locked -p factory-runner --test run` to check the record and transitions.

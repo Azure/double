@@ -1,4 +1,5 @@
 //! The durable run record. Each change writes a new numbered version; none is rewritten.
+use super::spending::{Budget, Decision};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -19,10 +20,12 @@ pub(crate) struct Record {
     pub(crate) current: String,
     /// Each workflow input's latest retained version.
     pub(crate) inputs: BTreeMap<String, u32>,
+    pub(crate) budget: Budget,
     pub(crate) pending: Option<Pending>,
     pub(crate) blocked: Option<Block>,
     pub(crate) results: Vec<StepResult>,
     pub(crate) transitions: Vec<Transition>,
+    pub(crate) repairs: Vec<Repair>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +42,7 @@ pub(crate) struct Pending {
     pub(crate) step: String,
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
+    pub(crate) reserved: u64,
 }
 
 /// One checked attempt. `inputs` maps each input to the retained file the attempt read.
@@ -47,10 +51,11 @@ pub(crate) struct StepResult {
     pub(crate) step: String,
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
-    pub(crate) output: String,
+    pub(crate) output: Option<String>,
     pub(crate) validation: Vec<String>,
     pub(crate) passed: bool,
     pub(crate) next: String,
+    pub(crate) spent: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +63,7 @@ pub(crate) struct Transition {
     pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) passed: bool,
+    pub(crate) reused: bool,
 }
 
 /// Why the run can't take its next step, and what lets the same run continue.
@@ -67,16 +73,30 @@ pub(crate) struct Block {
     pub(crate) cause: Cause,
     pub(crate) resume_when: String,
     pub(crate) role: Option<String>,
+    pub(crate) decision: Option<Decision>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Cause {
     MissingInput,
+    Spending,
     Attempts,
     UnknownOutcome,
     FailureTransition,
     MissingChecks,
+}
+
+/// Work for the role that can fix a failed check.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Repair {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    pub(crate) inputs: BTreeMap<String, String>,
+    pub(crate) expected: String,
+    pub(crate) actual: String,
+    pub(crate) artifacts: Vec<String>,
+    pub(crate) role: String,
 }
 
 /// One run's directory, `runs/<run-id>` under the state directory.
