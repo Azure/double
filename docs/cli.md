@@ -282,6 +282,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | Azure Key Vault, which stores secrets, keys, and certificates. A client reaches each vault at its own host name, as [Register with the Azure CLI](#register-with-the-azure-cli) describes | 7404 | `--key-vault-port <port>` |
+| Azure DevOps | The [experimental project metadata lifecycle](azure-devops.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
@@ -320,13 +321,13 @@ $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --
 
 | Field | Value |
 |---|---|
-| `service` | `portal`, `resourceManager`, `authority`, `graph`, `keyVault`, or `managedIdentity` |
+| `service` | `portal`, `resourceManager`, `authority`, `graph`, `keyVault`, `devOps`, or `managedIdentity` |
 | `scheme` | `http` or `https` |
 | `host` | The host name that clients use. For a plain-HTTP listener, it's the first address that the listener binds, in the form a URL writes it, such as `127.0.0.1`, `[::1]`, or the managed identity listener's `169.254.169.254`; `127.0.0.1` stands for `0.0.0.0`, and `[::1]` for `::`. For an HTTPS listener, it's the origin's host, which can be a wildcard such as `*.vault.azure.net` |
 | `port` | The port that the listener accepts connections on, the same for each of its addresses |
 | `bind` | The addresses that the listener binds, such as `127.0.0.1` and `::1` |
 
-Services that [share a port](#share-a-port-among-https-services) each have their own entry, with the same port. The [managed identity listener](#run-the-managed-identity-listener) adds an entry last, and a `managedIdentity` object, when it runs.
+Services that [share a port](#share-a-port-among-https-services) each have their own entry, with the same port. The optional [DevOps listener](azure-devops.md) adds `devOps` entries only when selected. The [managed identity listener](#run-the-managed-identity-listener) adds an entry last, and a `managedIdentity` object, when it runs.
 
 The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the options that move that listener to standard error, and exits with status `1`. When services share the port, the error names each of them and each option that sets the port. In this run, another `azure-double start` already uses the default ports:
 

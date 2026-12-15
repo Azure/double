@@ -50,7 +50,7 @@ struct Service {
 }
 
 /// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 5] = [
+const SERVICES: [Service; 6] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -90,6 +90,14 @@ const SERVICES: [Service; 5] = [
         option: "--key-vault-port",
         origin: Some("--key-vault-origin"),
         port: 7404,
+    },
+    Service {
+        host: Host::DevOps,
+        label: "Azure DevOps",
+        listener: "Azure DevOps",
+        option: "--devops-port",
+        origin: Some("--devops-origin"),
+        port: 7405,
     },
 ];
 
@@ -387,12 +395,12 @@ fn warn_beyond_loopback(binds: &[IpAddr]) -> io::Result<()> {
 
 /// Where clients reach each service, in [`SERVICES`] order, given the sockets each listener in the
 /// plan is bound to.
-fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Reach> {
+fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Option<Reach>> {
     plan.origins
         .iter()
         .zip(&plan.listener_of)
-        .map(|(origin, &listener)| {
-            let sockets = &bound[listener];
+        .map(|(origin, listener)| {
+            let sockets = &bound[(*listener)?];
             let first = sockets.first();
             let (scheme, host) = match origin {
                 Some(origin) => ("https", origin.host.clone()),
@@ -404,12 +412,12 @@ fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Reach> {
                     ),
                 ),
             };
-            Reach {
+            Some(Reach {
                 scheme,
                 host,
                 port: first.map_or(0, SocketAddr::port),
                 bind: sockets.iter().map(SocketAddr::ip).collect(),
-            }
+            })
         })
         .collect()
 }
