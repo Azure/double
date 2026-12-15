@@ -13,6 +13,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | [Get started](getting-started.md) | Install Azure Double, start it over HTTP and HTTPS, seed a tenant, register it with the Azure CLI, and inspect it. `cargo xtask guide-check` runs every command on the page |
 | [CLI guide](cli.md) | The `azure-double` command: [install it](cli.md#install-the-cli) from a release with one command, build it, show help, the banner, and the version, the `directory` and `certificate` command groups, the `start` and `portal start` commands, HTTPS listeners, the management commands, usage errors, and exit status |
 | [Providers](providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
+| [Microsoft Entra ID authority](entra-authority.md) | HTTPS sign-in, application tokens, shared tenant inputs, browser selectors, signing keys, and released-client tests |
 | [Manage Azure Double](management.md) | The management API and the commands it generates: how a person, a script, or an agent reads and changes tenants, fault rules, and the service time and reads the request log, how a provider declares its operations, and who may call them |
 | [Management reference](management-reference.md) | Every management command with its HTTP request, options, and output, generated from the declarations |
 | [Microsoft Graph](graph.md) | Directory reads, membership actions, local token validation, released-client coverage and unresolved cases |

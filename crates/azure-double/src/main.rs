@@ -6,6 +6,7 @@ use std::sync::Arc;
 use azure_double::Faults;
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Directory, Management};
+use azure_double_entra::Entra;
 use azure_double_provider::Provider;
 
 mod graph;
@@ -21,6 +22,7 @@ fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
     let faults = Faults::with_service_clock(clock.clone(), Randomness::new());
     vec![
+        Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
         Box::new(Management::new(Arc::clone(&directory))),
         Box::new(graph::Graph::with_clock(directory, clock.clone())),
         Box::new(faults),

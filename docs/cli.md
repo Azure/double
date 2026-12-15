@@ -209,7 +209,7 @@ For process-scoped provider trust, `--trust-root <file>` adds PEM roots for this
 
 ### Serve a listener over HTTPS
 
-See [Serve listeners over HTTPS](start-azure-double.md#serve-listeners-over-https) for local origins and process-scoped CA setup.
+See [Serve listeners over HTTPS](start-azure-double.md#serve-a-listener-over-https) for local origins and process-scoped CA setup.
 
 ### What Azure Double trusts
 

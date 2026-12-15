@@ -12,6 +12,7 @@ publish.workspace = true
 arc-swap = "1.9.5"
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
+azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }
@@ -32,6 +33,8 @@ tokio-rustls = { version = "0.26.4", default-features = false }
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "process", "std"] }
 
 [dev-dependencies]
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 
 [features]
