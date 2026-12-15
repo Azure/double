@@ -32,4 +32,5 @@ The time of an event is the [service time](../../management.md#service-time) at 
 ## Differences from Azure
 
 - The Activity Log shows the writes that this instance answered, not those of a subscription in Azure.
+- An event's `status` is `Succeeded` for any answer below 400 and `Failed` for any other. A write that a provider answers with `202 Accepted` reads `Succeeded` as soon as the answer is recorded, because the monitor doesn't follow a long-running operation to its result. Azure shows a start event and later a result event for such a write: the [Activity Log schema](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log-schema) says the Administrative category records both the start and the final success or failure of a write, delete, or action that starts processing.
 - Azure takes minutes to show an event. An event here is listed as soon as the answer is recorded.
