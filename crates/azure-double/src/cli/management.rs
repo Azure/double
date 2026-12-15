@@ -186,6 +186,22 @@ fn run(operation: &Operation, args: &[OsString]) -> io::Result<ExitCode> {
             None => path.push_str(segment),
         }
     }
+    let query: Vec<String> = operation
+        .input
+        .iter()
+        .filter(|field| operation.in_query(field.name))
+        .filter_map(|field| {
+            invocation
+                .values
+                .iter()
+                .find(|(given, _)| given.name == field.name)
+                .map(|(_, value)| format!("{}={}", encode(field.name), encode(value)))
+        })
+        .collect();
+    if !query.is_empty() {
+        path.push('?');
+        path.push_str(&query.join("&"));
+    }
     let body = operation.changes_state().then(|| {
         let fields: Map<String, Value> = invocation
             .values

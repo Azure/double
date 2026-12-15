@@ -71,6 +71,71 @@ fn each_listener_serves_the_routes_on_its_host() {
     assert_eq!(status, 200, "{head}");
 }
 
+/// The request log names the provider route that answered a request by the route's ID, and a
+/// path served only with other methods as unrouted.
+#[test]
+fn the_request_log_names_the_route_that_answered() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let portal = port_of(&endpoints["portal"]);
+    let resource_manager = port_of(&endpoints["resourceManager"]);
+
+    let (status, head, _) = request(resource_manager, "GET", "/example/v1.0/origins");
+    assert_eq!(status, 200, "{head}");
+    let (status, head, _) = request(resource_manager, "DELETE", "/example/v1.0/origins");
+    assert_eq!(status, 405, "{head}");
+    let (status, head, _) = request(portal, "GET", "/example/v1.0/echo/hi?api-version=1&word=x");
+    assert_eq!(status, 200, "{head}");
+
+    let (status, head, body) = request(portal, "GET", "/api/management/requests");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    let summary: Vec<(String, String, String, u64)> = entries
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter(|entry| {
+            entry["path"]
+                .as_str()
+                .is_some_and(|path| path.starts_with("/example/"))
+        })
+        .map(|entry| {
+            (
+                entry["host"].as_str().expect("a host").to_owned(),
+                entry["query"].as_str().expect("a query").to_owned(),
+                entry["answeredBy"].as_str().expect("answeredBy").to_owned(),
+                entry["status"].as_u64().expect("a status"),
+            )
+        })
+        .collect();
+    let expected = [
+        ("resourceManager", "", "route:origins", 200),
+        ("resourceManager", "", "unrouted", 405),
+        (
+            "portal",
+            "api-version=1&word=REDACTED",
+            "route:echo-word",
+            200,
+        ),
+    ]
+    .map(|(host, query, by, status)| (host.to_owned(), query.to_owned(), by.to_owned(), status));
+    assert_eq!(summary, expected);
+}
+
 /// The Key Vault provider receives the original `Host` header for the advertised service
 /// address and the literal loopback address.
 #[test]

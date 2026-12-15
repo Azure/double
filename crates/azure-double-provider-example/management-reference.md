@@ -4,11 +4,11 @@
 
 Each operation below is one HTTP request to a running Azure Double's portal listener, at
 `http://127.0.0.1:7400` unless `azure-double start` printed another address, and one command that
-sends the same request. A request that changes state sends its fields as a JSON body with
-`Content-Type: application/json`. To change something that already exists, it sends the `etag` it
-last read in the `If-Match` header. A command takes each field as an option, prints text by
-default, and prints the API's JSON with `--output json`. `docs/management.md` explains how to use
-them.
+sends the same request. A request that reads sends its fields in the path and the query string. A
+request that changes state sends them as a JSON body with `Content-Type: application/json`. To
+change something that already exists, it sends the `etag` it last read in the `If-Match` header. A
+command takes each field as an option, prints text by default, and prints the API's JSON with
+`--output json`. `docs/management.md` explains how to use them.
 
 | Command | Request | Changes state |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ them.
 | `azure-double example item set` | `PUT /api/management/example/items/{name}` | yes |
 | `azure-double example item import` | `POST /api/management/example/items` | yes |
 | `azure-double example item delete` | `DELETE /api/management/example/items/{name}` | yes |
+| `azure-double request list` | `GET /api/management/requests` | no |
 
 ## `azure-double example item list`
 
@@ -26,7 +27,7 @@ List the example items.
 - Changes state: no
 - Input: none
 
-Returns a JSON array of objects with these fields, each with its `etag`:
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -81,7 +82,7 @@ Create several example items at once from a JSON file.
 | --- | --- | --- | --- | --- | --- |
 | `--items <file>` | `items` | body | object | yes | The items to create, as a JSON object that maps each name to its value, such as {"alpha": "blue"}. |
 
-Returns a JSON array of objects with these fields, each with its `etag`:
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -100,3 +101,30 @@ Delete an example item at the version you read.
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 
 Returns nothing (`204 No Content`).
+
+## `azure-double request list`
+
+List the requests the listeners answered, oldest first, with what answered each.
+
+- Request: `GET /api/management/requests`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. |
+| `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
+| `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
+| `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `time` | string | When the request arrived, in UTC to the millisecond. |
+| `host` | string | The listener the request arrived on, named as azure-double start names its endpoint. |
+| `method` | string | The request's HTTP method. |
+| `path` | string | The request's path. |
+| `query` | string | The request's query string, with every value but api-version shown as REDACTED, or empty. |
+| `status` | integer | The HTTP status code of the answer. |
+| `durationMs` | integer | How long the answer took, in milliseconds. |
+| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, or unrouted when nothing serves the path. |

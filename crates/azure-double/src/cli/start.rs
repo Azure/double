@@ -19,6 +19,7 @@ use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::management::Catalog;
+use crate::requests::{self, Requests};
 use crate::server::{self, Failure, Listener, Transport};
 
 /// One listener that `start` runs.
@@ -95,7 +96,8 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
-                          [--host-certificate <name>=<certificate>,<key>]... [--output json]
+                          [--host-certificate <name>=<certificate>,<key>]... [--request-log <path>]
+                          [--output json]
 
 Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
 each on its own listener. The portal serves plain HTTP, and each other listener does too unless
@@ -126,6 +128,7 @@ enum StartOption {
     Origin(usize, &'static str),
     HostCertificate,
     Output,
+    RequestLog,
 }
 
 impl StartOption {
@@ -144,6 +147,9 @@ impl StartOption {
         }
         if arg == "--host-certificate" {
             return Some(Self::HostCertificate);
+        }
+        if arg == "--request-log" {
+            return Some(Self::RequestLog);
         }
         (arg == "--output").then_some(Self::Output)
     }
@@ -221,6 +227,8 @@ struct Arguments {
     origins: [Option<(&'static str, HttpsOrigin)>; SERVICES.len()],
     host_certificates: Vec<HostCertificateFiles>,
     json: bool,
+    /// The file `--request-log` names, if any.
+    request_log: Option<PathBuf>,
 }
 
 /// The listeners to run, once the arguments pass every check.
@@ -231,17 +239,32 @@ struct Plan {
     chosen_by: Vec<&'static str>,
     host_certificates: Vec<HostCertificateFiles>,
     json: bool,
+    request_log: Option<PathBuf>,
 }
 
 pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
+    requests: Arc<Requests>,
 ) -> io::Result<ExitCode> {
     let plan = match parse(args).and_then(plan) {
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
+    if let Some(path) = &plan.request_log {
+        match requests::open_file(path) {
+            Ok(file) => requests.append_to(file),
+            Err(error) => {
+                writeln!(
+                    io::stderr().lock(),
+                    "The file {} that --request-log names can't be opened to append to: {error}",
+                    path.display()
+                )?;
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
     let tls = if plan.listeners.iter().any(|(_, origin)| origin.is_some()) {
         match tls_acceptor(&plan.host_certificates) {
             Ok(tls) => Some(tls),
@@ -269,7 +292,7 @@ pub(super) fn run(
         })
         .collect();
     let json = plan.json;
-    let reported = server::run(listeners, providers, catalog, |origins| {
+    let reported = server::run(listeners, providers, catalog, requests, |origins| {
         let text = if json {
             ready_json(origins)
         } else {
@@ -314,6 +337,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         origins: Default::default(),
         host_certificates: Vec::new(),
         json: false,
+        request_log: None,
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
@@ -354,6 +378,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 continue;
             }
             StartOption::Output => "Unsupported output format",
+            StartOption::RequestLog => {
+                arguments.request_log = Some(PathBuf::from(value));
+                continue;
+            }
         };
         return Err(usage_error(problem, &value, HELP_COMMAND));
     }
@@ -368,6 +396,7 @@ fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         origins,
         host_certificates,
         json,
+        request_log,
     } = arguments;
     for (service, (port, origin)) in SERVICES.iter().zip(ports.iter().zip(&origins)) {
         if let (Some(_), Some((option, _))) = (port, origin) {
@@ -438,6 +467,7 @@ fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         chosen_by,
         host_certificates,
         json,
+        request_log,
     })
 }
 /// Writes a usage problem that isn't about one argument, and returns exit status 2, as
@@ -528,6 +558,10 @@ fn help() -> String {
             (
                 String::new(),
                 "{\"ready\":true,\"endpoints\":{\"portal\":\"<url>\", ...}}".to_owned(),
+            ),
+            (
+                "--request-log <path>".to_owned(),
+                "Also append each request to this file as JSON Lines.".to_owned(),
             ),
             ("--help".to_owned(), "Show this help.".to_owned()),
         ])

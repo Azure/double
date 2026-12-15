@@ -8,6 +8,7 @@ use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
 use crate::management::Catalog;
+use crate::requests::Requests;
 
 mod certificate;
 mod directory;
@@ -62,7 +63,13 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let providers: Vec<Arc<dyn Provider>> = providers.into_iter().map(Arc::from).collect();
+    let requests = Arc::new(Requests::default());
+    // The request log follows the registered providers, including any optional fault provider.
+    let providers: Vec<Arc<dyn Provider>> = providers
+        .into_iter()
+        .map(Arc::from)
+        .chain([Arc::clone(&requests) as Arc<dyn Provider>])
+        .collect();
     let catalog = match Catalog::new(&providers) {
         Ok(catalog) => catalog,
         Err(message) => {
@@ -81,11 +88,13 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
         Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog);
+            return start::run(args, &providers, catalog, requests);
         }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
+        Some(group) if group == "portal" => {
+            return portal::run(args, &providers, catalog, requests);
+        }
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
         }
