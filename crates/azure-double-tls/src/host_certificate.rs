@@ -69,7 +69,7 @@ impl HostCertificate {
         Self::load_dns(name, dns, wildcard, certificate, key)
     }
 
-    /// Loads an explicit certificate for `localhost` or a name below `.localhost`, including a one-label wildcard.
+    /// Loads an explicit certificate for `localhost` or a concrete name below `.localhost`.
     ///
     /// # Errors
     ///
@@ -80,16 +80,13 @@ impl HostCertificate {
         certificate: &Path,
         key: &Path,
     ) -> Result<Self, HostCertificateError> {
-        let (wildcard, suffix) = name
-            .strip_prefix("*.")
-            .map_or((false, name), |suffix| (true, suffix));
-        if !is_local_dns_name(suffix) {
+        if !is_local_dns_name(name) {
             return Err(HostCertificateError::NonLocalName {
                 name: name.to_owned(),
             });
         }
-        let dns = Self::dns_name(suffix)?;
-        Self::load_dns(name.to_ascii_lowercase(), dns, wildcard, certificate, key)
+        let dns = Self::dns_name(name)?;
+        Self::load_dns(name.to_ascii_lowercase(), dns, false, certificate, key)
     }
 
     fn load_dns(

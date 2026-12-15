@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use azure_double_provider::{Host, usage_error};
-use azure_double_tls::{authority_leaf_covers, host_matches, is_local_dns_name};
+use azure_double_tls::{authority_leaf_covers, is_local_dns_name};
 
 use super::managed_identity::{self, HttpOrigin};
 use super::origin::{HostCertificateFiles, HttpsOrigin};
-use super::{AUTHORITY_DISCOVERY_HOST, Arguments, HELP_COMMAND, SERVICES, usage_problem};
+use super::{Arguments, HELP_COMMAND, SERVICES, usage_problem};
 
 /// One listener `start` runs.
 pub(super) struct ListenerPlan {
@@ -102,15 +102,6 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     if let Some(problem) = origin_problem(&ports, &origin_options, &origins, &host_certificates) {
         return Err(usage_problem(&problem));
     }
-    if let Some(files) = host_certificates
-        .iter()
-        .find(|files| !local_name(&files.name))
-    {
-        return Err(usage_problem(&format!(
-            "--host-certificate name {} must use localhost or a .localhost subdomain.",
-            files.name
-        )));
-    }
     let chosen_by: Vec<&'static str> = SERVICES
         .iter()
         .zip(&origin_options)
@@ -135,16 +126,14 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         let others = &listeners[at].services;
         let problem = match origin {
             Some(origin) if origins[others[0]].is_some() => others.iter().find_map(|&other| {
-                let theirs = origins[other].as_ref().map(|theirs| names(other, theirs))?;
-                names(index, origin)
-                    .into_iter()
-                    .find(|name| theirs.contains(name))
-                    .map(|name| {
-                        format!(
-                            "{} and {} both serve {name} on port",
-                            chosen_by[other], chosen_by[index]
-                        )
-                    })
+                let theirs = origins[other].as_ref()?;
+                (origin.host == theirs.host).then(|| {
+                    let name = &origin.host;
+                    format!(
+                        "{} and {} both serve {name} on port",
+                        chosen_by[other], chosen_by[index]
+                    )
+                })
             }),
             _ => Some(format!(
                 "{} and {} both choose port",
@@ -201,9 +190,9 @@ fn origin_problem(
     }
     for (service, origin) in SERVICES.iter().zip(origins) {
         let Some(origin) = origin else { continue };
-        if origin.host != "127.0.0.1" && !local_name(&origin.host) {
+        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) {
             return Some(format!(
-                "The {} origin {} must use localhost, a .localhost subdomain, or 127.0.0.1.",
+                "The {} origin {} must use localhost, a concrete .localhost subdomain, or 127.0.0.1.",
                 service.listener, origin.given
             ));
         }
@@ -218,7 +207,7 @@ fn origin_problem(
     }
     if let Some(files) = host_certificates
         .iter()
-        .find(|files| !local_name(&files.name))
+        .find(|files| !is_local_dns_name(&files.name))
     {
         return Some(format!(
             "--host-certificate name {} must use localhost or a .localhost subdomain.",
@@ -226,20 +215,6 @@ fn origin_problem(
         ));
     }
     None
-}
-
-/// The host names the service at `index` in [`SERVICES`] has on its listener with `origin`: the
-/// origin's host and, for the sign-in authority, [`AUTHORITY_DISCOVERY_HOST`].
-fn names(index: usize, origin: &HttpsOrigin) -> Vec<&str> {
-    let mut names = vec![origin.host.as_str()];
-    if SERVICES[index].host == Host::Authority && origin.host != AUTHORITY_DISCOVERY_HOST {
-        names.push(AUTHORITY_DISCOVERY_HOST);
-    }
-    names
-}
-
-fn local_name(name: &str) -> bool {
-    is_local_dns_name(name.strip_prefix("*.").unwrap_or(name))
 }
 
 /// Why two of the addresses `--bind` names can't both be bound, if any two can't. A listener binds
@@ -277,7 +252,7 @@ fn certified(host: &str, host_certificates: &[HostCertificateFiles]) -> bool {
     authority_leaf_covers(host)
         || host_certificates
             .iter()
-            .any(|files| host_matches(&files.name, host))
+            .any(|files| files.name.eq_ignore_ascii_case(host))
 }
 
 #[cfg(test)]
@@ -303,17 +278,10 @@ mod tests {
     }
 
     #[test]
-    fn a_host_certificate_certifies_its_name_and_a_wildcard_the_names_under_it() {
-        let certificates = [
-            certificate("Graph.Microsoft.com"),
-            certificate("*.vault.azure.net"),
-        ];
-
-        assert!(certified("graph.microsoft.com", &certificates));
-        assert!(certified("*.vault.azure.net", &certificates));
-        assert!(certified("contoso.vault.azure.net", &certificates));
-        assert!(!certified("a.b.vault.azure.net", &certificates));
-        assert!(!certified("vault.azure.net", &certificates));
+    fn an_explicit_local_certificate_matches_its_concrete_name() {
+        let certificates = [certificate("graph.localhost")];
+        assert!(certified("graph.localhost", &certificates));
+        assert!(!certified("other.localhost", &certificates));
     }
 
     fn addresses(list: &[&str]) -> Vec<IpAddr> {
@@ -344,12 +312,5 @@ mod tests {
                  this machine. Give only one of them."
             )
         );
-    }
-
-    #[test]
-    fn an_exact_certificate_does_not_certify_a_wildcard_origin() {
-        let certificates = [certificate("contoso.vault.azure.net")];
-
-        assert!(!certified("*.vault.azure.net", &certificates));
     }
 }

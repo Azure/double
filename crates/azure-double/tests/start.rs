@@ -413,6 +413,7 @@ fn a_non_local_origin_is_refused_before_tls_setup_even_with_a_certificate_option
         ("--authority-origin", "login.microsoftonline.com"),
         ("--resource-manager-origin", "192.0.2.1"),
         ("--key-vault-origin", "localhost.example.invalid"),
+        ("--key-vault-origin", "*.vault.localhost"),
     ] {
         let origin = format!("https://{host}:0");
         let certificate = format!("{host}=missing.pem,missing-key.pem");

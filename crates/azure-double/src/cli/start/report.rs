@@ -41,13 +41,12 @@ const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
-restricted to localhost, .localhost subdomains, and 127.0.0.1. A local wildcard such as
-*.keys.localhost serves names one label under it and needs a certificate listing that wildcard.
+restricted to localhost, concrete .localhost subdomains, and 127.0.0.1.
 The installation root covers localhost, 127.0.0.1, and names one label below vault.localhost.
 Use --host-certificate for other local names. By default localhost HTTPS origins also bind ::1
 when available. HTTPS origins with the same port
 share one listener. It sends each request to the service whose host the request names,
-preferring an exact name to a wildcard, and answers 421 (Misdirected Request) when no service
+and answers 421 (Misdirected Request) when no service
 there has that name, or when the name differs from the one the client connected with.
 
 The managed identity listener runs only with --managed-identity-origin, at http://<address> or
@@ -165,7 +164,7 @@ fn endpoint(origins: &Origins, host: Host) -> &str {
 pub(super) struct Reach {
     /// `http` or `https`.
     pub(super) scheme: &'static str,
-    /// The host name clients connect to, which may be a wildcard such as `*.keys.localhost`. For
+    /// The concrete host name clients connect to. For
     /// plain HTTP it's localhost by default for services, or the listener's first address, in URL form, such as `127.0.0.1` or `[::1]`.
     pub(super) host: String,
     /// The port the service's listener is bound to.

@@ -90,9 +90,6 @@ const SERVICES: [Service; 5] = [
     },
 ];
 
-/// The loopback-only name reserved for instance discovery on the authority listener.
-const AUTHORITY_DISCOVERY_HOST: &str = "login.localhost";
-
 const HELP_COMMAND: &str = "azure-double start --help";
 
 /// An option `start` takes, each followed by a value.
@@ -572,19 +569,15 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
         .collect()
 }
 
-/// The hosts an HTTPS listener serves, each with the name of its origin. The sign-in authority
-/// also has [`AUTHORITY_DISCOVERY_HOST`], whatever its origin.
+/// The HTTPS services on the listener and their configured origin names.
 fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
-    let mut hosts = Vec::with_capacity(services.len() + 1);
+    let mut hosts = Vec::with_capacity(services.len());
     for &index in services {
         let Some(origin) = &plan.origins[index] else {
             continue;
         };
         let host = SERVICES[index].host;
         hosts.push((host, origin.host.clone()));
-        if host == Host::Authority && origin.host != AUTHORITY_DISCOVERY_HOST {
-            hosts.push((host, AUTHORITY_DISCOVERY_HOST.to_owned()));
-        }
     }
     hosts
 }
