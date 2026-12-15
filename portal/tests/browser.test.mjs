@@ -120,6 +120,7 @@ test("keyboard_reaches_every_control", async (t) => {
   assert.equal(page.url(), base + "index.html");
   await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
   assert.equal(page.url(), base + "about.html");
+  await waitForStatus();
 });
 
 test("workspace_link_works_as_soon_as_it_appears", async (t) => {

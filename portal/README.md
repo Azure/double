@@ -28,7 +28,9 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    exit 0
    ```
 
-   If the task can't start `node`, it exits with status 1. Install [Node.js](https://nodejs.org/) and make sure `node --version` works in the same terminal. The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) shows the error.
+   If the task can't start `node`, it exits with status 1. Install [Node.js](https://nodejs.org/) and make sure `node --version` works in the same terminal. If `portal/node_modules` is missing instead, it exits with status 1 naming `portal/node_modules` and telling you to run step 1 (`npm ci --prefix portal`). The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) shows the error.
+
+   `cargo xtask portal-assets --check` snapshots `portal/dist`, rebuilds it, compares the two, and restores the snapshot afterward so `portal/dist` is left exactly as it found it either way. The comparison is byte-for-byte, so even a line-ending-only difference (for example a tool that reintroduces CRLF on a Windows checkout) counts as stale. It fails and names every file that differs when `portal/dist` doesn't match what the sources build right now, which is how `cargo xtask ci` catches a commit that changed `portal` sources without rebuilding `portal/dist`. Run `cargo xtask portal-assets` and commit the result when it fails. The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) has the full behavior.
 3. Open `portal/dist/index.html` in a browser. The browser shows the **Overview** page; because no server is running, its status area explains how to start the portal for live status.
 
 The `azure-double portal start` command serves these same files from the executable and provides the local status endpoint. The [CLI guide](../docs/cli.md#start-the-portal) describes its loopback address, readiness output, and shutdown behavior.
@@ -53,12 +55,12 @@ A passing run ends with this summary:
 
 ```console
 ...
-ℹ tests 9
+ℹ tests 8
 ℹ suites 0
-ℹ pass 9
+ℹ pass 8
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 18141.8557
+ℹ duration_ms 16490.072931
 ```
