@@ -4038,7 +4038,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 
 ================================================================================
-mio 1.2.5
+mio 1.2.6
 License: MIT
 Repository: https://github.com/tokio-rs/mio
 
@@ -5993,7 +5993,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-rustls 0.23.48
+rustls 0.23.49
 License: Apache-2.0 OR ISC OR MIT
 Repository: https://github.com/rustls/rustls
 
@@ -7406,7 +7406,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-socket2 0.6.5
+socket2 0.6.7
 License: MIT OR Apache-2.0
 Repository: https://github.com/rust-lang/socket2
 
@@ -8092,7 +8092,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-tokio 1.54.1
+tokio 1.54.2
 License: MIT
 Repository: https://github.com/tokio-rs/tokio
 

@@ -81,14 +81,37 @@ fn a_url_that_isnt_a_running_listener_is_refused_without_a_connection() {
     );
     let error = origins
         .fetch("https://localhost:7402/keys")
-        .expect_err("HTTPS needs a root");
-    assert!(matches!(error.problem, Problem::NoRoots), "{error}");
+        .expect_err("HTTPS needs something to trust");
+    assert!(matches!(error.problem, Problem::Trust(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "can't fetch https://localhost:7402/keys: Azure Double recorded no root or certificate to \
+         trust"
+    );
     let error = origins
         .fetch("http://127.0.0.1:7403/keys")
         .expect_err("Graph has no address");
     assert!(
         matches!(error.problem, Problem::NoAddress(Host::Graph)),
         "{error}"
+    );
+}
+
+/// With no recorded root, a fetch to a name that no operator's certificate was given for has
+/// nothing to trust, even when a certificate was given for another name, and connects to nothing.
+#[test]
+fn a_name_without_a_certificate_or_a_root_has_nothing_to_trust() {
+    let origins = origins()
+        .with_addresses(vec![(Host::Authority, Ipv4Addr::LOCALHOST.into())])
+        .with_certificates(vec![("graph.microsoft.com".to_owned(), vec![0x30])]);
+    let error = origins
+        .fetch("https://localhost:7402/keys")
+        .expect_err("nothing is trusted for localhost");
+    assert!(matches!(error.problem, Problem::Trust(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "can't fetch https://localhost:7402/keys: Azure Double recorded no root, and no \
+         operator's certificate for localhost"
     );
 }
 

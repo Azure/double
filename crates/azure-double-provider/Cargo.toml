@@ -16,5 +16,9 @@ httparse = "1.10.1"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde_json = "1.0.157"
 
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false }
+ring = "0.17.14"
+
 [lints]
 workspace = true

@@ -31,6 +31,8 @@ pub(super) struct Plan {
     /// The option that chose each service's port, for messages, in [`SERVICES`] order.
     pub(super) chosen_by: Vec<&'static str>,
     pub(super) host_certificates: Vec<HostCertificateFiles>,
+    /// The files `--trust-root` names, in order.
+    pub(super) trust_roots: Vec<PathBuf>,
     /// The managed identity listener's origin, when it runs. Its listener follows `listeners`.
     pub(super) managed_identity: Option<HttpOrigin>,
     /// The App Service secret the operator chose, if any.
@@ -86,6 +88,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         ports,
         origins,
         host_certificates,
+        trust_roots,
         json,
         request_log,
         binds,
@@ -101,6 +104,12 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         .unzip();
     if let Some(problem) = origin_problem(&ports, &origin_options, &origins, &host_certificates) {
         return Err(usage_problem(&problem));
+    }
+    if !trust_roots.is_empty() && origins.iter().all(Option::is_none) {
+        return Err(usage_problem(
+            "--trust-root needs an HTTPS listener, since Azure Double records what to trust only \
+             when it serves HTTPS. Choose one with an origin option, such as --graph-origin.",
+        ));
     }
     let chosen_by: Vec<&'static str> = SERVICES
         .iter()
@@ -156,6 +165,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         listener_of,
         chosen_by,
         host_certificates,
+        trust_roots,
         managed_identity: None,
         identity_header: None,
         json,

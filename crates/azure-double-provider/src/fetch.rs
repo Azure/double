@@ -1,5 +1,5 @@
 //! [`Origins::fetch`]: a blocking `GET` from one of Azure Double's own running listeners, over
-//! HTTPS that trusts the roots the host recorded, or over plain HTTP.
+//! HTTPS that trusts what Azure Double trusts, or over plain HTTP.
 //!
 //! A provider that checks a token from the emulated sign-in authority reads the authority's
 //! signing keys from its `jwks_uri`, an address on another of Azure Double's listeners. In HTTPS
@@ -11,20 +11,15 @@ use std::error::Error;
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::Arc;
 use std::time::Duration;
 
-use azure_double_tls::{host_matches, preferred_for};
+use azure_double_tls::host_matches;
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, StatusCode};
-use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, StreamOwned};
 
-use crate::{Host, Origins, Response};
-
-mod pinned;
-
-use pinned::Pinned;
+use crate::{Host, Origins, Response, TrustError};
 
 /// The largest response body [`Origins::fetch`] reads. A discovery document or a key set is a few
 /// kilobytes, so a larger body is an error rather than something to hold in memory.
@@ -54,9 +49,10 @@ enum Problem {
     NotAzureDouble,
     /// The listener's host has no recorded address.
     NoAddress(Host),
-    /// HTTPS needs a root, and the host recorded none.
-    NoRoots,
-    /// The TLS setup failed, such as for a recorded root that isn't a certificate.
+    /// HTTPS needs something to trust, and the host recorded nothing, or a recorded root can't
+    /// be used.
+    Trust(TrustError),
+    /// The TLS connection couldn't be set up.
     Tls(rustls::Error),
     /// Connecting, the handshake, or the exchange failed, or timed out.
     Io(io::Error),
@@ -77,7 +73,7 @@ impl Display for FetchError {
             Problem::NoAddress(host) => {
                 write!(f, "no address is recorded for the {} host", host.name())
             }
-            Problem::NoRoots => f.write_str("Azure Double recorded no root to trust"),
+            Problem::Trust(error) => write!(f, "{error}"),
             Problem::Tls(error) => write!(f, "TLS: {error}"),
             Problem::Io(error) => write!(f, "{error}"),
             Problem::Response(problem) => write!(f, "the response {problem}"),
@@ -89,6 +85,7 @@ impl Display for FetchError {
 impl Error for FetchError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match &self.problem {
+            Problem::Trust(error) => Some(error),
             Problem::Tls(error) => Some(error),
             Problem::Io(error) => Some(error),
             _ => None,
@@ -192,13 +189,16 @@ impl Origins {
     /// Sends `GET url` to the running Azure Double listener whose origin has the URL's scheme,
     /// host, and port, and returns its response with the body read in full.
     ///
-    /// Over HTTPS it trusts only the roots that Azure Double recorded with [`Origins::with_roots`],
-    /// which `azure-double start` sets to the installation root, so the listener's certificate
-    /// needs no entry in a system trust store and the provider needs no setting of its own. For a
-    /// name that an operator gave a certificate for, recorded with [`Origins::with_certificates`],
-    /// it trusts exactly that certificate instead, the one the listener presents for the name. Over
-    /// plain HTTP it sends the request as it is. Either way it connects to the address the host
-    /// recorded for the listener, so the URL's host needs no hosts file entry.
+    /// Over HTTPS it trusts what the listener presents for the URL's host. For a name an operator
+    /// gave a certificate with `--host-certificate`, it trusts exactly that certificate and no
+    /// root; when the operator gave one for the exact name and one for a wildcard that covers it,
+    /// it expects the exact name's, as the listener does. For any other name it trusts the roots
+    /// Azure Double recorded, which `azure-double start` sets to the installation root and each
+    /// root an operator names with `--trust-root`, and no operator's certificate. So the
+    /// listener's certificate needs no entry in a system trust store and the provider needs no
+    /// setting of its own. Over plain HTTP it sends the request as it is. Either way it connects
+    /// to the address the host recorded for the listener, so the URL's host needs no hosts file
+    /// entry.
     ///
     /// It blocks the calling thread for up to [`FETCH_TIMEOUT`] for each step. The server runs
     /// [`Provider::handle`](crate::Provider::handle) off its network thread, so a provider can call
@@ -228,7 +228,9 @@ impl Origins {
             .ok_or_else(|| failed(Problem::NoAddress(host)))?;
         // The TLS client comes first, so a fetch that can't trust the listener never connects.
         let tls = if target.https {
-            let config = self.client_config(target.name).map_err(failed)?;
+            let config = self
+                .fetch_config(target.name)
+                .map_err(|error| failed(Problem::Trust(error)))?;
             let name = server_name(target.name).map_err(|problem| failed(Problem::Url(problem)))?;
             let connection =
                 ClientConnection::new(config, name).map_err(|error| failed(Problem::Tls(error)))?;
@@ -249,46 +251,6 @@ impl Origins {
         };
         parse(&received.map_err(failed)?).map_err(failed)
     }
-
-    /// A TLS client configuration for `name`: one that trusts only the certificate an operator
-    /// gave for it, if there is one, or else one that trusts only the recorded roots.
-    fn client_config(&self, name: &str) -> Result<Arc<ClientConfig>, Problem> {
-        let provider = Arc::new(ring_provider());
-        let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
-            .with_safe_default_protocol_versions()
-            .map_err(Problem::Tls)?;
-        let pinned = preferred_for(&self.certificates, name, |(pattern, _)| pattern);
-        if let Some((_, certificate)) = pinned {
-            let verifier = Pinned {
-                certificate: CertificateDer::from(certificate.clone()),
-                provider,
-            };
-            let config = builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(verifier))
-                .with_no_client_auth();
-            return Ok(Arc::new(config));
-        }
-        if self.roots.is_empty() {
-            return Err(Problem::NoRoots);
-        }
-        let mut store = RootCertStore::empty();
-        for root in &self.roots {
-            store
-                .add(CertificateDer::from(root.clone()))
-                .map_err(Problem::Tls)?;
-        }
-        let config = builder.with_root_certificates(store).with_no_client_auth();
-        Ok(Arc::new(config))
-    }
-}
-
-fn ring_provider() -> rustls::crypto::CryptoProvider {
-    #[expect(
-        deprecated,
-        reason = "rustls 0.23.48 deprecates the ring provider, which Azure Double's listeners use"
-    )]
-    rustls::crypto::ring::default_provider()
 }
 
 /// The server name to check the certificate against: the URL's host, or its IP address.

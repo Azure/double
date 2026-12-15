@@ -205,6 +205,8 @@ Every listener records each request it answers. `azure-double request list` show
 
 See [Run the managed identity listener](start-azure-double.md#run-the-managed-identity-listener) for the optional listener.
 
+For process-scoped provider trust, `--trust-root <file>` adds PEM roots for this run and requires at least one HTTPS listener. See [Provider HTTPS trust](providers.md#call-another-listener).
+
 ## Start the portal
 
 `azure-double portal start` runs only the portal listener, with no other Azure Double service. It binds only to `127.0.0.1`, chooses a free port by default, and prints its URL when the listener is ready. Open that URL in a browser. Press Ctrl+C, or send SIGINT or SIGTERM on Unix, to stop the server; the command then exits with status `0`.

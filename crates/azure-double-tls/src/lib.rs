@@ -9,6 +9,7 @@
 //!   local DNS loader.
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
 //!   [`server_config`] builds the rustls server configuration around it.
+//! - [`load_trust_roots`] reads the roots an operator names for every provider to trust.
 //!
 //! [`InstallationRoot::load_or_create`] keeps the root in a state directory only when no other
 //! user can read the root file or change the directory. Only Unix systems keep a root; on any
@@ -37,6 +38,7 @@ mod storage;
 mod subject_hash;
 #[cfg(test)]
 mod test_support;
+mod trust_root;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
 pub use host_name::{host_matches, preferred_for};
@@ -45,3 +47,4 @@ pub use local_names::{authority_leaf_covers, is_local_dns_name};
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
+pub use trust_root::{TrustRootError, load_trust_roots};
