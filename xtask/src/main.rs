@@ -3,7 +3,9 @@
 mod ci;
 mod deny;
 mod lint_fixtures;
+mod notices;
 mod portal_assets;
+mod release;
 mod run;
 mod workspace_lints;
 
@@ -25,6 +27,9 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
+                 from the portal's notices and the dependency graph.
+                 --check fails when either committed file is stale
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -37,6 +42,7 @@ fn main() -> ExitCode {
         Some("ci") => ci::run(),
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
+        Some("notices") => notices::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

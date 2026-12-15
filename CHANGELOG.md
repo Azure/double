@@ -33,6 +33,7 @@ These changes are waiting for the next release.
 - `cargo xtask portal-assets --check` fails naming any file that building the portal sources now produces differently from the committed `portal/dist`, byte-for-byte, and runs as the `portal-assets` step of `cargo xtask ci`. It needs Node.js and `portal/node_modules` (`npm ci --prefix portal`), and fails naming whichever is missing instead of skipping. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
 - The `azure-double-tls` crate creates a certificate authority for each installation that can certify only `localhost` and loopback addresses, stores it in the installation's state directory, and issues the server certificate for `localhost`. ([#142](https://github.com/Azure/double/pull/142) by [@nihaue](https://github.com/nihaue))
 - Add operator host certificates and TLS certificate selection. ([#36](https://github.com/Azure/double/pull/36) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask notices` writes the license texts of the third-party Rust crates in the release executable to `THIRD-PARTY-NOTICES.txt` and to the copy the portal serves, and `cargo xtask ci` fails when either is out of date. It fetches the workspace's locked dependencies first, so it also works on a fresh checkout whose Cargo cache doesn't hold them yet. ([#42](https://github.com/Azure/double/pull/42) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 

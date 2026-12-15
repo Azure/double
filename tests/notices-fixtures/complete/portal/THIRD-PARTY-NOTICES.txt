@@ -1,0 +1,6 @@
+Example Web Font
+
+Copyright (c) The Example Web Font authors
+
+This entry stands for the notices of the portal's web assets. The task copies
+it to the start of the generated notices.

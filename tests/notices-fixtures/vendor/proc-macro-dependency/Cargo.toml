@@ -1,0 +1,14 @@
+[package]
+name = "proc-macro-dependency"
+version = "0.1.0"
+description = "A procedural macro, which runs only while compiling"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/proc-macro-dependency"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+macro-only-dependency = { path = "../macro-only-dependency" }

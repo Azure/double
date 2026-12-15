@@ -34,6 +34,8 @@ cargo run --offline --locked --package xtask -- deny
 
 Add `--manifest-path <path to Cargo.toml>` after `deny` to check another manifest's dependency graph against the same policy. The task runs cargo-deny in that manifest's directory, so the Cargo configuration beside the manifest applies. The tests use this option to run the task on fixtures in `tests/deny-fixtures` that break the policy.
 
+The `notices` task writes [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and its copy `portal/dist/notices.txt` from the portal's notices in `portal/THIRD-PARTY-NOTICES.txt` and the dependency graph, with the license and notice texts of every Rust crate a release ships. After a change to `Cargo.lock` or to the portal's notices, run `cargo xtask notices` and commit both files in the same pull request. `cargo xtask ci` runs `cargo xtask notices --check`, which fails when either file is stale or a shipped crate has no license text. The [dependency policy](docs/dependency-policy.md#release-notices) explains each failure.
+
 Each test run gets its own Cargo home with a small advisory database built by the test, so no test reads the advisory database on your machine. The workspace test copies every crate in `Cargo.lock` into its Cargo home with `cargo vendor`, so it needs the crates that `cargo fetch --locked` downloads. To check the workspace against the current advisory database, run the `deny` task.
 
 Submit a change to `deny.toml` in its own pull request. The exception is a newly allowed license: add it in the pull request that adds the dependency needing it, with a comment beside it naming that dependency.

@@ -1,0 +1,15 @@
+[package]
+name = "licensed-dependency"
+version = "0.1.0"
+description = "A crate that ships its license text"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/licensed-dependency"
+publish = false
+
+[dependencies]
+transitive-dependency = { path = "../transitive-dependency" }
+feature-only-dependency = { path = "../feature-only-dependency", optional = true }
+
+[features]
+extra = ["dep:feature-only-dependency"]
