@@ -10,16 +10,7 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 ## Build and check the Rust workspace
 
-Run these commands from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml):
-
-```shell
-cargo build --workspace --locked
-cargo test --workspace --locked
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo xtask lint-fixtures
-cargo xtask deny
-```
+Run `cargo xtask ci` from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
 
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
@@ -27,7 +18,7 @@ The `deny` task runs `cargo deny check licenses bans sources advisories` against
 
 The task never downloads anything, so prepare the workspace before the first run:
 
-1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`.
+1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [.github/workflows/ci.yml](.github/workflows/ci.yml), and change both together.
 2. Run `cargo deny fetch db` to download the [RustSec advisory database](https://github.com/rustsec/advisory-db). The command exits with status 0.
 3. Run `cargo fetch --locked` to download every crate in `Cargo.lock`, including crates built only for other platforms. The command exits with status 0.
 
@@ -50,6 +41,16 @@ On Linux, the [CLI tests](crates/azure-double/tests/cli.rs) whose names start wi
 If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
 
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
+
+## Continuous integration
+
+The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
+
+First, a networked container prepares everything the suite needs. As root, it installs the C compiler and linker, Git, `script`, and the `dev` account, and receives a copy of the checkout. As `dev`, it verifies the SHA-256 checksum of `rustup-init`, installs the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) and cargo-deny, and downloads the advisory database and every crate in `Cargo.lock`. Cargo downloads crates from crates.io. The job saves the container as a local image and removes it. The workflow caches nothing between runs.
+
+Then a new container from that image runs with `--network none`, so its only network interface is loopback. An isolation check opens a TCP connection to `192.0.2.1`, an address reserved for documentation. It passes only when the connection fails with `Network is unreachable`, and it prints that error. The container then runs `cargo xtask ci` as `dev` with `CARGO_NET_OFFLINE=true`. The job fails when the isolation check or any step of `cargo xtask ci` fails, and its log shows both results.
+
+The workflow can only read the repository contents. Each action it uses is pinned to a full commit SHA, with its version tag in a comment. Adding a check changes only `xtask`.
 
 ## Submitting a pull request
 
