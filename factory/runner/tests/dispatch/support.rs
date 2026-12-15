@@ -243,6 +243,15 @@ impl Scratch {
         self.command(run, command, rest).output().unwrap()
     }
 
+    /// Runs another record command without waiting, for a test that overlaps commands.
+    pub(crate) fn spawn_invoke(&self, run: &str, command: &str, rest: &[&str]) -> Child {
+        self.command(run, command, rest)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
     /// Runs another record command, checks that it succeeded, and returns its standard output.
     pub(crate) fn ok(&self, run: &str, command: &str, rest: &[&str]) -> String {
         let out = self.invoke(run, command, rest);
