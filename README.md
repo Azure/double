@@ -26,6 +26,8 @@ The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds 
 
 ## Releases and coverage
 
+The opt-in [Azure DevOps project experiment](docs/azure-devops.md) exercises project metadata creation, operation polling, and retrieval with a pinned released Node client. It is not reference-validated Azure DevOps support.
+
 Each release lists the services, API versions, and clients it supports on the [releases page](https://github.com/Azure/double/releases). Azure Double supports only what a release's support matrix shows.
 
 ## Project scope

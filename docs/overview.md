@@ -20,6 +20,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | [State store design](design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
 | [Certificates design](design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
 | [Ambient sources](ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
+| [Azure DevOps project experiment](azure-devops.md) | The opt-in project metadata lifecycle, its pinned Node client scenarios, and the boundary between local compatibility and reference-validated support |
 | [Ambient conditions](design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
 
 ## The factory
