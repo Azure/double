@@ -39,6 +39,7 @@ test("import_a_tenant_and_edit_its_settings", async (t) => {
     `Contoso Harness (${TENANT})`);
   assert.deepEqual(await readList(region(page, "Tenant").locator("dl")), {
     Users: "4", Groups: "4", Applications: "2", "Service principals": "3", "App role assignments": "2", "Permission grants": "1",
+    Subscriptions: "0",
   });
 
   await page.getByLabel("Collection", { exact: true }).selectOption({ label: "Tenant settings" });

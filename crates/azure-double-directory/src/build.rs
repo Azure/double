@@ -6,6 +6,9 @@
 //! also hold one Azure Double annotation, `@azureDouble.homeTenantId`, on a guest user, because no
 //! Graph v1.0 user property holds a guest's home tenant. The `OData` JSON format lets a service define its own
 //! instance annotations, and tells clients to ignore ones they don't know.
+//!
+//! Its subscriptions are in the shape of ARM's Subscription model instead; [`crate::subscription`]
+//! checks them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Map, Value};
 
 use crate::certificate;
+use crate::subscription;
 use crate::tenant::{ClientSecret, Resource, Tenant};
 use crate::{Collection, Problem};
 
@@ -54,7 +58,7 @@ pub(crate) fn tenant_id(document: &Object) -> Result<String, Problem> {
         return Err(Problem::new(
             key.as_str(),
             format!(
-                "The document has '{key}', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, and oauth2PermissionGrants."
+                "The document has '{key}', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions."
             ),
         ));
     }
@@ -110,6 +114,7 @@ pub(crate) fn build(
     parts.collect_roles();
     parts.assignments(document)?;
     parts.grants(document)?;
+    parts.subscriptions(document)?;
     Ok(parts.finish(previous, versions))
 }
 
@@ -132,7 +137,7 @@ pub(crate) fn changes(document: &Object, tenant: &Tenant) -> Object {
         };
         for (at, item) in sent {
             let stored = item
-                .get("id")
+                .get(collection.key())
                 .and_then(Value::as_str)
                 .and_then(|id| tenant.resource(collection, id));
             if let Some(stored) = stored {
@@ -180,7 +185,7 @@ struct Parts {
     tenant: String,
     domains: Vec<String>,
     /// Each resource's import form and Graph form, by collection and id.
-    forms: [BTreeMap<String, (Object, Object)>; 7],
+    forms: [BTreeMap<String, (Object, Object)>; 8],
     /// Each directory object's collection, and where the document has it.
     objects: BTreeMap<String, (Collection, String)>,
     /// Where the document has each user principal name, in lowercase.
@@ -732,8 +737,20 @@ impl Parts {
             .unwrap_or(Value::Null)
     }
 
+    /// Checks the document's subscriptions, which ARM, not Graph, describes.
+    fn subscriptions(&mut self, document: &Object) -> Result<(), Problem> {
+        for (id, subscription) in subscription::check(document, &self.tenant)? {
+            self.insert(
+                Collection::Subscriptions,
+                id,
+                (subscription.clone(), subscription),
+            );
+        }
+        Ok(())
+    }
+
     fn finish(self, previous: Option<&Tenant>, versions: &AtomicU64) -> Tenant {
-        let mut resources: [BTreeMap<String, Resource>; 7] = Default::default();
+        let mut resources: [BTreeMap<String, Resource>; 8] = Default::default();
         for (collection, forms) in Collection::ALL.into_iter().zip(self.forms) {
             for (id, (document, graph)) in forms {
                 let version = previous

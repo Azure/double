@@ -162,7 +162,7 @@ Check a document after you write or change it, and in a script before you import
 
    ```console
    $ ./target/debug/azure-double directory check tenant.json
-   {"appRoleAssignments":0,"applications":0,"groups":1,"oauth2PermissionGrants":0,"servicePrincipals":0,"tenant":"784a16c7-f35a-4302-aea4-6f8c3619f42c","users":1,"valid":true}
+   {"appRoleAssignments":0,"applications":0,"groups":1,"oauth2PermissionGrants":0,"servicePrincipals":0,"subscriptions":0,"tenant":"784a16c7-f35a-4302-aea4-6f8c3619f42c","users":1,"valid":true}
    $ echo "exit $?"
    exit 0
    ```

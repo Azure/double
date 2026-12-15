@@ -102,7 +102,7 @@ The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) dir
 
 `azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`. `azure-double directory check tenant.json` runs the same check without a running Azure Double, including the 16 MiB limit on a management request's body, and names the field to fix and its reference page; [Check a tenant document](cli.md#check-a-tenant-document) shows it.
 
-A tenant document is a JSON object with up to seven keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 publishes for that resource type, with the IDs you choose:
+A tenant document is a JSON object with up to eight keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 or Azure Resource Manager publishes for that resource type, with the IDs you choose:
 
 | Key | Holds |
 |---|---|
@@ -113,6 +113,7 @@ A tenant document is a JSON object with up to seven keys. Each holds resources i
 | `servicePrincipals` | [Service principals](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), each application's identity in the tenant. |
 | `appRoleAssignments` | [App role assignments](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), which give a user, group, or service principal an app role. |
 | `oauth2PermissionGrants` | [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), the consent for a client to call an API for users. |
+| `subscriptions` | Azure Resource Manager [subscriptions](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) whose home is this tenant. [Subscriptions](#subscriptions) describes them. |
 
 The Learn pages above aren't version-pinned. The full v1.0 shape for every resource type in the table is pinned at commit [`17df136`](https://github.com/microsoftgraph/msgraph-metadata/blob/17df1363424c607c4cfa6a8bc4936541838aaf26/schemas/v1.0-Prod.csdl) of the `msgraph-metadata` CSDL schema.
 
@@ -135,6 +136,8 @@ The import never drops a field, but it stores some fields in another form than t
 | `keyCredentials[].customKeyIdentifier` | `added`: the certificate's SHA-1 thumbprint, when the document leaves it out. |
 | `passwordCredentials[].hint` | `added`: the first three characters of `secretText`, as the [passwordCredential](https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential) resource defines it, when the document leaves it out. |
 | `members@odata.bind[]` | `changed`: an address becomes `directoryObjects/<id>`. |
+| A subscription's `subscriptionId`, `id`, `tenantId`, and `managedByTenants[].tenantId` | `changed`: lowercased. |
+| A subscription's `id`, `tenantId`, and `state` | `added`: `/subscriptions/<subscriptionId>`, the tenant's ID, and `Enabled`, when the document leaves them out, as [Subscriptions](#subscriptions) describes. |
 
 Importing the harness seed, [contoso.json](../crates/azure-double-directory/tests/seed/contoso.json), changes its certificate and its member addresses:
 
@@ -148,6 +151,7 @@ applications            2
 servicePrincipals       3
 appRoleAssignments      2
 oauth2PermissionGrants  1
+subscriptions           0
 etag                    "1"
 
 changes:
@@ -168,6 +172,35 @@ With `--output json`, `changes` is an object in the reply. A document read back 
 Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
 
 `azure-double tenant resource list --tenant <id> --collection <key>` lists one kind of resource, such as `users`. `tenant resource show`, `set`, and `delete` also take `--id <id>` and read or change one resource at a time. `azure-double tenant show --tenant <id>` prints the whole tenant as a tenant document. A resource that another resource refers to, such as a user in a group, can't be deleted until the reference is removed.
+
+### Subscriptions
+
+The `subscriptions` key holds the tenant's subscriptions, in the `Subscription` shape of the [Microsoft.Resources 2022-12-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json). They live in the same directory as the tenant, so every provider that reads the tenant sees the subscriptions that `tenant import` and the management API manage. The portal's [Directory](portal.md#directory) page lists and edits them through the same management API.
+
+```json
+"subscriptions": [
+  {
+    "subscriptionId": "f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01",
+    "displayName": "Contoso Test",
+    "tenantId": "975b7a10-c962-476d-89ce-5bbafa8c8941",
+    "subscriptionPolicies": { "quotaId": "PayAsYouGo_2014-09-01", "spendingLimit": "Off" },
+    "tags": { "env": "test" }
+  }
+]
+```
+
+A subscription takes the properties the specification publishes: `id`, `subscriptionId`, `displayName`, `state`, `tenantId`, `subscriptionPolicies` (`locationPlacementId`, `quotaId`, `spendingLimit`), `authorizationSource`, `managedByTenants` (each `{"tenantId": "<GUID>"}`), and `tags`. Azure Double refuses any other property. The rules:
+
+- `subscriptionId` is required and is a GUID. Azure Double stores it in lowercase, and it is the subscription's ID in the management API and the commands, such as `--id` in `tenant resource show`.
+- No two subscriptions share a `subscriptionId`, in the same tenant or across tenants.
+- `id`, when given, is `/subscriptions/<subscriptionId>`. Azure Double fills it when the document leaves it out.
+- `tenantId`, when given, is the tenant the document creates. Azure Double fills it when the document leaves it out.
+- `state` is one of `Enabled`, `Warned`, `PastDue`, `Disabled`, and `Deleted`, the values the specification lists. When the document leaves it out, Azure Double uses `Enabled`, the state of an active subscription in [Azure subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states) and in each example of the specification. The specification sets no default.
+- `spendingLimit` is one of `On`, `Off`, and `CurrentPeriodOff`.
+
+Azure Double fills no other property.
+
+Each subscription reads back with the same `resource` and `document`. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
 
 ## Fault rules
 

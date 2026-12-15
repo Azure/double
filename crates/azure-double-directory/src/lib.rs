@@ -1,5 +1,6 @@
 //! Azure Double's Microsoft Entra directory: tenants, and the users, groups, applications, service
-//! principals, app role assignments, and delegated permission grants in each one.
+//! principals, app role assignments, and delegated permission grants in each one, with the Azure
+//! subscriptions each tenant owns.
 //!
 //! One [`Directory`] lives in each `azure-double start` process. A person or an agent fills the
 //! directory through the management API, the command line, or the portal, which [`Management`]
@@ -11,7 +12,8 @@
 //!
 //! A tenant document holds each resource in the shape Microsoft Graph v1.0 publishes for it,
 //! with the IDs the caller chooses, plus the few things Graph never returns, such as a user's
-//! password. [`Tenant`] is one immutable version of a tenant: a provider takes one with
+//! password. Its subscriptions are in the shape of Azure Resource Manager's published Subscription model,
+//! and a provider reads them from a [`Tenant`] like any other resource. [`Tenant`] is one immutable version of a tenant: a provider takes one with
 //! [`Directory::tenant`] per request, so the request sees one consistent state even while another
 //! request changes the directory.
 //!
@@ -22,6 +24,7 @@
 mod build;
 mod certificate;
 mod manage;
+mod subscription;
 mod tenant;
 
 use std::sync::Arc;
@@ -29,14 +32,15 @@ use std::sync::atomic::AtomicU64;
 
 use azure_double_provider::ManagementError;
 use azure_double_provider::http::StatusCode;
-use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
+use azure_double_state::{Precondition, PreconditionFailed, PutRefused, Snapshot, Store, Version};
 use serde_json::{Map, Value};
 
 pub use certificate::KeyCredential;
 pub use manage::Management;
 pub use tenant::{Resource, Tenant};
 
-/// One kind of resource in a tenant, named as the tenant document and Microsoft Graph name it.
+/// One kind of resource in a tenant, named as the tenant document names it: as Microsoft Graph
+/// names it, or, for subscriptions, as ARM does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Collection {
     /// The tenant's one [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization),
@@ -59,11 +63,15 @@ pub enum Collection {
     /// [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant),
     /// which record consent for a client to act for users.
     PermissionGrants,
+    /// [Subscriptions](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01),
+    /// in the shape of ARM's `Microsoft.Resources` 2022-12-01 Subscription model and keyed by their
+    /// `subscriptionId`. A subscription belongs to one tenant in the whole directory.
+    Subscriptions,
 }
 
 impl Collection {
     /// Every collection, in the order a tenant document lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Organization,
         Self::Users,
         Self::Groups,
@@ -71,6 +79,7 @@ impl Collection {
         Self::ServicePrincipals,
         Self::AppRoleAssignments,
         Self::PermissionGrants,
+        Self::Subscriptions,
     ];
 
     /// The collection's key in a tenant document, such as `servicePrincipals`.
@@ -84,6 +93,7 @@ impl Collection {
             Self::ServicePrincipals => "servicePrincipals",
             Self::AppRoleAssignments => "appRoleAssignments",
             Self::PermissionGrants => "oauth2PermissionGrants",
+            Self::Subscriptions => "subscriptions",
         }
     }
 
@@ -106,10 +116,13 @@ impl Collection {
             Self::ServicePrincipals => "service principal",
             Self::AppRoleAssignments => "app role assignment",
             Self::PermissionGrants => "delegated permission grant",
+            Self::Subscriptions => "subscription",
         }
     }
 
-    /// The Microsoft Graph v1.0 reference page for the collection's resource type.
+    /// The published reference for the collection's resource type: the Microsoft Graph v1.0
+    /// reference page, or, for subscriptions, ARM's `Microsoft.Resources` specification at the
+    /// commit Azure Double follows.
     #[must_use]
     pub const fn reference(self) -> &'static str {
         match self {
@@ -130,6 +143,7 @@ impl Collection {
             Self::PermissionGrants => {
                 "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant"
             }
+            Self::Subscriptions => SUBSCRIPTION_REFERENCE,
         }
     }
 
@@ -142,10 +156,24 @@ impl Collection {
         )
     }
 
+    /// The property that names a resource of the collection: `subscriptionId` for a
+    /// subscription, whose `id` is its ARM resource id, and `id` for everything else.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Subscriptions => "subscriptionId",
+            _ => "id",
+        }
+    }
+
     const fn index(self) -> usize {
         self as usize
     }
 }
+
+/// ARM's published Subscription model: `Microsoft.Resources` API version 2022-12-01 in
+/// azure-rest-api-specs, at the commit Azure Double follows.
+const SUBSCRIPTION_REFERENCE: &str = "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json";
 
 /// The page that describes the tenant document as a whole: the tenant section of the management
 /// guide.
@@ -271,6 +299,19 @@ impl Directory {
         Self::default()
     }
 
+    /// Creates a directory with no tenants whose store calls `yield_point` wherever two changes
+    /// can interleave.
+    ///
+    /// This constructor is a scheduling hook for concurrency tests, like
+    /// [`Store::with_yield_point`]. Production code uses [`Directory::new`].
+    #[must_use]
+    pub fn with_yield_point(yield_point: fn()) -> Self {
+        Self {
+            tenants: Store::with_yield_point(yield_point),
+            versions: AtomicU64::new(0),
+        }
+    }
+
     /// The tenant with this id, ignoring case, or `None`.
     #[must_use]
     pub fn tenant(&self, id: &str) -> Option<Arc<Tenant>> {
@@ -351,18 +392,19 @@ impl Directory {
         if_match: Option<u64>,
     ) -> Result<Resource, ManagementError> {
         let id = resource_id(collection, id)?;
+        let key = collection.key();
         let mut resource = resource.clone();
-        match resource.get("id") {
+        match resource.get(key) {
             None | Some(Value::Null) => {}
             Some(Value::String(given))
                 if resource_id(collection, given).ok() == Some(id.clone()) => {}
             Some(given) => {
                 return Err(ManagementError::invalid_input(format!(
-                    "The resource's id is {given}, but the path names {id}. Leave id out of the resource, or make it match the path."
+                    "The resource's {key} is {given}, but the path names {id}. Leave {key} out of the resource, or make it match the path."
                 )));
             }
         }
-        resource.insert("id".to_owned(), Value::String(id.clone()));
+        resource.insert(key.to_owned(), Value::String(id.clone()));
         self.change(tenant, |current| {
             if collection == Collection::Organization && id != current.id() {
                 return Err(ManagementError::invalid_input(format!(
@@ -377,7 +419,7 @@ impl Directory {
                 document.insert(collection.name().to_owned(), Value::Object(resource.clone()));
             } else if let Some(Value::Array(items)) = document.get_mut(collection.name()) {
                 let resource = Value::Object(resource.clone());
-                match items.iter_mut().find(|item| item["id"] == id.as_str()) {
+                match items.iter_mut().find(|item| named(item, key, &id)) {
                     Some(item) => *item = resource,
                     None => items.push(resource),
                 }
@@ -422,7 +464,11 @@ impl Directory {
                 if_match,
                 Some(resource.version()),
             )?;
-            let references = current.references(&id);
+            let references = if collection == Collection::Subscriptions {
+                Vec::new()
+            } else {
+                current.references(&id)
+            };
             if !references.is_empty() {
                 return Err(ManagementError::new(
                     StatusCode::CONFLICT,
@@ -436,7 +482,7 @@ impl Directory {
             }
             let mut document = current.document();
             if let Some(Value::Array(items)) = document.get_mut(collection.name()) {
-                items.retain(|item| item["id"] != id.as_str());
+                items.retain(|item| !named(item, collection.key(), &id));
             }
             Ok(document)
         })
@@ -509,9 +555,15 @@ impl Directory {
             let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
                 Precondition::Matches(entry.version)
             });
-            // A failed put means another change won the race: check the version again.
-            if let Ok(version) = self.tenants.put(&id, Arc::clone(&tenant), precondition) {
-                return Ok((tenant, version.get()));
+            match self
+                .tenants
+                .put_checked(&id, Arc::clone(&tenant), precondition, |others| {
+                    check_subscriptions(others, &tenant, document)
+                }) {
+                Ok(version) => return Ok((tenant, version.get())),
+                Err(PutRefused::Check(error)) => return Err(error),
+                // Another change to this tenant won the race: check the version again.
+                Err(PutRefused::Precondition(_)) => {}
             }
         }
     }
@@ -532,22 +584,60 @@ impl Directory {
                 build::build(&document, Some(&**current.value), &self.versions)
                     .map_err(|problem| ManagementError::invalid_input(problem.message))?,
             );
-            // A failed put means another change won the race: edit the newer tenant.
-            if self
-                .tenants
-                .put(
-                    &id,
-                    Arc::clone(&next),
-                    Precondition::Matches(current.version),
-                )
-                .is_ok()
-            {
-                return Ok(next);
+            match self.tenants.put_checked(
+                &id,
+                Arc::clone(&next),
+                Precondition::Matches(current.version),
+                |others| check_subscriptions(others, &next, &document),
+            ) {
+                Ok(_) => return Ok(next),
+                Err(PutRefused::Check(error)) => return Err(error),
+                // Another change to this tenant won the race: edit the newer tenant.
+                Err(PutRefused::Precondition(_)) => {}
             }
         }
     }
 }
 
+/// Refuses `next` when another tenant in `others` already has one of its subscriptions.
+/// `document` is the document `next` was built from, which gives the index a message names.
+///
+/// A change runs this check on the very tenants its compare-and-swap replaces, and again on the
+/// newer tenants whenever another change publishes first, so two changes that race can't both
+/// add the same subscription.
+fn check_subscriptions(
+    others: &Snapshot<Arc<Tenant>>,
+    next: &Tenant,
+    document: &Map<String, Value>,
+) -> Result<(), ManagementError> {
+    if next.resources(Collection::Subscriptions).next().is_none() {
+        return Ok(());
+    }
+    let items = document
+        .get(Collection::Subscriptions.name())
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for (index, item) in items.iter().enumerate() {
+        let Some(id) = item
+            .get(Collection::Subscriptions.key())
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+        else {
+            continue;
+        };
+        if let Some(other) = others.iter().map(|(_, entry)| &*entry.value).find(|other| {
+            other.id() != next.id() && other.resource(Collection::Subscriptions, &id).is_some()
+        }) {
+            return Err(ManagementError::invalid_input(format!(
+                "{}[{index}].{} is {id}, which tenant {} already has. A subscription belongs to one tenant: remove it from that tenant first, or give this one another subscriptionId.",
+                Collection::Subscriptions.name(),
+                Collection::Subscriptions.key(),
+                other.id()
+            )));
+        }
+    }
+    Ok(())
+}
 /// Checks a change's `If-Match` against the current version of its target.
 fn check_version(
     target: &str,
@@ -561,10 +651,15 @@ fn check_version(
     }
 }
 
-/// Checks and normalizes a resource id from a path: a GUID in lowercase for a directory object or
-/// the organization, and any text without `/` for an assignment or a grant.
+/// Checks and normalizes a resource id from a path: a GUID in lowercase for a directory object,
+/// the organization, or a subscription, and any text without `/` for an assignment or a grant.
 fn resource_id(collection: Collection, id: &str) -> Result<String, ManagementError> {
-    if collection.is_directory_object() || collection == Collection::Organization {
+    if collection.is_directory_object()
+        || matches!(
+            collection,
+            Collection::Organization | Collection::Subscriptions
+        )
+    {
         if build::is_guid(id) {
             return Ok(id.to_ascii_lowercase());
         }
@@ -581,6 +676,12 @@ fn resource_id(collection: Collection, id: &str) -> Result<String, ManagementErr
         )));
     }
     Ok(id.to_owned())
+}
+
+/// Reports whether a document item's `key` property names the resource `id`. A tenant's own
+/// document holds each GUID in lowercase, as `id` is.
+fn named(item: &Value, key: &str, id: &str) -> bool {
+    item[key] == id
 }
 
 fn tenant_target(id: &str) -> String {

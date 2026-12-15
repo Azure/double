@@ -248,9 +248,9 @@ $ cargo xtask guide-check
 ...
 ok docs/getting-started.md:116 file seed.json
 FAILED docs/getting-started.md:176 $ curl -sS -X POST http://127.0.0.1:7400/api/management/tenants \: the guide shows
-    {"appRoleAssignments":0,"applications":0,"displayName":"Fabrikam","etag":"\"2\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
+    {"appRoleAssignments":0,"applications":0,"displayName":"Fabrikam","etag":"\"2\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"subscriptions":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
 but the command printed
-    {"appRoleAssignments":0,"applications":0,"displayName":"Fabrikam","etag":"\"1\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
+    {"appRoleAssignments":0,"applications":0,"displayName":"Fabrikam","etag":"\"1\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"subscriptions":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
 
 $ echo "exit $?"
 exit 1

@@ -112,6 +112,7 @@ dependencies = [
  "base64 0.23.1",
  "ring",
  "serde_json",
+ "shuttle",
 ]
 
 [[package]]
