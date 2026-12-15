@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Specification pack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scenarios"],
+  "properties": {
+    "scenarios": { "type": "array", "items": { "$ref": "#/$defs/scenario" } }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "artifact": {
+      "type": "string",
+      "description": "A retained run output, relative to the factory's state directory.",
+      "pattern": "^runs/([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?/)+[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "not": { "pattern": "[^A-Za-z0-9._/-]" }
+    },
+    "id": { "type": "string", "minLength": 1, "not": { "pattern": "[^A-Za-z0-9-]" } },
+    "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["location", "license"],
+      "properties": {
+        "location": { "$ref": "#/$defs/text" },
+        "license": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/text" },
+        "retrieved_on": { "$ref": "#/$defs/date" },
+        "content": { "$ref": "#/$defs/text" }
+      },
+      "oneOf": [
+        { "required": ["version"], "not": { "anyOf": [{ "required": ["retrieved_on"] }, { "required": ["content"] }] } },
+        { "required": ["retrieved_on", "content"], "not": { "required": ["version"] } }
+      ]
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "initial_state", "action", "expected_result", "source", "comparison_rules", "api_version", "conditions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["positive", "negative", "state-transition"] },
+        "initial_state": { "$ref": "#/$defs/text" },
+        "action": { "$ref": "#/$defs/text" },
+        "expected_result": { "oneOf": [{ "$ref": "#/$defs/text" }, { "$ref": "#/$defs/question" }] },
+        "source": { "$ref": "#/$defs/source" },
+        "comparison_rules": { "$ref": "#/$defs/text" },
+        "api_version": { "$ref": "#/$defs/text" },
+        "conditions": { "$ref": "#/$defs/text" },
+        "client": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": { "name": { "$ref": "#/$defs/text" }, "version": { "$ref": "#/$defs/text" } }
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case", "run_id", "executed_on", "result", "artifact"],
+      "properties": {
+        "case": { "$ref": "#/$defs/case" },
+        "run_id": { "$ref": "#/$defs/text" },
+        "executed_on": { "$ref": "#/$defs/date" },
+        "result": { "const": "passed" },
+        "artifact": { "$ref": "#/$defs/artifact" }
+      }
+    },
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "result", "artifact"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/text" },
+        "result": { "const": "passed" },
+        "artifact": { "$ref": "#/$defs/artifact" }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result", "artifact"],
+      "properties": { "result": { "const": "passed" }, "artifact": { "$ref": "#/$defs/artifact" } }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "investigation"],
+      "properties": {
+        "status": { "enum": ["undetermined", "disputed"] },
+        "investigation": { "$ref": "#/$defs/id" },
+        "conflicting_sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/source" } }
+      },
+      "if": { "properties": { "status": { "const": "disputed" } } },
+      "then": { "required": ["conflicting_sources"] },
+      "else": { "not": { "required": ["conflicting_sources"] } }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case"],
+      "properties": {
+        "case": { "$ref": "#/$defs/case" },
+        "implementation": { "anyOf": [{ "$ref": "#/$defs/execution" }, { "type": "null" }] },
+        "reference": { "anyOf": [{ "$ref": "#/$defs/reference" }, { "type": "null" }] },
+        "comparison": { "anyOf": [{ "$ref": "#/$defs/execution" }, { "type": "null" }] },
+        "released_client": { "anyOf": [{ "$ref": "#/$defs/client" }, { "type": "null" }] }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["comparison"], "properties": { "comparison": { "type": "object" } } },
+          "then": { "required": ["reference", "implementation"], "properties": { "reference": { "type": "object" }, "implementation": { "type": "object" } } }
+        },
+        {
+          "if": { "properties": { "case": { "properties": { "expected_result": { "type": "object" } } } } },
+          "then": { "properties": {
+            "implementation": { "type": "null" }, "comparison": { "type": "null" },
+            "reference": { "type": "null" }, "released_client": { "type": "null" }
+          } }
+        },
+        {
+          "if": { "required": ["released_client"], "properties": { "released_client": { "type": "object" } } },
+          "then": {
+            "required": ["comparison"],
+            "properties": {
+              "comparison": { "type": "object" },
+              "case": { "required": ["client"], "properties": { "client": { "type": "object" } } }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

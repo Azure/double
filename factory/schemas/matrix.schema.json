@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Checked coverage matrix",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["scenario", "level", "investigation", "azure_validated", "complete", "evidence"],
+    "properties": {
+      "scenario": { "$ref": "pack.schema.json#/$defs/id" },
+      "investigation": { "oneOf": [{ "$ref": "pack.schema.json#/$defs/id" }, { "type": "null" }] },
+      "azure_validated": { "type": "boolean" },
+      "complete": { "type": "boolean" },
+      "level": { "enum": ["inventoried", "implemented", "reference-compared", "released-client passed", "undetermined", "disputed"] },
+      "evidence": {
+        "$ref": "pack.schema.json#/$defs/scenario",
+        "required": ["implementation", "reference", "comparison", "released_client"]
+      }
+    },
+    "allOf": [
+      {
+        "if": { "properties": { "evidence": { "properties": { "case": { "properties": { "expected_result": { "type": "object" } } } } } } },
+        "then": {
+          "properties": { "investigation": { "type": "string" } },
+          "if": { "properties": { "evidence": { "properties": { "case": { "properties": { "expected_result": { "properties": { "status": { "const": "disputed" } } } } } } } } },
+          "then": { "properties": { "level": { "const": "disputed" } } },
+          "else": { "properties": { "level": { "const": "undetermined" } } }
+        },
+        "else": { "properties": { "investigation": { "type": "null" }, "level": { "enum": ["inventoried", "implemented", "reference-compared", "released-client passed"] } } }
+      },
+      {
+        "if": { "properties": { "evidence": { "properties": { "reference": { "type": "null" } } } } },
+        "then": { "properties": { "azure_validated": { "const": false } } },
+        "else": { "properties": { "azure_validated": { "const": true } } }
+      },
+      {
+        "if": { "properties": { "evidence": { "properties": { "released_client": { "type": "object" } } } } },
+        "then": { "properties": { "complete": { "const": true }, "level": { "const": "released-client passed" } } },
+        "else": {
+          "properties": { "complete": { "const": false } },
+          "if": { "properties": { "evidence": { "properties": { "comparison": { "type": "object" } } } } },
+          "then": { "properties": { "level": { "const": "reference-compared" } } },
+          "else": {
+            "if": { "properties": { "evidence": { "properties": { "implementation": { "type": "object" } } } } },
+            "then": { "properties": { "level": { "const": "implemented" } } },
+            "else": { "properties": { "level": { "enum": ["inventoried", "disputed", "undetermined"] } } }
+          }
+        }
+      }
+    ]
+  }
+}
