@@ -1,11 +1,13 @@
 //! Runs `azure-double start` and sets fault rules the way a test harness does: `azure-double fault
-//! set` makes the next requests on a Microsoft Graph path answer `429 Too Many Requests` with the
-//! throttling error Microsoft Graph documents, until the rule's count runs out.
+//! set` makes the next requests on a path of one listener answer with an error, until the rule's
+//! count runs out. Without a status or a body, a rule answers Microsoft Graph's throttling error.
 //!
-//! The error's shape comes from Microsoft Graph's throttling guidance:
+//! The throttling error's shape comes from Microsoft Graph's throttling guidance:
 //! <https://learn.microsoft.com/en-us/graph/throttling#sample-response>.
 
 use std::collections::BTreeSet;
+use std::env;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Output, Stdio};
@@ -27,10 +29,10 @@ const RILEY_TOKEN: &str = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJvaWQiOiJkZWQyZ
 const ALEX_TOKEN: &str = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJvaWQiOiI0ZDc0M2RiMC0xZjQzLTQ5NTctYTZmMi05Nzk1OTUyNGEwZDkiLCJ0aWQiOiI5NjEwNWJlYS03NjY2LTQxNjUtOGU0ZS0yMjA0MDdhZGRiOWIifQ.";
 
 /// Checks that `answer` is the throttling error from Microsoft Graph's sample response, with this
-/// `Retry-After`.
-fn assert_throttled(answer: &Answer, retry_after: &str) {
+/// `Retry-After`, or with none.
+fn assert_throttled(answer: &Answer, retry_after: Option<&str>) {
     assert_eq!(answer.status, 429, "{}", answer.text());
-    assert_eq!(answer.header("retry-after"), Some(retry_after));
+    assert_eq!(answer.header("retry-after"), retry_after);
     assert_eq!(answer.header("content-type"), Some("application/json"));
     let body = answer.json();
     assert_eq!(body["error"]["code"], "TooManyRequests");
@@ -140,7 +142,7 @@ fn the_graph_retry_handler_absorbs_a_count_of_3_and_not_a_count_of_4() {
     let absorbed = send_like_the_graph_retry_handler(&server, "/v1.0/users");
     assert_eq!(absorbed.len(), 4, "the first request and 3 retries");
     for answer in &absorbed[..3] {
-        assert_throttled(answer, "1");
+        assert_throttled(answer, Some("1"));
     }
     let last = &absorbed[3];
     assert!(!RETRIED.contains(&last.status), "{}", last.text());
@@ -148,7 +150,7 @@ fn the_graph_retry_handler_absorbs_a_count_of_3_and_not_a_count_of_4() {
     let seen = send_like_the_graph_retry_handler(&server, "/v1.0/groups");
     assert_eq!(seen.len(), 4, "the first request and 3 retries");
     for answer in &seen {
-        assert_throttled(answer, "1");
+        assert_throttled(answer, Some("1"));
     }
 }
 
@@ -199,8 +201,8 @@ fn graph_requests_get_the_throttling_error_until_the_count_runs_out() {
     let other_listener = server.send("resourceManager", "GET", "/v1.0/users", &[]);
     assert_ne!(other_listener.status, 429, "{}", other_listener.text());
 
-    assert_throttled(&server.graph("GET", "/v1.0/users?$top=1", None), "7");
-    assert_throttled(&server.graph("GET", "/V1.0/Users", None), "7");
+    assert_throttled(&server.graph("GET", "/v1.0/users?$top=1", None), Some("7"));
+    assert_throttled(&server.graph("GET", "/V1.0/Users", None), Some("7"));
     let after = server.graph("GET", "/v1.0/users", None);
     assert_ne!(after.status, 429, "{}", after.text());
 
@@ -260,7 +262,7 @@ fn a_rule_can_be_scoped_to_a_method_and_a_principal() {
 
     assert_throttled(
         &server.graph("POST", "/v1.0/users/abc/memberOf", Some(&riley)),
-        "0",
+        Some("0"),
     );
     let again = server.graph("POST", "/v1.0/users/abc/memberOf", Some(&riley));
     assert_ne!(again.status, 429, "{}", again.text());
@@ -281,7 +283,7 @@ fn rules_change_only_at_the_version_you_read() {
     assert_eq!(again.status, 428, "{}", again.text());
     assert_eq!(again.json()["error"]["code"], "VersionRequired");
 
-    assert_throttled(&server.graph("GET", "/v1.0/me", None), "1");
+    assert_throttled(&server.graph("GET", "/v1.0/me", None), Some("1"));
     let stale = server.call("PUT", "/api/management/faults/me", Some(&first), Some(body));
     assert_eq!(stale.status, 412, "{}", stale.text());
     let message = stale.json()["error"]["message"]
@@ -335,9 +337,9 @@ fn bad_rules_are_refused_with_what_to_do() {
     let server = Server::start();
     for (name, body, expected) in [
         (
-            "arm",
-            json!({ "host": "resourceManager", "path": "/subscriptions", "count": 1, "retryAfter": 1 }),
-            "--host graph",
+            "storage",
+            json!({ "host": "storage", "path": "/subscriptions", "count": 1, "retryAfter": 1 }),
+            "portal, resourceManager, authority, graph, or keyVault",
         ),
         (
             "relative",
@@ -357,7 +359,7 @@ fn bad_rules_are_refused_with_what_to_do() {
         (
             "method",
             json!({ "path": "/v1.0/users", "method": "FETCH", "count": 1, "retryAfter": 1 }),
-            "GET, POST, PUT, PATCH, or DELETE",
+            "GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS",
         ),
         (
             "zero",
@@ -374,6 +376,76 @@ fn bad_rules_are_refused_with_what_to_do() {
             json!({ "path": "/v1.0/users", "count": 1, "retryAfter": 1 }),
             "letters, digits, and hyphens",
         ),
+        (
+            "success",
+            json!({ "path": "/v1.0/users", "status": 200, "body": {}, "count": 1 }),
+            "400 to 599",
+        ),
+        (
+            "redirect",
+            json!({ "path": "/v1.0/users", "status": 302, "body": {}, "count": 1 }),
+            "400 to 599",
+        ),
+        (
+            "undocumented",
+            json!({ "host": "keyVault", "path": "/secrets/*", "status": 418, "count": 1 }),
+            "--body",
+        ),
+        (
+            "graph-unavailable",
+            json!({ "path": "/v1.0/users", "status": 503, "count": 1 }),
+            "for status 503 on graph",
+        ),
+        (
+            "vault-throttled",
+            json!({ "host": "keyVault", "path": "/secrets/*", "count": 1 }),
+            "for status 429 on keyVault",
+        ),
+        (
+            "body-array",
+            json!({ "path": "/v1.0/users", "status": 500, "body": [1], "count": 1 }),
+            "must be an object",
+        ),
+        (
+            "retry-header",
+            json!({ "path": "/v1.0/users", "header": { "Retry-After": "1" }, "count": 1 }),
+            "--retry-after",
+        ),
+        (
+            "length-header",
+            json!({ "path": "/v1.0/users", "header": { "Content-Length": "0" }, "count": 1 }),
+            "sets it",
+        ),
+        (
+            "hop-header",
+            json!({ "path": "/v1.0/users", "header": { "Connection": "close" }, "count": 1 }),
+            "sets it",
+        ),
+        (
+            "header-name",
+            json!({ "path": "/v1.0/users", "header": { "bad name": "x" }, "count": 1 }),
+            "header name",
+        ),
+        (
+            "header-value",
+            json!({ "path": "/v1.0/users", "header": { "x-ms-a": "line\nbreak" }, "count": 1 }),
+            "header value",
+        ),
+        (
+            "header-twice",
+            json!({ "path": "/v1.0/users", "header": { "x-ms-a": "1", "X-MS-A": "2" }, "count": 1 }),
+            "twice",
+        ),
+        (
+            "header-number",
+            json!({ "path": "/v1.0/users", "header": { "x-ms-a": 1 }, "count": 1 }),
+            "values are strings",
+        ),
+        (
+            "management",
+            json!({ "host": "portal", "path": "/api/management/faults/*", "count": 1, "status": 500, "body": {} }),
+            "management API",
+        ),
     ] {
         let answer = server.call(
             "PUT",
@@ -388,6 +460,389 @@ fn bad_rules_are_refused_with_what_to_do() {
             .expect("a message")
             .to_owned();
         assert!(message.contains(expected), "{name}: {message}");
+    }
+    let listed = server.call("GET", "/api/management/faults", None, None);
+    assert_eq!(listed.json(), json!([]), "{}", listed.text());
+}
+
+/// Without a body, a rule answers the error body Microsoft documents for its status on its
+/// listener. Microsoft documents one for Microsoft Graph's `429`, so a Graph rule that names the
+/// status gets the same throttling error as one that names neither, and without `--retry-after`
+/// it has no `Retry-After` header, which Microsoft Graph's guidance allows for.
+#[test]
+fn a_graph_429_without_a_body_is_the_documented_throttling_error() {
+    let server = Server::start();
+    let output = server.run(&[
+        "fault", "set", "--name", "me", "--path", "/v1.0/me", "--status", "429", "--count", "1",
+        "--output", "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let created: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(
+        without_etag(created),
+        json!({
+            "name": "me",
+            "host": "graph",
+            "path": "/v1.0/me",
+            "status": 429,
+            "count": 1,
+            "remaining": 1,
+        })
+    );
+    assert_throttled(&server.graph("GET", "/v1.0/me", None), None);
+}
+
+/// An error body for the tests' rules to answer with. Azure Resource Manager's resource provider
+/// contract requires an error's `code` and `message` under `error`
+/// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content>),
+/// but Azure Double knows no `503` body that Microsoft documents for it, so the code and message
+/// are the test's own.
+const ARM_UNAVAILABLE: &str =
+    r#"{"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}"#;
+
+/// A path on the Resource Manager listener that the rules in these tests answer.
+const RESOURCE_GROUPS: &str =
+    "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2021-04-01";
+
+/// A rule on the Resource Manager listener answers with the status, the body, the headers, and the
+/// `Retry-After` it names, before any route runs, until its count runs out. The same path on
+/// every other listener never sees it. The header is one that Resource Manager returns on read
+/// operations, with the number of reads the subscription has left, as its throttling guidance
+/// describes:
+/// <https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling#remaining-requests>.
+#[test]
+fn a_resource_manager_path_gets_the_status_body_and_headers_the_rule_names() {
+    let server = Server::start();
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "arm",
+        "--host",
+        "resourceManager",
+        "--path",
+        "/subscriptions/*/resourceGroups",
+        "--status",
+        "503",
+        "--body",
+        ARM_UNAVAILABLE,
+        "--header",
+        "x-ms-ratelimit-remaining-subscription-reads=0",
+        "--retry-after",
+        "5",
+        "--count",
+        "2",
+        "--output",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let created: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let body: Value = serde_json::from_str(ARM_UNAVAILABLE).expect("JSON");
+    assert_eq!(
+        without_etag(created),
+        json!({
+            "name": "arm",
+            "host": "resourceManager",
+            "path": "/subscriptions/*/resourceGroups",
+            "status": 503,
+            "body": body,
+            "header": { "x-ms-ratelimit-remaining-subscription-reads": "0" },
+            "count": 2,
+            "remaining": 2,
+            "retryAfter": 5,
+        })
+    );
+
+    for host in ["portal", "authority", "graph", "keyVault"] {
+        let answer = server.send(host, "GET", RESOURCE_GROUPS, &[]);
+        assert_ne!(answer.status, 503, "{host}: {}", answer.text());
+    }
+    for _ in 0..2 {
+        let answer = server.send("resourceManager", "GET", RESOURCE_GROUPS, &[]);
+        assert_eq!(answer.status, 503, "{}", answer.text());
+        assert_eq!(answer.header("retry-after"), Some("5"));
+        assert_eq!(
+            answer.header("x-ms-ratelimit-remaining-subscription-reads"),
+            Some("0")
+        );
+        assert_eq!(answer.header("content-type"), Some("application/json"));
+        assert_eq!(answer.json(), body);
+    }
+    let after = server.send("resourceManager", "GET", RESOURCE_GROUPS, &[]);
+    assert_ne!(after.status, 503, "{}", after.text());
+    let shown = server.call("GET", "/api/management/faults/arm", None, None);
+    assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
+}
+
+/// A rule answers only the listener it names: requests on the same path to every other listener
+/// pass, and its count stays where it was until a request reaches its own listener.
+#[test]
+fn a_rule_for_one_listener_never_answers_another() {
+    let server = Server::start();
+    let body = r#"{"path":"/secrets/*","host":"keyVault","status":500,"body":{"error":{"code":"x"}},"count":1}"#;
+    let set = server.call("PUT", "/api/management/faults/vault", None, Some(body));
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_eq!(set.json()["host"], "keyVault");
+
+    for host in ["portal", "resourceManager", "authority", "graph"] {
+        let answer = server.send(host, "GET", "/secrets/one?api-version=7.4", &[]);
+        assert_ne!(answer.status, 500, "{host}: {}", answer.text());
+    }
+    let shown = server.call("GET", "/api/management/faults/vault", None, None);
+    assert_eq!(shown.json()["remaining"], 1, "{}", shown.text());
+
+    let answer = server.send("keyVault", "GET", "/secrets/one?api-version=7.4", &[]);
+    assert_eq!(answer.status, 500, "{}", answer.text());
+    assert_eq!(answer.json(), json!({ "error": { "code": "x" } }));
+    assert_eq!(answer.header("retry-after"), None);
+    let shown = server.call("GET", "/api/management/faults/vault", None, None);
+    assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
+}
+
+/// Every answer is JSON unless the rule's headers say otherwise: a `content-type` header replaces
+/// `application/json`. The problem-details type and body are the test's own.
+#[test]
+fn a_rule_header_replaces_the_content_type() {
+    let server = Server::start();
+    let body = r#"{"path":"/v1.0/me","status":400,"body":{"title":"Bad"},"header":{"Content-Type":"application/problem+json"},"count":1}"#;
+    let set = server.call("PUT", "/api/management/faults/problem", None, Some(body));
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_eq!(
+        set.json()["header"],
+        json!({ "content-type": "application/problem+json" })
+    );
+    let answer = server.graph("GET", "/v1.0/me", None);
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.header("content-type"),
+        Some("application/problem+json")
+    );
+    assert_eq!(answer.json(), json!({ "title": "Bad" }));
+}
+
+/// When more requests race for a rule than its count, exactly the count of them get the error,
+/// and the rest reach the listener's routes.
+#[test]
+fn a_rule_answers_exactly_its_count_when_requests_race() {
+    let server = Server::start();
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "token",
+        "--host",
+        "authority",
+        "--method",
+        "post",
+        "--path",
+        "/*/oauth2/v2.0/token",
+        "--status",
+        "500",
+        "--body",
+        r#"{"error":"temporarily_unavailable"}"#,
+        "--count",
+        "3",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let port = server.port("authority");
+    let statuses: Vec<u16> = thread::scope(|scope| {
+        let requests: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(move || {
+                    send(port, "POST", "/organizations/oauth2/v2.0/token", &[], b"").status
+                })
+            })
+            .collect();
+        requests
+            .into_iter()
+            .map(|request| request.join().expect("no panic"))
+            .collect()
+    });
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 500).count(),
+        3,
+        "{statuses:?}"
+    );
+    let shown = server.call("GET", "/api/management/faults/token", None, None);
+    assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
+    let after = server.send("authority", "POST", "/organizations/oauth2/v2.0/token", &[]);
+    assert_ne!(after.status, 500, "{}", after.text());
+}
+
+/// Every listener that `start` reports takes rules, by the name it reports.
+#[test]
+fn every_listener_start_reports_takes_rules() {
+    let server = Server::start();
+    let hosts: Vec<String> = server
+        .endpoints
+        .as_object()
+        .expect("the endpoints are an object")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(hosts.len(), 5, "{}", server.endpoints);
+    for host in &hosts {
+        let output = server.run(&[
+            "fault",
+            "set",
+            "--name",
+            host,
+            "--host",
+            host,
+            "--path",
+            "/fault-check",
+            "--status",
+            "500",
+            "--body",
+            "{}",
+            "--count",
+            "1",
+            "--output",
+            "json",
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{host}: {}", stderr(&output));
+        let created: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        assert_eq!(created["host"], host.as_str());
+        let answer = server.send(host, "GET", "/fault-check", &[]);
+        assert_eq!(answer.status, 500, "{host}: {}", answer.text());
+    }
+}
+
+/// The new options make the same rule from the command line as from the API, whether the body
+/// comes from a file or inline, and the rules give the same answer.
+#[test]
+fn the_command_and_the_api_set_the_same_rule() {
+    let server = Server::start();
+    let file = env::temp_dir().join(format!("fault-body-{}.json", std::process::id()));
+    fs::write(&file, format!("\u{feff}{ARM_UNAVAILABLE}")).expect("the body file is written");
+    let file_text = file.to_str().expect("a UTF-8 path").to_owned();
+    let options = |name: &'static str, body: &str| -> Vec<String> {
+        [
+            "fault",
+            "set",
+            "--name",
+            name,
+            "--host",
+            "keyVault",
+            "--method",
+            "GET",
+            "--path",
+            "/secrets/*",
+            "--status",
+            "503",
+            "--body",
+            body,
+            "--header",
+            "x-ms-b=2",
+            "--header",
+            "x-ms-a=1",
+            "--retry-after",
+            "3",
+            "--count",
+            "1",
+            "--output",
+            "json",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    for (name, body) in [
+        ("a-file", file_text.as_str()),
+        ("b-inline", ARM_UNAVAILABLE),
+    ] {
+        let args = options(name, body);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = server.run(&args);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+    }
+    let _ = fs::remove_file(&file);
+    let request = json!({
+        "host": "keyVault",
+        "method": "GET",
+        "path": "/secrets/*",
+        "status": 503,
+        "body": serde_json::from_str::<Value>(ARM_UNAVAILABLE).expect("JSON"),
+        "header": { "x-ms-a": "1", "x-ms-b": "2" },
+        "retryAfter": 3,
+        "count": 1,
+    });
+    let set = server.call(
+        "PUT",
+        "/api/management/faults/c-api",
+        None,
+        Some(&request.to_string()),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+
+    let rules: Vec<Value> = ["a-file", "b-inline", "c-api"]
+        .iter()
+        .map(|name| {
+            let shown = server.call("GET", &format!("/api/management/faults/{name}"), None, None);
+            let mut rule = without_etag(shown.json());
+            rule.as_object_mut().expect("an object").remove("name");
+            rule
+        })
+        .collect();
+    assert_eq!(rules[0], rules[1]);
+    assert_eq!(rules[1], rules[2]);
+
+    let answers: Vec<Value> = (0..3)
+        .map(|_| {
+            let answer = server.send("keyVault", "GET", "/secrets/one", &[]);
+            json!({
+                "status": answer.status,
+                "retry-after": answer.header("retry-after"),
+                "x-ms-a": answer.header("x-ms-a"),
+                "x-ms-b": answer.header("x-ms-b"),
+                "body": answer.json(),
+            })
+        })
+        .collect();
+    assert_eq!(
+        answers[0],
+        json!({
+            "status": 503,
+            "retry-after": "3",
+            "x-ms-a": "1",
+            "x-ms-b": "2",
+            "body": serde_json::from_str::<Value>(ARM_UNAVAILABLE).expect("JSON"),
+        })
+    );
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[1], answers[2]);
+}
+
+/// `--header` takes `name=value` and repeats, once for each header; anything else is a usage
+/// error that sends nothing.
+#[test]
+fn headers_are_name_value_pairs_on_the_command_line() {
+    let server = Server::start();
+    for (args, problem) in [
+        (
+            &["--header", "x-ms-a"][..],
+            "--header needs name=value, not \"x-ms-a\"",
+        ),
+        (
+            &["--header", "=1"][..],
+            "--header needs name=value, not \"=1\"",
+        ),
+        (
+            &["--header", "x-ms-a=1", "--header", "x-ms-a=2"][..],
+            "--header names x-ms-a twice, in \"x-ms-a=2\"",
+        ),
+    ] {
+        let mut all = vec![
+            "fault", "set", "--name", "h", "--path", "/v1.0/me", "--count", "1",
+        ];
+        all.extend_from_slice(args);
+        let output = server.run(&all);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(stderr(&output).starts_with(problem), "{}", stderr(&output));
     }
     let listed = server.call("GET", "/api/management/faults", None, None);
     assert_eq!(listed.json(), json!([]), "{}", listed.text());

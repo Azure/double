@@ -1,12 +1,22 @@
 //! Fault rules: test controls that make Azure Double answer chosen requests with an error, so a
 //! test can check how a client copes.
 //!
-//! Today a rule answers the next requests on a Microsoft Graph path with `429 Too Many Requests`,
-//! the status Microsoft Graph sends when it throttles a client. The response carries the
-//! `Retry-After` header the rule sets and the error from the sample response in Microsoft Graph's
-//! throttling guidance (<https://learn.microsoft.com/en-us/graph/throttling#sample-response>).
-//! A rule answers as many requests as its count, and then requests reach Microsoft Graph's routes
-//! again.
+//! A rule names a listener by its host, such as `graph` or `resourceManager`, and a path on it.
+//! The next requests that match get the rule's answer before any provider route runs, as many as
+//! the rule's count, and then requests reach the routes again. The answer has:
+//!
+//! - the rule's status, or `429 Too Many Requests` when it names none;
+//! - the rule's JSON body, or the error body Microsoft documents for that status on that host;
+//! - a `Retry-After` header when the rule sets one, and the rule's other headers.
+//!
+//! Microsoft documents one such body that Azure Double answers with: Microsoft Graph's throttling
+//! error, from the sample response in its throttling guidance
+//! (<https://learn.microsoft.com/en-us/graph/throttling#sample-response>). For any other status or
+//! host, a rule names its own body, and a rule that can't answer with a documented body is
+//! refused.
+//!
+//! A rule matches the host of the listener a request arrives on, not how it arrives, so it answers
+//! on a plain HTTP listener and an HTTPS listener alike.
 //!
 //! [`Faults`] is a provider like any other: an executable registers it in its `providers()` the
 //! same way it registers any other provider, and only then does it serve the `azure-double fault`
@@ -15,16 +25,17 @@
 //! [`Provider::intercept`](azure_double_provider::Provider::intercept), before the server tries
 //! any provider's routes.
 
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::{Clock, Guid, Randomness, SystemClock};
 use azure_double_provider::http::header::{
-    AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER,
+    AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
-    Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
-    Reply, Response, Route,
+    Bytes, Call, Field, Host, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output,
+    Provider, Record, Reply, Response, Route,
 };
 use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
 use base64::Engine as _;
@@ -36,16 +47,26 @@ const SHOW: &str = "fault-show";
 const SET: &str = "fault-set";
 const DELETE: &str = "fault-delete";
 
-/// The only host a rule answers today, as the `host` field names it.
-const GRAPH: &str = "graph";
-
-/// The methods a rule can be limited to: the methods Microsoft Graph's REST API uses.
-const METHODS: [Method; 5] = [
+/// The methods a rule can be limited to.
+const METHODS: [Method; 7] = [
     Method::GET,
+    Method::HEAD,
     Method::POST,
     Method::PUT,
     Method::PATCH,
     Method::DELETE,
+    Method::OPTIONS,
+];
+
+/// The headers a rule can't set, because the server sets them for each connection and body.
+const SERVER_HEADERS: [&str; 7] = [
+    "connection",
+    "content-length",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "transfer-encoding",
+    "upgrade",
 ];
 
 const NAME: Field = Field {
@@ -59,14 +80,14 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "The service whose requests the rule answers. Only graph, for Microsoft Graph, is supported, and it's the default.",
+    summary: "The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. Without it, graph.",
 };
 
 const METHOD: Field = Field {
     name: "method",
     kind: Kind::Text,
     required: false,
-    summary: "The HTTP method the rule answers: GET, POST, PUT, PATCH, or DELETE. Without it, the rule answers every method.",
+    summary: "The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method.",
 };
 
 const PATH: Field = Field {
@@ -83,25 +104,46 @@ const PRINCIPAL: Field = Field {
     summary: "The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller.",
 };
 
+const STATUS: Field = Field {
+    name: "status",
+    kind: Kind::Integer,
+    required: false,
+    summary: "The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests.",
+};
+
+const BODY: Field = Field {
+    name: "body",
+    kind: Kind::Document,
+    required: false,
+    summary: "The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429.",
+};
+
+const HEADER: Field = Field {
+    name: "header",
+    kind: Kind::Pairs,
+    required: false,
+    summary: "Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after).",
+};
+
 const COUNT: Field = Field {
     name: "count",
     kind: Kind::Integer,
     required: true,
-    summary: "How many matching requests the rule answers with 429 Too Many Requests.",
+    summary: "How many matching requests the rule answers.",
 };
 
 const REMAINING: Field = Field {
     name: "remaining",
     kind: Kind::Integer,
     required: true,
-    summary: "How many more matching requests the rule answers with 429 Too Many Requests.",
+    summary: "How many more matching requests the rule answers.",
 };
 
 const RETRY_AFTER_SECONDS: Field = Field {
     name: "retryAfter",
     kind: Kind::Integer,
-    required: true,
-    summary: "The number of seconds the 429 response's Retry-After header asks the client to wait.",
+    required: false,
+    summary: "The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header.",
 };
 
 const RULE: &[Field] = &[
@@ -110,6 +152,9 @@ const RULE: &[Field] = &[
     METHOD,
     PATH,
     PRINCIPAL,
+    STATUS,
+    BODY,
+    HEADER,
     COUNT,
     REMAINING,
     RETRY_AFTER_SECONDS,
@@ -135,32 +180,67 @@ impl Default for Faults {
 /// One rule, as `azure-double fault set` stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Rule {
+    /// The host of the listener whose requests the rule answers.
+    host: Host,
     /// The method the rule answers, or `None` for every method.
     method: Option<Method>,
     /// The path pattern, as the caller wrote it.
     path: String,
     /// The object ID of the only caller the rule answers, or `None` for every caller.
     principal: Option<String>,
+    /// The status the rule names, or `None` for `429 Too Many Requests`.
+    status: Option<StatusCode>,
+    /// The body the rule names, or `None` for the documented body.
+    body: Option<Map<String, Value>>,
+    /// The headers the answer carries besides `Content-Type` and `Retry-After`.
+    header: Vec<(HeaderName, HeaderValue)>,
     count: u64,
     remaining: u64,
-    retry_after: u64,
+    retry_after: Option<u64>,
 }
 
 impl Rule {
-    fn matches(&self, method: &Method, path: &str, caller: Option<&str>) -> bool {
-        self.method.as_ref().is_none_or(|own| own == method)
+    fn matches(&self, host: Host, method: &Method, path: &str, caller: Option<&str>) -> bool {
+        self.host == host
+            && self.method.as_ref().is_none_or(|own| own == method)
             && path_matches(&self.path, path)
             && self.principal.as_deref().is_none_or(|principal| {
                 caller.is_some_and(|caller| caller.eq_ignore_ascii_case(principal))
             })
+    }
+
+    /// The status the rule answers with.
+    fn status(&self) -> StatusCode {
+        self.status.unwrap_or(StatusCode::TOO_MANY_REQUESTS)
+    }
+
+    /// The response the rule answers a request with at the time `now`.
+    fn answer(&self, now: SystemTime, next_request_id: impl FnOnce() -> Guid) -> Response {
+        let body = match &self.body {
+            Some(body) => Value::Object(body.clone()),
+            // A rule without a body names a status with a documented one, which today is only
+            // Microsoft Graph's throttling error.
+            None => graph_throttling(now, next_request_id()),
+        };
+        let mut response = Response::new(Bytes::from(body.to_string()));
+        *response.status_mut() = self.status();
+        let headers = response.headers_mut();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        if let Some(seconds) = self.retry_after {
+            headers.insert(RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        for (name, value) in &self.header {
+            headers.insert(name.clone(), value.clone());
+        }
+        response
     }
 }
 
 impl Faults {
     /// Creates an empty provider with the instance's clock and identifier source.
     ///
-    /// `host` shares the monotonic origin used to configure `clock`. Each throttled response
-    /// advances `randomness` once; requests the provider doesn't throttle leave it unchanged.
+    /// `host` shares the monotonic origin used to configure `clock`. Each response with the
+    /// built-in Graph body advances `randomness` once.
     #[must_use]
     pub fn new(host: SystemClock, clock: Clock, randomness: Randomness) -> Self {
         Self {
@@ -172,9 +252,9 @@ impl Faults {
         }
     }
 
-    /// Answers a request with `429 Too Many Requests` when a rule with a remaining count matches
-    /// it, and counts the answer against that rule. Rules are tried in name order. Returns `None`
-    /// when no rule answers, so the request goes on to the provider routes.
+    /// Answers a request that arrived on the listener for `host` when a rule with a remaining
+    /// count matches it, and counts the answer against that rule. Rules are tried in name order.
+    /// Returns `None` when no rule answers, so the request goes on to the provider routes.
     pub(crate) fn throttle(
         &self,
         host: Host,
@@ -182,9 +262,6 @@ impl Faults {
         path: &str,
         headers: &HeaderMap,
     ) -> Option<Response> {
-        if host != Host::Graph {
-            return None;
-        }
         let rules = self.rules.snapshot();
         if rules.is_empty() {
             return None;
@@ -192,10 +269,10 @@ impl Faults {
         let caller = caller(headers);
         rules
             .iter()
-            .find_map(|(name, _)| self.take(name, method, path, caller.as_deref()))
-            .map(|retry_after| {
+            .find_map(|(name, _)| self.take(name, host, method, path, caller.as_deref()))
+            .map(|rule| {
                 let now = self.clock.read(self.host.now()).instant;
-                throttled(retry_after, now, self.next_request_id())
+                rule.answer(now, || self.next_request_id())
             })
     }
 
@@ -217,15 +294,22 @@ impl Faults {
         }
     }
 
-    /// Takes one answer from the rule `name` if it matches, and returns its `Retry-After`.
+    /// Takes one answer from the rule `name` if it matches, and returns the rule as it was.
     ///
     /// The count goes down with a compare-and-swap at the version read, so two requests that race
     /// for the last answer can't both get it. The loser reads the rule again.
-    fn take(&self, name: &str, method: &Method, path: &str, caller: Option<&str>) -> Option<u64> {
+    fn take(
+        &self,
+        name: &str,
+        host: Host,
+        method: &Method,
+        path: &str,
+        caller: Option<&str>,
+    ) -> Option<Arc<Rule>> {
         loop {
             let entry = self.rules.get(name)?;
             let rule = &*entry.value;
-            if rule.remaining == 0 || !rule.matches(method, path, caller) {
+            if rule.remaining == 0 || !rule.matches(host, method, path, caller) {
                 return None;
             }
             let next = Rule {
@@ -237,7 +321,7 @@ impl Faults {
                 .put(name, next, Precondition::Matches(entry.version))
                 .is_ok()
             {
-                return Some(rule.retry_after);
+                return Some(entry.value);
             }
         }
     }
@@ -291,7 +375,7 @@ impl Provider for Faults {
             },
             Operation {
                 id: SET,
-                summary: "Answer the next requests on a Microsoft Graph path with 429 Too Many Requests, or change such a rule at the version you read.",
+                summary: "Answer the next requests on a path with an error, or change such a rule at the version you read.",
                 noun: "fault",
                 verb: "set",
                 method: Method::PUT,
@@ -302,6 +386,9 @@ impl Provider for Faults {
                     METHOD,
                     PATH,
                     PRINCIPAL,
+                    STATUS,
+                    BODY,
+                    HEADER,
                     COUNT,
                     RETRY_AFTER_SECONDS,
                 ],
@@ -372,14 +459,17 @@ impl Provider for Faults {
 
 /// Reads and checks the rule a `fault set` call describes.
 fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
-    let host = call.text(HOST.name).unwrap_or(GRAPH);
-    if host != GRAPH {
-        return Err(ManagementError::invalid_input(format!(
-            "Fault rules answer Microsoft Graph requests only, so leave out --host or send --host graph, not '{host}'."
-        )));
-    }
+    let host = match call.text(HOST.name) {
+        None => Host::Graph,
+        Some(host) => Host::from_name(host).ok_or_else(|| {
+            ManagementError::invalid_input(format!(
+                "A rule can't answer the host '{host}'. Name a listener as azure-double start names its endpoint: {}. Without --host, a rule answers graph.",
+                host_names()
+            ))
+        })?,
+    };
     let path = call.text(PATH.name).unwrap_or_default();
-    check_path(path)?;
+    check_path(host, path)?;
     let method = call
         .text(METHOD.name)
         .map(|method| {
@@ -390,7 +480,7 @@ fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
                 .cloned()
                 .ok_or_else(|| {
                     ManagementError::invalid_input(format!(
-                        "A rule can't answer the method '{method}'. Use GET, POST, PUT, PATCH, or DELETE, or leave out --method to answer every method."
+                        "A rule can't answer the method '{method}'. Use GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS, or leave out --method to answer every method."
                     ))
                 })
         })
@@ -410,25 +500,110 @@ fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
                 "A rule needs a count of 1 or more. To stop the rule from answering, delete it with 'azure-double fault delete --name {name} --if-match <etag>'."
             ))
         })?;
-    let retry_after = call
-        .integer(RETRY_AFTER_SECONDS.name)
-        .and_then(|seconds| u64::try_from(seconds).ok())
-        .ok_or_else(|| {
+    let status = match call.integer(STATUS.name) {
+        None => None,
+        Some(code) => Some(error_status(code).ok_or_else(|| {
+            ManagementError::invalid_input(format!(
+                "A rule answers with an error, so its status must be from 400 to 599, such as --status 503, not {code}."
+            ))
+        })?),
+    };
+    let body = call.document(BODY.name).cloned();
+    let answers = status.unwrap_or(StatusCode::TOO_MANY_REQUESTS);
+    if body.is_none() && !is_documented(host, answers) {
+        return Err(ManagementError::invalid_input(format!(
+            "Azure Double knows no error body that Microsoft documents for status {} on {}. Give the JSON object to answer with in --body.",
+            answers.as_u16(),
+            host.name()
+        )));
+    }
+    let header = headers(call)?;
+    let retry_after = match call.integer(RETRY_AFTER_SECONDS.name) {
+        None => None,
+        Some(seconds) => Some(u64::try_from(seconds).ok().ok_or_else(|| {
             ManagementError::invalid_input(
                 "Retry-After must be 0 or more seconds, such as --retry-after 1.",
             )
-        })?;
+        })?),
+    };
     Ok(Rule {
+        host,
         method,
         path: path.to_owned(),
         principal,
+        status,
+        body,
+        header,
         count,
         remaining: count,
         retry_after,
     })
 }
 
-fn check_path(path: &str) -> Result<(), ManagementError> {
+/// The hosts' names, as the error for an unknown host lists them: `portal, resourceManager,
+/// authority, graph, or keyVault`.
+fn host_names() -> String {
+    let names: Vec<&str> = Host::ALL.iter().map(|host| host.name()).collect();
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// The status for `code` when it's an error status, from 400 to 599.
+fn error_status(code: i64) -> Option<StatusCode> {
+    u16::try_from(code)
+        .ok()
+        .filter(|code| (400..=599).contains(code))
+        .and_then(|code| StatusCode::from_u16(code).ok())
+}
+
+/// Whether Microsoft documents an error body for `status` on `host` that Azure Double answers
+/// with when a rule names none. Microsoft Graph's throttling guidance has the only one
+/// (<https://learn.microsoft.com/en-us/graph/throttling#sample-response>). Microsoft publishes
+/// statuses without bodies for the others that clients retry, such as IMDS's 410 and Key Vault's
+/// 429, so a rule for those names its own body.
+fn is_documented(host: Host, status: StatusCode) -> bool {
+    host == Host::Graph && status == StatusCode::TOO_MANY_REQUESTS
+}
+
+/// Reads and checks the headers a `fault set` call names, in name order.
+fn headers(call: &Manage<'_>) -> Result<Vec<(HeaderName, HeaderValue)>, ManagementError> {
+    let mut headers: Vec<(HeaderName, HeaderValue)> = Vec::new();
+    for (given, value) in call.pairs(HEADER.name).unwrap_or_default() {
+        let Ok(name) = HeaderName::from_bytes(given.as_bytes()) else {
+            return Err(ManagementError::invalid_input(format!(
+                "'{given}' isn't a header name. A header name has letters, digits, and the characters !#$%&'*+-.^_`|~, such as x-ms-ratelimit-remaining-subscription-reads."
+            )));
+        };
+        if name == RETRY_AFTER {
+            return Err(ManagementError::invalid_input(
+                "Set Retry-After with --retry-after, which takes a number of seconds, instead of --header.",
+            ));
+        }
+        if SERVER_HEADERS.contains(&name.as_str()) {
+            return Err(ManagementError::invalid_input(format!(
+                "A rule can't set the header {given}, because the server sets it for each connection and body. Leave it out."
+            )));
+        }
+        if headers.iter().any(|(named, _)| *named == name) {
+            return Err(ManagementError::invalid_input(format!(
+                "The header {name} is named twice. Header names ignore letter case, so name each header once."
+            )));
+        }
+        let Ok(value) = HeaderValue::from_str(value) else {
+            return Err(ManagementError::invalid_input(format!(
+                "The value of the header {given} isn't a header value. It can have visible ASCII characters, spaces, and tabs, but not line breaks or other control characters."
+            )));
+        };
+        headers.push((name, value));
+    }
+    Ok(headers)
+}
+
+/// Checks a rule's path pattern for the listener of `host`.
+fn check_path(host: Host, path: &str) -> Result<(), ManagementError> {
     if !path.starts_with('/') {
         return Err(ManagementError::invalid_input(format!(
             "The path '{path}' must start with '/', such as /v1.0/users or /v1.0/users/*/memberOf."
@@ -445,6 +620,15 @@ fn check_path(path: &str) -> Result<(), ManagementError> {
     {
         return Err(ManagementError::invalid_input(format!(
             "The path segment '{segment}' mixes '*' with other characters. A '*' stands for one whole path segment, as in /v1.0/users/*/memberOf."
+        )));
+    }
+    let lower = path.to_ascii_lowercase();
+    let management = lower
+        .strip_prefix(MANAGEMENT_PREFIX)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    if host == Host::Portal && management {
+        return Err(ManagementError::invalid_input(format!(
+            "The path '{path}' is on the management API, which fault rules never answer, so that a rule can always be changed or deleted. Use a path outside {MANAGEMENT_PREFIX}."
         )));
     }
     Ok(())
@@ -479,10 +663,10 @@ fn caller(headers: &HeaderMap) -> Option<String> {
     claims.get("oid")?.as_str().map(str::to_owned)
 }
 
-/// The throttling response from Microsoft Graph's sample, with this `Retry-After`, a new request
-/// ID, and the time `now`.
-fn throttled(retry_after: u64, now: SystemTime, request_id: Guid) -> Response {
-    let body = json!({
+/// The throttling error from Microsoft Graph's sample response, with `request_id` and the
+/// time `now`.
+fn graph_throttling(now: SystemTime, request_id: Guid) -> Value {
+    json!({
         "error": {
             "code": "TooManyRequests",
             "innerError": {
@@ -494,13 +678,7 @@ fn throttled(retry_after: u64, now: SystemTime, request_id: Guid) -> Response {
             },
             "message": "Please retry again later.",
         }
-    });
-    let mut response = Response::new(Bytes::from(body.to_string()));
-    *response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
-    let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert(RETRY_AFTER, HeaderValue::from(retry_after));
-    response
+    })
 }
 
 /// Writes `time` in UTC the way the sample's `innerError.date` does, such as
@@ -541,10 +719,13 @@ fn civil(days: u64) -> (u64, u64, u64) {
     (year, month, day)
 }
 
+/// The rule `name` as management operations return it. Each optional field appears only when the
+/// rule names it, as it was sent, except that the host, the method, and the header names take
+/// their usual spelling: `keyVault`, `POST`, and lowercase header names.
 fn record(name: &str, rule: &Rule, version: Version) -> Record {
     let mut fields = Map::new();
     fields.insert(NAME.name.to_owned(), Value::from(name));
-    fields.insert(HOST.name.to_owned(), Value::from(GRAPH));
+    fields.insert(HOST.name.to_owned(), Value::from(rule.host.name()));
     if let Some(method) = &rule.method {
         fields.insert(METHOD.name.to_owned(), Value::from(method.as_str()));
     }
@@ -552,12 +733,28 @@ fn record(name: &str, rule: &Rule, version: Version) -> Record {
     if let Some(principal) = &rule.principal {
         fields.insert(PRINCIPAL.name.to_owned(), Value::from(principal.as_str()));
     }
+    if let Some(status) = rule.status {
+        fields.insert(STATUS.name.to_owned(), Value::from(status.as_u16()));
+    }
+    if let Some(body) = &rule.body {
+        fields.insert(BODY.name.to_owned(), Value::Object(body.clone()));
+    }
+    if !rule.header.is_empty() {
+        let header = rule
+            .header
+            .iter()
+            .map(|(name, value)| {
+                let value = value.to_str().unwrap_or_default();
+                (name.as_str().to_owned(), Value::from(value))
+            })
+            .collect();
+        fields.insert(HEADER.name.to_owned(), Value::Object(header));
+    }
     fields.insert(COUNT.name.to_owned(), Value::from(rule.count));
     fields.insert(REMAINING.name.to_owned(), Value::from(rule.remaining));
-    fields.insert(
-        RETRY_AFTER_SECONDS.name.to_owned(),
-        Value::from(rule.retry_after),
-    );
+    if let Some(seconds) = rule.retry_after {
+        fields.insert(RETRY_AFTER_SECONDS.name.to_owned(), Value::from(seconds));
+    }
     Record {
         fields,
         version: Some(version.get()),
@@ -584,7 +781,7 @@ fn target(name: &str) -> String {
 
 fn missing(name: &str) -> ManagementError {
     ManagementError::not_found(format!(
-        "Fault rule '{name}' doesn't exist. Run 'azure-double fault list' to see the rules, or create it with 'azure-double fault set --name {name} --path <path> --count <n> --retry-after <seconds>'."
+        "Fault rule '{name}' doesn't exist. Run 'azure-double fault list' to see the rules, or create it with 'azure-double fault set --name {name} --path <path> --count <n>'."
     ))
 }
 
@@ -722,6 +919,8 @@ mod tests {
         let faults = Faults::default();
         set_rule(&faults, 1);
         let headers = HeaderMap::new();
+        let portal = faults.throttle(Host::Portal, &Method::GET, "/v1.0/me", &headers);
+        assert!(portal.is_none(), "a rule answers only its own host");
         let answers: Vec<bool> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..8)
                 .map(|_| {
@@ -738,7 +937,36 @@ mod tests {
                 .collect()
         });
         assert_eq!(answers.iter().filter(|answered| **answered).count(), 1);
-        let portal = faults.throttle(Host::Portal, &Method::GET, "/v1.0/me", &headers);
-        assert!(portal.is_none());
+    }
+
+    #[test]
+    fn the_host_help_and_errors_name_every_host() {
+        let names = host_names();
+        for host in Host::ALL {
+            assert!(HOST.summary.contains(host.name()), "{}", host.name());
+            assert!(names.contains(host.name()), "{}", host.name());
+        }
+        assert_eq!(
+            names,
+            "portal, resourceManager, authority, graph, or keyVault"
+        );
+    }
+
+    #[test]
+    fn only_error_statuses_are_accepted() {
+        for (code, expected) in [
+            (399, None),
+            (400, Some(StatusCode::BAD_REQUEST)),
+            (410, Some(StatusCode::GONE)),
+            (
+                599,
+                Some(StatusCode::from_u16(599).expect("599 is a status code")),
+            ),
+            (600, None),
+            (-429, None),
+            (65_965, None),
+        ] {
+            assert_eq!(error_status(code), expected, "{code}");
+        }
     }
 }

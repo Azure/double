@@ -18,6 +18,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
+const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// The path under which the portal listener serves the management API.
@@ -442,8 +443,9 @@ fn actionable_errors() {
     );
 }
 
-/// A document field's command reads JSON from the file it names, or from standard input for `-`,
-/// and a file it can't read or parse is a usage error that sends nothing.
+/// A document field's command reads JSON from the file it names, from standard input for `-`, or
+/// from the value itself when it starts with `{`. A file it can't read or parse, or inline JSON it
+/// can't parse, is a usage error that sends nothing.
 #[test]
 fn documents_come_from_a_file_or_standard_input() {
     let help =
@@ -510,6 +512,30 @@ fn documents_come_from_a_file_or_standard_input() {
             { "name": "delta", "value": "teal", "etag": "\"1\"" },
             { "name": "gamma", "value": "gold", "etag": "\"2\"" },
         ])
+    );
+
+    // A value that starts with `{` is the JSON itself.
+    let output = server.run(&[
+        "example",
+        "item",
+        "import",
+        "--items",
+        r#" {"epsilon":"plum"}"#,
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shown = server.call("GET", "/api/management/example/items/epsilon", None, None);
+    assert_eq!(shown.json()["value"], "plum", "{}", shown.text());
+    let output = run(&["example", "item", "import", "--items", "{epsilon}"]);
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.starts_with("--items needs valid JSON (key must be a string"),
+        "{stderr}"
     );
 }
 
@@ -1067,6 +1093,53 @@ fn a_command_without_a_running_instance_says_how_to_start_one() {
     assert!(stderr.contains("loopback"), "{stderr}");
 }
 
+/// The error body that a rule answers the IMDS token path with. Microsoft documents IMDS's `410
+/// Gone` without a body, so this is the test's own, in the `error` and `error_description` shape
+/// of IMDS's documented token errors:
+/// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>.
+const IMDS_GONE: &str =
+    r#"{"error":"updating","error_description":"IMDS is going through updates."}"#;
+
+/// A fault rule answers before any provider route: the first request on the IMDS token path gets
+/// the rule's `410 Gone`, and once the count runs out the provider's route answers `200`.
+#[test]
+fn a_fault_rule_answers_before_the_provider_route() {
+    let server = Server::start_with(FAULT_BIN);
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "imds",
+        "--host",
+        "resourceManager",
+        "--path",
+        "/metadata/identity/oauth2/token",
+        "--status",
+        "410",
+        "--body",
+        IMDS_GONE,
+        "--count",
+        "1",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    let port = server.port("resourceManager");
+    let gone = send(port, "GET", path, &[("Metadata", "true")], b"");
+    assert_eq!(gone.status, 410, "{}", gone.text());
+    assert_eq!(
+        gone.json(),
+        serde_json::from_str::<Value>(IMDS_GONE).expect("JSON")
+    );
+    let token = send(port, "GET", path, &[("Metadata", "true")], b"");
+    assert_eq!(token.status, 200, "{}", token.text());
+    assert_eq!(token.body, b"example token");
+}
+
 /// The commands the instance declares, without the leading `azure-double`.
 fn declared_commands(server: &Server) -> BTreeSet<String> {
     operations(server)
@@ -1101,7 +1174,11 @@ fn operations(server: &Server) -> Vec<Value> {
 }
 
 fn run(args: &[&str]) -> Output {
-    Command::new(BIN)
+    run_with(BIN, args)
+}
+
+fn run_with(bin: &str, args: &[&str]) -> Output {
+    Command::new(bin)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -1138,10 +1215,15 @@ fn unused_portal() -> String {
 struct Server {
     child: Child,
     ready: Value,
+    bin: &'static str,
 }
 
 impl Server {
     fn start() -> Self {
+        Self::start_with(BIN)
+    }
+
+    fn start_with(bin: &'static str) -> Self {
         let mut args = vec!["start"];
         for option in [
             "--portal-port",
@@ -1153,7 +1235,7 @@ impl Server {
             args.extend([option, "0"]);
         }
         args.extend(["--output", "json"]);
-        let mut child = Command::new(BIN)
+        let mut child = Command::new(bin)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1180,7 +1262,7 @@ impl Server {
             }
         };
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { child, ready }
+        Self { child, ready, bin }
     }
 
     /// Reads the port from the exact advertised URL, independently of the socket's bind address.
@@ -1208,7 +1290,7 @@ impl Server {
         let portal = self.ready["endpoints"]["portal"]
             .as_str()
             .expect("a portal endpoint");
-        run(&[args, &["--portal", portal]].concat())
+        run_with(self.bin, &[args, &["--portal", portal]].concat())
     }
 }
 

@@ -1,5 +1,6 @@
 [package]
 name = "azure-double-provider-example"
+default-run = "azure-double-example"
 version = "0.1.0"
 description = "A provider that exists to test the Azure Double provider contract"
 edition.workspace = true
@@ -11,6 +12,10 @@ publish.workspace = true
 [[bin]]
 name = "azure-double-example"
 path = "src/main.rs"
+
+[[bin]]
+name = "azure-double-example-with-faults"
+path = "tests/support/with_faults.rs"
 
 [dependencies]
 azure-double = { version = "0.1.0", path = "../azure-double" }
