@@ -34,6 +34,8 @@ mod providers;
 mod stand_in;
 mod support;
 mod usecase;
+mod version;
+mod version_walk;
 mod walk;
 
 use std::{env, panic, process::ExitCode};
@@ -416,6 +418,54 @@ const TESTS: &[(&str, fn())] = &[
     (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
+    ),
+    (
+        "version_update_workflow_is_valid",
+        version::version_update_workflow_is_valid,
+    ),
+    (
+        "every_version_step_fixture_passes",
+        version::every_version_step_fixture_passes,
+    ),
+    (
+        "comparison_matches_the_versions_given",
+        version::comparison_matches_the_versions_given,
+    ),
+    (
+        "comparison_cites_both_sides",
+        version::comparison_cites_both_sides,
+    ),
+    (
+        "behavior_change_needs_a_resolution",
+        version::behavior_change_needs_a_resolution,
+    ),
+    (
+        "candidate_keeps_every_required_scenario",
+        version::candidate_keeps_every_required_scenario,
+    ),
+    (
+        "candidate_run_uses_the_candidate_client",
+        version::candidate_run_uses_the_candidate_client,
+    ),
+    (
+        "resolution_reports_the_candidate_or_a_gap",
+        version::resolution_reports_the_candidate_or_a_gap,
+    ),
+    (
+        "coverage_keeps_prior_results",
+        version::coverage_keeps_prior_results,
+    ),
+    (
+        "unchanged_candidate_records_support",
+        version_walk::unchanged_candidate_records_support,
+    ),
+    (
+        "failed_candidate_resolves_through_the_service_build",
+        version_walk::failed_candidate_resolves_through_the_service_build,
+    ),
+    (
+        "resolution_gap_blocks_the_update",
+        version_walk::resolution_gap_blocks_the_update,
     ),
 ];
 

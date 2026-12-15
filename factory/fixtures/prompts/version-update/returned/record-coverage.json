@@ -1,0 +1,43 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "versions": {
+    "tested": {
+      "api": ["2022-09-01"],
+      "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }]
+    },
+    "candidate": {
+      "api": ["2024-11-01"],
+      "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" }]
+    }
+  },
+  "supported": true,
+  "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+  "results": [
+    { "id": "rg-create-or-update", "outcome": "passed" },
+    { "id": "rg-check-existence-absent", "outcome": "passed" },
+    { "id": "rg-check-existence-present", "outcome": "passed" },
+    { "id": "rg-list-follows-next-link", "outcome": "passed" },
+    { "id": "rg-delete", "outcome": "passed" }
+  ],
+  "matrix": [
+    {
+      "api": ["2022-09-01"],
+      "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }],
+      "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+      "required": 5,
+      "passed": 5
+    },
+    {
+      "api": ["2024-11-01"],
+      "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" }],
+      "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+      "required": 5,
+      "passed": 5
+    }
+  ],
+  "comparison": "The candidate adds api-version 2024-11-01 as the client's default. The only contract difference for the covered operations is the location header ResourceGroups_Delete's 202 response now declares; the client polls the same way at both versions, and typing-extensions>=4.6.0 is a new dependency. No behavior change was found, and every required scenario passed with azure-mgmt-resource 23.3.0.",
+  "gaps": [
+    "No recorded Azure session covers ResourceGroups_Delete at api-version 2024-11-01, so whether Azure's 202 carries Location is shown by the contract alone.",
+    "Azure validation stays open for every scenario at both versions: no reference run is authorized."
+  ]
+}

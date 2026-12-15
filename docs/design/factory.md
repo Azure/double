@@ -295,6 +295,8 @@ The plugin includes one self-contained writing skill. Every agent uses it for te
 
 The [workflow directory](workflows/README.md) maps contributor requests, upstream releases, and scheduled jobs to their entry points. Each definition gives the caller, inputs, execution environment, steps, and result. These are the contracts for the runner's YAML definitions.
 
+[`factory/workflows/version-update.yaml`](../../factory/workflows/version-update.yaml) runs the [SDK or API version check](workflows/version-update.md). Its step prompts are in [`factory/prompts/version-update/`](../../factory/prompts/version-update/), and the `prompts` check holds each step's output to its schema and to the rules in [`version.rs`](../../factory/checks/prompts/src/version.rs). The `resolve-difference` step runs the service build as a child workflow: the runner hands it to the dispatch program as a work order that names `service-build` and its inputs. No dispatch program in the repository runs a child workflow. `copilot-dispatch` runs only agent steps and refuses this one, so a live run can't complete `resolve-difference`. The tests run that step with a stand-in dispatch program.
+
 ## Checks and required artifacts
 
 Each factory check writes machine-readable results, except `runner validate`, which prints one `<file>: <finding>` line per finding to standard error. It returns zero only when all required cases pass. A failure or a missing result gives a nonzero exit code.
