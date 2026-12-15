@@ -85,6 +85,8 @@ UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test m
 
 [Manage Azure Double](docs/management.md#declare-management-operations-in-a-provider) describes how a provider declares its operations.
 
+To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
+
 ## Continuous integration
 
 The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. Its job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
@@ -92,6 +94,8 @@ The CI workflow runs on every pull request, whatever its base branch, and on eve
 First, a networked container prepares everything the suite needs. As root, it installs the C compiler and linker, Git, `script`, and the `dev` account, and receives a copy of the checkout. As `dev`, it verifies the SHA-256 checksum of `rustup-init`, installs the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) and cargo-deny, and downloads the advisory database and every crate in `Cargo.lock`. Cargo downloads crates from crates.io. The job saves the container as a local image and removes it. The workflow caches nothing between runs.
 
 Then a new container from that image runs with `--network none`, so its only network interface is loopback. An isolation check opens a TCP connection to `192.0.2.1`, an address reserved for documentation. It passes only when the connection fails with `Network is unreachable`, and it prints that error. The container then runs `cargo xtask ci` as `dev` with `CARGO_NET_OFFLINE=true`. The job fails when the isolation check or any step of `cargo xtask ci` fails, and its log shows both results.
+
+The `runtime` job runs the engine-isolation checks on the Ubuntu host with Podman, including concurrent workspace checks, then runs the workspace suite in an offline Azure Linux container. The [concurrent engine-host check](docs/hermetic-runs.md#concurrent-engine-host-check) describes its requirements and evidence.
 
 The workflow can only read the repository contents. Each action it uses is pinned to a full commit SHA, with its version tag in a comment. Adding a check changes only `xtask`.
 

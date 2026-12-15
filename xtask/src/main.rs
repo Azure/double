@@ -39,7 +39,9 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
-        Some("ci") => ci::run(),
+        Some("ci") => {
+            return ci::run(args).unwrap_or_else(|error| fail(&*error));
+        }
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("notices") => notices::run(args),
