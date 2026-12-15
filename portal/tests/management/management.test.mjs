@@ -38,6 +38,16 @@ test("same_change_both_ways", async (t) => {
     ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
     ["azure-double host name list", {}],
+    // The clock ends synchronized with the host again, so no later step reads a set time.
+    ["azure-double time show", {}],
+    ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],
+    ["azure-double time stop", {}],
+    ["azure-double time run", {}],
+    ["azure-double time synchronize", {}],
+    // Sequence 1 is the first request either instance answered, so it exists in both.
+    ["azure-double monitor list", { limit: "2" }],
+    ["azure-double monitor show", { sequence: "1" }],
+    ["azure-double monitor activity-log list", {}],
   ];
   for (const [command, inputs] of steps) {
     const shown = await portalRun(page, command, inputs);
