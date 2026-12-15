@@ -531,7 +531,7 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
         .map(|listener| {
             let first = listener.services[0];
             let transport = match (&plan.origins[first], &resolver) {
-                (Some(_), Some(resolver)) => {
+                (Some(_), Some((resolver, root, certificates))) => {
                     let hosts = https_hosts(plan, &listener.services);
                     let names = hosts.iter().map(|(_, name)| name.clone());
                     let config = server_config(Arc::new(resolver.for_names(names)))
@@ -539,6 +539,8 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                     Transport::Https {
                         hosts,
                         tls: server::tls_acceptor(config),
+                        root: root.clone(),
+                        certificates: certificates.clone(),
                     }
                 }
                 _ => Transport::Http(SERVICES[first].host),
@@ -589,9 +591,14 @@ fn is_local_name(name: &str) -> bool {
 }
 
 /// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
-/// root, and each operator's certificate. The first HTTPS listener creates the installation root.
-/// An `Err` holds the message that explains why HTTPS can't start.
-fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<HostResolver, String> {
+/// root, and each operator's certificate, with the installation root's DER and each operator's
+/// name and certificate DER, which [`Origins::fetch`] trusts for that name. The first HTTPS
+/// listener creates the installation root. An `Err` holds the message that explains why HTTPS
+/// can't start.
+/// A resolver, the installation root's DER, and each operator's name and certificate DER.
+type Resolver = (HostResolver, Vec<u8>, Vec<(String, Vec<u8>)>);
+
+fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<Resolver, String> {
     let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
     load_resolver(&state, host_certificates).map_err(https_problem)
 }
@@ -599,7 +606,7 @@ fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<HostResol
 fn load_resolver(
     state: &Path,
     host_certificates: &[HostCertificateFiles],
-) -> Result<HostResolver, Box<dyn Error>> {
+) -> Result<Resolver, Box<dyn Error>> {
     let now = now();
     let root = InstallationRoot::load_or_create(state, now)?;
     let leaf = root.issue_authority_leaf(now)?;
@@ -610,7 +617,15 @@ fn load_resolver(
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(HostResolver::new(leaf, hosts)?)
+    let certificates = hosts
+        .iter()
+        .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
+        .collect();
+    Ok((
+        HostResolver::new(leaf, hosts)?,
+        root.certificate_der().to_vec(),
+        certificates,
+    ))
 }
 
 /// The message that explains why HTTPS can't start.

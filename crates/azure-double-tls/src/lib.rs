@@ -39,7 +39,7 @@ mod subject_hash;
 mod test_support;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
-pub use host_name::host_matches;
+pub use host_name::{host_matches, preferred_for};
 pub use local_names::{authority_leaf_covers, is_local_dns_name};
 #[cfg(unix)]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};

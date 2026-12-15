@@ -163,6 +163,12 @@ impl HostCertificate {
         &self.name
     }
 
+    /// The certificate the listener presents for the name, DER encoded: the first in the chain.
+    #[must_use]
+    pub fn certificate_der(&self) -> &CertificateDer<'static> {
+        &self.key.cert[0]
+    }
+
     /// The certificate chain and signing key.
     pub(crate) fn certified_key(&self) -> &Arc<CertifiedKey> {
         &self.key
