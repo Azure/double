@@ -1,0 +1,16 @@
+[package]
+name = "factory-runner-model"
+version = "0.1.0"
+description = "Executable model of the Azure Double factory runner's recovery and spending protocol"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+stateright = "0.30.2"
+
+[lints]
+workspace = true
