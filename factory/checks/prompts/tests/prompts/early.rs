@@ -10,6 +10,7 @@ const STEPS: &[&str] = &[
     "build-the-fake",
     "check-and-repair",
     "run-acceptance",
+    "write-service-docs",
     "publish-results",
 ];
 

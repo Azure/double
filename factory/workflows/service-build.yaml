@@ -13,7 +13,7 @@ steps:
     agent: Linden
     inputs: [service, use-case, versions]
     output_schema: schemas/scope.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "3", --input, use-case, "{input:use-case}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "4", --input, use-case, "{input:use-case}"]
     transitions:
       success: discover-behavior
       failure: select-scope
@@ -28,7 +28,7 @@ steps:
     workflow: official-integration
     inputs: [select-scope, target-base, versions]
     output_schema: schemas/service-result.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, official-integration, --output, "{output}", --contract, "3"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, official-integration, --output, "{output}", --contract, "4"]
     checks: [scenarios, package, acceptance]
     transitions: { success: complete, failure: blocked }
     limits: { attempts: 1, minutes: 480, spending: 60 }
@@ -40,7 +40,7 @@ steps:
     agent: Marin
     inputs: [select-scope, versions]
     output_schema: schemas/discovery.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "3", --input, select-scope, "{input:select-scope}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "4", --input, select-scope, "{input:select-scope}"]
     transitions: { success: write-and-validate-scenarios, failure: discover-behavior }
     limits: { attempts: 3, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
@@ -53,7 +53,7 @@ steps:
     agent: Sage
     inputs: [discover-behavior, references, select-scope]
     output_schema: schemas/scenarios.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-and-validate-scenarios, --output, "{output}", --contract, "3", --input, references, "{input:references}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-and-validate-scenarios, --output, "{output}", --contract, "4", --input, references, "{input:references}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}"]
     checks: [scenarios]
     transitions:
       success: build-the-fake
@@ -89,7 +89,7 @@ steps:
     agent: Ellis
     inputs: [build-the-fake, write-and-validate-scenarios]
     output_schema: schemas/evaluation.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, check-and-repair, --output, "{output}", --contract, "3", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, check-and-repair, --output, "{output}", --contract, "4", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
     checks: [package]
     transitions: { success: run-acceptance, failure: build-the-fake }
     limits: { attempts: 4, minutes: 120, spending: 30 }
@@ -105,19 +105,33 @@ steps:
     command: [prompts, --run-acceptance, --evaluation, "{input:check-and-repair}"]
     inputs: [check-and-repair, write-and-validate-scenarios, build-the-fake, versions]
     output_schema: schemas/acceptance.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, run-acceptance, --output, "{output}", --contract, "3", --input, check-and-repair, "{input:check-and-repair}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, run-acceptance, --output, "{output}", --contract, "4", --input, check-and-repair, "{input:check-and-repair}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}"]
     checks: [acceptance]
-    transitions: { success: publish-results, failure: check-and-repair }
+    transitions: { success: write-service-docs, failure: check-and-repair }
     limits: { attempts: 3, minutes: 90, spending: 0 }
     after_interruption: { mode: rerun }
 
-  # 7. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps.
+  # 7. Write the service's user documentation from the checked results: what it emulates, how
+  # each pinned client reaches it, the coverage matrix that `prompts --coverage-matrix` generates,
+  # written into the page unchanged, and the Portal pages captured headless and offline in each
+  # theme. A failure retries this step.
+  - id: write-service-docs
+    kind: agent
+    agent: Iris
+    inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, run-acceptance]
+    output_schema: schemas/docs.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "4", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
+    transitions: { success: publish-results, failure: write-service-docs }
+    limits: { attempts: 3, minutes: 90, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  # 8. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps.
   - id: publish-results
     kind: agent
     agent: Sage
-    inputs: [select-scope, write-and-validate-scenarios, check-and-repair, run-acceptance, target-base]
+    inputs: [select-scope, write-and-validate-scenarios, check-and-repair, run-acceptance, write-service-docs, target-base]
     output_schema: schemas/service-result.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "3", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "4", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}"]
     transitions: { success: complete, failure: publish-results }
     limits: { attempts: 2, minutes: 30, spending: 5 }
     after_interruption: { mode: rerun }

@@ -20,6 +20,7 @@ Prefer static evidence first: the contract and the client source. Then use publi
 For each pinned client in `{input:select-scope}`:
 
 - Read the source at the commit that the release tag points to. Record the repository as `owner/name` or its `https://github.com/` URL, the full commit, and the license. Later steps cite a file you read as `https://github.com/<owner>/<name>/blob/<commit>/<path>`, so list each file by its path in the repository.
+- Record in `documentation` the client's documentation pages you read, including the page that documents the setting that points the client at an endpoint, such as a base URL argument. The docs step links that setting to one of these pages.
 - Verify the dependency set with the package's lockfile and the registry's integrity hashes. Record the lockfile, how you verified integrity, and every resolved dependency version you analyzed.
 - Follow the selected operations into the reachable core, identity, transport, and generated-client code. List the files or modules you read in each group. Write `none: <reason>` for a group the client doesn't have.
 - Record each call shape: operation, method, path template, query parameters, headers, body, and the source file and line that builds it.

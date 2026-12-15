@@ -15,6 +15,14 @@
 mod adapter;
 mod contract;
 mod coverage;
+#[path = "../../../../runner/src/run/digest.rs"]
+#[expect(
+    unused_imports,
+    reason = "The file's own unit tests don't run under this plain harness, so their import of \
+              `sha256` goes unused here; the runner and the prompts binary run them."
+)]
+mod digest;
+mod docs;
 mod early;
 mod external;
 mod late;
@@ -312,12 +320,68 @@ const TESTS: &[(&str, fn())] = &[
         proof::adapter_runs_the_product_and_the_control,
     ),
     (
+        "coverage_matrix_is_generated",
+        docs::coverage_matrix_is_generated,
+    ),
+    (
+        "coverage_matrix_links_resolve_from_the_page",
+        docs::coverage_matrix_links_resolve_from_the_page,
+    ),
+    (
+        "matrix_covers_every_scenario",
+        docs::matrix_covers_every_scenario,
+    ),
+    (
+        "screenshots_match_their_record",
+        docs::screenshots_match_their_record,
+    ),
+    (
+        "no_portal_page_records_why",
+        docs::no_portal_page_records_why,
+    ),
+    (
+        "portal_pages_come_from_the_scope",
+        docs::portal_pages_come_from_the_scope,
+    ),
+    ("page_shows_its_commands", docs::page_shows_its_commands),
+    (
+        "commands_may_call_documented_management_routes",
+        docs::commands_may_call_documented_management_routes,
+    ),
+    (
+        "operation_and_client_links_have_sources",
+        docs::operation_and_client_links_have_sources,
+    ),
+    (
+        "differences_come_from_the_matrix",
+        docs::differences_come_from_the_matrix,
+    ),
+    ("links_resolve", docs::links_resolve),
+    (
+        "provided_operations_have_rows",
+        docs::provided_operations_have_rows,
+    ),
+    (
+        "provided_rows_use_the_registry",
+        docs::provided_rows_use_the_registry,
+    ),
+    ("service_links_resolve", docs::service_links_resolve),
+    ("page_covers_scope", docs::page_covers_scope),
+    (
+        "coverage_matrix_needs_its_inputs",
+        docs::coverage_matrix_needs_its_inputs,
+    ),
+    (
         "production_run_completes_without_a_reference",
         walk::production_run_completes_without_a_reference,
     ),
     (
         "unrun_authorization_holds_the_production_run",
         walk::unrun_authorization_holds_the_production_run,
+    ),
+    (
+        "finished_run_gets_its_docs_from_its_record",
+        walk::finished_run_gets_its_docs_from_its_record,
     ),
 ];
 

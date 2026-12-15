@@ -56,7 +56,8 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "dependencies", "reachable", "call_shapes", "unresolved"],
+        "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "documentation", "dependencies", "reachable", "call_shapes", "unresolved"],
+        "x-required-from-contract": { "4": ["documentation"] },
         "properties": {
           "client": { "$ref": "common.schema.json#/$defs/client" },
           "repository": {
@@ -68,6 +69,12 @@
           "lockfile": { "$ref": "common.schema.json#/$defs/text" },
           "integrity": { "$ref": "common.schema.json#/$defs/text" },
           "settings": { "$ref": "common.schema.json#/$defs/text" },
+          "documentation": {
+            "description": "The client's documentation pages that discovery read, including the page that documents the setting that points the client at an endpoint. The service's docs page links that setting to one of these.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "common.schema.json#/$defs/source" }
+          },
           "dependencies": {
             "type": "array",
             "minItems": 1,

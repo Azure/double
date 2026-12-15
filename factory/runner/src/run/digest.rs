@@ -1,5 +1,6 @@
-//! SHA-256 (FIPS 180-4), which names the exact check program a revalidation ran. It is written
-//! here so the runner needs no extra crate for one digest.
+//! SHA-256 (FIPS 180-4), which names the exact check program a revalidation ran. The prompts
+//! check, `factory/checks/prompts`, includes this file too, to hash a service page's coverage
+//! matrix and screenshots, so neither program needs an extra crate for one digest.
 use std::fmt::Write as _;
 
 /// The first 32 bits of the fractional parts of the cube roots of the first 64 primes.

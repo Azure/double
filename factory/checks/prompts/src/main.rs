@@ -8,21 +8,35 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 3` to every step except build-the-fake,
-//!   which it checks under contract 4. A validation that passes none is checked under
-//!   contract 1, which holds a step to the base fields and rules and not to the fields and
-//!   rules a later contract adds.
+//!   The service-build workflow passes `--contract 4` to every step. A validation that passes
+//!   none is checked under contract 1, which holds a step to the base fields and rules and not
+//!   to the fields and rules a later contract adds.
 //!
-//!   Under contract 4, build-the-fake returns `base`, the commit its build started from, and
+//!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
 //!   service the scenarios describe, or matches a `--shared` path: a file any service build may
-//!   change. A path is a repository-relative file, or a directory followed by `/**`.
+//!   change. A path is a repository-relative file, or a directory followed by `/**`. Contract 4
+//!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
+//!   discover-behavior to list each client's documentation pages in `documentation`.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
+//! - `prompts --coverage-matrix --input NAME FILE...` prints a service page's coverage matrix,
+//!   generated from the `select-scope`, `discover-behavior`, `write-and-validate-scenarios`,
+//!   `build-the-fake`, and `run-acceptance` outputs. A provider resolves through
+//!   `docs/services/services.yaml` in the working directory; an unregistered one prints
+//!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
+//!   exits 1. Exit status 2 is a usage or file error.
+//! - `prompts --service-links DIR` checks the service pages in `DIR`, normally `docs/services`
+//!   at the top of a published stack: the registry `DIR/services.yaml` names no service twice,
+//!   each page is a registered service's, and every relative link resolves. Exit status 1
+//!   prints one `service-links: CODE: DETAIL` line per defect.
 mod coverage;
+#[path = "../../../runner/src/run/digest.rs"]
+mod digest;
+mod docs;
 mod external;
 mod late;
 mod markdown;
@@ -50,7 +64,9 @@ use std::{
 const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
                 [--shared PATH]...
-       prompts --run-acceptance --evaluation FILE";
+       prompts --run-acceptance --evaluation FILE
+       prompts --coverage-matrix --input NAME FILE...
+       prompts --service-links DIR";
 
 /// One defect in a step's output: a stable code and what it concerns.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +99,12 @@ enum Mode {
     Acceptance {
         evaluation: PathBuf,
     },
+    Matrix {
+        inputs: Vec<(String, PathBuf)>,
+    },
+    ServiceLinks {
+        dir: PathBuf,
+    },
 }
 
 fn arguments() -> Result<Mode, String> {
@@ -91,9 +113,11 @@ fn arguments() -> Result<Mode, String> {
     let mut inputs = Vec::new();
     let mut shared = Vec::new();
     let mut acceptance = false;
+    let mut matrix = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--run-acceptance" => acceptance = true,
+            "--coverage-matrix" => matrix = true,
             "--input" => {
                 let name = args.next().ok_or("`--input` needs a name and a file")?;
                 let path = args.next().ok_or("`--input` needs a name and a file")?;
@@ -104,7 +128,8 @@ fn arguments() -> Result<Mode, String> {
                 registry::pattern(&path)?;
                 shared.push(path);
             }
-            "--workflow" | "--step" | "--output" | "--contract" | "--evaluation" => {
+            "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
+            | "--service-links" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -113,7 +138,8 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let contract = if acceptance {
+    let links = flags.contains_key("--service-links");
+    let contract = if acceptance || links {
         None
     } else {
         flags.remove("--contract")
@@ -129,10 +155,16 @@ fn arguments() -> Result<Mode, String> {
             ))?,
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
-    if acceptance && !shared.is_empty() {
+    if (acceptance || matrix || links) && !shared.is_empty() {
         return Err("`--shared` applies only to a step check".to_owned());
     }
-    let mode = if acceptance {
+    let mode = if matrix {
+        Mode::Matrix { inputs }
+    } else if links {
+        Mode::ServiceLinks {
+            dir: take("--service-links")?.into(),
+        }
+    } else if acceptance {
         Mode::Acceptance {
             evaluation: take("--evaluation")?.into(),
         }
@@ -249,6 +281,10 @@ fn check_step(
             ));
         }
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
+        "write-service-docs" => {
+            let registry = Registry::load(workflow)?;
+            defects.extend(docs::check(&registry, &output, workflow, input));
+        }
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
@@ -305,6 +341,32 @@ fn run_acceptance<'v>(
     defects
 }
 
+/// Prints the coverage matrix generated from the five inputs [`docs::INPUTS`] names.
+fn coverage_matrix(inputs: &[(String, PathBuf)]) -> Result<ExitCode, String> {
+    let mut read = Vec::new();
+    for name in docs::INPUTS {
+        let (_, path) = inputs
+            .iter()
+            .find(|(given, _)| given == name)
+            .ok_or(format!("`--coverage-matrix` needs `--input {name} FILE`"))?;
+        read.push(read_json(path)?.map_err(|error| format!("{name}: {error}"))?);
+    }
+    let [scope, discovery, scenarios, build, acceptance] = read.as_slice() else {
+        return Err("`--coverage-matrix` needs five inputs".to_owned());
+    };
+    let registry = Registry::read(Path::new(registry::PATH))?;
+    let (table, unregistered) =
+        docs::matrix(&registry, [scope, discovery, scenarios, build, acceptance]);
+    if !unregistered.is_empty() {
+        return Ok(report("write-service-docs", unregistered, ""));
+    }
+    io::stdout()
+        .lock()
+        .write_all(table.as_bytes())
+        .map_err(|error| format!("cannot write the matrix: {error}"))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
@@ -335,6 +397,11 @@ fn main() -> ExitCode {
             )
         }),
         Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
+        Mode::Matrix { inputs } => coverage_matrix(&inputs),
+        Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
+            let passed = format!("every link in {} resolves", dir.display());
+            report("service-links", defects, &passed)
+        }),
     });
     result.unwrap_or_else(|error| {
         let _ = writeln!(io::stderr().lock(), "prompts: {error}\n{USAGE}");

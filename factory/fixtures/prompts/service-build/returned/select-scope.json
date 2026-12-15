@@ -101,6 +101,7 @@
       "reason": "How the application runs, which every scenario's conditions already state; it names no operation or behavior."
     }
   ],
+  "portal_pages": ["Resource groups"],
   "official_implementation": false,
   "official_search": [
     "Web search on 2026-12-11 for a Microsoft-published Azure Resource Manager emulator or local runtime: none found.",

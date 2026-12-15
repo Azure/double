@@ -81,6 +81,12 @@
       "lockfile": "none: Python wheels don't ship a lockfile. install_requires in sdk/resources/azure-mgmt-resource/setup.py at the release tag azure-mgmt-resource_23.1.1 lists the dependency ranges; the versions below are the releases analyzed.",
       "integrity": "PyPI wheel for azure-mgmt-resource 23.1.1, sha256 fcaa4eca357d216f285b04e20b7f7bfaefda738ba6d30d956193090d3e325248, compared with the registry's published hash.",
       "settings": "Static reading of the v2022_09_01 package with the client's default configuration in _configuration.py: RetryPolicy and ARMChallengeAuthenticationPolicy.",
+      "documentation": [
+        {
+          "location": "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient",
+          "retrieved_on": "2026-12-11"
+        }
+      ],
       "dependencies": [
         { "name": "azure-mgmt-core", "version": "1.4.0" },
         { "name": "azure-core", "version": "1.30.0" }
