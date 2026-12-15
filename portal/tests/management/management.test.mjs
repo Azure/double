@@ -69,7 +69,9 @@ test("same_change_both_ways", async (t) => {
     assert.deepEqual(JSON.parse(ran.stdout), expected);
     await page.goto(new URL("management.html", instance.portal).href);
     await page.waitForFunction(() => document.querySelector("#operations-summary")?.dataset.state === "ready");
-    assert.deepEqual((await portalRun(page, LIST, {})).value, expected);
+    // The table shows a list as one line of JSON text, not as an array.
+    const shown = expected.map((item) => ({ ...item, tags: JSON.stringify(item.tags) }));
+    assert.deepEqual((await portalRun(page, LIST, {})).value, shown);
   }
 });
 
