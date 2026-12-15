@@ -103,11 +103,11 @@ impl Drop for Server {
 }
 
 /// Whether `start` with `args`, which ask for HTTPS, refuses to serve it. Azure Double keeps an
-/// installation root only on Unix systems, where it can check that no other user can read or
+/// installation root only on Unix and Windows, where it can check that no other user can read or
 /// change it, so it serves HTTPS only there: on other systems, `start` "names the problem on
 /// standard error before any listener binds, and exits with status `1`" (docs/cli.md, "Serve a
 /// listener over HTTPS" and "Manage the installation root"; docs/design/certificates.md). On a
-/// Unix system this returns `false` without running anything. Elsewhere it runs `start`, checks
+/// supported system this returns `false` without running anything. Elsewhere it runs `start`, checks
 /// that refusal, that standard output is empty, and that the state directory is as it was, then
 /// returns `true`.
 pub fn refuses_https(state: &Scratch, args: &[&str]) -> bool {
@@ -115,7 +115,7 @@ pub fn refuses_https(state: &Scratch, args: &[&str]) -> bool {
 }
 
 fn refuses_https_with(bin: &str, state: &Scratch, args: &[&str]) -> bool {
-    if cfg!(unix) {
+    if cfg!(any(unix, windows)) {
         return false;
     }
     let root = state.path().join("azure-double");

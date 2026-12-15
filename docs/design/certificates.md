@@ -25,7 +25,7 @@ The subject and key identifier derive from the key, so a root loaded from its fi
 
 ## Root storage
 
-[src/root.rs](../../crates/azure-double-tls/src/root.rs) stores the root in `installation-root.pem` in the state directory the caller names. The file holds the PKCS #8 private key, then the certificate, both in PEM form with LF line endings. Only Unix systems, such as Linux and macOS, keep a root. Elsewhere, `InstallationRoot::load_or_create` returns `RootError::Unsupported`, because the crate can't check who can read or change a file there.
+[src/root.rs](../../crates/azure-double-tls/src/root.rs) stores the root in `installation-root.pem` in the state directory the caller names. The file holds the PKCS #8 private key, then the certificate, both in PEM form with LF line endings. Unix systems, such as Linux and macOS, and Windows keep a root. On Unix, the state directory has mode `0700` and the file mode `0600`. On Windows, each has a protected access list that grants access only to the current user, `SYSTEM`, and Administrators, and the crate refuses any other entry that grants read access to the file or the right to change the directory. Elsewhere, `InstallationRoot::load_or_create` returns `RootError::Unsupported`, because the crate can't check who can read or change a file there.
 
 Three functions read or write the root file:
 

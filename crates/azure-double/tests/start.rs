@@ -553,7 +553,6 @@ fn a_trust_root_that_cant_be_a_root_stops_start() {
 
 /// A host certificate is read when `start` sets up HTTPS, before any listener binds, so a file
 /// that can't be read stops `start` with the file named.
-#[cfg(unix)]
 #[test]
 fn a_host_certificate_that_cant_be_read_stops_start() {
     let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unreadable-host");
@@ -597,7 +596,6 @@ fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
 }
 
 /// [`run_start`], with `state` as the state directory that holds the installation root.
-#[cfg(unix)]
 fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, String) {
     let child = start_command(args)
         .env("XDG_STATE_HOME", state)

@@ -283,7 +283,14 @@ A client that requires HTTPS accepts a server's certificate only when a certific
 | `untrust` | Removes every Azure Double root from the system trust store | Yes |
 | `rotate` | Replaces the root with a new one, and trusts the new root in place of the old one | Yes |
 
-The first command that needs the root creates it in the state directory: `$XDG_STATE_HOME/azure-double` when `XDG_STATE_HOME` is an absolute path, and `$HOME/.local/state/azure-double` otherwise, as the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/) says to ignore a relative `XDG_STATE_HOME`. The directory has mode `0700` and its files have mode `0600`, so only the user who created the root can read its key or its certificate. When neither variable is an absolute path, the command says so on standard error and exits with status `1`. Azure Double keeps a root only on Unix systems, where it can check that no other user can read or change it. On other systems, each command that needs the root explains this and exits with status `1`.
+The first command that needs the root creates it in the state directory: `$XDG_STATE_HOME/azure-double` when `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double` on Linux and macOS, or `%LOCALAPPDATA%\azure-double` on Windows. The [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/) says to ignore a relative `XDG_STATE_HOME`. When neither variable is an absolute path, the command says so on standard error and exits with status `1`.
+
+Only the user who created the root can read its key or its certificate:
+
+- On Linux and macOS, the directory has mode `0700` and its files have mode `0600`.
+- On Windows, the directory and its files have an access list that inherits nothing from the folders above and grants access only to that user, `SYSTEM`, and the Administrators group. Windows lets `SYSTEM` and administrators past any access list, much as Unix lets the root user past any mode.
+
+Before it reads or writes the root, Azure Double checks that the directory and the file belong to that user and that no one else can read the file or change the directory. It refuses a symbolic link or, on Windows, a junction rather than follow it. When a check fails, the command names the file or directory and what is wrong with it, and exits with status `1`. Azure Double doesn't check the folders above the state directory, so keep it under folders only you and administrators can change, as the default locations are. On Windows, the message ends with a PowerShell `icacls` command that removes everyone else's access. This happens when the state directory already exists and inherits access from a folder above it, as a folder created directly under `C:\` does. Azure Double keeps a root only on Unix and Windows systems. On other systems, each command that needs the root explains this and exits with status `1`.
 
 ### Trust the root in one shell
 
@@ -297,7 +304,15 @@ $ echo "exit $?"
 exit 0
 ```
 
-To apply the settings to the current shell, run `eval "$(./target/debug/azure-double certificate env)"`. Programs that the shell starts afterward trust the root, and the settings end with the shell. When `SSL_CERT_DIR` already names directories, the printed line keeps them after the Azure Double directory:
+On Windows, `env` prints PowerShell lines, and `SSL_CERT_DIR` separates directories with `;`. In this run, `LOCALAPPDATA` is `C:\ad-docs\Local`:
+
+```console
+PS> .\target\debug\azure-double.exe certificate env
+$env:SSL_CERT_DIR = 'C:\ad-docs\Local\azure-double\certificates'
+$env:NODE_EXTRA_CA_CERTS = 'C:\ad-docs\Local\azure-double\installation-root-certificate.pem'
+```
+
+To apply the settings to the current shell, run `eval "$(./target/debug/azure-double certificate env)"`, or `.\target\debug\azure-double.exe certificate env | Invoke-Expression` in PowerShell. Programs that the shell starts afterward trust the root, and the settings end with the shell. When `SSL_CERT_DIR` already names directories, the printed line keeps them after the Azure Double directory:
 
 ```console
 $ SSL_CERT_DIR=/etc/ssl/certs ./target/debug/azure-double certificate env
@@ -515,7 +530,7 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs), [fault tests](../crates/azure-double/tests/fault.rs), and [request log tests](../crates/azure-double/tests/request.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The [directory tests](../crates/azure-double/tests/directory.rs) run `directory check` on the tenant document corpus. The [start tests](../crates/azure-double/tests/start.rs) run `azure-double start` and send HTTP requests to each listener. The [HTTPS tests](../crates/azure-double-provider-example/tests/https.rs) run it with HTTPS origins and connect with TLS clients that trust only the exported installation root or an operator's own root. The [certificate tests](../crates/azure-double/tests/certificate.rs) run `env` and `export` with a temporary state directory on Unix and Windows systems. The tests that connect a released client or change a trust store build only with a Cargo feature, and [CONTRIBUTING](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes how to run them. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear. The [management tests](../crates/azure-double/tests/management.rs), [fault tests](../crates/azure-double/tests/fault.rs), and [request log tests](../crates/azure-double/tests/request.rs) start Azure Double, send management commands and API requests to it, and check the answers, the errors, and the versions.
 
 ```console
 $ cargo test --locked -p azure-double --test cli
