@@ -54,7 +54,7 @@ Each example's row cites the evidence and describes the mechanism that resolves 
 
 ## Clients that refuse HTTP
 
-This is the mechanism behind the first example conflict.
+This is the mechanism behind the first example conflict. The [client endpoint probes](../client-endpoints.md) record which released clients refuse plain HTTP for each kind of endpoint, with the exact error and the source of each check.
 
 - The portal and browser sign-in pages use plain HTTP where the client's security checks allow it. For those clients, discovery advertises the authorize and sign-out endpoints on a plain-HTTP loopback listener that answers 404 for every other path. A client that requires an HTTPS sign-in page uses HTTPS.
 - Metadata, keys, and tokens stay on HTTPS, and `iss` stays the configured HTTPS authority.

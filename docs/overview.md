@@ -31,6 +31,7 @@ The factory reads published Azure specifications, service documentation, and the
 | [Factory workflows](design/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
 | [Source-similarity check](factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
 | [Copilot dispatch](factory/copilot-dispatch.md) | How `runner run` carries out each agent step with one call to the GitHub Copilot command-line program, how to choose each agent's model, and how the call's AI credits become the step's spending |
+| [Client endpoint probes](client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |
 
 The factory design describes the intended design. It links to the code for each part that's built.
 
