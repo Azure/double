@@ -2,12 +2,6 @@
 
 This folder holds the source of the Azure Double portal. Its static pages and runtime-status view are embedded in the `azure-double` executable. The [portal page](../docs/portal.md) describes the user experience, and the [CLI guide](../docs/cli.md#start-the-portal) shows how to launch it.
 
-## Themes
-
-The portal follows the operating system's light or dark setting, as [Appearance](../docs/portal.md#appearance) describes, using the [Fluent 2](https://fluent2.microsoft.design/) design tokens from `@fluentui/tokens`: `webLightTheme` for light and `webDarkTheme` for dark.
-
-The build writes every light token as a CSS custom property and repeats the tokens that change in a `prefers-color-scheme: dark` media query, so the page switches theme when the setting changes, without a reload or script. The pages declare `color-scheme: light dark`, so the browser draws scroll bars and the first paint in the same theme. A `forced-colors: active` media query adds the line under the top bar and the highlight color on the current page marker for contrast themes.
-
 ## Build and open the portal
 
 The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components and design tokens, the build tools, the browser test driver, and the AI-Scan check. The build bundles the link component locally. Opening the built files needs no package registry or CDN; live runtime status is available when the executable serves the portal.
@@ -43,11 +37,11 @@ The portal uses `@fluentui/web-components` for link behavior and styling instead
 
 ## Check accessibility with AI-Scan
 
-[AI-Scan](https://github.com/microsoft/accessibility-insights-service/blob/main/packages/cli/README.md), the Accessibility Insights command line scanner, checks every portal page in each theme. Run `cargo xtask ai-scan` from the workspace root with `PORTAL_BROWSER` set to a Chromium-based browser, such as [Microsoft Edge](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems). The task builds `azure-double`, starts `azure-double portal start` on a free loopback port, and runs [`ai-scan.mjs`](ai-scan.mjs), which scans the portal's root and each page in `dist` once per theme. The browser receives the switch that sets the operating system theme: none for light, `--force-dark-mode` for dark, and `--force-high-contrast` for forced colors. To scan a portal executable you already built, run `node ai-scan.mjs` from `portal` with `AZURE_DOUBLE` set to that executable.
+The [development tasks page](../docs/xtask.md#cargo-xtask-ai-scan) describes `cargo xtask ai-scan`, its prerequisites, and its exit status. To scan a portal executable you already built, run `node ai-scan.mjs` from `portal` with `AZURE_DOUBLE` set to that executable and `PORTAL_BROWSER` set to a Chromium-based browser.
 
-The check writes `portal/ai-scan-report`, which Git ignores. Each theme has a folder with AI-Scan's HTML report in `index.html` and the per-page axe results in `key_value_stores/scan-results`, and a log of AI-Scan's output, such as `dark.log`. `summary.json` records the AI-Scan and axe-core versions and, for each theme and page, the failures and the rules that need manual review. The task prints one line per page and exits with status `1` when a page has a failure, a page can't be opened, or AI-Scan reports an error. AI-Scan itself exits with status `0` in those cases, so the check reads its result files instead of its exit status.
+The check writes `portal/ai-scan-report`, which Git ignores. Each theme has a folder with AI-Scan's HTML report in `index.html` and the per-page axe results in `key_value_stores/scan-results`, and a log of AI-Scan's output, such as `dark.log`. `summary.json` records the AI-Scan and axe-core versions and, for each theme and page, the failures and the rules that need manual review.
 
-AI-Scan reports a rule as needing review when it can't decide the result automatically. For example, it can't determine the background behind a Fluent link's text, so it lists `color-contrast` for the navigation links. Measure those contrast ratios by hand. Keyboard use, focus order, and screen reader output also need the human review that [Beautiful, accessible interface](../docs/design/principles.md#p12-beautiful-accessible-interface) describes.
+AI-Scan reports a rule as needing review when it can't decide the result automatically. For example, it can't determine the background behind a Fluent link's text, so it lists `color-contrast` for the navigation links. Measure those contrast ratios by hand. Also review keyboard use, focus order, and screen reader output manually.
 
 ## Check the built pages
 

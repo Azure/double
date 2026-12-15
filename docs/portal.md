@@ -23,7 +23,7 @@ To reproduce them, run `azure-double portal start --port 0`, open its reported U
 3. The current page has a tinted background and a bar on its left edge. Screen readers announce it as the current page.
 4. The **Test double** notice appears on every page. Screen readers announce it as a note named Test double.
 5. The heading names the page.
-6. **Services** is the place for installed services. Azure Double has no installable services yet, so the section says **No services installed**.
+6. The **Services** section displays **No services installed** when it is empty.
 7. **Local runtime** shows the responding version, loopback address, and available CLI capability.
 
 Select **About** to open the About page. The navigation marks **About** as the current page.
@@ -46,7 +46,7 @@ The skip link spares keyboard users the top bar and navigation on every page.
 
 1. **Skip to content** appears only while it has keyboard focus.
 
-Every focus outline has at least 3:1 contrast with the color behind it.
+Every focus outline has at least 3:1 contrast with the color behind it. The browser check composites a translucent outline over the background at each edge before calculating its contrast.
 
 ## Appearance
 

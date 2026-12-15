@@ -61,6 +61,8 @@ exit 0
 
 When a page has a failure, a page can't be opened, or AI-Scan reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
 
+The portal's scanner tests serve local fixtures with an image that has no alternative text and a page that returns an HTTP error. They require the `image-alt` violation in every theme and status 1 from the same summary check the command uses. A separate test starts `node ai-scan.mjs` with a missing browser and requires its process to exit with status 1 and record scanner errors.
+
 ## cargo xtask artifact-check
 
 This task checks a release the way a user installs it. It runs the pinned Azure Linux 4 core image unchanged in a container with no network, no source tree, no compiler, no `tar` or `gzip`, and no container-engine socket, and adds a `dev` account with the home directory a new account gets. It copies in the files that [cargo xtask package](#cargo-xtask-package) wrote, installs them as the [install section of the CLI guide](cli.md#install-the-cli) describes, and checks the installed CLI and every listener that `azure-double start` runs. [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) holds the image digest and the checks.

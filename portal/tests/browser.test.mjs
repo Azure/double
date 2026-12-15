@@ -160,8 +160,11 @@ test("workspace_link_works_as_soon_as_it_appears", async (t) => {
   assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
 });
 
-// WCAG 2.2 contrast ratio of two opaque sRGB colors.
+// WCAG 2.2 contrast ratio against an opaque background, including the foreground's alpha.
 function contrast(first, second) {
+  const [r, g, b, alpha = 1] = first.match(/[\d.]+/g).map(Number);
+  const background = second.match(/[\d.]+/g).map(Number);
+  const painted = [r, g, b].map((channel, index) => channel * alpha + background[index] * (1 - alpha));
   const luminance = (color) => {
     const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
       const channel = value / 255;
@@ -169,7 +172,7 @@ function contrast(first, second) {
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  const [lighter, darker] = [luminance(`rgb(${painted.join(", ")})`), luminance(second)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
 }
 
@@ -228,6 +231,11 @@ eachTheme("focus_ring_contrasts_with_its_background", async (t, theme) => {
     assert.equal(main?.label, "main", file);
     check(main);
   }
+});
+
+test("translucent_focus_outline_is_blended_before_its_contrast_is_measured", () => {
+  assert.equal(contrast("rgba(0, 0, 0, 0.5)", "rgb(255, 255, 255)").toFixed(2), "3.98");
+  assert.equal(contrast("rgb(0, 0, 0)", "rgb(255, 255, 255)").toFixed(2), "21.00");
 });
 
 eachTheme("theme_follows_the_os", async (t, theme) => {

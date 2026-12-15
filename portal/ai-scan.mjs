@@ -54,12 +54,12 @@ async function scanTheme(origin, routes, switches, output, log) {
   return { pages: pages.sort((a, b) => a.path.localeCompare(b.path)), errors, axe };
 }
 
-/** Scans every built page in each theme, writes summary.json to the report directory, and returns it. */
-export async function scan(report) {
+/** Scans the built portal, or a supplied origin and routes, and writes summary.json. */
+export async function scan(report, { origin, routes: given } = {}) {
   const browser = process.env.PORTAL_BROWSER;
   if (!browser) throw new Error("set PORTAL_BROWSER to the path of a Chromium-based browser");
-  const routes = (await readdir(dist)).filter((file) => file.endsWith(".html")).sort();
-  const portal = await startPortal();
+  const routes = given ?? (await readdir(dist)).filter((file) => file.endsWith(".html")).sort();
+  const portal = origin ? undefined : await startPortal();
   try {
     const summary = {
       aiScan: (await readJson(new URL("../package.json", pathToFileURL(cli)))).version,
@@ -71,7 +71,7 @@ export async function scan(report) {
     for (const [theme, switches] of Object.entries(themes)) {
       const name = theme.replaceAll(" ", "-");
       const output = new URL(`${name}/`, report);
-      const { pages, errors, axe } = await scanTheme(portal.url, routes, switches, output, new URL(`${name}.log`, report));
+      const { pages, errors, axe } = await scanTheme(origin ?? portal.url, routes, switches, output, new URL(`${name}.log`, report));
       summary.axe ??= axe;
       summary.themes[theme] = pages;
       summary.errors.push(...errors.map((error) => `${theme}: ${error}`));
@@ -79,8 +79,15 @@ export async function scan(report) {
     await writeFile(new URL("summary.json", report), `${JSON.stringify(summary, null, 2)}\n`);
     return summary;
   } finally {
-    await portal.stop();
+    await portal?.stop();
   }
+}
+
+/** Returns the command's status for scanner errors, failed loads, and accessibility violations. */
+export function exitCodeFor(summary) {
+  const failed = summary.errors.length > 0 || Object.values(summary.themes).some((pages) =>
+    pages.length === 0 || pages.some((page) => !page.succeeded || page.violations.length > 0));
+  return failed ? 1 : 0;
 }
 
 function print(summary) {
@@ -100,7 +107,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const report = pathToFileURL(`${process.argv[2] ?? "ai-scan-report"}/`);
   const summary = await scan(report);
   print(summary);
-  const failed = summary.errors.length > 0 || Object.values(summary.themes).some((pages) =>
-    pages.length === 0 || pages.some((page) => !page.succeeded || page.violations.length > 0));
-  process.exitCode = failed ? 1 : 0;
+  process.exitCode = exitCodeFor(summary);
 }
