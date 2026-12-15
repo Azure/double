@@ -383,6 +383,13 @@ fn a_write_that_did_not_succeed_is_a_failed_event_with_its_status() {
             "OK (HTTP Status Code: 200)",
         ),
         (
+            202,
+            "Succeeded",
+            "Informational",
+            "Accepted",
+            "Accepted (HTTP Status Code: 202)",
+        ),
+        (
             204,
             "Succeeded",
             "Informational",
