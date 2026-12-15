@@ -188,7 +188,7 @@ The command checks the current `HEAD` commit; commit the desired changes before 
 
 To fetch crates from a registry mirror instead of crates.io, set `DOUBLE_CARGO_CONFIG` to the path of a Cargo configuration file on the host. Provisioning copies that file into its container as the `dev` user's Cargo configuration after it installs the system packages and before it installs the Rust toolchain and fetches the crates. After the fetch, provisioning deletes the file and links the fetched registry index, cache, and source directories under the crates.io registry name, so the checks can resolve the locked crates without network access. The acceptance container starts from that provisioned image and doesn't have the file.
 
-The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. When every check passes, the last check line is `all 9 steps passed`. The output below comes from a test that sets `RUSTDOC=/bin/false` in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test` and `lint-fixtures` output:
+The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. When every check passes, the last check line is `all 10 steps passed`. The output below comes from a test that sets `RUSTDOC=/bin/false` in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test`, `lint-fixtures` and `lint-map` output:
 
 ```console
 Run ID: e985723df5e4c636-1e78cdd763af283f
@@ -208,6 +208,9 @@ FAILED doc: exit status: 101
 ==> lint-fixtures: cargo xtask lint-fixtures
 ...
 ok lint-fixtures
+==> lint-map: cargo xtask lint-map
+...
+ok lint-map
 ==> deny: cargo xtask deny
 advisories ok, bans ok, licenses ok, sources ok
 Advisory database commit: e38d1f9528843c0beafa140dfd9f646e74728dec
@@ -217,7 +220,7 @@ ok portal-assets
 ==> notices: cargo xtask notices --check
 THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt are current: 29 Rust crates listed.
 ok notices
-2 of 9 steps failed: test, doc
+2 of 10 steps failed: test, doc
 ```
 
 ## Concurrent engine-host check

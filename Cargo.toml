@@ -16,6 +16,7 @@ missing_docs = "warn"
 missing_debug_implementations = "warn"
 unused_qualifications = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
+nonstandard_style = { level = "warn", priority = -1 }
 ambiguous_negative_literals = "warn"
 redundant_imports = "warn"
 redundant_lifetimes = "warn"
@@ -25,6 +26,10 @@ unused_lifetimes = "warn"
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
+# style lints that clippy.toml configures
+disallowed_methods = "warn"
+disallowed_types = "warn"
+upper_case_acronyms = "warn"
 # restriction picks
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
