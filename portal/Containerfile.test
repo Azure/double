@@ -37,4 +37,5 @@ COPY --chown=dev:dev portal/dist ./dist
 COPY --chown=dev:dev portal/*.mjs portal/portal.js portal/shell.css portal/shell.html ./
 COPY --chown=dev:dev portal/pages ./pages
 COPY --chown=dev:dev portal/tests ./tests
+COPY --chown=dev:dev portal/extensions ./extensions
 CMD ["sh", "-ec", "npm run build && npm test && npm run test:management"]
