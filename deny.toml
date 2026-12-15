@@ -40,6 +40,9 @@ allow = [
     # JSON Schema validator of the factory's prompts check, uses through url
     # and idna.
     "Unicode-3.0",
+    # Required by foldhash, the default hasher of hashbrown, which the factory
+    # runner's YAML reader, yaml-rust2, uses through hashlink.
+    "Zlib",
 ]
 
 [bans]
