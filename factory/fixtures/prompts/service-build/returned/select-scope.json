@@ -77,6 +77,30 @@
       ]
     }
   ],
+  "requirements": [
+    {
+      "id": "rg-create-check-list",
+      "quote": "Create a resource group with azure-mgmt-resource 23.1.1, check that it exists, and list the subscription's resource groups, following every `nextLink`.",
+      "names": ["create", "check", "list", "nextLink"],
+      "context": []
+    },
+    {
+      "id": "rg-delete",
+      "quote": "Delete the resource group and wait for the poller to finish.",
+      "names": ["delete", "poller"],
+      "context": []
+    }
+  ],
+  "set_aside": [
+    {
+      "quote": "The step fixtures share this use case.",
+      "reason": "It describes the use case; it puts nothing in scope."
+    },
+    {
+      "heading": "Where it runs",
+      "reason": "How the application runs, which every scenario's conditions already state; it names no operation or behavior."
+    }
+  ],
   "official_implementation": false,
   "official_search": [
     "Web search on 2026-12-11 for a Microsoft-published Azure Resource Manager emulator or local runtime: none found.",

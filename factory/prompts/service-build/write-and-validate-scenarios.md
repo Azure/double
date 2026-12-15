@@ -22,6 +22,15 @@ An operation that `{input:select-scope}` gives a `provided_by`, and that `{input
 
 When the build won't serve an in-scope item, for example because the sources show the service rejects it for the pinned clients, add it to `unsupported` with the `item`, the `reason`, and the `sources` that `{input:discover-behavior}` read that show it. An in-scope item with neither a scenario nor an `unsupported` entry fails the step, and so does a `covers` or `unsupported` item that `{input:select-scope}` doesn't name.
 
+Every entry in `{input:select-scope}`'s `requirements` is a block of the use case, quoted whole, with the fields and behaviors it names. Cover each one:
+
+- List the requirement's `id` in the `covers` of at least one required scenario.
+- Between them, the actions and expected results of the required scenarios that cover a requirement mention every entry in the requirement's `names`, as the requirement writes it or with `_` or `-` for a space. A name that appears only in the initial state, comparison rules, or conditions doesn't count, so a rule such as "ignore `keyVaultDns`" leaves that name uncovered. A scenario that checks three of the seven fields a requirement names narrows it, and the step fails.
+- When no scenario can assert a name, add an `unsupported` entry with the requirement's `id` as `item`, the names in `names`, the `reason`, and the `sources`. When no scenario can cover the requirement at all, leave out `names`.
+- An open scenario covers a requirement as well as a locked one does: when you can't settle the expected result, write the scenario with an open validation rather than dropping the requirement.
+
+A requirement with no covering required scenario and no `unsupported` entry fails the step, and so does each name that no covering scenario's action or expected result mentions and no `unsupported` entry lists.
+
 ## Validate each case
 
 Choose exactly one validation for each case, in this order:
