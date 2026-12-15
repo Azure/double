@@ -167,13 +167,25 @@ pub fn https_request(
     host: &str,
     path: &str,
 ) -> std::io::Result<(u16, String, Vec<u8>)> {
+    https_send(config, port, server_name, host, "GET", path)
+}
+
+/// [`https_request`] with the method of the request.
+pub fn https_send(
+    config: &Arc<ClientConfig>,
+    port: u16,
+    server_name: &str,
+    host: &str,
+    method: &str,
+    path: &str,
+) -> std::io::Result<(u16, String, Vec<u8>)> {
     let name = ServerName::try_from(server_name.to_owned()).expect("a server name");
     let connection = ClientConnection::new(Arc::clone(config), name).expect("a client connection");
     let socket = TcpStream::connect(("127.0.0.1", port))?;
     socket.set_read_timeout(Some(HANG_LIMIT))?;
     let mut stream = StreamOwned::new(connection, socket);
     let head = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(head.as_bytes())?;
     let mut response = Vec::new();
