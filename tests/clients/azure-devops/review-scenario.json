@@ -1,0 +1,23 @@
+{
+  "actor": {
+    "id": "40000000-0000-4000-8000-000000000001",
+    "displayName": "Demo Author",
+    "uniqueName": "author@example.com"
+  },
+  "repository": {
+    "id": "20000000-0000-4000-8000-000000000001",
+    "name": "review-demo"
+  },
+  "pullRequest": {
+    "pullRequestId": 42,
+    "title": "Improve the release checklist",
+    "status": "active",
+    "sourceRefName": "refs/heads/review-demo",
+    "targetRefName": "refs/heads/main",
+    "reviewers": [
+      { "id": "30000000-0000-4000-8000-000000000001", "displayName": "Avery Green", "vote": 10 },
+      { "id": "30000000-0000-4000-8000-000000000002", "displayName": "Casey Reed", "vote": -5 },
+      { "id": "30000000-0000-4000-8000-000000000003", "displayName": "Jordan Lee", "vote": 0 }
+    ]
+  }
+}

@@ -1,0 +1,502 @@
+//! Explicitly imported local PR fixtures and the reviewer's five REST operations.
+
+use azure_double_ambient::ServiceClock;
+use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::{
+    Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
+};
+use azure_double_state::{Precondition, Store};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+use crate::projects::Projects;
+use crate::protocol::{error, json_response, organization_url, unsupported};
+
+const ORGANIZATION: Field = Field {
+    name: "organization",
+    kind: Kind::Text,
+    required: true,
+    summary: "The local Azure DevOps organization.",
+};
+const PROJECT: Field = Field {
+    name: "projectId",
+    kind: Kind::Text,
+    required: true,
+    summary: "An existing project's ID.",
+};
+const REPOSITORY: Field = Field {
+    name: "repositoryId",
+    kind: Kind::Text,
+    required: true,
+    summary: "The imported repository's ID.",
+};
+const PULL_REQUEST: Field = Field {
+    name: "pullRequestId",
+    kind: Kind::Integer,
+    required: true,
+    summary: "The imported pull request's number.",
+};
+
+pub(crate) fn operation() -> Operation {
+    Operation {
+        id: "devops.scenario.import",
+        noun: "devops scenario",
+        verb: "import",
+        summary: "Create a local repository and pull-request fixture in an existing project, not a Git history or real Azure resource.",
+        method: Method::POST,
+        path: "/devops/scenarios/{organization}/{projectId}",
+        input: &[
+            ORGANIZATION,
+            PROJECT,
+            Field {
+                name: "scenario",
+                kind: Kind::Document,
+                required: true,
+                summary: "A JSON fixture with actor, repository and pullRequest; see docs/azure-devops.md.",
+            },
+        ],
+        output: Output::Item(&[PROJECT, REPOSITORY, PULL_REQUEST]),
+    }
+}
+
+pub(crate) fn show_operation() -> Operation {
+    Operation {
+        id: "devops.scenario.show",
+        noun: "devops scenario",
+        verb: "show",
+        summary: "Read the current local PR fixture in the format scenario import accepts.",
+        method: Method::GET,
+        path: "/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        input: &[
+            ORGANIZATION,
+            PROJECT,
+            REPOSITORY,
+            Field {
+                kind: Kind::Text,
+                ..PULL_REQUEST
+            },
+        ],
+        output: Output::Item(&[Field {
+            name: "scenario",
+            kind: Kind::Document,
+            required: true,
+            summary: "The actor, repository and current pull request, ready to import.",
+        }]),
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Scenarios {
+    store: Store<Scenario>,
+    clock: ServiceClock,
+}
+
+#[derive(Clone, Debug)]
+struct Scenario {
+    project: Value,
+    actor: Value,
+    pull_request: Value,
+    threads: Vec<Value>,
+    notifications: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Input {
+    actor: Identity,
+    repository: Repository,
+    pull_request: PullRequest,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Identity {
+    id: String,
+    display_name: String,
+    unique_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Repository {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PullRequest {
+    #[serde(rename = "pullRequestId")]
+    id: u32,
+    title: String,
+    status: String,
+    source_ref_name: String,
+    target_ref_name: String,
+    reviewers: Vec<Reviewer>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Reviewer {
+    id: String,
+    display_name: String,
+    vote: i16,
+    #[serde(default)]
+    is_flagged: bool,
+    #[serde(default)]
+    is_container: bool,
+}
+
+impl Scenarios {
+    pub(crate) fn new(clock: ServiceClock) -> Self {
+        Self {
+            store: Store::new(),
+            clock,
+        }
+    }
+
+    pub(crate) fn import(
+        &self,
+        projects: &Projects,
+        call: &Manage<'_>,
+    ) -> Result<Reply, ManagementError> {
+        if call.if_match.is_some() {
+            return Err(ManagementError::invalid_input(
+                "Scenario import only creates fixtures. Leave out --if-match and use a new repository or pull request ID.",
+            ));
+        }
+        let organization = call.text("organization").unwrap_or_default();
+        if !identifier(organization) {
+            return Err(ManagementError::invalid_input(
+                "The local organization must be one URL-safe segment of letters, digits, hyphens or underscores.",
+            ));
+        }
+        let project_id = call.text("projectId").unwrap_or_default();
+        let project = projects.metadata(organization, project_id).ok_or_else(|| {
+            ManagementError::not_found(
+                "Create the project with the Core REST API before importing its local PR fixture.",
+            )
+        })?;
+        if call.origins.get(Host::DevOps).is_none() {
+            return Err(ManagementError::invalid_input(
+                "Start Azure Double with --devops-port before importing a fixture.",
+            ));
+        }
+        let input: Input =
+            serde_json::from_value(call.input["scenario"].clone()).map_err(|why| {
+                ManagementError::invalid_input(format!("Invalid local PR fixture: {why}"))
+            })?;
+        check_input(&input)?;
+        let repository_id = &input.repository.id;
+        let pr = &input.pull_request;
+        let key = key(organization, project_id, repository_id, &pr.id.to_string());
+        let actor = json!({
+            "id": input.actor.id, "displayName": input.actor.display_name,
+            "uniqueName": input.actor.unique_name,
+        });
+        let reviewers: Vec<_> = pr
+            .reviewers
+            .iter()
+            .map(|reviewer| {
+                json!({
+                    "id": reviewer.id, "displayName": reviewer.display_name, "vote": reviewer.vote,
+                    "isFlagged": reviewer.is_flagged, "isContainer": reviewer.is_container,
+                })
+            })
+            .collect();
+        let scenario = Scenario {
+            project: project.clone(),
+            actor: actor.clone(),
+            pull_request: json!({
+                "repository": { "id": repository_id, "name": input.repository.name, "project": project },
+                "pullRequestId": pr.id, "title": pr.title, "status": pr.status,
+                "sourceRefName": pr.source_ref_name, "targetRefName": pr.target_ref_name,
+                "createdBy": actor, "reviewers": reviewers,
+            }),
+            threads: Vec::new(),
+            notifications: Vec::new(),
+        };
+        let unchanged = self.store.get(&key).filter(|item| {
+            item.value.actor == scenario.actor && item.value.pull_request == scenario.pull_request
+        });
+        let version = unchanged
+            .map_or_else(
+                || self.store.put(&key, scenario, Precondition::Absent),
+                |item| Ok(item.version),
+            )
+            .map_err(|_failed| {
+                ManagementError::stale(
+                    "The local PR fixture",
+                    None,
+                    self.store.get(&key).map(|item| item.version.get()),
+                )
+            })?;
+        Ok(Reply::Item(Record {
+            fields: json!({ "projectId": project_id, "repositoryId": repository_id, "pullRequestId": pr.id })
+                .as_object().expect("a record is an object").clone(),
+            version: Some(version.get()),
+        }))
+    }
+
+    pub(crate) fn show(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        let key = key(
+            call.text("organization").unwrap_or_default(),
+            call.text("projectId").unwrap_or_default(),
+            call.text("repositoryId").unwrap_or_default(),
+            call.text("pullRequestId").unwrap_or_default(),
+        );
+        let current = self.store.get(&key).ok_or_else(|| {
+            ManagementError::not_found("No local PR fixture exists at these IDs.")
+        })?;
+        let pr = &current.value.pull_request;
+        Ok(Reply::Item(Record {
+            fields: json!({ "scenario": {
+                "actor": current.value.actor,
+                "repository": { "id": pr["repository"]["id"], "name": pr["repository"]["name"] },
+                "pullRequest": {
+                    "pullRequestId": pr["pullRequestId"], "title": pr["title"], "status": pr["status"],
+                    "sourceRefName": pr["sourceRefName"], "targetRefName": pr["targetRefName"],
+                    "reviewers": pr["reviewers"],
+                },
+            } }).as_object().expect("a record is an object").clone(),
+            version: Some(current.version.get()),
+        }))
+    }
+
+    pub(crate) fn context(&self, call: &Call<'_>) -> Option<Value> {
+        let current = self.store.get(&call_key(call))?;
+        Some(json!({
+            "project": current.value.project, "actor": current.value.actor,
+            "pullRequest": current.value.pull_request, "threads": current.value.threads,
+            "notifications": current.value.notifications,
+            "organization": call.param("organization"), "baseUrl": organization_url(call),
+        }))
+    }
+
+    pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
+        loop {
+            let key = call_key(call);
+            let Some(current) = self.store.get(&key) else {
+                return error(
+                    StatusCode::NOT_FOUND,
+                    "PullRequestNotFound",
+                    "No imported pull request exists at this organization, project, repository and PR ID.",
+                );
+            };
+            if call.route == "devops.pullRequest.get" {
+                return json_response(StatusCode::OK, &current.value.pull_request);
+            }
+            if call.route == "devops.threads.get" {
+                return json_response(
+                    StatusCode::OK,
+                    &json!({ "count": current.value.threads.len(), "value": current.value.threads }),
+                );
+            }
+            if current.value.pull_request["status"] != "active" {
+                return error(
+                    StatusCode::CONFLICT,
+                    "PullRequestNotActive",
+                    "This local PR is not active.",
+                );
+            }
+            let mut next = (*current.value).clone();
+            let result = match self.change(&mut next, call) {
+                Ok(result) => result,
+                Err(response) => return response,
+            };
+            if self
+                .store
+                .put(&key, next, Precondition::Matches(current.version))
+                .is_ok()
+            {
+                if call.route == "devops.reviewers.reset" {
+                    return Response::new(azure_double_provider::Bytes::new());
+                }
+                return json_response(StatusCode::OK, &result);
+            }
+        }
+    }
+
+    fn change(&self, scenario: &mut Scenario, call: &Call<'_>) -> Result<Value, Response> {
+        let input: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
+            error(
+                StatusCode::BAD_REQUEST,
+                "InvalidJson",
+                "The request body must be JSON.",
+            )
+        })?;
+        if call.route == "devops.threads.create" {
+            return self.thread(scenario, &input);
+        }
+        let reviewers = scenario.pull_request["reviewers"]
+            .as_array_mut()
+            .expect("reviewers are imported as an array");
+        if call.route == "devops.reviewers.reset" {
+            let Some(ids) = input.as_array().filter(|items| {
+                !items.is_empty()
+                    && items.iter().all(|item| {
+                        item.as_object().is_some_and(|fields| fields.len() == 1)
+                            && item["id"].is_string()
+                    })
+            }) else {
+                return Err(unsupported(
+                    "Vote reset accepts only a nonempty array of {id} objects, not vote or flag changes.",
+                ));
+            };
+            let mut indices = Vec::new();
+            for id in ids {
+                indices.push(reviewer_index(
+                    reviewers,
+                    id["id"].as_str().expect("IDs were checked"),
+                )?);
+            }
+            for index in &indices {
+                reviewers[*index]["vote"] = json!(0);
+            }
+            return Ok(Value::Null);
+        }
+        if input.as_object().is_none_or(|fields| fields.len() != 1)
+            || !input["isFlagged"].is_boolean()
+        {
+            return Err(unsupported(
+                "The reviewer patch accepts only {isFlagged: boolean}; votes are reset with the collection PATCH.",
+            ));
+        }
+        let index = reviewer_index(
+            reviewers,
+            call.param("reviewerId")
+                .expect("the route captures a reviewer"),
+        )?;
+        reviewers[index]["isFlagged"] = input["isFlagged"].clone();
+        Ok(reviewers[index].clone())
+    }
+
+    fn thread(&self, scenario: &mut Scenario, input: &Value) -> Result<Value, Response> {
+        let comment = &input["comments"][0];
+        if input.as_object().is_none_or(|fields| fields.len() != 2)
+            || input["status"] != "closed"
+            || input["comments"]
+                .as_array()
+                .is_none_or(|comments| comments.len() != 1)
+            || comment.as_object().is_none_or(|fields| fields.len() != 3)
+            || comment["parentCommentId"] != 0
+            || comment["commentType"] != "text"
+            || comment["content"]
+                .as_str()
+                .is_none_or(|text| text.is_empty() || text.len() > 16_384)
+        {
+            return Err(unsupported(
+                "Thread creation supports one text comment with parentCommentId 0 in a closed thread.",
+            ));
+        }
+        let now = OffsetDateTime::from(self.clock.now())
+            .format(&Rfc3339)
+            .map_err(|_invalid| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "InvalidServiceTime",
+                    "The configured service clock cannot be formatted as RFC3339.",
+                )
+            })?;
+        let thread = json!({
+            "id": scenario.threads.len() + 1, "status": "closed", "isDeleted": false,
+            "publishedDate": now, "lastUpdatedDate": now,
+            "comments": [{
+                "id": 1, "parentCommentId": 0, "commentType": "text", "content": comment["content"],
+                "author": scenario.actor, "publishedDate": now, "lastUpdatedDate": now,
+            }],
+        });
+        let content = comment["content"].as_str().expect("content was checked");
+        let mut recipients = Vec::new();
+        for mention in content.split("@<").skip(1) {
+            let Some((id, _)) = mention.split_once('>') else {
+                return Err(unsupported("A mention must have the form @<identity-id>."));
+            };
+            if recipients.contains(&id) {
+                continue;
+            }
+            let recipient = scenario.pull_request["reviewers"]
+                .as_array()
+                .expect("reviewers are an array")
+                .iter()
+                .chain(std::iter::once(&scenario.actor))
+                .find(|identity| identity["id"] == id)
+                .ok_or_else(|| {
+                    unsupported("Mentions must identify an imported actor or reviewer.")
+                })?;
+            recipients.push(id);
+            scenario.notifications.push(json!({
+                "recipient": { "id": recipient["id"], "displayName": recipient["displayName"] },
+                "threadId": thread["id"], "commentId": 1, "createdDate": now,
+            }));
+        }
+        scenario.threads.push(thread.clone());
+        Ok(thread)
+    }
+}
+
+fn reviewer_index(reviewers: &[Value], id: &str) -> Result<usize, Response> {
+    reviewers
+        .iter()
+        .position(|reviewer| reviewer["id"] == id)
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "ReviewerNotFound",
+                "This identity is not a reviewer of this pull request.",
+            )
+        })
+}
+
+fn key(organization: &str, project: &str, repository: &str, pull_request: &str) -> String {
+    json!([organization, project, repository, pull_request]).to_string()
+}
+
+fn call_key(call: &Call<'_>) -> String {
+    key(
+        call.param("organization")
+            .expect("the route captures organization"),
+        call.param("projectId").expect("the route captures project"),
+        call.param("repositoryId")
+            .expect("the route captures repository"),
+        call.param("pullRequestId")
+            .expect("the route captures pull request"),
+    )
+}
+
+fn check_input(input: &Input) -> Result<(), ManagementError> {
+    let pr = &input.pull_request;
+    let mut ids: Vec<&str> = Vec::new();
+    if !identifier(&input.actor.id)
+        || input.actor.display_name.is_empty()
+        || !identifier(&input.repository.id)
+        || input.repository.name.is_empty()
+        || pr.id == 0
+        || pr.title.is_empty()
+        || !matches!(pr.status.as_str(), "active" | "completed" | "abandoned")
+        || !pr.source_ref_name.starts_with("refs/heads/")
+        || !pr.target_ref_name.starts_with("refs/heads/")
+        || pr.reviewers.iter().any(|reviewer| {
+            let duplicate = ids.contains(&reviewer.id.as_str());
+            ids.push(reviewer.id.as_str());
+            duplicate
+                || !identifier(&reviewer.id)
+                || reviewer.display_name.is_empty()
+                || !matches!(reviewer.vote, -10 | -5 | 0 | 5 | 10)
+        })
+    {
+        return Err(ManagementError::invalid_input(
+            "The fixture needs named identities and repository, a positive PR number, active/completed/abandoned status, refs/heads branches, and distinct reviewers with votes -10, -5, 0, 5 or 10.",
+        ));
+    }
+
+    Ok(())
+}
+
+fn identifier(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+}

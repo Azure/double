@@ -30,6 +30,17 @@ struct Organization {
 }
 
 impl Projects {
+    pub(crate) fn metadata(&self, organization: &str, id: &str) -> Option<Value> {
+        self.store
+            .get(KEY)?
+            .value
+            .organizations
+            .get(organization)?
+            .projects
+            .get(id)
+            .cloned()
+    }
+
     pub(crate) fn new(randomness: Randomness) -> Self {
         let store = Store::new();
         let _ = store.put(

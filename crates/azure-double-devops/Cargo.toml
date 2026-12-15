@@ -9,10 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.23.1"
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+roxmltree = "0.21.1"
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["formatting"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]
 workspace = true

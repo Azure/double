@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- A local Azure DevOps extension host with importable PR fixtures, reviewer APIs, and inspectable mention notifications, exercised with a genuine Request Review package. ([#160](https://github.com/Azure/double/pull/160) by [@dblock](https://github.com/dblock))
 - An opt-in Azure DevOps listener for creating project metadata, polling its operation, and retrieving the project through the released Node client. ([#159](https://github.com/Azure/double/pull/159) by [@dblock](https://github.com/dblock))
 - Design documents for the factory, the design principles and values, and the ambient conditions a test can control. ([#7](https://github.com/Azure/double/pull/7) by [@nihaue](https://github.com/nihaue))
 - A design section on how the factory delivers services as a stack of small, dependent pull requests. ([#12](https://github.com/Azure/double/pull/12) by [@nihaue](https://github.com/nihaue))
