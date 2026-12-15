@@ -27,6 +27,7 @@ These types make up the time source.
 | `Clock` | One environment's clock. A new clock is system-synchronized. Each operation takes a `HostTime` value instead of reading the host. |
 | `ClockReading` | The instant and the `ClockMode` that `Clock::read` returns. |
 | `Deadline` | An instant, such as a token's `exp` or `nbf`, that's reached at that instant and stays reached afterward. |
+| `ServiceClock` | The one clock an instance shares with every provider and the `azure-double time` commands. Each clone reads and changes the same `Clock`, which a versioned `Store` holds, so a change never takes a lock. |
 
 The `Clock` methods implement the [clock operations](design/ambient-conditions.md#clock-operations) in the design.
 
@@ -50,6 +51,8 @@ fn is_within_lifetime(clock: &Clock, host_clock: SystemClock, nbf: Deadline, exp
     nbf.is_reached(now) && !exp.is_reached(now)
 }
 ```
+
+A running instance's service code reads a `ServiceClock` instead of holding a `Clock`. `ServiceClock::now` reads the clock with a fresh host reading, and `set`, `stop`, `run`, and `synchronize` apply the clock operations to the shared clock and return its reading and version. A change that names the version it read applies only at that version, and answers `StaleClock` otherwise; a change that names none retries against the latest version until it applies. [Service time](management.md#service-time) describes the commands and routes that call them, and [Read the service time](providers.md#read-the-service-time) how a provider takes the clock.
 
 ### Test time-dependent behavior
 

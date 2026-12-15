@@ -229,6 +229,8 @@ The next 4 requests to `/v1.0/users` on the Microsoft Graph listener get the thr
 
 By default, the date follows the host clock and request IDs come from a randomly seeded sequence for the instance. An executable embedding Azure Double can supply a [controlled clock and identifier seed](ambient-sources.md) when it constructs `Faults`. Its tests can then reproduce `innerError.date` and the sequence of `innerError.request-id` values. No CLI command or management route changes these inputs.
 
+A test that stops and sets the [service time](#service-time) first checks the exact `innerError.date`: after `time stop` and `time set --instant 2030-01-02T03:04:05Z`, the date is `2030-01-02T03:04:05`, as [`providers_answer_in_service_time`](../crates/azure-double/tests/time.rs) checks. A test can't pin `innerError.request-id`: each one is a new random GUID, and no command or management route sets the instance's random seed. Microsoft Graph's [throttling sample response](https://learn.microsoft.com/en-us/graph/throttling#sample-response) and its [error response](https://learn.microsoft.com/en-us/graph/errors#error-resource-type) show `date` as the time of the response and `request-id` as the ID of the request, and the error response says to code against the `code` properties. So a test checks only the format of `request-id`, a GUID, as `assert_throttled` in [the fault tests](../crates/azure-double/tests/fault.rs) does.
+
 Without `--retry-after`, the response has no `Retry-After` header. The same guidance tells a client what to do then: "If no `Retry-After` header is provided by the response, we recommend implementing an exponential backoff retry policy."
 
 The [raw HTTP integration test](../crates/azure-double/tests/fault.rs) sends four requests for each rule without an SDK. With `--count 3`, it checks that the first three requests get `429` and the fourth gets through the rule to routing. With `--count 4`, it checks that all four get `429`. The test does not verify that a Graph operation runs or that an SDK retries.
@@ -296,6 +298,54 @@ NAME      HOST             PATH                             STATUS  HEADER      
 arm-busy  resourceManager  /subscriptions/*/resourceGroups  503     {"x-ms-ratelimit-remaining-subscription-reads":"0"}  2      2          5            "2"
 users     graph            /v1.0/users                                                                                   4      4          1            "1"
 ```
+
+## Service time
+
+Every instance has one *service clock*. The host owns it and shares it with every provider it serves and with the fault rules, so the tokens a provider issues, the lifetimes a provider checks, and the `date` in a throttling answer all read the same time. Until a command changes it, the service clock follows the host's clock, so an instance that no one sets behaves as if it had no clock of its own. The `azure-double time` commands implement the [clock operations](design/ambient-conditions.md#clock-operations) in the design:
+
+| Command | Route | Clock operation | Effect |
+|---|---|---|---|
+| `azure-double time show` | `GET /api/management/time` | Read | Prints the service instant and mode. |
+| `azure-double time set --instant <UTC>` | `PUT /api/management/time` | Set | Moves the service time to any instant, earlier or later, and keeps the clock running or stopped. |
+| `azure-double time stop` | `POST /api/management/time/stop` | Stop | Stops the service time at its current instant. |
+| `azure-double time run` | `POST /api/management/time/run` | Run | Resumes a stopped clock from the instant it stopped at. A running clock is unchanged. |
+| `azure-double time synchronize` | `POST /api/management/time/synchronize` | Synchronize | Follows the host's clock again, running. |
+
+Each command prints the clock as `show` does. `mode` is `systemSynchronized` while the clock follows the host, `overriddenRunning` while it advances from a set instant at the host's rate, and `overriddenStopped` while it stays at one instant:
+
+```console
+$ azure-double time stop
+instant  2026-12-12T17:33:35.340Z
+mode     overriddenStopped
+etag     "2"
+$ azure-double time set --instant 2030-01-02T03:04:05Z
+instant  2030-01-02T03:04:05.000Z
+mode     overriddenStopped
+etag     "3"
+$ azure-double time synchronize
+instant  2026-12-12T17:33:35.634Z
+mode     systemSynchronized
+etag     "5"
+```
+
+`--instant` takes a UTC time written `YYYY-MM-DDTHH:MM:SSZ`, with up to three fraction digits, from `1970-01-01T00:00:00Z` through `9999-12-31T23:59:59.999Z`, and sets the clock to exactly that instant. Any other text, a fourth fraction digit, an offset such as `+00:00`, a date that doesn't exist, or an instant outside that range answers `400 InvalidInput` and leaves the clock unchanged. The API takes the same value as `{"instant":"2030-01-02T03:04:05Z"}`; `stop`, `run`, and `synchronize` take an empty object, `{}`.
+
+The clock is one item that always exists, so its commands don't need `--if-match`, unlike the other changes on this page. A harness that shares an instance with others can still send `--if-match` with the etag of its last read, and the change applies only if no one changed the clock since; otherwise it answers `412 PreconditionFailed`, as [Versions and If-Match](#versions-and-if-match) describes.
+
+The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
+
+### Reproduce token expiry without waiting
+
+A test that checks how a provider refuses an expired token, code, or session doesn't wait for it to expire. It moves the service time past the lifetime instead:
+
+1. Get the token, code, or session from the provider while the clock follows the host.
+2. Run `azure-double time stop`, then `azure-double time set --instant <later>` with an instant at or after the expiry. A token whose `exp` is that instant is already expired, as [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4) defines.
+3. Send the token. The provider reads the service time and refuses it with the error it documents for an expired token.
+4. Run `azure-double time synchronize`. The issuer's clock offset goes away: new tokens carry `iat` and `nbf` near the host's time again.
+
+The [example provider](../crates/azure-double-provider-example/tests/token_lifetime.rs) checks these steps through the CLI as a lifetime check: its managed identity token is refused with `401` and `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired"` once the service time reaches its `exp`, and after `time synchronize` a new token carries `iat` and `nbf` between the host times read before and after and passes the example's lifetime check. No released client signs in, so the example checks lifetimes only. A test that needs host time to run on, such as one that also uses a released client, can set a running clock instead of a stopped one: `time set` keeps the mode it finds.
+
+A provider that issues or checks anything with a lifetime takes the shared clock as a `ServiceClock` and reads `clock.now()` wherever it would read the time, as [Providers](providers.md) and the example's `Example::with_clock` show.
 
 ## Request log
 

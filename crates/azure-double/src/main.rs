@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double::Faults;
-use azure_double_ambient::{Clock, Randomness, SystemClock};
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Directory, Management};
 use azure_double_provider::Provider;
 
@@ -13,12 +13,14 @@ use azure_double_provider::Provider;
 /// `Management` serves the management operations of the one tenant store, `directory`.
 /// `Faults` serves the built-in fault rule commands; an executable that doesn't want them leaves
 /// it out.
-fn providers() -> Vec<Box<dyn Provider>> {
+fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    let faults = Faults::new(SystemClock::new(), Clock::default(), Randomness::new());
+    let faults = Faults::with_service_clock(clock.clone(), Randomness::new());
     vec![Box::new(Management::new(directory)), Box::new(faults)]
 }
 
 fn main() -> ExitCode {
-    azure_double::run(providers())
+    let clock = ServiceClock::new();
+    let providers = providers(&clock);
+    azure_double::run(clock, providers)
 }

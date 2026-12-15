@@ -102,6 +102,9 @@ dependencies = [
 [[package]]
 name = "azure-double-ambient"
 version = "0.1.0"
+dependencies = [
+ "azure-double-state",
+]
 
 [[package]]
 name = "azure-double-directory"
@@ -137,6 +140,7 @@ dependencies = [
  "azure-double-ambient",
  "azure-double-provider",
  "azure-double-state",
+ "base64",
  "pem",
  "rcgen",
  "ring",

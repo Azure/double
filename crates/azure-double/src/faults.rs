@@ -28,7 +28,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use azure_double_ambient::{Clock, Guid, Randomness, SystemClock};
+use azure_double_ambient::{Clock, Guid, Randomness, ServiceClock, SystemClock};
 use azure_double_provider::http::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
@@ -167,8 +167,7 @@ const RULE: &[Field] = &[
 #[derive(Debug)]
 pub struct Faults {
     rules: Store<Rule>,
-    host: SystemClock,
-    clock: Clock,
+    clock: ServiceClock,
     initial_randomness: Randomness,
     randomness: Store<Randomness>,
 }
@@ -245,9 +244,14 @@ impl Faults {
     /// built-in Graph body advances `randomness` once.
     #[must_use]
     pub fn new(host: SystemClock, clock: Clock, randomness: Randomness) -> Self {
+        Self::with_service_clock(ServiceClock::with_initial(host, clock), randomness)
+    }
+
+    /// Creates empty fault rules sharing the instance service clock.
+    #[must_use]
+    pub fn with_service_clock(clock: ServiceClock, randomness: Randomness) -> Self {
         Self {
             rules: Store::new(),
-            host,
             clock,
             initial_randomness: randomness,
             randomness: Store::new(),
@@ -272,7 +276,7 @@ impl Faults {
         let caller = caller(headers);
         rules.iter().find_map(|(name, _)| {
             let rule = self.take(name, host, method, path, caller.as_deref())?;
-            let now = self.clock.read(self.host.now()).instant;
+            let now = self.clock.now();
             Some((
                 name.to_string(),
                 rule.answer(now, || self.next_request_id()),

@@ -8,8 +8,8 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: the directory's, then the built-in fault rules'.
-const DECLARED: [(&str, &str, &str); 13] = [
+/// produces: directory, optional fault provider, service time, and request log.
+const DECLARED: [(&str, &str, &str); 18] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -42,6 +42,15 @@ const DECLARED: [(&str, &str, &str); 13] = [
     ("GET", "/api/management/faults/{name}", "fault show"),
     ("PUT", "/api/management/faults/{name}", "fault set"),
     ("DELETE", "/api/management/faults/{name}", "fault delete"),
+    ("GET", "/api/management/time", "time show"),
+    ("PUT", "/api/management/time", "time set"),
+    ("POST", "/api/management/time/stop", "time stop"),
+    ("POST", "/api/management/time/run", "time run"),
+    (
+        "POST",
+        "/api/management/time/synchronize",
+        "time synchronize",
+    ),
     ("GET", "/api/management/requests", "request list"),
 ];
 

@@ -35,6 +35,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
@@ -48,6 +49,7 @@ mod items;
 mod manage;
 mod own_client;
 mod stored;
+mod token;
 
 const ECHO_WORD: &str = "echo-word";
 const ECHO_BODY: &str = "echo-body";
@@ -82,9 +84,25 @@ const HELP_COMMAND: &str = "azure-double example --help";
 
 /// The example provider. Its management operations keep their items in its own store, which
 /// starts empty.
+///
+/// Its managed identity tokens and the route that checks them read a service clock. The default
+/// has its own clock, which follows the host; [`Example::with_clock`] shares the instance's.
 #[derive(Debug, Default)]
 pub struct Example {
     items: Store<String>,
+    clock: ServiceClock,
+}
+
+impl Example {
+    /// Creates the provider with the instance's service clock, so the tokens it issues and the
+    /// lifetimes it checks follow `azure-double time`.
+    #[must_use]
+    pub fn with_clock(clock: ServiceClock) -> Self {
+        Self {
+            items: Store::new(),
+            clock,
+        }
+    }
 }
 
 impl Provider for Example {
@@ -182,6 +200,7 @@ impl Provider for Example {
             },
         ]
         .into_iter()
+        .chain([token::route()])
         .chain(stored::routes())
         .chain([own_client::route()])
         .collect()
@@ -201,8 +220,9 @@ impl Provider for Example {
                 Bytes::copy_from_slice(name.as_bytes())
             }
             IMDS_TOKEN => Bytes::from_static(b"example token"),
-            MANAGED_IDENTITY_IMDS_TOKEN => return imds_token(call),
-            APP_SERVICE_TOKEN => return app_service_token(call),
+            MANAGED_IDENTITY_IMDS_TOKEN => return imds_token(call, token::now(&self.clock)),
+            APP_SERVICE_TOKEN => return app_service_token(call, token::now(&self.clock)),
+            token::PROTECTED => return token::protected(call, &self.clock),
             ITEM_GET => return items::get(call),
             ITEM_PUT => return items::put(call),
             HOST_NAME | AUTHORITY_HOST_NAME | GRAPH_HOST_NAME => call
@@ -260,55 +280,46 @@ fn origins(call: &Call<'_>) -> Response {
     items::json_response(StatusCode::OK, &Value::Object(origins))
 }
 
-/// How long the example token lasts, in seconds.
-const TOKEN_LIFETIME: u64 = 3599;
-
 /// The client ID that the example App Service token names: the placeholder in App Service's
 /// sample response.
 const EXAMPLE_CLIENT_ID: &str = "00001111-aaaa-2222-bbbb-3333cccc4444";
 
-/// Answers an IMDS token request with the fields of the virtual machine page's sample response,
-/// the times as strings of seconds and `resource` as the request's `resource` parameter:
+/// Answers an IMDS token request issued at service time `now` with the fields of the virtual
+/// machine page's sample response, the times as strings of seconds and `resource` as the
+/// request's `resource` parameter:
 /// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>.
-fn imds_token(call: &Call<'_>) -> Response {
-    let now = now();
+fn imds_token(call: &Call<'_>, now: u64) -> Response {
+    let resource = query_param(call, "resource");
     items::json_response(
         StatusCode::OK,
         &json!({
-            "access_token": "example token",
+            "access_token": token::issue(&resource, now),
             "refresh_token": "",
-            "expires_in": TOKEN_LIFETIME.to_string(),
-            "expires_on": (now + TOKEN_LIFETIME).to_string(),
+            "expires_in": token::LIFETIME.to_string(),
+            "expires_on": (now + token::LIFETIME).to_string(),
             "not_before": now.to_string(),
-            "resource": query_param(call, "resource"),
+            "resource": resource,
             "token_type": "Bearer",
         }),
     )
 }
 
-/// Answers an App Service token request with the fields of App Service's sample response,
-/// `expires_on` as a string of seconds and `resource` as the request's `resource` parameter:
+/// Answers an App Service token request issued at service time `now` with the fields of App
+/// Service's sample response, `expires_on` as a string of seconds and `resource` as the request's
+/// `resource` parameter:
 /// <https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#connect-to-azure-services-in-app-code>.
-fn app_service_token(call: &Call<'_>) -> Response {
+fn app_service_token(call: &Call<'_>, now: u64) -> Response {
+    let resource = query_param(call, "resource");
     items::json_response(
         StatusCode::OK,
         &json!({
-            "access_token": "example token",
-            "expires_on": (now() + TOKEN_LIFETIME).to_string(),
-            "resource": query_param(call, "resource"),
+            "access_token": token::issue(&resource, now),
+            "expires_on": (now + token::LIFETIME).to_string(),
+            "resource": resource,
             "token_type": "Bearer",
             "client_id": EXAMPLE_CLIENT_ID,
         }),
     )
-}
-
-/// The seconds since the Unix epoch on the host's clock.
-fn now() -> u64 {
-    azure_double_ambient::SystemClock::new()
-        .now()
-        .system
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// The first value of the query parameter `name`, percent-decoded with `+` as a space, or an

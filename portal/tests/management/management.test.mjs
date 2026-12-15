@@ -38,6 +38,11 @@ test("same_change_both_ways", async (t) => {
     ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
     ["azure-double host name list", {}],
+    ["azure-double time show", {}],
+    ["azure-double time stop", {}],
+    ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],
+    ["azure-double time run", {}],
+    ["azure-double time synchronize", {}],
   ];
   for (const [command, inputs] of steps) {
     const shown = await portalRun(page, command, inputs);
@@ -58,6 +63,9 @@ test("same_change_both_ways", async (t) => {
   for (const instance of [viaPortal, viaCli]) {
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
+    const clock = await getJson(instance.portal, `${PREFIX}/time`);
+    assert.equal(clock.status, 200);
+    assert.equal(clock.body.mode, "systemSynchronized", JSON.stringify(clock.body));
   }
 
   // The same read-back, through the command line and the portal, from each instance.
