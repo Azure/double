@@ -12,6 +12,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 
+#[path = "support/http_endpoint.rs"]
+mod http_endpoint;
+
+use http_endpoint::port_of;
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
@@ -493,19 +498,6 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// The port of a literal loopback or localhost HTTP endpoint.
-fn port_of(endpoint: &Value) -> u16 {
-    endpoint
-        .as_str()
-        .and_then(|url| {
-            url.strip_prefix("http://127.0.0.1:")
-                .or_else(|| url.strip_prefix("http://localhost:"))
-        })
-        .and_then(|rest| rest.strip_suffix('/'))
-        .and_then(|port| port.parse().ok())
-        .unwrap_or_else(|| panic!("{endpoint} is a local HTTP endpoint with a port"))
 }
 
 /// Sends one HTTP/1.1 request and returns the status code, the lowercase header block, and the

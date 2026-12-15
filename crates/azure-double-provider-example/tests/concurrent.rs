@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+#[path = "support/http_endpoint.rs"]
+mod http_endpoint;
 #[path = "support/https.rs"]
 #[expect(
     dead_code,
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 )]
 mod support;
 
+use http_endpoint::port_of;
 use support::{HANG_LIMIT, Scratch, Server, manage};
 
 /// How many clients send calls at the same time.
@@ -52,7 +55,7 @@ fn concurrent_creates_and_reads_keep_every_item_and_let_one_create_win() {
         .as_str()
         .expect("the portal has an origin")
         .to_owned();
-    let port = resource_manager_port(endpoints);
+    let port = port_of(&endpoints["resourceManager"]);
 
     let start = Arc::new(Barrier::new(CLIENTS + 1));
     let clients: Vec<_> = (0..CLIENTS)
@@ -127,7 +130,7 @@ fn a_management_operation_finishes_while_a_provider_call_is_held() {
         .as_str()
         .expect("the portal has an origin")
         .to_owned();
-    let port = resource_manager_port(endpoints);
+    let port = port_of(&endpoints["resourceManager"]);
 
     let held = thread::spawn(move || send_to(port, "POST", "/example/v1.0/stored/gate/wait", ""));
     // The call is in `handle` once it has created its waiting item. Each look is a management
@@ -168,16 +171,6 @@ fn names(listed: &Value) -> Vec<&str> {
         .iter()
         .filter_map(|item| item["name"].as_str())
         .collect()
-}
-
-/// The port of the plain-HTTP Resource Manager listener that `start` reported.
-fn resource_manager_port(endpoints: &Value) -> u16 {
-    endpoints["resourceManager"]
-        .as_str()
-        .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
-        .and_then(|rest| rest.strip_suffix('/'))
-        .and_then(|port| port.parse().ok())
-        .expect("the Resource Manager origin is http://127.0.0.1:<port>/")
 }
 
 /// Sends `method` to the item `name` with `body`, on a connection of its own, and returns the
