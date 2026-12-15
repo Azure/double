@@ -209,6 +209,27 @@ struct Bound {
     tls: Option<TlsAcceptor>,
 }
 
+/// Waits for the next connection, checking listeners from `first` until a stop request arrives.
+async fn accept(
+    bound: &[Bound],
+    stop: &mut Stop,
+    first: usize,
+) -> Option<(usize, io::Result<(TcpStream, SocketAddr)>)> {
+    future::poll_fn(|context| {
+        if stop.poll(context).is_ready() {
+            return Poll::Ready(None);
+        }
+        for offset in 0..bound.len() {
+            let index = (first + offset) % bound.len();
+            if let Poll::Ready(accepted) = bound[index].socket.poll_accept(context) {
+                return Poll::Ready(Some((index, accepted)));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 async fn serve(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
@@ -276,20 +297,7 @@ async fn serve(
     // Each accept starts with a different listener, so a busy one can't starve the others.
     let mut first = 0;
     loop {
-        let accepted = future::poll_fn(|context| {
-            if stop.poll(context).is_ready() {
-                return Poll::Ready(None);
-            }
-            for offset in 0..bound.len() {
-                let index = (first + offset) % bound.len();
-                if let Poll::Ready(accepted) = bound[index].socket.poll_accept(context) {
-                    return Poll::Ready(Some((index, accepted)));
-                }
-            }
-            Poll::Pending
-        })
-        .await;
-        let Some((index, accepted)) = accepted else {
+        let Some((index, accepted)) = accept(&bound, &mut stop, first).await else {
             break;
         };
         first = (first + 1) % bound.len();

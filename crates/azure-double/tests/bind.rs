@@ -10,8 +10,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 #[cfg(target_os = "linux")]
-use std::net::{Ipv6Addr, TcpStream};
-use std::net::{TcpListener, UdpSocket};
+use std::net::{Ipv6Addr, TcpListener, TcpStream};
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -46,7 +45,6 @@ fn warning(address: &str) -> String {
 struct Server {
     child: Child,
     ready: Value,
-    _ports: Vec<UdpSocket>,
 }
 
 impl Server {
@@ -58,12 +56,12 @@ impl Server {
     /// whose certificate comes from the installation root.
     #[cfg(target_os = "linux")]
     fn start_https(test: &str, args: &[&str]) -> Self {
-        let (mut command, ports) = start_command(args);
+        let mut command = start_command(args);
         command.env("XDG_STATE_HOME", state_home(test));
-        Self::spawn((command, ports))
+        Self::spawn(command)
     }
 
-    fn spawn((mut command, ports): (Command, Vec<UdpSocket>)) -> Self {
+    fn spawn(mut command: Command) -> Self {
         let mut child = command
             .args(["--output", "json"])
             .spawn()
@@ -83,11 +81,7 @@ impl Server {
             }
         };
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self {
-            child,
-            ready,
-            _ports: ports,
-        }
+        Self { child, ready }
     }
 
     /// Stops the server and returns what it wrote to standard error.
@@ -128,10 +122,8 @@ fn stop(child: &mut Child) -> String {
     stderr
 }
 
-/// `start` with distinct test ports, including origins whose port is zero.
-fn start_command(args: &[&str]) -> (Command, Vec<UdpSocket>) {
-    let mut args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
-    let mut ports = Vec::new();
+/// Let the child bind ephemeral ports directly, without a gap between allocation and bind.
+fn start_command(args: &[&str]) -> Command {
     let mut command = Command::new(BIN);
     command.arg("start");
     for (port, origin) in [
@@ -141,61 +133,22 @@ fn start_command(args: &[&str]) -> (Command, Vec<UdpSocket>) {
         ("--graph-port", Some("--graph-origin")),
         ("--key-vault-port", Some("--key-vault-origin")),
     ] {
-        if !set_test_port(&mut args, port, &mut ports)
-            && origin.is_none_or(|origin| !set_test_port(&mut args, origin, &mut ports))
-        {
-            command.args([port, &test_port(&mut ports).to_string()]);
+        if !args.contains(&port) && origin.is_none_or(|origin| !args.contains(&origin)) {
+            command.args([port, "0"]);
         }
     }
-    set_test_port(&mut args, "--managed-identity-origin", &mut ports);
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    (command, ports)
-}
-
-fn set_test_port(args: &mut [String], option: &str, ports: &mut Vec<UdpSocket>) -> bool {
-    let Some(index) = args.iter().position(|arg| arg == option) else {
-        return false;
-    };
-    let value = &mut args[index + 1];
-    if let Some(origin) = value.strip_suffix(":0") {
-        *value = format!("{origin}:{}", test_port(ports));
-    } else if value == "0" {
-        *value = test_port(ports).to_string();
-    }
-    true
-}
-
-/// A wildcard TCP bind finds an available port across addresses. Keeping the same UDP port
-/// prevents another test from selecting that number after TCP hands it to the child process.
-/// UDP and TCP have separate port spaces, so the reservation doesn't prevent the child's bind.
-fn test_port(ports: &mut Vec<UdpSocket>) -> u16 {
-    for _ in 0..32 {
-        let available = TcpListener::bind(("0.0.0.0", 0)).expect("a TCP test port is available");
-        let port = available
-            .local_addr()
-            .expect("the socket has an address")
-            .port();
-        match UdpSocket::bind(("0.0.0.0", port)) {
-            Ok(reservation) => {
-                ports.push(reservation);
-                return port;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
-            Err(error) => panic!("the test port can't be reserved: {error}"),
-        }
-    }
-    panic!("no distinct test port was available after 32 attempts");
+    command
 }
 
 /// Runs `start` with `args` for a command that's expected to stop before it's ready, and returns
 /// its status, standard output, and standard error.
 fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    let (mut command, _ports) = start_command(args);
-    let child = command.spawn().expect("azure-double starts");
+    let child = start_command(args).spawn().expect("azure-double starts");
     let (sender, receiver) = mpsc::channel();
     let id = child.id();
     thread::spawn(move || {

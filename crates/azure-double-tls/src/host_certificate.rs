@@ -62,9 +62,7 @@ impl HostCertificate {
             dns.as_ref().to_owned()
         };
         if covers_dns_name(&name) {
-            return Err(HostCertificateError::LocalName {
-                name: name.to_owned(),
-            });
+            return Err(HostCertificateError::LocalName { name });
         }
         Self::load_dns(name, dns, wildcard, certificate, key)
     }

@@ -128,6 +128,7 @@ fn creating_the_root_leaves_no_other_files() {
 fn a_root_file_without_a_root_is_reported() {
     let directory = state_directory("malformed");
     fs::create_dir_all(&directory).unwrap();
+    make_private(&directory);
     write_private(&directory.join(ROOT_FILE_NAME), "not a root\n");
     let refused = InstallationRoot::load_or_create(&directory, now());
     assert!(
@@ -261,6 +262,7 @@ fn a_root_file_that_is_a_symbolic_link_is_refused() {
     InstallationRoot::load_or_create(&elsewhere, now()).unwrap();
     let directory = state_directory("linked-file");
     fs::create_dir_all(&directory).unwrap();
+    make_private(&directory);
     let path = directory.join(ROOT_FILE_NAME);
     symlink(&elsewhere.join(ROOT_FILE_NAME), &path);
     assert_refused(&directory, &path, "symbolic link");
@@ -271,6 +273,7 @@ fn a_root_file_that_is_not_a_regular_file_is_refused() {
     let directory = state_directory("not-a-file");
     let path = directory.join(ROOT_FILE_NAME);
     fs::create_dir_all(&path).unwrap();
+    make_private(&directory);
     make_private(&path);
     assert_refused(&directory, &path, "a directory");
 }
