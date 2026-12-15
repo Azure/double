@@ -30,7 +30,6 @@ use respond::Served;
 use routes::Routes;
 use stop::Stop;
 
-use crate::faults::Faults;
 use crate::management::Catalog;
 
 /// Open connections get this long to finish after a stop request. The server then exits anyway,
@@ -63,8 +62,9 @@ impl From<io::Error> for Failure {
 /// Serves the providers' routes, and the portal and the management operations in `catalog` on
 /// [`Host::Portal`], on one listener for each
 /// `(host, port)` in `listeners`, all on `127.0.0.1`, until a stop request arrives. Port 0 lets
-/// the operating system pick a free port. The fault rules in `faults` answer matching requests
-/// before any provider route does.
+/// the operating system pick a free port. Before any provider's route is tried, each provider's
+/// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
+/// answers with `429 Too Many Requests`.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host, once the stop requests are
@@ -74,14 +74,13 @@ pub(crate) fn run(
     listeners: &[(Host, u16)],
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    faults: Arc<Faults>,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(serve(listeners, providers, catalog, faults, ready))
+        .block_on(serve(listeners, providers, catalog, ready))
 }
 
 /// A bound listener and the host it serves.
@@ -94,7 +93,6 @@ async fn serve(
     listeners: &[(Host, u16)],
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    faults: Arc<Faults>,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let mut bound = Vec::with_capacity(listeners.len());
@@ -116,7 +114,7 @@ async fn serve(
         Routes::new(providers),
         catalog,
         Origins::new(origins),
-        faults,
+        providers.to_vec(),
     ));
     ready(served.origins())?;
 

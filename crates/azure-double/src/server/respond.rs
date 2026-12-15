@@ -1,10 +1,11 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
 //! portal, the management API, an embedded file, or the status report does, or it gets an error.
-//! A fault rule that matches the request answers it before any provider route does.
+//! A provider that intercepts the request, such as a fault rule, answers it before any route
+//! does.
 
 use std::sync::Arc;
 
-use azure_double_provider::{Call, Host, Origins};
+use azure_double_provider::{Call, Host, Origins, Provider};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
@@ -13,7 +14,6 @@ use hyper::{Method, Request, Response, StatusCode};
 use super::routes::{Found, Routes};
 use super::{assets, manage};
 use crate::cli;
-use crate::faults::Faults;
 use crate::management::Catalog;
 
 /// The largest request body a provider or a management operation receives. A larger body gets
@@ -38,7 +38,7 @@ pub(super) struct Served {
     routes: Routes,
     catalog: Catalog,
     origins: Origins,
-    faults: Arc<Faults>,
+    providers: Vec<Arc<dyn Provider>>,
 }
 
 impl Served {
@@ -46,13 +46,13 @@ impl Served {
         routes: Routes,
         catalog: Catalog,
         origins: Origins,
-        faults: Arc<Faults>,
+        providers: Vec<Arc<dyn Provider>>,
     ) -> Self {
         Self {
             routes,
             catalog,
             origins,
-            faults,
+            providers,
         }
     }
 
@@ -70,15 +70,18 @@ impl Served {
             let portal = self.origins.get(Host::Portal).unwrap_or_default();
             return manage::respond(&self.catalog, portal, request).await;
         }
-        if let Some(throttled) = self.faults.throttle(
-            host,
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        ) {
+        let intercepted = self.providers.iter().find_map(|provider| {
+            provider.intercept(
+                host,
+                request.method(),
+                request.uri().path(),
+                request.headers(),
+            )
+        });
+        if let Some(intercepted) = intercepted {
             // Reading the body keeps the connection open for the client's retry.
             discard(request.into_body()).await;
-            return throttled.map(Full::new);
+            return intercepted.map(Full::new);
         }
         let (provider, id, params) =
             match self

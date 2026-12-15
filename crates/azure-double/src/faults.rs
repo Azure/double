@@ -8,14 +8,16 @@
 //! A rule answers as many requests as its count, and then requests reach Microsoft Graph's routes
 //! again.
 //!
-//! Every Azure Double instance has fault rules, so they're built in rather than declared by a
-//! provider. A person, an agent, or a test harness manages them with the `azure-double fault`
-//! commands, the `/api/management/faults` routes, or the portal, like any other management
-//! operation.
+//! [`Faults`] is a provider like any other: an executable registers it in its `providers()` the
+//! same way it registers any other provider, and only then does it serve the `azure-double fault`
+//! commands, the `/api/management/faults` routes, and the portal form. It declares no HTTP
+//! routes of its own; instead it answers a matching request through
+//! [`Provider::intercept`](azure_double_provider::Provider::intercept), before the server tries
+//! any provider's routes.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use azure_double_ambient::{Clock, Randomness, SystemClock};
+use azure_double_ambient::{Clock, Guid, Randomness, SystemClock};
 use azure_double_provider::http::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER,
 };
@@ -113,14 +115,21 @@ const RULE: &[Field] = &[
     RETRY_AFTER_SECONDS,
 ];
 
-/// The fault rules of one instance, which start empty.
-#[derive(Debug, Default)]
-pub(crate) struct Faults {
+/// The fault rules of one instance, which start empty. An executable that wants fault rules
+/// registers one in its `providers()`, like any other provider.
+#[derive(Debug)]
+pub struct Faults {
     rules: Store<Rule>,
-    /// The reader of the host's clocks.
     host: SystemClock,
-    /// The clock that dates each throttling error. It follows the host clock.
     clock: Clock,
+    initial_randomness: Randomness,
+    randomness: Store<Randomness>,
+}
+
+impl Default for Faults {
+    fn default() -> Self {
+        Self::new(SystemClock::new(), Clock::default(), Randomness::new())
+    }
 }
 
 /// One rule, as `azure-double fault set` stores it.
@@ -148,6 +157,21 @@ impl Rule {
 }
 
 impl Faults {
+    /// Creates an empty provider with the instance's clock and identifier source.
+    ///
+    /// `host` shares the monotonic origin used to configure `clock`. Each throttled response
+    /// advances `randomness` once; requests the provider doesn't throttle leave it unchanged.
+    #[must_use]
+    pub fn new(host: SystemClock, clock: Clock, randomness: Randomness) -> Self {
+        Self {
+            rules: Store::new(),
+            host,
+            clock,
+            initial_randomness: randomness,
+            randomness: Store::new(),
+        }
+    }
+
     /// Answers a request with `429 Too Many Requests` when a rule with a remaining count matches
     /// it, and counts the answer against that rule. Rules are tried in name order. Returns `None`
     /// when no rule answers, so the request goes on to the provider routes.
@@ -169,7 +193,28 @@ impl Faults {
         rules
             .iter()
             .find_map(|(name, _)| self.take(name, method, path, caller.as_deref()))
-            .map(|retry_after| throttled(retry_after, self.clock.read(self.host.now()).instant))
+            .map(|retry_after| {
+                let now = self.clock.read(self.host.now()).instant;
+                throttled(retry_after, now, self.next_request_id())
+            })
+    }
+
+    /// Advances the instance's sequence with the same compare-and-swap used for rule counts.
+    fn next_request_id(&self) -> Guid {
+        const KEY: &str = "request-id";
+        loop {
+            let (mut next, condition) = match self.randomness.get(KEY) {
+                Some(entry) => (
+                    entry.value.as_ref().clone(),
+                    Precondition::Matches(entry.version),
+                ),
+                None => (self.initial_randomness.clone(), Precondition::Absent),
+            };
+            let id = next.next_guid();
+            if self.randomness.put(KEY, next, condition).is_ok() {
+                return id;
+            }
+        }
     }
 
     /// Takes one answer from the rule `name` if it matches, and returns its `Retry-After`.
@@ -208,6 +253,18 @@ impl Provider for Faults {
         let mut response = Response::new(Bytes::new());
         *response.status_mut() = StatusCode::NOT_FOUND;
         response
+    }
+
+    /// Answers a matching request with `429 Too Many Requests` before the server tries any
+    /// provider's routes.
+    fn intercept(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Option<Response> {
+        self.throttle(host, method, path, headers)
     }
 
     fn management(&self) -> Vec<Operation> {
@@ -424,7 +481,7 @@ fn caller(headers: &HeaderMap) -> Option<String> {
 
 /// The throttling response from Microsoft Graph's sample, with this `Retry-After`, a new request
 /// ID, and the time `now`.
-fn throttled(retry_after: u64, now: SystemTime) -> Response {
+fn throttled(retry_after: u64, now: SystemTime, request_id: Guid) -> Response {
     let body = json!({
         "error": {
             "code": "TooManyRequests",
@@ -432,7 +489,7 @@ fn throttled(retry_after: u64, now: SystemTime) -> Response {
                 "code": "429",
                 "date": date(now),
                 "message": "Please retry after",
-                "request-id": Randomness::new().next_guid().to_string(),
+                "request-id": request_id.to_string(),
                 "status": "429",
             },
             "message": "Please retry again later.",
@@ -539,6 +596,7 @@ fn stale(name: &str, sent: Option<u64>, failed: PreconditionFailed) -> Managemen
 mod tests {
     use std::time::Duration;
 
+    use azure_double_ambient::HostTime;
     use base64::engine::general_purpose;
 
     use super::*;
@@ -600,12 +658,54 @@ mod tests {
     }
 
     #[test]
-    fn the_last_answer_goes_to_one_request() {
-        let faults = Faults::default();
+    fn supplied_clock_dates_each_throttle() {
+        let host = HostTime {
+            system: UNIX_EPOCH,
+            monotonic: Duration::ZERO,
+        };
+        let mut clock = Clock::default();
+        clock.stop(host);
+        clock.set(UNIX_EPOCH + Duration::from_secs(1_597_755_111), host);
+        let faults = Faults::new(SystemClock::new(), clock, Randomness::from_seed(42));
+        set_rule(&faults, 2);
+
+        for _ in 0..2 {
+            assert_eq!(throttle_error(&faults)["date"], "2020-08-18T12:51:51");
+        }
+    }
+
+    #[test]
+    fn supplied_seed_reproduces_request_ids() {
+        for _ in 0..2 {
+            let mut randomness = Randomness::from_seed(0);
+            randomness.set_seed(1_234_567);
+            let faults = Faults::new(SystemClock::new(), Clock::default(), randomness);
+            set_rule(&faults, 3);
+
+            for id in [
+                "599ed017-fb08-4c85-ac73-f08458540fa5",
+                "883ebce5-a3f2-4c77-bfbe-f740e9177b3f",
+                "e3b83467-08cb-4ecd-ac4f-7dbc989944f6",
+            ] {
+                assert_eq!(throttle_error(&faults)["request-id"], id);
+            }
+        }
+    }
+
+    fn throttle_error(faults: &Faults) -> Value {
+        let response = faults
+            .intercept(Host::Graph, &Method::GET, "/v1.0/me", &HeaderMap::new())
+            .expect("the rule answers");
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let body: Value = serde_json::from_slice(response.body()).expect("Graph error body");
+        body["error"]["innerError"].clone()
+    }
+
+    fn set_rule(faults: &Faults, count: u64) {
         let input = Map::from_iter([
             ("name".to_owned(), json!("one")),
             ("path".to_owned(), json!("/v1.0/me")),
-            ("count".to_owned(), json!(1)),
+            ("count".to_owned(), json!(count)),
             ("retryAfter".to_owned(), json!(2)),
         ]);
         faults
@@ -615,6 +715,12 @@ mod tests {
                 if_match: None,
             })
             .expect("the rule is created");
+    }
+
+    #[test]
+    fn the_last_answer_goes_to_one_request() {
+        let faults = Faults::default();
+        set_rule(&faults, 1);
         let headers = HeaderMap::new();
         let answers: Vec<bool> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..8)

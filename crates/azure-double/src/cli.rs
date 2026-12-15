@@ -7,7 +7,6 @@ use std::sync::Arc;
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
-use crate::faults::Faults;
 use crate::management::Catalog;
 
 mod directory;
@@ -58,13 +57,7 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let faults = Arc::new(Faults::default());
-    // Fault rules are part of every instance, and their operations list after the providers'.
-    let providers: Vec<Arc<dyn Provider>> = providers
-        .into_iter()
-        .map(Arc::from)
-        .chain([Arc::clone(&faults) as Arc<dyn Provider>])
-        .collect();
+    let providers: Vec<Arc<dyn Provider>> = providers.into_iter().map(Arc::from).collect();
     let catalog = match Catalog::new(&providers) {
         Ok(catalog) => catalog,
         Err(message) => {
@@ -83,10 +76,10 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
         Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog, faults);
+            return start::run(args, &providers, catalog);
         }
         Some(group) if group == "directory" => return directory::run(args),
-        Some(group) if group == "portal" => return portal::run(args, &providers, catalog, faults),
+        Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
         }

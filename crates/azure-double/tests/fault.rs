@@ -120,10 +120,9 @@ fn send_like_the_graph_retry_handler(server: &Server, path: &str) -> Vec<Answer>
     answers
 }
 
-/// A rule with a count of 3 throttles the first request and the handler's 3 retries, and a rule
-/// with a count of 4 throttles one more request than the handler retries, so the handler ends with
-/// the `429` that the caller then gets. Each `429` carries the `Retry-After` in seconds that the
-/// handler waits.
+/// A rule with a count of 3 throttles the first three attempts and lets the fourth reach routing.
+/// A rule with a count of 4 throttles all four attempts. Each `429` carries `Retry-After` in
+/// seconds, which the raw HTTP client waits before sending another request.
 #[test]
 fn the_graph_retry_handler_absorbs_a_count_of_3_and_not_a_count_of_4() {
     let server = Server::start();

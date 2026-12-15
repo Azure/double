@@ -11,6 +11,8 @@ mod faults;
 mod management;
 mod server;
 
+pub use faults::Faults;
+
 /// Runs the `azure-double` command line with the arguments of this process and returns its exit
 /// status.
 ///
