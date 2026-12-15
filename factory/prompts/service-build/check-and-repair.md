@@ -36,4 +36,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/evaluation.schema.json`: `commit`, `package` with its `command`, `result`, `image` digest, and `suite` path, `seed`, `generated`, `scenarios`, and `repairs`.
+Return one JSON object that matches `factory/workflows/schemas/evaluation.schema.json`: `commit`, `package` with its `command`, `result`, `image` digest, and `suite` path, `seed`, `generated`, `scenarios`, and `repairs`. `scenarios` gives the result of each locked scenario you ran; the check fails a locked scenario that didn't pass, and a result for an open scenario doesn't count.

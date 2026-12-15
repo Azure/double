@@ -58,6 +58,21 @@ pub(crate) fn unimplemented_scenario_needs_a_reason() {
     );
 }
 
+/// A test cited by two implemented scenarios is evidence for at most one of them, so each
+/// implemented scenario names its own behavior test, under every contract.
+pub(crate) fn implemented_scenarios_cite_their_own_tests() {
+    let tree = Tree::new("shared-test");
+    let test =
+        "tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent";
+    let mut shared = fixture("build-the-fake");
+    scenario(&mut shared, "rg-create-or-update")["tests"] = json!([test]);
+    let named =
+        format!("build-the-fake: implemented-shared-test: {test}: rg-create-or-update, rg-delete");
+    tree.check("build-the-fake", &shared).names(&named);
+    tree.check_pinned("build-the-fake", &shared, &[])
+        .names(&named);
+}
+
 /// The evaluation holds only the fields its schema defines; an evaluation with another field is
 /// refused, and the refusal names the field.
 pub(crate) fn evaluation_refuses_an_unlisted_field() {
@@ -82,6 +97,24 @@ pub(crate) fn failed_scenario_fails_the_evaluation() {
     failed["scenarios"][0]["result"] = json!("failed");
     tree.check("check-and-repair", &failed)
         .names("check-and-repair: scenario-failed: rg-create-or-update");
+}
+
+/// The evaluation runs the locked scenarios, and the suite excludes an open one, so a result
+/// for an open scenario is reported without failing the evaluation.
+pub(crate) fn open_scenario_result_is_not_a_failure() {
+    let tree = Tree::new("open-result");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["scenarios"].as_array_mut().unwrap().push(json!({
+        "id": "rg-created-vs-existing",
+        "result": "skipped",
+        "artifact": "runs/check/evaluation/rg-created-vs-existing.json"
+    }));
+    tree.check("check-and-repair", &evaluation)
+        .passes("check-and-repair");
+
+    evaluation["scenarios"][0]["result"] = json!("skipped");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: scenario-failed: rg-create-or-update: skipped");
 }
 
 /// A value generated at execution time that already appears in the locked scenarios could have

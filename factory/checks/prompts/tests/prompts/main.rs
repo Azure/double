@@ -68,6 +68,14 @@ const TESTS: &[(&str, fn())] = &[
         early::scenario_source_traces_to_discovery,
     ),
     (
+        "scenario_client_was_analyzed",
+        early::scenario_client_was_analyzed,
+    ),
+    (
+        "locked_scenario_names_its_client",
+        early::locked_scenario_names_its_client,
+    ),
+    (
         "no_reference_authorization_never_holds",
         early::no_reference_authorization_never_holds,
     ),
@@ -84,12 +92,20 @@ const TESTS: &[(&str, fn())] = &[
         late::unimplemented_scenario_needs_a_reason,
     ),
     (
+        "implemented_scenarios_cite_their_own_tests",
+        late::implemented_scenarios_cite_their_own_tests,
+    ),
+    (
         "evaluation_refuses_an_unlisted_field",
         late::evaluation_refuses_an_unlisted_field,
     ),
     (
         "failed_scenario_fails_the_evaluation",
         late::failed_scenario_fails_the_evaluation,
+    ),
+    (
+        "open_scenario_result_is_not_a_failure",
+        late::open_scenario_result_is_not_a_failure,
     ),
     (
         "generated_value_in_scenarios_fails",

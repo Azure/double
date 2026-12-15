@@ -34,7 +34,8 @@ fn named_test(test: &str) -> bool {
 }
 
 /// The build implements every locked scenario as written and nothing that isn't locked, and
-/// every implemented scenario names its own tests under every contract. Under the current
+/// every implemented scenario names its own tests under every contract: a test another
+/// implemented scenario also cites is evidence for at most one of them. Under the current
 /// contract, every scenario left unimplemented also says why and cites a location discovery read.
 /// A scenario that names a token validator names a client discovery recorded.
 pub(crate) fn build(
@@ -59,6 +60,7 @@ pub(crate) fn build(
         .map(|client| &client["client"])
         .collect();
     let mut seen = BTreeSet::new();
+    let mut citing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
         seen.insert(id);
@@ -105,6 +107,7 @@ pub(crate) fn build(
                 if !named_test(test) {
                     defects.push(defect("test-unnamed", format!("{id}: {test}")));
                 }
+                citing.entry(test).or_default().insert(id);
             }
         }
         if locked(case) && !implemented && !reviewed(id) {
@@ -120,13 +123,22 @@ pub(crate) fn build(
     for id in cases.keys().filter(|id| !seen.contains(*id)) {
         defects.push(defect("scenario-missing", *id));
     }
+    for (test, ids) in citing.iter().filter(|(_, ids)| ids.len() > 1) {
+        let ids: Vec<&str> = ids.iter().copied().collect();
+        defects.push(defect(
+            "implemented-shared-test",
+            format!("{test}: {}", ids.join(", ")),
+        ));
+    }
     if text(&build["package"], "result") != "passed" && !review {
         defects.push(defect("package-failed", text(&build["package"], "command")));
     }
     defects
 }
 
-/// The evaluation passed every locked required scenario with fresh values.
+/// The evaluation passed every locked scenario it ran and every locked required scenario with
+/// fresh values. The suite excludes an open scenario, so a result for one isn't a failure.
+/// Without the scenarios to say which are locked, every result counts.
 pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
     let mut defects = Vec::new();
     if text(&evaluation["package"], "result") != "passed" {
@@ -136,13 +148,14 @@ pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Def
         ));
     }
     let cases = by_id(scenarios);
+    let judged = |id: &str| scenarios.is_none() || cases.get(id).is_none_or(|case| locked(case));
     let results = items(evaluation, "scenarios");
     for entry in results {
         let id = text(entry, "id");
         if scenarios.is_some() && !cases.contains_key(id) {
             defects.push(defect("unknown-scenario", id));
         }
-        if text(entry, "result") != "passed" {
+        if judged(id) && text(entry, "result") != "passed" {
             defects.push(defect(
                 "scenario-failed",
                 format!("{id}: {}", text(entry, "result")),

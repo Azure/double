@@ -13,6 +13,17 @@ const LOCKING: [&str; 3] = ["azure", "recorded", "contract"];
 /// Kinds that validate a case against Azure itself.
 const AZURE: [&str; 2] = ["azure", "recorded"];
 
+/// Documentation pages, the only source that makes a raw HTTP tool such as curl a case's client.
+const LEARN: &str = "https://learn.microsoft.com/";
+
+/// Whether discovery analyzed the client release a case names.
+fn analyzed(discovery: &Value, client: &Value) -> bool {
+    items(discovery, "clients").iter().any(|entry| {
+        entry["client"]["package"] == client["name"]
+            && entry["client"]["version"] == client["version"]
+    })
+}
+
 /// What the references input requires of one case's validation.
 enum Expected<'r> {
     /// An authorized reference run passed the case.
@@ -50,7 +61,8 @@ fn expected<'r>(id: &str, references: Option<&'r Value>) -> Expected<'r> {
     }
 }
 
-/// The scenarios follow the references input, and every case cites a location discovery read.
+/// The scenarios follow the references input, every case cites a location discovery read, and
+/// every locked or required case names the client release that sends its request.
 pub(crate) fn check(
     scenarios: &Value,
     references: Option<&Value>,
@@ -97,6 +109,7 @@ pub(crate) fn check(
             ));
         }
         let expectation = &case["expected_result"];
+        client(id, entry, discovery, &mut defects);
         if expectation.is_object() && entry["locked"].as_bool() == Some(true) {
             defects.push(defect(
                 "question-locked",
@@ -126,4 +139,44 @@ pub(crate) fn check(
         ));
     }
     defects
+}
+
+/// A locked or required case names a client release, and that release is one discovery analyzed
+/// unless it names curl and the case's source is a Learn page that documents raw HTTP use.
+fn client(id: &str, entry: &Value, discovery: Option<&Value>, defects: &mut Vec<Defect>) {
+    let case = &entry["case"];
+    let state = match (
+        entry["locked"].as_bool() == Some(true),
+        entry["required"].as_bool() == Some(true),
+    ) {
+        (true, true) => Some("locked and required"),
+        (true, false) => Some("locked"),
+        (false, true) => Some("required"),
+        (false, false) => None,
+    };
+    if let Some(state) = state
+        && !case["client"].is_object()
+    {
+        defects.push(defect(
+            "client-missing",
+            format!(
+                "{id}: the case is {state}, so it needs the client release that sends its request"
+            ),
+        ));
+    }
+    if let Some(discovery) = discovery
+        && case["client"].is_object()
+        && !analyzed(discovery, &case["client"])
+        && !(text(&case["client"], "name") == "curl"
+            && text(&case["source"], "location").starts_with(LEARN))
+    {
+        defects.push(defect(
+            "client-unanalyzed",
+            format!(
+                "{id}: {} {} isn't a client discovery analyzed, and isn't curl with a Learn source that documents raw HTTP use",
+                text(&case["client"], "name"),
+                text(&case["client"], "version")
+            ),
+        ));
+    }
 }
