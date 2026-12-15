@@ -1,0 +1,477 @@
+//! Azure Double's Microsoft Entra directory: tenants, and the users, groups, applications, service
+//! principals, app role assignments, and delegated permission grants in each one.
+//!
+//! One [`Directory`] lives in each `azure-double start` process. A person or an agent fills the
+//! directory through the management API, the command line, or the portal, which [`Management`]
+//! serves:
+//!
+//! ```text
+//! azure-double tenant import --document tenant.json
+//! ```
+//!
+//! A tenant document holds each resource in the shape Microsoft Graph v1.0 publishes for it,
+//! with the IDs the caller chooses, plus the few things Graph never returns, such as a user's
+//! password. [`Tenant`] is one immutable version of a tenant: a provider takes one with
+//! [`Directory::tenant`] per request, so the request sees one consistent state even while another
+//! request changes the directory.
+//!
+//! Every change is conditional, like an HTTP request with `If-Match`: it names the version it
+//! read, and fails without changing anything when the tenant or the resource has moved on. The
+//! directory takes no lock; each change publishes a new tenant with one compare-and-swap.
+
+mod build;
+mod certificate;
+mod manage;
+mod tenant;
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use azure_double_provider::ManagementError;
+use azure_double_provider::http::StatusCode;
+use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
+use serde_json::{Map, Value};
+
+pub use certificate::KeyCredential;
+pub use manage::Management;
+pub use tenant::{Resource, Tenant};
+
+/// One kind of resource in a tenant, named as the tenant document and Microsoft Graph name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Collection {
+    /// The tenant's one [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization),
+    /// whose id is the tenant's id.
+    Organization,
+    /// [Users](https://learn.microsoft.com/en-us/graph/api/resources/user), members and guests.
+    Users,
+    /// [Groups](https://learn.microsoft.com/en-us/graph/api/resources/group), which may contain
+    /// other groups.
+    Groups,
+    /// [Applications](https://learn.microsoft.com/en-us/graph/api/resources/application): app
+    /// registrations.
+    Applications,
+    /// [Service principals](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal):
+    /// an application's identity in this tenant.
+    ServicePrincipals,
+    /// [App role assignments](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment),
+    /// which give a principal an app role of a resource service principal.
+    AppRoleAssignments,
+    /// [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant),
+    /// which record consent for a client to act for users.
+    PermissionGrants,
+}
+
+impl Collection {
+    /// Every collection, in the order a tenant document lists them.
+    pub const ALL: [Self; 7] = [
+        Self::Organization,
+        Self::Users,
+        Self::Groups,
+        Self::Applications,
+        Self::ServicePrincipals,
+        Self::AppRoleAssignments,
+        Self::PermissionGrants,
+    ];
+
+    /// The collection's key in a tenant document, such as `servicePrincipals`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Organization => "organization",
+            Self::Users => "users",
+            Self::Groups => "groups",
+            Self::Applications => "applications",
+            Self::ServicePrincipals => "servicePrincipals",
+            Self::AppRoleAssignments => "appRoleAssignments",
+            Self::PermissionGrants => "oauth2PermissionGrants",
+        }
+    }
+
+    /// The collection with this name, or `None`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|collection| collection.name() == name)
+    }
+
+    /// One resource of the collection in words, such as `service principal`.
+    #[must_use]
+    pub const fn singular(self) -> &'static str {
+        match self {
+            Self::Organization => "organization",
+            Self::Users => "user",
+            Self::Groups => "group",
+            Self::Applications => "application",
+            Self::ServicePrincipals => "service principal",
+            Self::AppRoleAssignments => "app role assignment",
+            Self::PermissionGrants => "delegated permission grant",
+        }
+    }
+
+    /// Reports whether the collection holds directory objects, whose ids are GUIDs that are
+    /// unique across users, groups, applications, and service principals.
+    const fn is_directory_object(self) -> bool {
+        matches!(
+            self,
+            Self::Users | Self::Groups | Self::Applications | Self::ServicePrincipals
+        )
+    }
+
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The tenants of one Azure Double environment.
+#[derive(Debug, Default)]
+pub struct Directory {
+    /// Each tenant, shared so a change can hand back the tenant it published.
+    tenants: Store<Arc<Tenant>>,
+    /// The last resource version handed out. Resource versions are unique across the directory.
+    versions: AtomicU64,
+}
+
+impl Directory {
+    /// Creates a directory with no tenants.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The tenant with this id, ignoring case, or `None`.
+    #[must_use]
+    pub fn tenant(&self, id: &str) -> Option<Arc<Tenant>> {
+        self.tenants
+            .get(&id.to_ascii_lowercase())
+            .map(|entry| Arc::clone(&*entry.value))
+    }
+
+    /// The tenant whose organization lists `domain` in its `verifiedDomains`, ignoring case, or
+    /// `None`. A sign-in authority uses it for a tenant named by domain, and for the domain of a
+    /// user principal name.
+    #[must_use]
+    pub fn tenant_by_domain(&self, domain: &str) -> Option<Arc<Tenant>> {
+        self.tenants
+            .snapshot()
+            .iter()
+            .map(|(_, entry)| &*entry.value)
+            .find(|tenant| {
+                tenant
+                    .domains()
+                    .any(|name| name.eq_ignore_ascii_case(domain))
+            })
+            .cloned()
+    }
+
+    /// Every tenant, in id order.
+    #[must_use]
+    pub fn tenants(&self) -> Vec<Arc<Tenant>> {
+        self.versioned()
+            .into_iter()
+            .map(|(tenant, _)| tenant)
+            .collect()
+    }
+
+    /// The version of the tenant with this id, which a whole-tenant change names in `If-Match`,
+    /// or `None` when there is no such tenant.
+    #[must_use]
+    pub fn version(&self, id: &str) -> Option<u64> {
+        self.tenants
+            .get(&id.to_ascii_lowercase())
+            .map(|entry| entry.version.get())
+    }
+
+    /// Creates a tenant from a tenant document, or replaces one at the version `if_match` names.
+    /// The tenant's id is the id of the document's organization.
+    ///
+    /// The import is all or nothing: an invalid document changes nothing. A resource whose import
+    /// form is the same as before keeps its version.
+    ///
+    /// # Errors
+    ///
+    /// `400 InvalidInput` names the first problem in the document and how to fix it.
+    /// `428 VersionRequired` or `412 PreconditionFailed` means the version check failed.
+    pub fn import(
+        &self,
+        document: &Map<String, Value>,
+        if_match: Option<u64>,
+    ) -> Result<Arc<Tenant>, ManagementError> {
+        self.import_versioned(document, if_match)
+            .map(|(tenant, _)| tenant)
+    }
+
+    /// Creates or replaces one resource in a tenant. Without `if_match` it only creates; with
+    /// `if_match` it replaces the resource at that version. `resource` is in the form a tenant
+    /// document holds; its `id`, if any, must be `id`.
+    ///
+    /// # Errors
+    ///
+    /// `404 NotFound` when the tenant doesn't exist, `400 InvalidInput` when the resource is
+    /// invalid or would leave the tenant invalid, and `428` or `412` when the version check
+    /// fails.
+    pub fn set_resource(
+        &self,
+        tenant: &str,
+        collection: Collection,
+        id: &str,
+        resource: &Map<String, Value>,
+        if_match: Option<u64>,
+    ) -> Result<Resource, ManagementError> {
+        let id = resource_id(collection, id)?;
+        let mut resource = resource.clone();
+        match resource.get("id") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(given))
+                if resource_id(collection, given).ok() == Some(id.clone()) => {}
+            Some(given) => {
+                return Err(ManagementError::invalid_input(format!(
+                    "The resource's id is {given}, but the path names {id}. Leave id out of the resource, or make it match the path."
+                )));
+            }
+        }
+        resource.insert("id".to_owned(), Value::String(id.clone()));
+        self.change(tenant, |current| {
+            if collection == Collection::Organization && id != current.id() {
+                return Err(ManagementError::invalid_input(format!(
+                    "The organization's id is the tenant's id, {}. To change the organization, use that id.",
+                    current.id()
+                )));
+            }
+            let existing = current.resource(collection, &id).map(Resource::version);
+            check_version(&resource_target(collection, &id), if_match, existing)?;
+            let mut document = current.document();
+            if collection == Collection::Organization {
+                document.insert(collection.name().to_owned(), Value::Object(resource.clone()));
+            } else if let Some(Value::Array(items)) = document.get_mut(collection.name()) {
+                let resource = Value::Object(resource.clone());
+                match items.iter_mut().find(|item| item["id"] == id.as_str()) {
+                    Some(item) => *item = resource,
+                    None => items.push(resource),
+                }
+            }
+            Ok(document)
+        })
+        .and_then(|stored| {
+            stored
+                .resource(collection, &id)
+                .cloned()
+                .ok_or_else(|| missing_resource(tenant, collection, &id))
+        })
+    }
+
+    /// Deletes one resource from a tenant at the version `if_match` names.
+    ///
+    /// # Errors
+    ///
+    /// `404 NotFound` when the tenant or the resource doesn't exist, `409 InUse` when another
+    /// resource still refers to it, `400 InvalidInput` for the organization, which only goes with
+    /// its tenant, and `428` or `412` when the version check fails.
+    pub fn delete_resource(
+        &self,
+        tenant: &str,
+        collection: Collection,
+        id: &str,
+        if_match: Option<u64>,
+    ) -> Result<(), ManagementError> {
+        let id = resource_id(collection, id)?;
+        self.change(tenant, |current| {
+            if collection == Collection::Organization {
+                return Err(ManagementError::invalid_input(format!(
+                    "The organization is the tenant itself, so it can't be deleted on its own. To delete the whole tenant, run 'azure-double tenant delete --tenant {} --if-match <etag>'.",
+                    current.id()
+                )));
+            }
+            let Some(resource) = current.resource(collection, &id) else {
+                return Err(missing_resource(current.id(), collection, &id));
+            };
+            check_version(
+                &resource_target(collection, &id),
+                if_match,
+                Some(resource.version()),
+            )?;
+            let references = current.references(&id);
+            if !references.is_empty() {
+                return Err(ManagementError::new(
+                    StatusCode::CONFLICT,
+                    "InUse",
+                    format!(
+                        "The {} is still in use: {}. Remove those references first, then delete it again.",
+                        current.describe(collection, &id),
+                        references.join("; ")
+                    ),
+                ));
+            }
+            let mut document = current.document();
+            if let Some(Value::Array(items)) = document.get_mut(collection.name()) {
+                items.retain(|item| item["id"] != id.as_str());
+            }
+            Ok(document)
+        })
+        .map(|_| ())
+    }
+
+    /// Deletes a tenant at the version `if_match` names.
+    ///
+    /// # Errors
+    ///
+    /// `404 NotFound` when the tenant doesn't exist, and `428` or `412` when the version check
+    /// fails.
+    pub fn delete_tenant(
+        &self,
+        tenant: &str,
+        if_match: Option<u64>,
+    ) -> Result<(), ManagementError> {
+        let id = tenant.to_ascii_lowercase();
+        let Some(version) = if_match else {
+            let current = self.version(&id).ok_or_else(|| missing_tenant(&id))?;
+            return Err(ManagementError::stale(
+                &tenant_target(&id),
+                None,
+                Some(current),
+            ));
+        };
+        match self
+            .tenants
+            .delete(&id, Precondition::Matches(Version::new(version)))
+        {
+            Ok(_) => Ok(()),
+            Err(PreconditionFailed { current: None }) => Err(missing_tenant(&id)),
+            Err(failed) => Err(ManagementError::stale(
+                &tenant_target(&id),
+                if_match,
+                failed.current.map(Version::get),
+            )),
+        }
+    }
+
+    /// Every tenant with its version, in id order.
+    fn versioned(&self) -> Vec<(Arc<Tenant>, u64)> {
+        self.tenants
+            .snapshot()
+            .iter()
+            .map(|(_, entry)| (Arc::clone(&*entry.value), entry.version.get()))
+            .collect()
+    }
+
+    /// [`Directory::import`], with the tenant's new version.
+    fn import_versioned(
+        &self,
+        document: &Map<String, Value>,
+        if_match: Option<u64>,
+    ) -> Result<(Arc<Tenant>, u64), ManagementError> {
+        let id = build::tenant_id(document).map_err(ManagementError::invalid_input)?;
+        loop {
+            let current = self.tenants.get(&id);
+            check_version(
+                &tenant_target(&id),
+                if_match,
+                current.as_ref().map(|entry| entry.version.get()),
+            )?;
+            let previous = current.as_ref().map(|entry| &**entry.value);
+            let tenant = Arc::new(
+                build::build(document, previous, &self.versions)
+                    .map_err(ManagementError::invalid_input)?,
+            );
+            let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
+                Precondition::Matches(entry.version)
+            });
+            // A failed put means another change won the race: check the version again.
+            if let Ok(version) = self.tenants.put(&id, Arc::clone(&tenant), precondition) {
+                return Ok((tenant, version.get()));
+            }
+        }
+    }
+
+    /// Changes a tenant: `edit` reads the current tenant and returns its next document, which
+    /// replaces the tenant if nothing else changed it meanwhile. Otherwise `edit` runs again on
+    /// the newer tenant.
+    fn change(
+        &self,
+        tenant: &str,
+        edit: impl Fn(&Tenant) -> Result<Map<String, Value>, ManagementError>,
+    ) -> Result<Arc<Tenant>, ManagementError> {
+        let id = tenant.to_ascii_lowercase();
+        loop {
+            let current = self.tenants.get(&id).ok_or_else(|| missing_tenant(&id))?;
+            let document = edit(&current.value)?;
+            let next = Arc::new(
+                build::build(&document, Some(&**current.value), &self.versions)
+                    .map_err(ManagementError::invalid_input)?,
+            );
+            // A failed put means another change won the race: edit the newer tenant.
+            if self
+                .tenants
+                .put(
+                    &id,
+                    Arc::clone(&next),
+                    Precondition::Matches(current.version),
+                )
+                .is_ok()
+            {
+                return Ok(next);
+            }
+        }
+    }
+}
+
+/// Checks a change's `If-Match` against the current version of its target.
+fn check_version(
+    target: &str,
+    if_match: Option<u64>,
+    current: Option<u64>,
+) -> Result<(), ManagementError> {
+    match (if_match, current) {
+        (None, None) => Ok(()),
+        (Some(sent), Some(current)) if sent == current => Ok(()),
+        (sent, current) => Err(ManagementError::stale(target, sent, current)),
+    }
+}
+
+/// Checks and normalizes a resource id from a path: a GUID in lowercase for a directory object or
+/// the organization, and any text without `/` for an assignment or a grant.
+fn resource_id(collection: Collection, id: &str) -> Result<String, ManagementError> {
+    if collection.is_directory_object() || collection == Collection::Organization {
+        if build::is_guid(id) {
+            return Ok(id.to_ascii_lowercase());
+        }
+        return Err(ManagementError::invalid_input(format!(
+            "'{id}' isn't a GUID, so it isn't the id of any {}. Run 'azure-double tenant resource list --tenant <tenant> --collection {}' to see the ids.",
+            collection.singular(),
+            collection.name()
+        )));
+    }
+    if id.is_empty() || id.contains('/') {
+        return Err(ManagementError::invalid_input(format!(
+            "'{id}' isn't a valid {} id. An id is text without '/'.",
+            collection.singular()
+        )));
+    }
+    Ok(id.to_owned())
+}
+
+fn tenant_target(id: &str) -> String {
+    format!("Tenant {id}")
+}
+
+fn resource_target(collection: Collection, id: &str) -> String {
+    let singular = collection.singular();
+    let mut title = singular[..1].to_ascii_uppercase();
+    title.push_str(&singular[1..]);
+    format!("{title} {id}")
+}
+
+fn missing_tenant(id: &str) -> ManagementError {
+    ManagementError::not_found(format!(
+        "Tenant {id} doesn't exist. Run 'azure-double tenant list' to see the tenants, or create it with 'azure-double tenant import --document <file>'."
+    ))
+}
+
+fn missing_resource(tenant: &str, collection: Collection, id: &str) -> ManagementError {
+    ManagementError::not_found(format!(
+        "{} doesn't exist in tenant {tenant}. Run 'azure-double tenant resource list --tenant {tenant} --collection {}' to see the {}.",
+        resource_target(collection, id),
+        collection.name(),
+        collection.name()
+    ))
+}

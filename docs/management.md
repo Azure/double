@@ -1,6 +1,6 @@
 # Manage Azure Double
 
-A running Azure Double holds data that a test needs to control. The *management API* is the one way to read and change that data. It's a set of HTTP routes on the portal listener under `/api/management`. The `azure-double` command line and the portal send the same requests to the same routes, so whatever a person does in the portal, a script or an agent can do from the command line or over HTTP, and the reverse.
+A running Azure Double holds data that a test needs to control, such as the tenants and users that sign in. The *management API* is the one way to read and change that data. It's a set of HTTP routes on the portal listener under `/api/management`. The `azure-double` command line and the portal send the same requests to the same routes, so whatever a person does in the portal, a script or an agent can do from the command line or over HTTP, and the reverse.
 
 Each management operation is declared once, in the provider that owns the data. That one declaration produces:
 
@@ -13,7 +13,7 @@ Each management operation is declared once, in the provider that owns the data. 
 
 Start Azure Double with `azure-double start`, or only the portal with `azure-double portal start`. Then run a management command from another terminal. Every command reads or changes the running instance at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address.
 
-The `azure-double` executable doesn't declare any management operations yet. The examples on this page use the [example provider](../crates/azure-double-provider-example/src/manage.rs)'s executable, `azure-double-example`, which serves the same commands and API with five operations on its items:
+The examples in this section use the [example provider](../crates/azure-double-provider-example/src/manage.rs)'s executable, `azure-double-example`, which serves the same commands and API with five operations on its items:
 
 ```console
 $ azure-double-example example item set --name alpha --value blue
@@ -79,7 +79,7 @@ A provider declares its operations in `Provider::management` and runs them in `P
 | `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
 | `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
 
-A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, or `Kind::Document`. A document is a JSON object, such as the items that `example item import` takes. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, and `object`, the JSON types they accept. The command reads it from a file, or from standard input when the option's value is `-`.
+A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, or `Kind::Document`. A document is a JSON object, such as a whole tenant. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, and `object`, the JSON types they accept. The command reads it from a file, or from standard input when the option's value is `-`.
 
 Before `manage` runs, the server checks the input against the declaration: it refuses a missing required field, a field of the wrong kind, and a field the operation doesn't declare. `manage` returns a `Reply` or a `ManagementError`. `ManagementError::invalid_input`, `not_found`, and `stale` build the common errors; `stale` writes the `412` and `428` messages from the version the caller sent and the current one. A provider keeps its data in an `azure-double-state` `Store`, whose conditional writes give each item its version.
 
@@ -93,3 +93,76 @@ Azure Double reads every declaration when it starts. It refuses to start, and na
 - No provider declares a portal route under `/api/management`. The [example provider](../crates/azure-double-provider-example/src/manage.rs) declares five operations, and its [tests](../crates/azure-double-provider-example/tests/management.rs) check every operation through both the API and the command line.
 
 After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page`, and commit [management-reference.md](management-reference.md). The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) also lists the command for the example provider's reference.
+
+## Tenants
+
+The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) directory, the tenants with their users, groups, applications, and service principals, lives in the `azure-double-directory` crate. [main.rs](../crates/azure-double/src/main.rs) creates one `Directory`, and the management operations hold it. Code that reads it takes one `Arc<Tenant>` per request with `Directory::tenant(id)` or `Directory::tenant_by_domain(name)`, so a request sees one consistent version of the tenant.
+
+`azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`.
+
+A tenant document is a JSON object with up to seven keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 publishes for that resource type, with the IDs you choose:
+
+| Key | Holds |
+|---|---|
+| `organization` | One [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization). Its `id` is the tenant ID, and its `verifiedDomains` are the domains users sign in with. Required. |
+| `users` | [Users](https://learn.microsoft.com/en-us/graph/api/resources/user), members and guests. |
+| `groups` | [Groups](https://learn.microsoft.com/en-us/graph/api/resources/group). |
+| `applications` | [Applications](https://learn.microsoft.com/en-us/graph/api/resources/application), the app registrations. |
+| `servicePrincipals` | [Service principals](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), each application's identity in the tenant. |
+| `appRoleAssignments` | [App role assignments](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), which give a user, group, or service principal an app role. |
+| `oauth2PermissionGrants` | [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), the consent for a client to call an API for users. |
+
+The Learn pages above aren't version-pinned. The full v1.0 shape for every resource type in the table is pinned at commit [`17df136`](https://github.com/microsoftgraph/msgraph-metadata/blob/17df1363424c607c4cfa6a8bc4936541838aaf26/schemas/v1.0-Prod.csdl) of the `msgraph-metadata` CSDL schema.
+
+The import keeps a property it doesn't otherwise recognize, and doesn't check its JSON type. A document can carry a property Microsoft Graph v1.0 doesn't publish for that resource type, or a value of the wrong shape, and the import stores it as sent; nothing here refuses it.
+
+A document also holds a few values that Microsoft Graph accepts when it creates a resource but never returns:
+
+- A user's `passwordProfile.password` and an application's `passwordCredentials[].secretText`. Azure Double keeps them to check a sign-in.
+- A group's `members@odata.bind`: a list of references to its users, groups, and service principals. A group may contain another group. Each reference ends in a collection (`directoryObjects`, `users`, `groups`, or `servicePrincipals`) and an ID. Azure Double accepts the address that Microsoft Graph's [Add members](https://learn.microsoft.com/en-us/graph/api/group-post-members) shows, `https://graph.microsoft.com/v1.0/directoryObjects/<id>`, the same path on Azure Double's Microsoft Graph listener, and `directoryObjects/<id>`. It stores `directoryObjects/<id>`, a relative reference that resolves against the address of the request that carries it, as [OData JSON 4.01](https://docs.oasis-open.org/odata/odata-json-format/v4.01/os/odata-json-format-v4.01-os.html#sec_RelativeURLs) allows for bind values, so a document read back from Azure Double holds no address in the cloud.
+- A guest's home tenant, in the annotation `@azureDouble.homeTenantId`, because no Microsoft Graph v1.0 user property holds it.
+
+An application's `keyCredentials[].key` takes a public certificate, as PEM text or as base64 of its DER bytes. Azure Double stores base64 DER, the form the [keyCredential](https://learn.microsoft.com/en-us/graph/api/resources/keycredential) resource defines, and fills `customKeyIdentifier` with the certificate's SHA-1 thumbprint when the document leaves it out, as Microsoft Graph does. It refuses a private key. Each credential needs its own `keyId`. Azure Double never chooses an ID, so the same document always makes the same directory. An application keeps its `web.redirectUris`, `spa.redirectUris`, and `publicClient.redirectUris` as the document gives them.
+
+The import never drops a field, but it stores some fields in another form than the document sent. The reply lists each one in `changes`, by its path in the document, with `changed` or `added`. `changes` is empty when the tenant holds the document as sent:
+
+| Field | Change |
+|---|---|
+| Each `id`, `appId`, and credential `keyId`, and the `principalId`, `resourceId`, `appRoleId`, and `clientId` of an assignment or grant | `changed`: lowercased. |
+| `keyCredentials[].key` | `changed`: PEM text becomes base64 DER. |
+| `keyCredentials[].customKeyIdentifier` | `added`: the certificate's SHA-1 thumbprint, when the document leaves it out. |
+| `passwordCredentials[].hint` | `added`: the first three characters of `secretText`, as the [passwordCredential](https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential) resource defines it, when the document leaves it out. |
+| `members@odata.bind[]` | `changed`: an address becomes `directoryObjects/<id>`. |
+
+Importing the harness seed, [contoso.json](../crates/azure-double-directory/tests/seed/contoso.json), changes its certificate and its member addresses:
+
+```console
+$ azure-double tenant import --document contoso.json
+tenant                  96105bea-7666-4165-8e4e-220407addb9b
+displayName             Contoso Harness
+users                   4
+groups                  4
+applications            2
+servicePrincipals       3
+appRoleAssignments      2
+oauth2PermissionGrants  1
+etag                    "1"
+
+changes:
+  {
+    "applications[0].keyCredentials[0].customKeyIdentifier": "added",
+    "applications[0].keyCredentials[0].key": "changed",
+    "groups[0].members@odata.bind[0]": "changed",
+    "groups[0].members@odata.bind[1]": "changed",
+    "groups[1].members@odata.bind[0]": "changed",
+    "groups[2].members@odata.bind[0]": "changed",
+    "groups[2].members@odata.bind[1]": "changed",
+    "groups[3].members@odata.bind[0]": "changed"
+  }
+```
+
+With `--output json`, `changes` is an object in the reply. A document read back with `tenant show` imports with no changes.
+
+Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
+
+`azure-double tenant resource list --tenant <id> --collection <key>` lists one kind of resource, such as `users`. `tenant resource show`, `set`, and `delete` also take `--id <id>` and read or change one resource at a time. `azure-double tenant show --tenant <id>` prints the whole tenant as a tenant document. A resource that another resource refers to, such as a user in a group, can't be deleted until the reference is removed.

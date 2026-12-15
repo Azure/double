@@ -1,0 +1,19 @@
+[package]
+name = "azure-double-directory"
+version = "0.1.0"
+description = "The Microsoft Entra directory that Azure Double's identity providers share"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+base64 = "0.23.1"
+ring = "0.17.14"
+serde_json = "1.0.157"
+
+[lints]
+workspace = true
