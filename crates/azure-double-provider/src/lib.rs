@@ -1,0 +1,237 @@
+//! The contract between Azure Double and the providers that emulate Azure services.
+//!
+//! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes and,
+//! optionally, one command group for the `azure-double` command line. The executable lists its
+//! providers in one place and passes them to the command line and the server, which serve every
+//! provider the same way. Adding a provider changes neither of them.
+
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+pub use bytes::Bytes;
+pub use http;
+
+/// A request whose body the server has read in full.
+pub type Request = http::Request<Bytes>;
+
+/// A provider's complete response.
+pub type Response = http::Response<Bytes>;
+
+/// A service emulated by Azure Double.
+pub trait Provider: Send + Sync {
+    /// The routes this provider serves. The server reads them once, when it starts.
+    fn routes(&self) -> Vec<Route>;
+
+    /// Answers a request that matched one of this provider's routes.
+    fn handle(&self, call: &Call<'_>) -> Response;
+
+    /// The command group this provider adds to the `azure-double` command line, if any.
+    fn command_group(&self) -> Option<CommandGroup> {
+        None
+    }
+}
+
+/// One HTTP route: a method and a path template on one host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    /// Names the route in [`Call::route`], so a provider knows which of its routes matched.
+    pub id: &'static str,
+    /// The listener and host name that serve the route.
+    pub host: Host,
+    /// The method the route answers. Another method on a matching path gets 405.
+    pub method: http::Method,
+    /// The path template. Segments are separated by `/`. A segment written `{name}` captures any
+    /// non-empty segment; every other segment matches only itself, in any ASCII case on the
+    /// [`Host::ResourceManager`] host, whose contract compares the names in a URL without regard to
+    /// case, and in its own case on every other host. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
+    /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
+    /// a route. When a service sends the version as a query parameter, the provider reads it from
+    /// the request and answers an unsupported version itself.
+    pub path: &'static str,
+}
+
+impl Route {
+    /// Matches `path` against the template and returns the captured segments in template order,
+    /// or `None` if the path doesn't match. Captured segments are returned as sent, in their own
+    /// case and still percent-encoded.
+    #[must_use]
+    pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
+        let mut template = self.path.split('/');
+        let mut segments = path.split('/');
+        let mut captured = Vec::new();
+        loop {
+            match (template.next(), segments.next()) {
+                (None, None) => return Some(captured),
+                (Some(pattern), Some(segment)) => {
+                    match pattern
+                        .strip_prefix('{')
+                        .and_then(|rest| rest.strip_suffix('}'))
+                    {
+                        Some(_) if segment.is_empty() => return None,
+                        Some(name) => captured.push((name, segment)),
+                        None if !self.literal_matches(pattern, segment) => return None,
+                        None => {}
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether the request segment `segment` matches the template's literal segment `pattern`.
+    /// Resource Manager stores and compares "names of entities in the URL" without regard to case
+    /// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
+    /// and its released clients send `resourcegroups` where its specification writes
+    /// `resourceGroups`. No other host's contract says so, so their literals keep their case.
+    fn literal_matches(&self, pattern: &str, segment: &str) -> bool {
+        match self.host {
+            Host::ResourceManager => pattern.eq_ignore_ascii_case(segment),
+            _ => pattern == segment,
+        }
+    }
+}
+
+/// Where a route is served.
+///
+/// Each host is one listener on the loopback address. A client reaches each Azure service at its
+/// own endpoint, so each service has its own listener, and a route is served only on the
+/// listener of its host. `azure-double start` runs every host; `azure-double portal start` runs
+/// only [`Host::Portal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Host {
+    /// The portal: Azure Double's own pages and its `/api/status` endpoint.
+    Portal,
+    /// Azure Resource Manager, the control plane that creates and manages resources. The Azure
+    /// CLI calls this endpoint `--endpoint-resource-manager`.
+    ResourceManager,
+    /// The Microsoft Entra sign-in authority, which signs users and applications in and issues
+    /// their tokens. The Azure CLI calls this endpoint `--endpoint-active-directory`.
+    Authority,
+    /// Microsoft Graph, the API for directory objects such as users, groups, and applications.
+    /// The Azure CLI calls this endpoint `--endpoint-microsoft-graph-resource-id`.
+    Graph,
+    /// Azure Key Vault, which stores secrets, keys, and certificates. `azure-double start`
+    /// reports the local service listener, not an individual vault, and omits
+    /// `--suffix-keyvault-dns` from the printed Azure CLI registration command.
+    KeyVault,
+}
+
+/// The origin at which each running host is reached, such as `http://127.0.0.1:7401/`.
+///
+/// Azure services put their own and each other's addresses in responses: a sign-in authority
+/// names its token endpoint in its discovery document, and a list response links to its next
+/// page. A provider builds those addresses from these origins, which are the addresses the
+/// listeners actually bound, rather than from a request's `Host` header.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origins {
+    entries: Vec<(Host, String)>,
+}
+
+impl Origins {
+    /// Records the origin of each running host. Each origin is a scheme, host, and port that ends
+    /// with `/`.
+    #[must_use]
+    pub fn new(entries: Vec<(Host, String)>) -> Self {
+        Self { entries }
+    }
+
+    /// Returns the origin of `host`, or `None` if that host isn't running.
+    #[must_use]
+    pub fn get(&self, host: Host) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(running, _)| *running == host)
+            .map(|(_, origin)| origin.as_str())
+    }
+}
+
+/// A request matched to one of a provider's routes.
+#[derive(Debug)]
+pub struct Call<'a> {
+    /// The [`Route::id`] of the matched route.
+    pub route: &'static str,
+    /// The segments captured by the route's `{name}` segments, in template order.
+    pub params: &'a [(&'static str, String)],
+    /// The request, with its body read in full.
+    pub request: &'a Request,
+    /// The origin of every running host.
+    pub origins: &'a Origins,
+}
+
+impl Call<'_> {
+    /// Returns the segment captured by `{name}`, or `None` if the route has no such segment.
+    #[must_use]
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.params
+            .iter()
+            .find(|(captured, _)| *captured == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// A command group that a provider adds to the `azure-double` command line.
+#[derive(Debug, Clone, Copy)]
+pub struct CommandGroup {
+    /// The group's name, as typed after `azure-double`.
+    pub name: &'static str,
+    /// One line for the list of command groups in `azure-double --help`.
+    pub summary: &'static str,
+    /// Runs the group with the arguments that follow its name and returns the exit status. A
+    /// group answers `--help` itself and reports argument problems with [`usage_error`].
+    pub run: fn(&[OsString]) -> io::Result<ExitCode>,
+}
+
+/// Reports a command-line argument problem the way every `azure-double` command does, and
+/// returns exit status 2.
+///
+/// The message names the problem, the argument that caused it, and the help command that shows
+/// the correct syntax, such as `azure-double portal --help`.
+///
+/// # Errors
+///
+/// Returns an error if standard error can't be written.
+pub fn usage_error(problem: &str, argument: &OsStr, help: &str) -> io::Result<ExitCode> {
+    let argument = argument.to_string_lossy();
+    writeln!(
+        io::stderr().lock(),
+        "{problem} \"{}\". Run '{help}' for usage.",
+        argument.escape_debug()
+    )?;
+    Ok(ExitCode::from(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, Route};
+
+    fn route(host: Host) -> Route {
+        Route {
+            id: "resource-group",
+            host,
+            method: http::Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+        }
+    }
+
+    #[test]
+    fn a_resource_manager_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
+        let captured =
+            route(Host::ResourceManager).capture("/SUBSCRIPTIONS/Sub-A/resourcegroups/MyGroup");
+        assert_eq!(
+            captured,
+            Some(vec![
+                ("subscriptionId", "Sub-A"),
+                ("resourceGroupName", "MyGroup")
+            ])
+        );
+    }
+
+    #[test]
+    fn a_literal_on_another_host_matches_only_its_own_case() {
+        let route = route(Host::Graph);
+        assert_eq!(route.capture("/subscriptions/s/resourcegroups/g"), None);
+        assert!(route.capture("/subscriptions/s/resourceGroups/g").is_some());
+    }
+}

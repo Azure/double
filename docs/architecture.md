@@ -12,7 +12,9 @@ The graph shows the workspace members, the code outside the workspace, and how t
 graph LR
     subgraph workspace["Cargo workspace"]
         cli["azure-double<br/>command-line program"]
-        server["Portal HTTP server<br/>loopback only"]
+        server["HTTP server<br/>one loopback listener per host"]
+        contract["azure-double-provider<br/>provider contract"]
+        example["azure-double-provider-example<br/>contract test provider"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -26,10 +28,14 @@ graph LR
     xtask -- "runs Clippy on" --> fixtures
     xtask -- "builds" --> portal
     cli --> server
+    cli -- "lists providers for" --> contract
+    server -- "dispatches routes through" --> contract
+    example -- "implements" --> contract
     server --> embedded
     portal -- "build output embedded in" --> embedded
     xtask -- "reads workspace lints from" --> policy
     policy -- "applies to" --> cli
+    policy -- "applies to" --> contract
     policy -- "applies to" --> xtask
     policy -- "applies to" --> state
     policy -- "applies to" --> ambient
@@ -39,14 +45,16 @@ graph LR
 
 | Crate | Path | Role |
 |---|---|---|
-| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program. [src/cli.rs](../crates/azure-double/src/cli.rs) parses arguments and dispatches the `directory` and `portal` groups. [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs) checks a directory configuration file; [src/cli/portal.rs](../crates/azure-double/src/cli/portal.rs) starts the Portal; and [src/portal.rs](../crates/azure-double/src/portal.rs) serves its embedded assets and live status over loopback HTTP. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
+| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program and the server. [src/main.rs](../crates/azure-double/src/main.rs) lists the providers the executable serves. [src/cli.rs](../crates/azure-double/src/cli.rs) parses arguments and dispatches the `start` command, the `directory` and `portal` groups, and each provider's group. [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs) checks a directory configuration file; [src/cli/start.rs](../crates/azure-double/src/cli/start.rs) runs every listener and prints their endpoints; [src/cli/portal.rs](../crates/azure-double/src/cli/portal.rs) runs only the Portal listener; and [src/server.rs](../crates/azure-double/src/server.rs) serves the providers' routes, the Portal's embedded assets, and its live status over loopback HTTP. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above help on an interactive terminal. The [CLI guide](cli.md) shows its output. |
+| `azure-double-provider` | [crates/azure-double-provider](../crates/azure-double-provider) | The contract between the server and the providers that emulate Azure services: the `Provider` trait, routes, hosts, and command groups. [Providers](providers.md) describes it. |
+| `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | The certificates for HTTPS. [src/root.rs](../crates/azure-double-tls/src/root.rs) creates, stores, and loads the installation root and issues the `localhost` certificate; [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks a certificate that an operator supplies for another host name; and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake and builds the rustls server configuration. No other crate calls it yet. The [certificates design](design/certificates.md) describes each part. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 
-The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs` renders static pages and bundles the [Fluent UI](https://github.com/microsoft/fluentui) link component; the tracked `portal/dist` output is embedded in the executable. The Portal server in [src/portal.rs](../crates/azure-double/src/portal.rs) binds to `127.0.0.1`, serves its fixed asset table, and reports the active version, address, and capabilities at `/api/status`. It uses [Hyper](https://hyper.rs/) for HTTP and [Tokio](https://tokio.rs/) for the runtime, signals, and loopback listener instead of implementing HTTP parsing itself. The [Portal guide](portal.md) describes the user experience, and the [portal README](../portal/README.md) describes building and checking its assets.
+The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs` renders static pages and bundles the [Fluent UI](https://github.com/microsoft/fluentui) link component; the tracked `portal/dist` output is embedded in the executable. The server in [src/server.rs](../crates/azure-double/src/server.rs) binds one plain-HTTP listener on `127.0.0.1` for each host it runs, and a request is answered only by the routes of its listener's host, as [src/server/routes.rs](../crates/azure-double/src/server/routes.rs) matches them. On the Portal listener, a request that no route matches gets the fixed asset table or `/api/status`, which reports the active version, address, and capabilities. [src/server/respond.rs](../crates/azure-double/src/server/respond.rs) answers each request. The server hands each connection to the same request handling whatever byte stream carries it, so a TLS listener changes only how a connection is accepted. It uses [Hyper](https://hyper.rs/) for HTTP and [Tokio](https://tokio.rs/) for the runtime, signals, and loopback listeners instead of implementing HTTP parsing itself. The [Portal guide](portal.md) describes the user experience, and the [portal README](../portal/README.md) describes building and checking its assets.
 
 The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml) and its formatting in [rustfmt.toml](../rustfmt.toml).
 

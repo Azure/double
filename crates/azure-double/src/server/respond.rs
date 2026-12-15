@@ -1,0 +1,235 @@
+//! Answers one request: the matching provider route on the listener's host answers it, or, on the
+//! portal, an embedded file or the status report does, or it gets an error.
+
+use azure_double_provider::{Call, Host, Origins};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
+use hyper::{Method, Request, Response, StatusCode};
+
+use super::assets;
+use super::routes::{Found, Routes};
+use crate::cli;
+
+/// The largest request body a provider receives. A larger body gets 413.
+///
+/// The limit only bounds the memory a request can take. It is above the request sizes that
+/// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
+/// so a provider receives those requests and answers an oversized one with its service's own
+/// error. Azure Resource Manager accepts a template and a parameter file of up to 4 MB each, which
+/// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
+/// to 4 MB. A route whose service accepts a larger body, such as a Microsoft Graph file upload of
+/// up to 250 MB, gets this 413 above 16 MiB.
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
+
+/// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
+/// client that sends its whole body before it reads the answer then gets the 413; closing the
+/// connection with the body unread would reset it instead.
+const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
+
+/// What every listener serves, built once when the server starts.
+pub(super) struct Served {
+    routes: Routes,
+    origins: Origins,
+}
+
+impl Served {
+    pub(super) fn new(routes: Routes, origins: Origins) -> Self {
+        Self { routes, origins }
+    }
+
+    pub(super) fn origins(&self) -> &Origins {
+        &self.origins
+    }
+
+    /// Answers a request that arrived on the listener for `host`.
+    pub(super) async fn respond(
+        &self,
+        host: Host,
+        request: Request<Incoming>,
+    ) -> Response<Full<Bytes>> {
+        let (provider, id, params) =
+            match self
+                .routes
+                .find(host, request.method(), request.uri().path())
+            {
+                Found::Route {
+                    provider,
+                    id,
+                    params,
+                } => (provider, id, params),
+                Found::OtherMethods(methods) => {
+                    return answer_unread(request, method_not_allowed(&methods)).await;
+                }
+                Found::Nothing if host == Host::Portal => {
+                    let response = self.portal(request.method(), request.uri().path());
+                    return answer_unread(request, response).await;
+                }
+                Found::Nothing => {
+                    let response = not_implemented(request.method(), request.uri().path());
+                    return answer_unread(request, response).await;
+                }
+            };
+        let (parts, mut body) = request.into_parts();
+        if waits_to_send_too_much(&parts.headers) {
+            // Hyper asks for the body only when it is read, so answering now means the client
+            // never sends it.
+            return too_large();
+        }
+        let body = match Limited::new(&mut body, BODY_LIMIT).collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(error) if error.is::<LengthLimitError>() => {
+                discard(body).await;
+                return too_large();
+            }
+            Err(_) => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "The request body could not be read.\n",
+                );
+            }
+        };
+        let request = Request::from_parts(parts, body);
+        let call = Call {
+            route: id,
+            params: &params,
+            request: &request,
+            origins: &self.origins,
+        };
+        provider.handle(&call).map(Full::new)
+    }
+
+    /// Answers a portal request that no provider route matched: the status report or an embedded
+    /// file.
+    fn portal(&self, method: &Method, path: &str) -> Response<Full<Bytes>> {
+        // Hyper sends HEAD with the response headers and no body.
+        if method != Method::GET && method != Method::HEAD {
+            let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
+            response
+                .headers_mut()
+                .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
+            return response;
+        }
+        if path == "/api/status" {
+            return status(self.origins.get(Host::Portal).unwrap_or_default());
+        }
+        let Some(asset) = assets::find(path) else {
+            return not_found();
+        };
+        let mut response = Response::new(Full::new(Bytes::from_static(asset.body)));
+        response
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
+        response
+    }
+}
+
+fn status(portal: &str) -> Response<Full<Bytes>> {
+    let body = format!(
+        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{}}}\n",
+        env!("CARGO_PKG_VERSION"),
+        serde_json::Value::from(cli::CAPABILITIES),
+    );
+    let mut response = Response::new(Full::new(Bytes::from(body)));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+/// Answers 405 with an `Allow` header that lists `methods` in the order their routes are
+/// declared.
+fn method_not_allowed(methods: &[&Method]) -> Response<Full<Bytes>> {
+    let allow = methods
+        .iter()
+        .map(|method| method.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
+    response.headers_mut().insert(
+        ALLOW,
+        HeaderValue::from_str(&allow).expect("method names are valid header text"),
+    );
+    response
+}
+
+/// Reports whether the request announces a body over [`BODY_LIMIT`] and waits for
+/// `100 Continue` before it sends it.
+fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
+    let expects_continue = waits_to_continue(headers);
+    let announced = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    expects_continue && announced.is_some_and(|length| length > BODY_LIMIT as u64)
+}
+
+/// Returns `response` for a request that no provider receives, after reading and discarding its
+/// body. A client may send the body after the headers, and closing the connection with the body
+/// unread would reset it before the client reads the answer. A client that waits for
+/// `100 Continue` gets the answer without sending the body.
+async fn answer_unread(
+    request: Request<Incoming>,
+    response: Response<Full<Bytes>>,
+) -> Response<Full<Bytes>> {
+    if !waits_to_continue(request.headers()) {
+        discard(request.into_body()).await;
+    }
+    response
+}
+
+/// Reports whether the request waits for `100 Continue` before it sends its body.
+fn waits_to_continue(headers: &HeaderMap) -> bool {
+    headers
+        .get(EXPECT)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"))
+}
+
+/// Reads and discards the rest of a body, up to [`DISCARD_LIMIT`] bytes.
+async fn discard(mut body: Incoming) {
+    let mut discarded = 0;
+    while discarded < DISCARD_LIMIT {
+        match body.frame().await {
+            Some(Ok(frame)) => discarded += frame.data_ref().map_or(0, Bytes::len),
+            Some(Err(_)) | None => return,
+        }
+    }
+}
+
+fn too_large() -> Response<Full<Bytes>> {
+    text(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.\n")
+}
+
+fn not_found() -> Response<Full<Bytes>> {
+    text(StatusCode::NOT_FOUND, "Not found.\n")
+}
+
+/// Answers a request on a service listener that no route serves: `501` with an error in the
+/// format that Azure services use, `{"error":{"code":...,"message":...}}`, naming the method and
+/// path. A `404` would tell a client that the resource doesn't exist, and some clients act on
+/// that: `az group exists` prints `false`. azure-core doesn't retry `501`, so a client reports it
+/// at once.
+fn not_implemented(method: &Method, path: &str) -> Response<Full<Bytes>> {
+    let body = serde_json::json!({
+        "error": {
+            "code": "NotImplemented",
+            "message": format!("Azure Double doesn't emulate {method} {path}."),
+        }
+    });
+    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
+    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+fn text(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {
+    let mut response = Response::new(Full::new(Bytes::from_static(body.as_bytes())));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
