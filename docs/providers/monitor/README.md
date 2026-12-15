@@ -12,7 +12,12 @@ The time of an event is the [service time](../../management.md#service-time) at 
 
 | Case | Status | Evidence |
 |---|---|---|
-| A `PUT`, `PATCH`, or `DELETE` on a resource group, or on a resource at any depth under a subscription, answered by a provider | Implemented | `crates/azure-double-monitor/tests/activity_log.rs`; `a_write_a_route_answered_is_an_activity_log_event_and_one_nothing_served_is_not` in `crates/azure-double/src/requests.rs` |
+| A write to a resource group | Implemented, tested | [Activity Log event schema](https://learn.microsoft.com/en-us/rest/api/monitor/activity-logs/list); test `each_write_shape_names_its_operation_provider_type_and_scope` in `crates/azure-double-monitor/tests/activity_log.rs` |
+| A write to a resource under a subscription or a resource group, and to a child resource | Implemented, tested | Same source and test |
+| A write to an extension resource, such as a lock or a policy assignment | Implemented, tested | Same source and test |
+| A role assignment write at subscription or resource group scope | Implemented, tested | Same source; test `a_role_assignment_write_is_an_event_in_its_scope` |
+| A write that ended in an error status becomes a `Failed` event with its status | Implemented, tested | Same source; test `a_write_that_did_not_succeed_is_a_failed_event_with_its_status` |
+| A write a provider's route answered | Implemented, tested | `a_write_a_route_answered_is_an_activity_log_event_and_one_nothing_served_is_not` in `crates/azure-double/src/requests.rs` |
 | A write that no route served, or that a `421` refused | Not an event | `a_write_that_no_provider_answered_is_not_an_event` in `crates/azure-double-monitor/tests/activity_log.rs`; `a_write_no_provider_served_is_in_the_request_log_and_not_in_the_activity_log` in `crates/azure-double/tests/monitor.rs` |
 | A read | Not an event | `crates/azure-double-monitor/tests/activity_log.rs` |
 | Filter by subscription, resource group, and time; page by request sequence | Implemented | `crates/azure-double-monitor/tests/activity_log.rs` |
