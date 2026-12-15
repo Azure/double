@@ -469,6 +469,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-security-check"
+version = "0.1.0"
+dependencies = [
+ "factory-schemas",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,10 @@
+{
+  "kind": "authorization",
+  "description": "A reader's write is forbidden and leaves the stored item unchanged.",
+  "source": {"location": "contract.md", "license": "MIT", "version": "1"},
+  "steps": [
+    {"request": {"method": "PUT", "path": "/items/report", "token": "tenant-a-writer", "body": "first"}, "response": {"status": 204}},
+    {"request": {"method": "PUT", "path": "/items/report", "token": "tenant-a-reader", "body": "second"}, "response": {"status": 403}},
+    {"request": {"method": "GET", "path": "/items/report", "token": "tenant-a-reader"}, "response": {"status": 200, "body": "first"}}
+  ]
+}

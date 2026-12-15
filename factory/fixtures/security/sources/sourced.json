@@ -1,0 +1,8 @@
+{
+  "kind": "authentication",
+  "description": "A request without a token is rejected.",
+  "source": {"location": "../tenant-store/contract.md", "license": "MIT", "version": "1"},
+  "steps": [
+    {"request": {"method": "GET", "path": "/items/report"}, "response": {"status": 401}}
+  ]
+}
