@@ -184,6 +184,24 @@ pub fn export_root(state: &Scratch) -> CertificateDer<'static> {
     CertificateDer::from_pem_slice(&output.stdout).expect("the export is one PEM certificate")
 }
 
+/// Runs the management command `args` against the instance whose portal is at `portal`, as a
+/// person or an agent would, and returns its `--output json` result.
+pub fn manage(state: &Scratch, portal: &str, args: &[&str]) -> Value {
+    let output = Command::new(BIN)
+        .args(args)
+        .args(["--portal", portal, "--output", "json"])
+        .env("XDG_STATE_HOME", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double-example runs");
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("the command printed JSON")
+}
+
 /// A TLS client configuration that trusts only `roots`.
 pub fn client(roots: &[&CertificateDer<'static>]) -> Arc<ClientConfig> {
     let mut store = RootCertStore::empty();
