@@ -447,7 +447,48 @@ In each TLS handshake, the client names the host it wants, through *server name 
 
 Azure Double never issues a certificate for any other name, such as `graph.microsoft.com`, and the root's name constraints make clients reject any certificate for another name that the root signs. An origin with another host therefore needs the operator's certificate for that host, issued by a certificate authority that the client trusts, such as a root that a test run creates for itself. Each HTTPS listener presents an operator's certificate only for the hosts of its own services. The sign-in authority also has the host `login.microsoftonline.com`, whatever its origin, so with a certificate for that name, the authority's listener completes a handshake for it on the authority's own port. A client that reaches a listener through another listener's host gets the installation root's certificate instead, and rejects it if it checks the name. A listener with one service serves that service's routes, whatever name the client connects with, such as `localhost`, a name under `vault.localhost`, or an IP address. A listener that several services share chooses the service by name, as [Share a port among HTTPS services](#share-a-port-among-https-services) describes.
 
-This capture shows Graph answering `401` with no bearer token. Azure Double runs as an unprivileged user with a localhost certificate issued by the installation root. Run `start` in one shell, then use the Graph port it reports (`33307` in the capture) in the client shell. `--resolve` selects IPv4 or IPv6 loopback without editing the hosts file:
+In this run, the root user starts Azure Double in a Linux container. `login.pem` and `graph.pem` are certificates for `login.microsoftonline.com` and `graph.microsoft.com` that the test run's own root, `run-root.pem`, issued, and `login-key.pem` and `graph-key.pem` hold their keys:
+
+```console
+# azure-double certificate export > root.pem
+# azure-double start --authority-origin https://localhost:18443 --graph-origin https://graph.microsoft.com --key-vault-origin https://localhost:18444 --host-certificate login.microsoftonline.com=login.pem,login-key.pem --host-certificate graph.microsoft.com=graph.pem,graph-key.pem
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://127.0.0.1:7401/
+  Sign-in authority  https://localhost:18443/
+  Microsoft Graph    https://graph.microsoft.com/
+  Key Vault          https://localhost:18444/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name AzureDouble --endpoint-resource-manager http://127.0.0.1:7401/ --endpoint-active-directory https://localhost:18443 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://graph.microsoft.com/ --suffix-keyvault-dns .vault.localhost:18444 --skip-endpoint-discovery
+  az cloud set --name AzureDouble
+
+Press Ctrl+C to stop.
+```
+
+From another shell in the same container, curl reaches each HTTPS listener and checks its certificate against the root that issued it. `--resolve` sends a name to `127.0.0.1` without a hosts file entry. The sign-in authority and Key Vault have no provider, so those listeners answer `501` with an Azure error body that names the method and path. The last request trusts only the installation root, which never certifies `graph.microsoft.com`, so curl refuses the connection and exits with status `60`:
+
+```console
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem https://localhost:18443/
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve login.microsoftonline.com:18443:127.0.0.1 https://login.microsoftonline.com:18443/
+501
+# curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
+501
+# curl -sS -o /dev/null --cacert root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the webpage mentioned above.
+# echo $?
+60
+```
+
+A separate capture shows Microsoft Graph answering `401` with no bearer token. Azure Double runs as an unprivileged user with a localhost certificate issued by the installation root. Run `start` in one shell, then use the Graph port it reports (`33307` in the capture) in the client shell. `--resolve` selects IPv4 or IPv6 loopback without editing the hosts file:
 
 ```console
 $ azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --key-vault-port 0 --graph-origin https://localhost:0 --output json
@@ -537,12 +578,10 @@ To use the Azure CLI with Azure Double, register it as a cloud and select it:
 Press Ctrl+C to stop.
 ```
 
-From another shell, each name reaches its own service. This build has no providers for these services, so each one answers `501`. A request whose `Host` header names a vault, on a connection that the client made for `graph.microsoft.com`, gets `421`. So does a request for `localhost`, which no service on the listener has. No certificate covers a name two labels below `vault.azure.net`, so curl refuses the installation root's certificate and exits with status `60`:
+From another shell, each name reaches its own service. The sign-in authority and Key Vault have no provider, so each of them answers `501`. A request whose `Host` header names a vault, on a connection that the client made for `graph.microsoft.com`, gets `421`. So does a request for `localhost`, which no service on the listener has. No certificate covers a name two labels below `vault.azure.net`, so curl refuses the installation root's certificate and exits with status `60`:
 
 ```console
 # curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve login.microsoftonline.com:443:127.0.0.1 'https://login.microsoftonline.com/common/discovery/instance?api-version=1.1'
-501
-# curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve graph.microsoft.com:443:127.0.0.1 https://graph.microsoft.com/v1.0/me
 501
 # curl -sS -o /dev/null -w '%{http_code}\n' --cacert run-root.pem --resolve contoso.vault.azure.net:443:127.0.0.1 https://contoso.vault.azure.net/secrets
 501
