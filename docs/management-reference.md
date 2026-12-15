@@ -310,4 +310,4 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `query` | string | The request's query string, with every value but api-version shown as REDACTED, or empty. |
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
-| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, or unrouted when nothing serves the path. |
+| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |

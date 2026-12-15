@@ -154,10 +154,11 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 
 /// Where a route is served.
 ///
-/// Each host is one listener on the loopback address. A client reaches each Azure service at its
-/// own endpoint, so each service has its own listener, and a route is served only on the
-/// listener of its host. `azure-double start` runs every host; `azure-double portal start` runs
-/// only [`Host::Portal`].
+/// Each host is one service on the loopback address. A client reaches each Azure service at its
+/// own endpoint, so each service has its own listener, and a route is served only for its host.
+/// HTTPS services whose origins give the same port share one listener, which sends each request
+/// to the host whose name the request targets. `azure-double start` runs every host;
+/// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Host {
@@ -216,7 +217,9 @@ impl Host {
 /// Azure services put their own and each other's addresses in responses: a sign-in authority
 /// names its token endpoint in its discovery document, and a list response links to its next
 /// page. A provider builds those addresses from these origins, which are the addresses the
-/// listeners actually bound, rather than from a request's `Host` header.
+/// listeners actually bound, rather than from a request's `Host` header. A wildcard origin keeps
+/// its wildcard, such as `https://*.keys.localhost/`, and a provider puts a name such as the
+/// vault's in place of the `*`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,

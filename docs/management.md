@@ -288,7 +288,7 @@ Each entry has these fields:
 | `query` | The query string with only the value of `api-version` kept. Every other value reads `REDACTED`, because a query can carry a code, a secret, or a token. A parameter that isn't a plain name, `=`, and a value, such as a bare token, a name with no value, or a percent-encoded name, reads `REDACTED` whole, and so does an `api-version` whose value doesn't look like a version. An empty string when the request had no query. |
 | `status` | The HTTP status code of the answer. |
 | `durationMs` | Whole milliseconds from arrival to answer. |
-| `answeredBy` | `route:<id>` for a provider route, by the route's ID; `fault:<name>` for a [fault rule](#fault-rules), by its name; `interceptor` for another provider interceptor; `management` for the management API; `portal` for the portal's pages and `/api/status`; or `unrouted` when nothing serves the path or the method. |
+| `answeredBy` | `route:<id>` for a provider route, by the route's ID; `fault:<name>` for a [fault rule](#fault-rules), by its name; `interceptor` for another provider interceptor; `management` for the management API; `portal` for the portal's pages and `/api/status`; `unrouted` when nothing serves the path or the method; or `misdirected` for a 421 response from a shared HTTPS listener. |
 
 The log never records headers, bodies, tokens, or credentials.
 

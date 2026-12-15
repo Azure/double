@@ -76,17 +76,46 @@ impl Served {
         host: Host,
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
-        let arrival = Arrival {
+        let arrival = self.arrival(host, &request);
+        let (response, by) = self.answer(host, request).await;
+        self.requests
+            .record(arrival, self.clock.now(), response.status(), &by);
+        response
+    }
+
+    /// Answers a request for a name the connection can't serve with 421 (Misdirected Request),
+    /// which tells the client to retry on a new connection (RFC 9110, sections 7.4 and 15.5.20),
+    /// and records it in the request log under `host`. Like every answer no provider gives, it
+    /// comes after the body is read, unless the client waits for `100 Continue`.
+    pub(super) async fn misdirected(
+        &self,
+        host: Host,
+        request: Request<Incoming>,
+    ) -> Response<Full<Bytes>> {
+        let arrival = self.arrival(host, &request);
+        let response = answer_unread(
+            request,
+            text(StatusCode::MISDIRECTED_REQUEST, "Misdirected request.\n"),
+        )
+        .await;
+        self.requests.record(
+            arrival,
+            self.clock.now(),
+            response.status(),
+            &Answerer::Misdirected,
+        );
+        response
+    }
+
+    /// The request as it arrived on the listener for `host`, for the request log.
+    fn arrival<B>(&self, host: Host, request: &Request<B>) -> Arrival {
+        Arrival {
             host,
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
             query: request.uri().query().map(str::to_owned),
             at: self.clock.now(),
-        };
-        let (response, by) = self.answer(host, request).await;
-        self.requests
-            .record(arrival, self.clock.now(), response.status(), &by);
-        response
+        }
     }
 
     /// Answers a request that arrived on the listener for `host`, and says what answered it.

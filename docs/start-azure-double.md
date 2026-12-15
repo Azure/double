@@ -1,6 +1,6 @@
 # Start Azure Double
 
-`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port. Every listener binds only to `127.0.0.1`. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). Every listener binds only to `127.0.0.1`. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 ## Default ports
 
@@ -79,7 +79,7 @@ Give a service one of the following options in place of its port option. The [ma
 
 An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, a concrete name under `.localhost`, or `127.0.0.1`, where the listener binds. Azure Double refuses public names even if they resolve locally. It does not look up the name or read or change the hosts file. The port defaults to 443, which may require privileges. Port `0` lets the operating system choose a free port; the banner and `--output json` report that port and the HTTPS origin.
 
-During the TLS handshake, the listener presents the operator's certificate for the requested local DNS name, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys, including an explicit certificate for `localhost`. Every HTTPS listener selects from the same certificates and continues to serve only its own service's routes. See the [host certificate checks](design/certificates.md#host-certificates).
+During the TLS handshake, the listener presents the operator's certificate for the requested local DNS name, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys, including an explicit certificate for `localhost`. Each HTTPS listener selects only certificates for the services it serves. See the [host certificate checks](design/certificates.md#host-certificates).
 
 Otherwise, the listener presents a fresh leaf from the installation root for `localhost`, one label below `vault.localhost`, and `127.0.0.1`. Other `.localhost` names need an explicit certificate from an issuer the client trusts. HTTPS startup creates the installation root if needed; HTTP-only startup does not. Trust the root for the client process with [`certificate env` or `certificate export`](cli.md#manage-the-installation-root).
 
@@ -92,6 +92,12 @@ $ curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --re
 ```
 
 A nonlocal or malformed origin, a port and origin for the same listener, or a local name without a suitable certificate is a usage error (exit `2`). IPv6 origins are not supported by this IPv4 listener. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
+
+## Share a port among HTTPS services
+
+HTTPS origins with different names and the same nonzero port share a loopback listener. Each listener presents only its servicesâ€™ configured certificates, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Exact names take precedence over a wildcard such as `*.keys.localhost`, which matches one label and needs a certificate listing the same wildcard. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
+
+The authority reserves the local `login.localhost` discovery alias on its listener. An explicit certificate for that name is required to use it. This does not redirect released clients that require a public discovery name.
 
 ## Register with the Azure CLI
 

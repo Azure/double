@@ -17,7 +17,7 @@ The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a 
 
 ## Hosts
 
-A *host* is one listener on `127.0.0.1`, the loopback address that only programs on the same machine can reach. A client reaches each Azure service at its own endpoint, such as `https://management.azure.com/` for Azure Resource Manager, so Azure Double runs each service on its own listener, and a route answers only on the listener of its host. The same path on another listener matches nothing there. The following table lists each host and the listener that serves it. The [listener table](start-azure-double.md#default-ports) lists what each listener serves, its default port, and the option that sets the port.
+A *host* is one service that `azure-double start` serves on `127.0.0.1`, the loopback address that only programs on the same machine can reach. A client reaches each Azure service at its own endpoint, such as `https://management.azure.com/` for Azure Resource Manager, so Azure Double gives each host its own listener, and a route answers only for its own host. The same path on another host matches nothing there. HTTPS hosts whose origins give the same port share one listener, which sends each request to the host whose name the request targets ([CLI guide](cli.md#share-a-port-among-https-services)). The following table lists the hosts and the listener that `azure-double start` runs for each one. The [listener table](cli.md#start-azure-double) in the CLI guide lists what each listener serves, its default port, and the option that sets the port.
 
 | Host | Listener |
 |---|---|
@@ -32,6 +32,7 @@ A *host* is one listener on `127.0.0.1`, the loopback address that only programs
 `Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
 
 An *origin* is the scheme, host, and port that a client uses to reach a listener, such as `http://localhost:7401/`. Azure services put addresses in their responses: a sign-in authority names its token endpoint in its discovery document, and a list response links to its next page. A provider builds those addresses from `call.origins`, which holds each running listener's advertised origin with its actual bound port, rather than from the request's `Host` header. `call.origins.get(host)` returns `None` for a host that isn't running, as with every host but the portal under `azure-double portal start`.
+An *origin* is the scheme, host, and port that a client uses to reach a listener, such as `http://localhost:7401/`. Azure services put addresses in their responses: a sign-in authority names its token endpoint in its discovery document, and a list response links to its next page. A provider builds those addresses from `call.origins`, which holds the origin each running listener actually bound, rather than from the request's `Host` header. `call.origins.get(host)` returns `None` for a host that isn't running, as with every host but the portal under `azure-double portal start`. A wildcard origin keeps its wildcard, such as `https://*.keys.localhost/`, so a Key Vault provider puts the vault's name in place of the `*` to build that vault's address.
 
 ## Routes
 

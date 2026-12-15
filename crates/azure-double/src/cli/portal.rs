@@ -84,21 +84,26 @@ fn start(
     }
 
     let listener = Listener {
-        host: Host::Portal,
         port,
-        transport: Transport::Http,
+        transport: Transport::Http(Host::Portal),
     };
-    let reported = server::run(vec![listener], providers, catalog, requests, |origins| {
-        let url = origins.get(Host::Portal).unwrap_or_default();
-        let line = if json {
-            format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
-        } else {
-            format!("Portal ready at {url} (press Ctrl+C to stop)\n")
-        };
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(line.as_bytes())?;
-        stdout.flush()
-    });
+    let reported = server::run(
+        vec![listener],
+        providers,
+        catalog,
+        requests,
+        |origins, _| {
+            let url = origins.get(Host::Portal).unwrap_or_default();
+            let line = if json {
+                format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
+            } else {
+                format!("Portal ready at {url} (press Ctrl+C to stop)\n")
+            };
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(line.as_bytes())?;
+            stdout.flush()
+        },
+    );
     match reported {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(Failure::Bind { source, .. }) if source.kind() == io::ErrorKind::AddrInUse => {
