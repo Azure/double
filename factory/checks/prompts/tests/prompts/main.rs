@@ -14,8 +14,10 @@
 )]
 mod adapter;
 mod contract;
+mod coverage;
 mod early;
 mod late;
+mod proof;
 mod stand_in;
 mod support;
 mod walk;
@@ -72,6 +74,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "build_never_changes_an_expectation",
         late::build_never_changes_an_expectation,
+    ),
+    (
+        "unimplemented_scenario_needs_a_reason",
+        late::unimplemented_scenario_needs_a_reason,
     ),
     (
         "evaluation_refuses_an_unlisted_field",
@@ -192,6 +198,58 @@ const TESTS: &[(&str, fn())] = &[
     (
         "unknown_runner_outcome_is_a_rejection",
         contract::unknown_runner_outcome_is_a_rejection,
+    ),
+    (
+        "operations_join_on_method_and_path",
+        coverage::operations_join_on_method_and_path,
+    ),
+    (
+        "route_in_the_name_joins_a_pinned_scope",
+        coverage::route_in_the_name_joins_a_pinned_scope,
+    ),
+    (
+        "composed_client_source_traces",
+        coverage::composed_client_source_traces,
+    ),
+    (
+        "encoded_recording_name_traces",
+        coverage::encoded_recording_name_traces,
+    ),
+    (
+        "every_scope_item_has_a_scenario",
+        coverage::every_scope_item_has_a_scenario,
+    ),
+    (
+        "pinned_runs_keep_their_contract",
+        coverage::pinned_runs_keep_their_contract,
+    ),
+    (
+        "contract_one_keeps_the_base_fields",
+        coverage::contract_one_keeps_the_base_fields,
+    ),
+    (
+        "implemented_claim_names_its_test",
+        proof::implemented_claim_names_its_test,
+    ),
+    (
+        "implemented_claim_with_no_tests_is_unproven",
+        proof::implemented_claim_with_no_tests_is_unproven,
+    ),
+    (
+        "token_validator_is_a_pinned_client",
+        proof::token_validator_is_a_pinned_client,
+    ),
+    (
+        "implemented_claim_needs_its_tests_run",
+        proof::implemented_claim_needs_its_tests_run,
+    ),
+    (
+        "pinned_runs_prove_implemented_claims",
+        proof::pinned_runs_prove_implemented_claims,
+    ),
+    (
+        "adapter_runs_the_product_and_the_control",
+        proof::adapter_runs_the_product_and_the_control,
     ),
     (
         "production_run_completes_without_a_reference",

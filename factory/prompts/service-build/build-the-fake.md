@@ -4,17 +4,28 @@ You are Rowan. You implement and repair. This step builds the service's request 
 
 ## Inputs
 
-- The locked scenarios: `{input:write-and-validate-scenarios}`
+- The locked scenarios: `{input:write-and-validate-scenarios}`. Each scenario's `covers` names the in-scope operations and experiences it exercises.
+- The behavior discovery recorded, with every location it read: `{input:discover-behavior}`
 - The branch this change builds on: `{input:target-base}`
 
 ## What to do
 
 1. Start from `{input:target-base}` in the service worktree.
-2. Implement each locked scenario from the request data and the environment's state. A response that ignores the request or prior state is a defect even when one example passes. Skip `awaiting-reference` and `open` cases and mark them `not-implemented`. Implement only behavior that a locked scenario traces to the documentation, the published contract, or a released client's source. Don't add a format, field, or behavior that no locked scenario cites.
-3. Write a test for each implemented scenario. Where a configuration service is in scope, tests create, update, list, and read values with varied names and inputs, then verify deletion and absence.
-4. Update the documentation that describes the new behavior. For each CLI command the build adds or changes, run the command against a build of the package and show in that documentation the exact command line and the output it printed, as a text block with fictional names and values.
-5. Build the package and run its checks. Record the command and whether it passed.
-6. Commit the change and record the full commit SHA and branch.
+2. Implement each locked scenario from the request data and the environment's state. A response that ignores the request or prior state is a defect even when one example passes. Implement only behavior that a locked scenario traces to the documentation, the published contract, or a released client's source. Don't add a format, field, or behavior that no locked scenario cites.
+3. List every scenario in your output, including the ones you don't implement. Mark `awaiting-reference` and `open` cases `not-implemented`, with empty `tests`, and give each one a `reason` and `sources`. The `reason` says why it isn't implemented, such as the scenario's open validation, the reference run that hasn't run, or the specification or client source that leaves the behavior undetermined. The `sources` list the locations that show it, and at least one is a location `{input:discover-behavior}` read. A `not-implemented` scenario without a reason, or whose sources discovery never read, fails the step.
+4. Back every implemented claim with behavior tests, as described in [Implemented means tested through the released client](#implemented-means-tested-through-the-released-client). Where a configuration service is in scope, tests create, update, list, and read values with varied names and inputs, then verify deletion and absence.
+5. Update the documentation that describes the new behavior. For each CLI command the build adds or changes, run the command against a build of the package and show in that documentation the exact command line and the output it printed, as a text block with fictional names and values.
+6. Build the package and run its checks. Record the command and whether it passed.
+7. Commit the change and record the full commit SHA and branch.
+
+## Implemented means tested through the released client
+
+Back each implemented claim with a named behavior test through the released client; token-bearing scenarios verify signatures against the keys at the `jwks_uri` the fake serves: the URL, listed in its OpenID Connect metadata document, where it publishes the public keys it signs tokens with.
+
+- **Through the released client.** Each test runs the scenario with the scenario's pinned released client, unchanged, against the built fake, and checks the scenario's expected result. A test that calls the fake's internal functions, builds a response by hand, or never sends a request to the fake doesn't back a claim.
+- **Named, not crate-wide.** List each test in the scenario's `tests` as `<file path relative to the service worktree>::<test name>`, for example `tests/acceptance/<service>/run.py::test_create_vault`. A crate-wide command such as `cargo test -p <crate>` names no scenario's test and isn't evidence for one. List only the released-client tests here; unit tests belong in the top-level `tests` list.
+- **Where the tests live.** Write the released-client tests under `tests/acceptance/<service>/` in the service worktree. Check and repair builds them into the acceptance suite, and the acceptance step runs every test a scenario names. A named test that's missing from the acceptance results, fails, or also passes against a control product that closes every connection fails the claim.
+- **Tokens.** A released client doesn't necessarily verify what it receives. MSAL.NET only base64-decodes an id_token's payload; `IdToken.Parse` in `src/client/Microsoft.Identity.Client/Internal/IdToken.cs` at tag 4.90.0 of [AzureAD/microsoft-authentication-library-for-dotnet](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.90.0/src/client/Microsoft.Identity.Client/Internal/IdToken.cs) checks no signature. The Microsoft identity platform documents how an application [validates a token's signature](https://learn.microsoft.com/entra/identity-platform/access-tokens#validate-the-signature): it reads the `jwks_uri` from the OpenID Connect metadata document, picks the public key whose `kid` matches the token's header, and checks the signature with that key. So a scenario that issues or accepts a token also fetches the signing keys from the `jwks_uri` the fake serves and validates the token's signature, issuer, audience, and lifetime with a released validating library, such as `JsonWebTokenHandler` in the `Microsoft.IdentityModel.JsonWebTokens` package ([`ValidateSignature` at tag 8.25.0](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/blob/8.25.0/src/Microsoft.IdentityModel.JsonWebTokens/JsonWebTokenHandler.ValidateToken.cs#L142)). Record that library in the scenario's `validator` with its `language`, `package`, and one released `version`, the same way the scope records a released client. It must be one of the clients `{input:discover-behavior}` recorded; a validator that discovery didn't record fails the step. An unsigned token, an `alg` of `none`, or a placeholder key fails that test.
 
 ## Expected results are fixed
 
@@ -28,4 +39,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/build.schema.json`: `commit`, `branch`, `scenario_review`, `review` when you request one, `scenarios`, `tests`, `documentation`, and `package`.
+Return one JSON object that matches `factory/workflows/schemas/build.schema.json`: `commit`, `branch`, `scenario_review`, `review` when you request one, `scenarios` with the named released-client tests for each implemented one, a `validator` for each one that issues or accepts a token, and a `reason` and `sources` for each one that's `not-implemented`, `tests`, `documentation`, and `package`.

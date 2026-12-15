@@ -1,0 +1,104 @@
+//! The command line.
+//!
+//! `--image` and `--suite` name the product image and the suite file. `--evaluation` names a
+//! check-and-repair evaluation file instead, and the check reads the image and suite from its
+//! `package.image` and `package.suite` and turns on the control run.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+/// What the command line asks for.
+pub struct Args {
+    /// The packaged product's image.
+    pub image: String,
+    /// The suite file.
+    pub suite: PathBuf,
+    /// Where the report is written, or nothing for standard output only.
+    pub report: Option<PathBuf>,
+    /// The longest a runner may take, in seconds.
+    pub timeout: String,
+    /// Whether to run the suite against a control product that answers nothing.
+    pub control: bool,
+}
+
+/// Reads the arguments after the program name.
+pub fn parse() -> Result<Args, String> {
+    let mut found = BTreeMap::new();
+    let mut control = false;
+    let mut args = env::args().skip(1);
+    while let Some(flag) = args.next() {
+        if flag == "--control" {
+            control = true;
+            continue;
+        }
+        let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        if found.insert(flag.clone(), value).is_some() {
+            return Err(format!("{flag} is given twice"));
+        }
+    }
+    let evaluated = found.remove("--evaluation");
+    let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
+    let report = take("--report")?;
+    let report = (report != "-").then(|| PathBuf::from(&report));
+    let timeout = take("--timeout").unwrap_or_else(|_| "600".into());
+    if let Some(path) = evaluated {
+        if let Some(flag) = found.keys().next() {
+            return Err(format!(
+                "--evaluation supplies the image and suite, so leave out {flag}"
+            ));
+        }
+        return evaluation(Path::new(&path), report, timeout);
+    }
+    let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
+    let image = take("--image")?;
+    let suite = take("--suite")?;
+    if let Some(flag) = found.keys().next() {
+        return Err(format!("unknown argument {flag}"));
+    }
+    if Path::new(&image).is_file() {
+        return Err(format!(
+            "--image takes a product image, and {image} is a file; pass an evaluation file with \
+             --evaluation"
+        ));
+    }
+    Ok(Args {
+        image,
+        suite: suite.into(),
+        report,
+        timeout,
+        control,
+    })
+}
+
+/// The arguments `--evaluation` names: the evaluation at `path` supplies the image and the suite
+/// relative to the current directory, and the control run is on.
+fn evaluation(path: &Path, report: Option<PathBuf>, timeout: String) -> Result<Args, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let evaluation: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{} is not an evaluation: {e}", path.display()))?;
+    let package = &evaluation["package"];
+    let image = package["image"].as_str().unwrap_or_default();
+    if image.is_empty() {
+        return Err(format!("{} records no package.image", path.display()));
+    }
+    let suite = package["suite"].as_str().unwrap_or_default();
+    if suite.is_empty() {
+        return Err(format!(
+            "{} records no package.suite, so no suite names the required scenarios. Rerun \
+             check-and-repair with the current prompt: it writes the suite and specification \
+             pack under tests/acceptance/<service>/ and records the suite as package.suite",
+            path.display()
+        ));
+    }
+    Ok(Args {
+        image: image.to_owned(),
+        suite: suite.into(),
+        report,
+        timeout,
+        control: true,
+    })
+}

@@ -127,6 +127,109 @@ fn invalid_pack_cannot_run() {
     assert!(!report.exists(), "no report for a run that couldn't start");
 }
 
+/// Runs the check on an evaluation file: `--evaluation` names it, and `--report -` means standard
+/// output only. `cwd` is the service worktree that relative suite paths start from.
+fn evaluated(cwd: &Path, evaluation: &Value) -> Output {
+    let path = cwd.join("evaluation.json");
+    fs::write(&path, evaluation.to_string()).expect("write the evaluation");
+    Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .current_dir(cwd)
+        .arg("--evaluation")
+        .arg(&path)
+        .args(["--report", "-"])
+        .output()
+        .expect("start the acceptance check")
+}
+
+/// A private service worktree holding `suite.toml`, a copy of the fixture `suite`, beside its
+/// pack with `edit` applied. It sits in the build's temporary directory, inside the workspace
+/// whose pack validator the check runs, and its own directory keeps it apart from other copies.
+fn worktree(name: &str, suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(scratch(name));
+    fs::create_dir_all(&dir).expect("create the worktree");
+    let mut scenarios = read_json(&fixture(pack))["scenarios"]
+        .as_array()
+        .expect("the pack lists scenarios")
+        .clone();
+    edit(&mut scenarios);
+    let text = serde_json::to_string_pretty(&json!({"scenarios": scenarios}))
+        .expect("serialize the pack copy");
+    fs::write(dir.join(pack), text).expect("place the pack");
+    fs::copy(fixture(suite), dir.join("suite.toml")).expect("place the suite");
+    dir
+}
+
+#[test]
+fn evaluation_option_reads_the_evaluation() {
+    let dir = worktree(
+        "evaluation",
+        "counts.toml",
+        "counts-pack.json",
+        |scenarios| {
+            scenarios.retain(|scenario| scenario["case"]["id"] != "product-answers");
+        },
+    );
+    let evaluation = json!({
+        "package": { "image": IMAGE.rsplit_once('@').unwrap().1, "suite": "suite.toml" }
+    });
+    let output = evaluated(&dir, &evaluation);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("the report is on stdout");
+    assert_eq!(report["accepted"], false);
+    assert_eq!(
+        report["reasons"][0],
+        "required scenario product-answers has no case in the specification pack"
+    );
+    assert!(!dir.join("-").exists(), "`--report -` writes no file");
+
+    let unsuited = json!({ "package": { "image": evaluation["package"]["image"] } });
+    let output = evaluated(&dir, &unsuited);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("package.suite") && stderr.contains("check-and-repair"),
+        "{stderr}"
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .current_dir(&dir)
+        .args([
+            "--image",
+            "evaluation.json",
+            "--suite",
+            "suite.toml",
+            "--report",
+            "-",
+        ])
+        .output()
+        .expect("start the acceptance check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--evaluation"), "{stderr}");
+    fs::remove_dir_all(&dir).expect("remove the worktree");
+}
+
+/// The check runs the product, and with `--control` a control product; it takes no other
+/// image to run the suite against.
+#[test]
+fn only_the_product_and_the_control_run() {
+    let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .args(["--image", IMAGE, "--suite", "suite.toml", "--report", "-"])
+        .args(["--control", "--other", &format!("name={IMAGE}")])
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .expect("start the acceptance check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.starts_with("unknown argument --other\n"), "{stderr}");
+    assert!(
+        !stderr.contains("NAME=IMAGE"),
+        "the usage offers no such option: {stderr}"
+    );
+    assert!(!stderr.contains("Run ID:"), "{stderr}");
+}
+
 #[cfg(feature = "engine")]
 #[test]
 fn scenarios_trace_to_sources() {

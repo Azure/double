@@ -12,13 +12,48 @@ fn location(schema: &Path) -> Result<String, String> {
     Ok(text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned())
 }
 
-/// The output's schema defects: missing evidence, then every other mismatch.
-pub(crate) fn validate(schema: &Path, output: &Value) -> Result<Vec<Defect>, String> {
+/// The keyword that lists, by contract, the properties a schema object's `required` gained in
+/// that contract. A run validated under an earlier contract doesn't need them.
+const REQUIRED_FROM: &str = "x-required-from-contract";
+
+/// Removes from each `required` list the properties added after `contract`.
+fn relax(schema: &mut Value, contract: u8) {
+    match schema {
+        Value::Object(fields) => {
+            let later: Vec<Value> = fields
+                .get(REQUIRED_FROM)
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(since, _)| since.parse::<u8>().is_ok_and(|since| since > contract))
+                .flat_map(|(_, names)| names.as_array().cloned().unwrap_or_default())
+                .collect();
+            if let Some(Value::Array(required)) = fields.get_mut("required") {
+                required.retain(|name| !later.contains(name));
+            }
+            fields.values_mut().for_each(|value| relax(value, contract));
+        }
+        Value::Array(entries) => entries.iter_mut().for_each(|value| relax(value, contract)),
+        _ => {}
+    }
+}
+
+/// The output's schema defects under `contract`: missing evidence, then every other mismatch.
+pub(crate) fn validate(schema: &Path, output: &Value, contract: u8) -> Result<Vec<Defect>, String> {
+    let url = location(schema)?;
+    let mut document: Value = serde_json::from_slice(
+        &fs::read(schema).map_err(|error| format!("cannot read {}: {error}", schema.display()))?,
+    )
+    .map_err(|error| format!("{} is not JSON: {error}", schema.display()))?;
+    relax(&mut document, contract);
     let mut schemas = Schemas::new();
     let mut compiler = Compiler::new();
     compiler.enable_format_assertions();
+    compiler
+        .add_resource(&url, document)
+        .map_err(|error| format!("cannot load {}: {error}", schema.display()))?;
     let index = compiler
-        .compile(&location(schema)?, &mut schemas)
+        .compile(&url, &mut schemas)
         .map_err(|error| format!("cannot compile {}: {error}", schema.display()))?;
     let Err(error) = schemas.validate(output, index) else {
         return Ok(Vec::new());

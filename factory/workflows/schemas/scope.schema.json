@@ -13,9 +13,19 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "plane", "api_version", "source"],
+        "required": ["name", "plane", "api_version", "method", "path", "source"],
+        "x-required-from-contract": { "2": ["method", "path"] },
         "properties": {
           "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": {
+            "description": "The HTTP method the operation sends. Discovery joins this operation by operation ID, or by method and path when the contract publishes no operation ID.",
+            "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"]
+          },
+          "path": {
+            "description": "The request path as the contract writes it, with parameters in braces and without the host or query, for example /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}.",
+            "type": "string",
+            "pattern": "^/"
+          },
           "plane": { "enum": ["control", "data", "identity"] },
           "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
           "source": { "$ref": "common.schema.json#/$defs/source" }

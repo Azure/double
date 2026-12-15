@@ -18,8 +18,9 @@ fn on_path(program: &str) -> Command {
     command
 }
 
-/// Runs `acceptance` on the image and suite the evaluation recorded, prints its report, and
-/// returns its exit status, so a rejection reaches the runner as a failed command.
+/// Runs `acceptance` on the image and suite the evaluation recorded, with the control run,
+/// prints its report, and returns its exit status, so a rejection reaches the runner as a
+/// failed command.
 pub(crate) fn acceptance(evaluation: &Path) -> Result<ExitCode, String> {
     let evaluation = read_json(evaluation)?
         .map_err(|error| format!("{} isn't JSON: {error}", evaluation.display()))?;
@@ -37,6 +38,7 @@ pub(crate) fn acceptance(evaluation: &Path) -> Result<ExitCode, String> {
     let ran = on_path("acceptance")
         .args(["--image", image, "--suite", suite, "--report"])
         .arg(&report)
+        .arg("--control")
         .stderr(Stdio::inherit())
         .output()
         .map_err(|error| format!("cannot run `acceptance`: {error}"))?;

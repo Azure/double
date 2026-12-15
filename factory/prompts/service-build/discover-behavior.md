@@ -12,14 +12,14 @@ Prefer static evidence first: the contract and the client source. Then use publi
 ## 1. Read the published service contract
 
 - REST specification: for Azure services, find the operations in `Azure/azure-rest-api-specs`. Record the repository, the full 40-character commit SHA you read, the readme tag that selects the API version, every OpenAPI or TypeSpec file you used, and the repository license. For Microsoft Entra ID and Microsoft Graph, use the published protocol documentation and the Microsoft Graph metadata repository at a commit.
-- For each operation, record the operation ID, HTTP method, path, API version, whether it is a long-running operation (`x-ms-long-running-operation`), whether it is pageable (`x-ms-pageable`), and the `x-ms-examples` files. An example shows only one possible response.
+- For each operation, record the operation ID, HTTP method, path, API version, whether it is a long-running operation (`x-ms-long-running-operation`), whether it is pageable (`x-ms-pageable`), and the `x-ms-examples` files. An example shows only one possible response. Later steps match a scope operation to a discovered one by its operation ID, or else by the same method and path, so record the method and path exactly as the contract writes them. Where the protocol publishes no operation ID, as for the OAuth 2.0 and OpenID Connect endpoints, write `none: <description>` for the ID.
 - Documentation: read the Microsoft Learn pages for the operations. Record each page with its retrieval date, and keep the relevant text, because unversioned pages change.
 
 ## 2. Read the released clients' source and call shapes
 
 For each pinned client in `{input:select-scope}`:
 
-- Read the source at the commit that the release tag points to. Record the repository, commit, and license.
+- Read the source at the commit that the release tag points to. Record the repository as `owner/name` or its `https://github.com/` URL, the full commit, and the license. Later steps cite a file you read as `https://github.com/<owner>/<name>/blob/<commit>/<path>`, so list each file by its path in the repository.
 - Verify the dependency set with the package's lockfile and the registry's integrity hashes. Record the lockfile, how you verified integrity, and every resolved dependency version you analyzed.
 - Follow the selected operations into the reachable core, identity, transport, and generated-client code. List the files or modules you read in each group. Write `none: <reason>` for a group the client doesn't have.
 - Record each call shape: operation, method, path template, query parameters, headers, body, and the source file and line that builds it.

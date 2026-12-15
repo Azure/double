@@ -4,7 +4,7 @@
     "command": "cargo test --locked -p resource-groups && podman build -t resource-groups services/resource-groups",
     "result": "passed",
     "image": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1",
-    "suite": "services/resource-groups/acceptance/suite.toml"
+    "suite": "tests/acceptance/resource-groups/suite.toml"
   },
   "seed": "5a3c91e07b42d8f6",
   "generated": [

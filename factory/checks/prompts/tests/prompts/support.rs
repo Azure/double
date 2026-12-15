@@ -27,25 +27,28 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
 
-/// A step's passing fixture output.
+/// A step's passing fixture output, or a fixture input.
 pub(crate) fn fixture(step: &str) -> Value {
+    let dir = repo().join("factory/fixtures/prompts/service-build");
     let file = match step {
         "references" => "inputs/references.json".to_owned(),
         _ => format!("returned/{step}.json"),
     };
-    let path = repo()
-        .join("factory/fixtures/prompts/service-build")
-        .join(file);
-    serde_json::from_slice(&fs::read(&path).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap()
 }
 
 /// The inputs each step's validation passes, in the production workflow's order.
 pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
     match step {
         "discover-behavior" => &["select-scope"],
-        "write-and-validate-scenarios" => &["references", "discover-behavior"],
-        "build-the-fake" | "check-and-repair" => &["write-and-validate-scenarios"],
-        "run-acceptance" => &["check-and-repair", "write-and-validate-scenarios"],
+        "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
+        "build-the-fake" => &["write-and-validate-scenarios", "discover-behavior"],
+        "check-and-repair" => &["write-and-validate-scenarios"],
+        "run-acceptance" => &[
+            "check-and-repair",
+            "write-and-validate-scenarios",
+            "build-the-fake",
+        ],
         "publish-results" => &["write-and-validate-scenarios", "run-acceptance"],
         _ => &[],
     }
@@ -128,6 +131,13 @@ impl Tree {
         path
     }
 
+    /// Writes `text` as a markdown file outside the copy and returns its path.
+    pub(crate) fn write_text(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.root.join("files").join(format!("{name}.md"));
+        fs::write(&path, text).unwrap();
+        path
+    }
+
     /// `PATH` with this tree's `bin` directory, then the `prompts` binary's, first. Stand-ins
     /// in `bin` come before anything built beside `prompts`.
     pub(crate) fn path(&self) -> OsString {
@@ -149,9 +159,30 @@ impl Tree {
         checked(&out)
     }
 
-    /// Checks `output` as `step`'s output, with `inputs` replacing the step's fixture inputs.
+    /// Checks `output` as `step`'s output under the current contract, with `inputs` replacing
+    /// the step's fixture inputs, as the production workflow's validation does.
     pub(crate) fn check_with(
         &self,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+    ) -> Checked {
+        self.check_under(Some("2"), step, output, inputs)
+    }
+
+    /// Checks `output` as a contract 1 run does: without `--contract`.
+    pub(crate) fn check_pinned(
+        &self,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+    ) -> Checked {
+        self.check_under(None, step, output, inputs)
+    }
+
+    fn check_under(
+        &self,
+        contract: Option<&str>,
         step: &str,
         output: &Value,
         inputs: &[(&str, &Value)],
@@ -163,7 +194,12 @@ impl Tree {
                 .iter()
                 .find(|(given, _)| given == name)
                 .map_or_else(|| fixture(name), |(_, value)| (*value).clone());
-            paths.push((*name, self.write(&format!("input-{name}"), &value)));
+            let file = format!("input-{name}");
+            let path = match &value {
+                Value::String(text) => self.write_text(&file, text),
+                _ => self.write(&file, &value),
+            };
+            paths.push((*name, path));
         }
         let mut args = vec![
             "--workflow",
@@ -173,6 +209,9 @@ impl Tree {
             "--output",
             output.to_str().unwrap(),
         ];
+        if let Some(contract) = contract {
+            args.extend(["--contract", contract]);
+        }
         for (name, path) in &paths {
             args.extend(["--input", name, path.to_str().unwrap()]);
         }

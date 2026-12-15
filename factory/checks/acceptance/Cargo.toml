@@ -29,5 +29,10 @@ name = "acceptance"
 path = "tests/acceptance.rs"
 required-features = ["engine"]
 
+[[test]]
+name = "control_run"
+path = "tests/control_run.rs"
+required-features = ["engine"]
+
 [lints]
 workspace = true

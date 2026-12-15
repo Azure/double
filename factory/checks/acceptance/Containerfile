@@ -1,5 +1,6 @@
-# The acceptance check's tools image: the name recorder and the environment probes, built from
-# src/tools.rs. A suite names this image as `tools`. Build it from the repository root with:
+# The acceptance check's tools image: the name recorder, the environment probes, and the control
+# listener, built from src/tools.rs. A suite names this image as `tools`. Build it from the
+# repository root with:
 #
 #   podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
 #

@@ -1,0 +1,82 @@
+//! Every operation and experience the scope puts in scope has a scenario, or an `unsupported`
+//! entry that says why with sources discovery read.
+use crate::{
+    Defect, defect,
+    scope::{DISCOVERED, items, text},
+    sources::{self, normalize},
+};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+/// The scope items a build must cover: every operation, and every experience whose choice needs
+/// the service's own behavior.
+fn in_scope(scope: &Value) -> Vec<&str> {
+    let operations = items(scope, "operations")
+        .iter()
+        .map(|operation| text(operation, "name"));
+    let experiences = items(scope, "experiences")
+        .iter()
+        .filter(|entry| DISCOVERED.contains(&text(entry, "choice")))
+        .map(|entry| text(entry, "experience"));
+    operations.chain(experiences).collect()
+}
+
+/// Every name the scope gives an operation or experience, whatever its choice.
+fn named(scope: &Value) -> BTreeSet<&str> {
+    let operations = items(scope, "operations")
+        .iter()
+        .map(|operation| text(operation, "name"));
+    let experiences = items(scope, "experiences")
+        .iter()
+        .map(|entry| text(entry, "experience"));
+    operations.chain(experiences).collect()
+}
+
+/// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`
+/// entry, and each `covers` entry names something the scope has.
+pub(crate) fn check(scenarios: &Value, scope: &Value, discovery: Option<&Value>) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let known = named(scope);
+    let mut covered = BTreeSet::new();
+    for entry in items(scenarios, "scenarios") {
+        let id = text(&entry["case"], "id");
+        for item in items(entry, "covers").iter().filter_map(Value::as_str) {
+            if known.contains(item) {
+                covered.insert(item);
+            } else {
+                defects.push(defect("unknown-scope-item", format!("{id}: {item}")));
+            }
+        }
+    }
+    let read = discovery.map(sources::read);
+    let mut declared = BTreeSet::new();
+    for entry in items(scenarios, "unsupported") {
+        let item = text(entry, "item");
+        if !known.contains(item) {
+            defects.push(defect("unknown-scope-item", format!("unsupported: {item}")));
+            continue;
+        }
+        declared.insert(item);
+        if let Some(read) = &read {
+            let traced = items(entry, "sources")
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|source| read.contains(&normalize(source)));
+            if !traced {
+                defects.push(defect(
+                    "untraced-source",
+                    format!("unsupported {item}: none of its sources is a location discovery read"),
+                ));
+            }
+        }
+    }
+    for item in in_scope(scope) {
+        if !covered.contains(item) && !declared.contains(item) {
+            defects.push(defect(
+                "scope-uncovered",
+                format!("{item}: no scenario covers it and no `unsupported` entry explains why"),
+            ));
+        }
+    }
+    defects
+}

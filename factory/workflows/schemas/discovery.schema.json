@@ -32,9 +32,15 @@
             "additionalProperties": false,
             "required": ["operation_id", "method", "path", "api_version", "long_running", "pageable", "examples"],
             "properties": {
-              "operation_id": { "$ref": "common.schema.json#/$defs/text" },
+              "operation_id": {
+                "description": "The operationId the OpenAPI description gives, or `none: <why>` when the protocol publishes none. A scope operation is discovered when its name equals this ID, or when its method and path equal this entry's.",
+                "$ref": "common.schema.json#/$defs/text"
+              },
               "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
-              "path": { "$ref": "common.schema.json#/$defs/text" },
+              "path": {
+                "description": "The request path as the contract writes it, with parameters in braces. The join ignores case, parameter names, the host, the query, and a trailing slash.",
+                "$ref": "common.schema.json#/$defs/text"
+              },
               "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
               "long_running": { "type": "boolean" },
               "pageable": { "type": "boolean" },
@@ -53,7 +59,10 @@
         "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "dependencies", "reachable", "call_shapes", "unresolved"],
         "properties": {
           "client": { "$ref": "common.schema.json#/$defs/client" },
-          "repository": { "$ref": "common.schema.json#/$defs/text" },
+          "repository": {
+            "description": "The client's source repository, as a URL or owner/name. A file this entry reads at `commit` can be cited as <repository>/blob/<commit>/<path>.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
           "commit": { "$ref": "common.schema.json#/$defs/sha" },
           "license": { "$ref": "common.schema.json#/$defs/text" },
           "lockfile": { "$ref": "common.schema.json#/$defs/text" },

@@ -14,7 +14,77 @@ pub(crate) fn text<'v>(value: &'v Value, key: &str) -> &'v str {
 }
 
 /// Choices that need the service's own behavior discovered before scenarios are written.
-const DISCOVERED: [&str; 3] = ["emulate", "local-runtime", "review-surface"];
+pub(crate) const DISCOVERED: [&str; 3] = ["emulate", "local-runtime", "review-surface"];
+
+/// HTTP methods an operation can send.
+const METHODS: [&str; 6] = ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"];
+
+/// A request path reduced to what the join compares: lower case, without the scheme, host,
+/// query, or a trailing slash, and with every `{parameter}` written `{}`.
+fn route(path: &str) -> String {
+    let path = path.trim();
+    let path = match path.find("://") {
+        Some(at) => {
+            let rest = &path[at + 3..];
+            rest.find('/').map_or("/", |slash| &rest[slash..])
+        }
+        None => path,
+    };
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let mut reduced = String::new();
+    let mut inside = false;
+    for c in path.to_lowercase().chars() {
+        match c {
+            '{' => {
+                inside = true;
+                reduced.push_str("{}");
+            }
+            '}' => inside = false,
+            _ if !inside => reduced.push(c),
+            _ => {}
+        }
+    }
+    let trimmed = reduced.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// The method and route an operation names: its own `method` and `path`, or, for a scope
+/// written before operations had them, the first method word in its name and the path after it.
+fn request(operation: &Value) -> Option<(String, String)> {
+    let method = text(operation, "method");
+    let path = text(operation, "path");
+    if !method.is_empty() && !path.is_empty() {
+        return Some((method.to_uppercase(), route(path)));
+    }
+    let name = text(operation, "name");
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let at = words
+        .iter()
+        .position(|word| METHODS.contains(&word.trim_end_matches(':')))?;
+    let path = words[at + 1..]
+        .iter()
+        .find(|word| word.starts_with('/') || word.contains("://"))?;
+    let path = path.split([';', ',']).next().unwrap_or_default();
+    Some((words[at].trim_end_matches(':').to_owned(), route(path)))
+}
+
+/// A scope operation is discovered when a discovery operation has its name as operation ID, or
+/// sends the same method to the same route.
+fn discovered(operation: &Value, found: &[Value]) -> bool {
+    let name = text(operation, "name");
+    let wanted = request(operation);
+    found.iter().any(|entry| {
+        text(entry, "operation_id") == name
+            || wanted.as_ref().is_some_and(|(method, path)| {
+                text(entry, "method").eq_ignore_ascii_case(method)
+                    && route(text(entry, "path")) == *path
+            })
+    })
+}
 
 /// The scope's official route agrees with the experiences it records.
 pub(crate) fn select(scope: &Value) -> Vec<Defect> {
@@ -130,14 +200,10 @@ pub(crate) fn discover(
             ));
         }
     }
-    let operations = &discovery["contract"]["operations"];
+    let operations = items(&discovery["contract"], "operations");
     for operation in items(scope, "operations") {
-        let name = text(operation, "name");
-        if !operations
-            .as_array()
-            .is_some_and(|all| all.iter().any(|found| text(found, "operation_id") == name))
-        {
-            defects.push(defect("operation-undiscovered", name));
+        if !discovered(operation, operations) {
+            defects.push(defect("operation-undiscovered", text(operation, "name")));
         }
     }
     for experience in items(scope, "experiences") {
