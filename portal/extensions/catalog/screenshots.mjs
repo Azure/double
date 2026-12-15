@@ -45,6 +45,25 @@ async function annotate(page, selectors) {
   }, selectors);
 }
 
+// A red box around the control a numbered step in docs/portal.md names.
+async function box(page, selector) {
+  await page.evaluate((query) => {
+    const target = document.querySelector(query);
+    if (!target) throw new Error(`No element matches ${query}`);
+    const at = target.getBoundingClientRect();
+    const frame = document.createElement("div");
+    frame.setAttribute("popover", "manual");
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = [
+      "position:fixed", "inset:auto", "margin:0", "padding:0", "background:transparent", "pointer-events:none",
+      `left:${at.left - 4}px`, `top:${at.top - 4}px`, `width:${at.width + 8}px`, `height:${at.height + 8}px`,
+      "border:3px solid #d13438", "border-radius:6px", "box-sizing:border-box",
+    ].join(";");
+    document.body.append(frame);
+    frame.showPopover();
+  }, selector);
+}
+
 // The real catalog, from the records this repository generates: Microsoft Graph, which has a
 // record, and the sign-in authority, which has none yet.
 const open = async (scheme) => {
@@ -68,8 +87,7 @@ cleanups.push(() => rm(workRoot, { recursive: true, force: true }));
 const fixtures = new URL("../tests/fixtures/", import.meta.url);
 await mkdir(join(workRoot, "docs/providers/key-vault"), { recursive: true });
 await copyFile(new URL("key-vault-page.md", fixtures), join(workRoot, "docs/providers/key-vault/README.md"));
-await writeFile(join(workRoot, "own.json"), JSON.stringify({ services: [{ id: "key-vault", title: "Azure Key Vault", doc: "docs/providers/key-vault/README.md" }] }));
-await generate({ root: workRoot, services: join(workRoot, "own.json"), surfaces: join(workRoot, "none.json"), out: join(workRoot, "out") });
+await generate({ root: workRoot, surfaces: join(workRoot, "none.json"), out: join(workRoot, "out") });
 const keyVaultBundle = JSON.parse(await readFile(join(workRoot, "out/all.json"), "utf8"));
 const openKeyVault = async (scheme) => {
   const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), scheme, reducedMotion: "reduce", width: 1280, height: 900,
@@ -81,10 +99,26 @@ const openKeyVault = async (scheme) => {
 };
 
 try {
+  // The steps in docs/portal.md: the header action, then the version drop-down, each in a red box.
+  for (const scheme of ["light", "dark"]) {
+    const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), scheme, reducedMotion: "reduce", width: 1280, height: 720 });
+    await page.locator("[data-extension-slot='catalog/catalog'] fluent-button").waitFor();
+    await page.waitForTimeout(500);
+    await box(page, "[data-extension-slot='catalog/catalog'] fluent-button");
+    await page.screenshot({ path: `${out}portal-catalog-step-open-${scheme}-1280.png` });
+    console.log(`wrote docs/images/portal-catalog-step-open-${scheme}-1280.png`);
+    const opened = await open(scheme);
+    await opened.locator(".cat-version").click();
+    await opened.locator("fluent-option").first().waitFor({ state: "visible" });
+    await box(opened, ".cat-version");
+    await opened.waitForTimeout(500);
+    await opened.screenshot({ path: `${out}portal-catalog-step-version-${scheme}-1280.png` });
+    console.log(`wrote docs/images/portal-catalog-step-version-${scheme}-1280.png`);
+  }
   // The version 2 view, from the hand-written fixture the tests read: the three columns, and the
   // details an icon links to.
   const v2 = JSON.parse(await readFile(new URL("../tests/fixtures/provider-record-v2.json", import.meta.url), "utf8"));
-  const v2Bundle = { schema: 1, index: { schema: 1, services: [{ id: "example-secrets", title: "Example Secrets (illustrative)", file: "example-secrets.json" }] }, records: { "example-secrets": v2 } };
+  const v2Bundle = { schema: 1, services: [{ id: "example-secrets", title: "Example Secrets (illustrative)" }], records: { "example-secrets": v2 } };
   for (const scheme of ["light", "dark"]) {
     const { page } = await openPortal(browser, scope, { descriptor: installed(DESCRIPTOR), scheme, reducedMotion: "reduce", width: 1280, height: 900,
       routes: { "GET /extensions/catalog/data/all.json": () => [200, v2Bundle] } });
@@ -98,13 +132,13 @@ try {
   }
   for (const scheme of ["light", "dark"]) {
     const vault = await openKeyVault(scheme);
-    await shoot(vault, `portal-catalog-key-vault-${scheme}-1280`, ["[data-extension-slot='catalog/catalog'] fluent-button", ".cat-version", ".cat-count", ".cat-acceptance", ".cat-service section[data-surface] h4"]);
+    await shoot(vault, `portal-catalog-key-vault-${scheme}-1280`, [".cat-version", ".cat-count", ".cat-acceptance", ".cat-service section[data-surface] h4"]);
   }
   for (const scheme of ["light", "dark"]) {
     const graph = await open(scheme);
     await graph.locator("fluent-tab", { hasText: "Microsoft Graph" }).click();
     await graph.locator(".cat-service[data-title='Microsoft Graph'] tr[data-id]").first().waitFor();
-    await shoot(graph, `portal-catalog-graph-${scheme}-1280`, ["[data-extension-slot='catalog/catalog'] fluent-button", ".cat-note", ".cat-version", "fluent-tablist", ".cat-count", ".cat-acceptance", ".cat-classified", ".cat-service section[data-surface] h4"]);
+    await shoot(graph, `portal-catalog-graph-${scheme}-1280`, [".cat-note", ".cat-version", "fluent-tablist", ".cat-count", ".cat-acceptance", ".cat-classified", ".cat-service section[data-surface] h4"]);
     const none = await open(scheme);
     await none.locator("fluent-tab", { hasText: "Entra" }).click();
     await none.locator(".cat-norecord").waitFor();
