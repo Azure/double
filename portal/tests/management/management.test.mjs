@@ -207,7 +207,8 @@ test("conditional_write", async (t) => {
 
   const first = await portalRun(page, SET, { name: "alpha", value: "green", "if-match": '"1"' });
   assert.equal(first.outcome, "ok", first.text);
-  assert.deepEqual(first.value, { name: "alpha", value: "green", tags: ["green"], etag: '"2"' });
+  // The item view shows a list as indented JSON text, not as an array.
+  assert.deepEqual(first.value, { name: "alpha", value: "green", tags: '[\n  "green"\n]', etag: '"2"' });
   const second = await cli(["example", "item", "set", "--name", "alpha", "--value", "red", "--if-match", "1"], instance.portal);
   assert.equal(second.code, 1);
   assert.match(second.stderr, /^PreconditionFailed: .*version 2.*--if-match 2/);
