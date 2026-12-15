@@ -232,8 +232,10 @@ npm run check:extensions-dist
 npm run test:extensions
 ```
 
-`npm run check:extensions-dist` builds the host in memory from its sources and compares the result byte for byte with `extensions/dist`. It lists each file that differs, that is missing, or that a build doesn't make, and it exits with 1 when it finds any. Run it after a change to a file in `portal/extensions` to find out whether `dist` is current. `npm run build` rewrites `dist`.
+`npm run check:extensions-dist` builds the host and every module in memory from their sources and compares the result byte for byte with `extensions/dist` and `extensions/modules`. It lists each file that differs, that is missing, or that a build doesn't make, and it exits with 1 when it finds any. Run it after a change to a file in `portal/extensions` to find out whether the committed build is current. `npm run build` rewrites both folders.
 
-The crate's own test compares the files the executable embeds with `portal/extensions/dist`, so the embedded files are the committed build. The `check:extensions-dist` command checks that the committed build is the build of the sources.
+A module is a folder with a `module.json` manifest that names its entry scripts, its extra assets and an optional generate step. The build finds each manifest and writes the module to `extensions/modules/<folder>/`. `extensions/dist` holds only `host.js` and `host.css`, the files the crate embeds.
+
+The crate's own test compares the files the executable embeds with `portal/extensions/dist`, so the embedded files are the committed build, and it fails when `dist` holds a folder. The `check:extensions-dist` command checks that the committed build is the build of the sources.
 
 Run `node extensions/screenshots.mjs` from `portal` to retake the screenshots on this page. The script draws the numbered callouts onto the real page before it captures it, and its data is fictional.
