@@ -77,7 +77,7 @@ export function catalogRoutes(files = {}) {
       const value = table[service.file];
       records[service.id] = typeof value === "function" ? "unreadable" : value;
     }
-    return [200, { schema: 1, index, records }];
+    return [200, { schema: 1, services: (index.services ?? []).map(({ id, title }) => ({ id, title })), records }];
   };
   return {
     "GET /extensions/catalog/data/*": (request, url) => {

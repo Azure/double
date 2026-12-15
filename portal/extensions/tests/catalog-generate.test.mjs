@@ -100,11 +100,8 @@ describe("generating the files", () => {
     await writeFile(join(root, "docs/services/fictional.md"), DOC);
     await writeFile(join(root, "docs/services/bare.md"), "# Bare\n");
     await writeFile(join(root, "tests/acceptance/fictional/suite.toml"), SUITE);
-    await writeFile(join(root, "services.json"), JSON.stringify({ services: [
-      { id: "fictional", title: "Fictional", doc: "docs/services/fictional.md", suite: "tests/acceptance/fictional/suite.toml" },
-      { id: "bare", title: "Bare", doc: "docs/services/bare.md" },
-      { id: "absent", title: "Absent" },
-    ] }));
+    await mkdir(join(root, "docs/providers/absent"), { recursive: true });
+    await writeFile(join(root, "docs/providers/absent/README.md"), "# Absent\n");
     await writeFile(join(root, "surfaces.json"), JSON.stringify({ fictional: RULES }));
     return root;
   }
@@ -112,15 +109,15 @@ describe("generating the files", () => {
   test("a service with a matrix gets a record file that the portal accepts, and the others are listed without a file", async (t) => {
     const root = await repo(t);
     const out = join(root, "out");
-    const report = await generate({ root, services: join(root, "services.json"), surfaces: join(root, "surfaces.json"), out });
-    assert.deepEqual((await readdir(out)).sort(), ["all.json", "fictional.json", "index.json"]);
-    const index = JSON.parse(await readFile(join(out, "index.json"), "utf8"));
-    assert.deepEqual(index.services, [
-      { id: "fictional", title: "Fictional", file: "fictional.json" },
-      { id: "bare", title: "Bare", file: null },
-      { id: "absent", title: "Absent", file: null },
+    const report = await generate({ root, surfaces: join(root, "surfaces.json"), out });
+    assert.deepEqual((await readdir(out)).sort(), ["all.json"]);
+    const bundle = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
+    assert.deepEqual(bundle.services, [
+      { id: "absent", title: "Absent" },
+      { id: "bare", title: "Bare" },
+      { id: "fictional", title: "Fictional" },
     ]);
-    const { catalog, skipped } = validateCatalog(JSON.parse(await readFile(join(out, "fictional.json"), "utf8")));
+    const { catalog, skipped } = validateCatalog(bundle.records.fictional);
     assert.deepEqual(skipped, []);
     assert.equal(report.services.fictional, catalog.entries.length);
   });
@@ -128,8 +125,8 @@ describe("generating the files", () => {
   test("acceptance counts come from the suite and the matrix, apart from the coverage states", async (t) => {
     const root = await repo(t);
     const out = join(root, "out");
-    await generate({ root, services: join(root, "services.json"), surfaces: join(root, "surfaces.json"), out });
-    const catalog = JSON.parse(await readFile(join(out, "fictional.json"), "utf8"));
+    await generate({ root, surfaces: join(root, "surfaces.json"), out });
+    const catalog = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.fictional;
     assert.deepEqual(catalog.acceptance, { requiredScenarios: 3, passedRecorded: 1, clients: ["Fictional.Sdk 2.0.0"] });
     assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 3);
   });
@@ -137,7 +134,7 @@ describe("generating the files", () => {
   test("the generated files carry no absolute path or user name", async (t) => {
     const root = await repo(t);
     const out = join(root, "out");
-    await generate({ root, services: join(root, "services.json"), surfaces: join(root, "surfaces.json"), out });
+    await generate({ root, surfaces: join(root, "surfaces.json"), out });
     for (const name of await readdir(out)) {
       const text = await readFile(join(out, name), "utf8");
       assert.doesNotMatch(text, /[A-Za-z]:\\|\/Users\/|\/home\//);
@@ -151,7 +148,7 @@ describe("this repository's services", () => {
     const out = await mkdtemp(join(tmpdir(), "catalog-real-"));
     t.after(() => rm(out, { recursive: true, force: true }));
     await generate({ root: repoRoot, out });
-    const { catalog, skipped } = validateCatalog(JSON.parse(await readFile(join(out, "graph.json"), "utf8")));
+    const { catalog, skipped } = validateCatalog(JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.graph);
     assert.deepEqual(skipped, []);
     assert.ok(catalog.entries.some((entry) => entry.state === "emulated"));
     assert.ok(catalog.entries.some((entry) => entry.state === "discovered"));

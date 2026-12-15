@@ -1,14 +1,15 @@
 // Generates the service catalog's data files at build time.
 //
-// The catalog never holds a hand-typed list of what a service does. Each service's generated
+// The catalog never holds a hand-typed list of services or of what a service does. The services
+// are the ones the repository publishes (see discoverServices). Each service's generated
 // documentation page carries an operations table and a coverage matrix between markers, and its
 // acceptance suite names the required scenarios and the released client versions. This script
-// reads those, writes one `<service>.json` per service that has a matrix, and writes `index.json`
-// listing every registered service, with `file: null` for a service that has no record yet.
+// reads those and writes one file, `all.json`: the services list, and a record for each service
+// that has a matrix. A service with no record is listed and has no entry under `records`.
 //
 // Run from the portal folder (`npm run build` does): node extensions/catalog/generate.mjs
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -245,20 +246,76 @@ async function readIfPresent(path) {
   }
 }
 
+async function namesIn(folder, { directories = false } = {}) {
+  try {
+    const entries = await readdir(folder, { withFileTypes: true });
+    return entries.filter((entry) => (directories ? entry.isDirectory() : entry.isFile())).map((entry) => entry.name).sort();
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+const sameName = (a, b) => a.replaceAll("-", "").toLowerCase() === b.replaceAll("-", "").toLowerCase();
+const titleOf = (markdown, id) => markdown?.match(/^#\s+(.+?)\s*$/m)?.[1] ?? `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", " ")}`;
+
 /**
- * Writes the catalog files into `out`. `root` is the repository root the services' paths are
- * relative to. Returns `{ services }`, the number of records written per service.
+ * Finds the services the repository publishes, so a new provider appears with no edit to the
+ * catalog. A service is one of these, found by name:
+ *   - a folder under tests/acceptance that holds a suite.toml
+ *   - a folder under docs/providers (its page is README.md, its coverage data coverage.json)
+ *   - a page under docs/services
+ *   - a provider crate, crates/azure-double-<name>, that has a page docs/<name>.md; the two names
+ *     match when hyphens and case are ignored, so the crate keyvault finds docs/key-vault.md
+ * The service's page is the first of docs/providers/<id>/README.md, docs/services/<id>.md,
+ * docs/<id>.md, then the one page docs/<id>-*.md. Returns `{ id, short, doc, suite }` for each.
  */
-export async function generate({ root = REPO, services = join(here, "services.json"), surfaces = join(here, "surfaces.json"), out }) {
-  const own = JSON.parse(await readFile(services, "utf8")).services;
+export async function discoverServices(root) {
+  const found = new Map();
+  const add = (name) => {
+    const key = name.replaceAll("-", "").toLowerCase();
+    if (!found.has(key)) found.set(key, { id: name, short: name });
+    return found.get(key);
+  };
+  for (const name of await namesIn(join(root, "tests/acceptance"), { directories: true })) {
+    if ((await readIfPresent(join(root, `tests/acceptance/${name}/suite.toml`))) !== null) add(name).suite = `tests/acceptance/${name}/suite.toml`;
+  }
+  for (const name of await namesIn(join(root, "docs/providers"), { directories: true })) add(name);
+  for (const name of await namesIn(join(root, "docs/services"))) if (name.endsWith(".md")) add(name.slice(0, -3));
+  const pages = (await namesIn(join(root, "docs"))).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
+  for (const crate of await namesIn(join(root, "crates"), { directories: true })) {
+    const page = pages.find((name) => crate.startsWith("azure-double-") && sameName(name, crate.slice("azure-double-".length)));
+    if (page) add(page);
+  }
+  for (const service of found.values()) {
+    const candidates = [
+      `docs/providers/${service.id}/README.md`,
+      `docs/services/${service.id}.md`,
+      `docs/${service.id}.md`,
+      ...pages.filter((name) => name.startsWith(`${service.id}-`)).slice(0, 1).map((name) => `docs/${name}.md`),
+    ];
+    for (const candidate of candidates) {
+      if ((await readIfPresent(join(root, candidate))) !== null) { service.doc = candidate; break; }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * Writes the catalog's data file into `out`: `all.json`, which holds the services list and every
+ * record the page reads. `root` is the repository root. Returns `{ services, problems }`: the
+ * number of records written per service, and what the generator could not read.
+ */
+export async function generate({ root = REPO, surfaces = join(here, "surfaces.json"), out }) {
   const rules = JSON.parse((await readIfPresent(surfaces)) ?? "{}");
-  // The factory's registry is the first source of which services exist; the catalog's own list is
-  // the fallback, and supplies a page and suite for a registered service that has no coverage data.
+  // The factory's registry, when the repository has one, supplies each service's display name.
   const registryText = await readIfPresent(join(root, "docs/services/services.yaml"));
   const registered = registryText ? parseRegistry(registryText) : [];
-  const registry = registered.length > 0
-    ? registered.map((item) => ({ ...own.find((entry) => (entry.short ?? entry.id) === item.short), id: item.short, short: item.short, title: item.name }))
-    : own;
+  const discovered = await discoverServices(root);
+  const registry = [
+    ...registered.map((item) => ({ ...discovered.find((entry) => entry.id === item.short), id: item.short, short: item.short, title: item.name })),
+    ...discovered.filter((entry) => !registered.some((item) => item.short === entry.id)),
+  ];
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const index = [];
@@ -266,6 +323,8 @@ export async function generate({ root = REPO, services = join(here, "services.js
   const report = { services: {}, problems: [] };
   for (const service of registry) {
     const short = service.short ?? service.id;
+    const markdown = service.doc ? await readIfPresent(join(root, service.doc)) : null;
+    service.title ??= titleOf(markdown, service.id);
     let record = null;
     const coverageText = await readIfPresent(join(root, `docs/providers/${short}/coverage.json`));
     if (coverageText !== null) {
@@ -294,11 +353,10 @@ export async function generate({ root = REPO, services = join(here, "services.js
         entries,
       };
     } else {
-      const markdown = service.doc ? await readIfPresent(join(root, service.doc)) : null;
       const parsed = markdown ? parseDocument(markdown, rules[service.id]) : { entries: [], apiVersion: null, problems: [] };
       for (const problem of parsed.problems) report.problems.push(`${short}: ${problem}`);
       if (parsed.entries.length === 0) {
-        index.push({ id: service.id, title: service.title, file: null });
+        index.push({ id: service.id, title: service.title });
         continue;
       }
       const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
@@ -319,21 +377,18 @@ export async function generate({ root = REPO, services = join(here, "services.js
         entries,
       };
     }
-    const entries = catalog.entries;
-    await writeFile(join(out, `${service.id}.json`), `${JSON.stringify(catalog, null, 2)}\n`);
     records[service.id] = catalog;
-    index.push({ id: service.id, title: service.title, file: `${service.id}.json` });
-    report.services[service.id] = entries.length;
+    index.push({ id: service.id, title: service.title });
+    report.services[service.id] = catalog.entries.length;
   }
-  await writeFile(join(out, "index.json"), `${JSON.stringify({ schema: 1, services: index }, null, 2)}\n`);
-  // One file holds everything the page reads, so a host declares a fixed list of files whatever
-  // services exist. The per-service files stay for people and tools that read one service.
-  await writeFile(join(out, "all.json"), `${JSON.stringify({ schema: 1, index: { schema: 1, services: index }, records }, null, 2)}\n`);
+  // One file holds everything the page reads, so a provider declares one fixed file whatever
+  // services exist. A service listed with no record has no entry under `records`.
+  await writeFile(join(out, "all.json"), `${JSON.stringify({ schema: 1, services: index, records }, null, 2)}\n`);
   return report;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const out = join(here, "../dist/catalog/data");
+  const out = join(here, "../modules/catalog/data");
   const report = await generate({ out });
   console.log(`catalog: ${Object.entries(report.services).map(([id, count]) => `${id} ${count}`).join(", ") || "no records"}`);
   for (const problem of report.problems) console.warn(`catalog: ${problem}`);
