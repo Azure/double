@@ -14,6 +14,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | [Portal](portal.md) | The local portal's pages, navigation, keyboard use, and appearance |
 | [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal sources, the state engine, and the lint policy |
 | [State store design](design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
+| [Ambient sources](ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
 
 ## The factory

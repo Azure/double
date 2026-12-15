@@ -27,6 +27,7 @@ These changes are waiting for the next release.
 - `cargo xtask run` records containers, networks, volumes, and images before creating them, and removes only the labeled resources it recorded. Its networks are internal, and it publishes a container port only on a loopback address. ([#25](https://github.com/Azure/double/pull/25) by [@nihaue](https://github.com/nihaue))
 - CI runs `cargo xtask ci`, the standard CI suite, on every pull request and on pushes to `main`, in a Podman container with external networking disabled. The same command runs the suite locally and names each step that fails. The [real-engine lane](docs/hermetic-runs.md#check-cleanup-scope-with-podman) runs separately. ([#26](https://github.com/Azure/double/pull/26) by [@nihaue](https://github.com/nihaue))
 - Dependabot checks weekly for new versions of the CI workflow's actions and of the crates the workspace depends on, and proposes a version update only after that version has been public for 7 days. ([#28](https://github.com/Azure/double/pull/28) by [@nihaue](https://github.com/nihaue))
+- The `azure-double-ambient` crate supplies test-controlled sources for an environment's time, location, Azure region, and caller network address, and identifiers that a recorded seed reproduces. ([#27](https://github.com/Azure/double/pull/27) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
