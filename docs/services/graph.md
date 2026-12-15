@@ -147,6 +147,7 @@ A test seeds users, groups, and memberships with one tenant document through the
    servicePrincipals       0
    appRoleAssignments      0
    oauth2PermissionGrants  0
+   subscriptions           0
    etag                    "1"
 
    changes:
