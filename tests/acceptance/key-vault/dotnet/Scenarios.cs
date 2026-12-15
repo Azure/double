@@ -25,12 +25,10 @@ static partial class Tests
         new ClientSecretCredentialOptions
         {
           AuthorityHost = new Uri(issuer.Origin),
-          DisableInstanceDiscovery = true,
           Transport = new HttpClientTransport(http)
         });
     var options = new SecretClientOptions
     {
-      DisableChallengeResourceVerification = true,
       Transport = new HttpClientTransport(http)
     };
     options.Retry.MaxRetries = 3;
@@ -108,7 +106,7 @@ static partial class Tests
       var result = new List<string>();
       await foreach (var page in items.AsPages())
       {
-        MetadataPage(page.GetRawResponse(), page.Values.Count);
+        MetadataPage(page.GetRawResponse(), page.Values.Count, version);
         result.AddRange(page.Values.Select(item => version ? item.Version : item.Name));
       }
       return result;
@@ -128,18 +126,24 @@ static partial class Tests
         Enumerable.Range(0, 30).Select(index => $"deleted-{index}")), "All deleted names appear once.");
   }
 
-  static void MetadataPage(Response response, int count)
+  static void MetadataPage(Response response, int count, bool versioned = false)
   {
     Check(response.Status == 200 && count <= 25, "Default metadata pages contain at most 25 items.");
     var document = JsonNode.Parse(response.Content.ToString())!;
     Check(document["value"]!.AsArray().All(item => !item!.AsObject().ContainsKey("value")),
         "List bodies contain metadata only.");
+    foreach (var item in document["value"]!.AsArray())
+    {
+      var id = new Uri(item!["id"]!.GetValue<string>());
+      Check(IsLocal(id) && id.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Length
+          == (versioned ? 3 : 2), "Metadata IDs carry a version only in a version list.");
+    }
     if (document["nextLink"]?.GetValue<string>() is { Length: > 0 } next)
-      Check(new Uri(next).IsLoopback, "Continuation origins stay local.");
+      Check(IsLocal(new Uri(next)), "Continuation origins stay local.");
     Check(!Requests.Last().Query.Contains("maxresults"), "The .NET client sends no maxresults.");
   }
 
-  static async Task test_dotnet_https_bearer_challenge(SecretClient client, Authority issuer)
+  static async Task test_dotnet_https_bearer_challenge(SecretClient client, Product server, Authority issuer)
   {
     Responses.Clear();
     var set = await client.SetSecretAsync(new KeyVaultSecret("sample-secret", "synthetic-challenge")
@@ -147,28 +151,44 @@ static partial class Tests
     var writes = Responses.Where(response => response.Method == "PUT" && response.Uri.AbsolutePath.StartsWith("/secrets/")).ToList();
     Check(writes.Count >= 2 && writes[0].Status == 401 && !writes[0].Authenticated,
         "The cold request receives an unauthenticated 401.");
-    BearerChallenge(writes[0].Challenge, issuer);
+    BearerChallenge(writes[0].Challenge, server, issuer);
     Check(writes[^1].Status == 200 && writes[^1].Authenticated && set.GetRawResponse().Status == 200,
         "The authenticated resend returns 200.");
     var read = await client.GetSecretAsync("sample-secret");
     Check(read.GetRawResponse().Status == 200 && read.Value.Value == "synthetic-challenge"
         && read.Value.Properties.ContentType == "text/plain" && read.Value.Properties.Tags["purpose"] == "challenge",
         "The authenticated resend preserves the JSON body.");
-    Check(issuer.Statistics()["scopes"]!.AsArray().Any(scope => scope!.GetValue<string>() == "https://vault.azure.net/.default"),
+    var audience = VaultAudience(server);
+    Check(issuer.Statistics()["scopes"]!.AsArray().Any(scope => scope!.GetValue<string>() == $"{audience}/.default"),
         "The credential requests the challenged resource scope.");
     Check(issuer.Statistics()["requests"]![$"/{Authority.Tenant}/oauth2/v2.0/token"]!.GetValue<int>() > 0,
         "The credential authenticates in the challenged tenant.");
   }
 
-  static void BearerChallenge(string? challenge, Authority issuer)
+  static async Task test_dotnet_default_challenge_verification_needs_a_subdomain_host(
+      Product server, ClientSecretCredential credential, HttpClient http)
+  {
+    var client = new SecretClient(new Uri(server.Vault), credential,
+        new SecretClientOptions { Transport = new HttpClientTransport(http) });
+    Check((await client.SetSecretAsync("sample-secret", "synthetic-default-verification"))
+        .GetRawResponse().Status == 200, "The localhost subdomain passes default challenge verification.");
+  }
+
+  static string VaultAudience(Product server)
+  {
+    var uri = new Uri(server.Vault);
+    return $"{uri.Scheme}://azure-double.localhost:{uri.Port}";
+  }
+
+  static void BearerChallenge(string? challenge, Product server, Authority issuer)
   {
     Check(challenge is not null && challenge.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase),
         "The response has a Bearer challenge.");
     var fields = challenge![7..].Split(',').Select(field => field.Trim().Split('=', 2))
         .ToDictionary(field => field[0], field => field[1].Trim('"'), StringComparer.OrdinalIgnoreCase);
-    Check(fields["resource"] == "https://vault.azure.net"
+    Check(fields["resource"] == VaultAudience(server)
         && fields["authorization"] == $"{issuer.MetadataOrigin}{Authority.Tenant}",
-        "The challenge supplies the configured tenant and Key Vault resource.");
+        "The challenge supplies the configured tenant and the vault's own host as the resource.");
   }
 
   static async Task<HashSet<string>> VersionSet(SecretClient client, string name)
@@ -193,7 +213,7 @@ static partial class Tests
     var rejected = Responses.Where(response => response.Uri.AbsolutePath.StartsWith("/secrets/")
         && response.Status == 401).ToList();
     Check(rejected.Count >= 2 && rejected.Any(response => response.Authenticated), "Both missing and rejected bearers receive 401.");
-    foreach (var response in rejected) BearerChallenge(response.Challenge, issuer);
+    foreach (var response in rejected) BearerChallenge(response.Challenge, server, issuer);
     Check(ErrorResponses.Count >= 2 && ErrorResponses.All(response => response.Status == 401 && response.Envelope),
         "Rejected tokens return the documented JSON error envelope.");
     var read = (await observer.GetSecretAsync(before.Name)).Value;
@@ -227,11 +247,16 @@ static partial class Tests
     foreach (var versionOne in new[] { true, false })
     {
       issuer.VersionOne = versionOne;
-      foreach (var audience in new[] { "https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093" })
+      foreach (var audience in new[] { VaultAudience(server), "cfa8b339-82a2-471a-a3c9-0fc0be7a4093" })
       {
-        issuer.Audience = audience;
-        var read = await FreshClient(server, http, issuer).GetSecretAsync("sample-secret");
-        Check(read.GetRawResponse().Status == 200 && read.Value.Value == "synthetic-audience", "Both Key Vault audiences permit GET.");
+        var token = issuer.Mint(new JsonObject { ["aud"] = audience });
+        var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{server.Vault}secrets/sample-secret?api-version=2026-04-01");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var response = await http.SendAsync(request);
+        var read = JsonNode.Parse(await response.Content.ReadAsStringAsync());
+        Check(response.StatusCode == System.Net.HttpStatusCode.OK && read!["value"]!.GetValue<string>() == "synthetic-audience",
+            "Both the vault's own audience and the Key Vault audience alias permit GET.");
       }
       issuer.Variant = "audience";
       await RejectedToken(observer, server, http, issuer, false);
@@ -244,7 +269,6 @@ static partial class Tests
     await server.ChangeConfiguration(http, document => document["purgeProtection"] = true);
     var original = (await client.SetSecretAsync("protected-secret", "synthetic-protected")).Value;
     await (await client.StartDeleteSecretAsync(original.Name)).WaitForCompletionAsync();
-    await server.ChangeConfiguration(http, document => document["time"] = Authority.Time + 86400);
     try
     {
       await client.PurgeDeletedSecretAsync(original.Name);

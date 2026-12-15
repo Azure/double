@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net.Security;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -8,14 +10,16 @@ using Azure.Core.Pipeline;
 using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
 
-if (args.Length == 1 && args[0] == "issuer")
+if (args.Length is 1 or 2 && args[0] is "issuer" or "issuer-oidc")
 {
-  using var issuer = new Authority();
+  using var issuer = new Authority { LocalOidc = args[0] == "issuer-oidc" };
   Console.WriteLine(new JsonObject
   {
     ["origin"] = issuer.Origin,
+    ["credentialAuthority"] = issuer.CredentialAuthority,
     ["metadata"] = issuer.MetadataOrigin,
-    ["root"] = issuer.Root
+    ["root"] = issuer.Root,
+    ["hostCertificate"] = args.Length == 2 ? issuer.ExportHostCertificate(args[1]) : null
   }.ToJsonString());
   await Task.Delay(Timeout.Infinite);
   return;
@@ -50,6 +54,21 @@ static partial class Tests
       policy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(root));
     return new HttpClient(new TraceHandler(new SocketsHttpHandler
     {
+      UseProxy = false,
+      ConnectCallback = async (context, cancellationToken) =>
+      {
+        var host = context.DnsEndPoint.Host;
+        if (host != "localhost" && !host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            && !(IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address)))
+          throw new InvalidOperationException("Acceptance transport accepts only loopback URLs.");
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+          await socket.ConnectAsync(IPAddress.Loopback, context.DnsEndPoint.Port, cancellationToken);
+          return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch { socket.Dispose(); throw; }
+      },
       SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = policy }
     }))
     { Timeout = TimeSpan.FromSeconds(20) };
@@ -58,18 +77,16 @@ static partial class Tests
   internal static async Task Run(string test)
   {
     using var issuer = new Authority();
-    using var server = new Product();
+    using var server = new Product(issuer);
     using var http = Trust(server.Root, issuer.Root);
     await server.Configure(http, issuer);
     var credential = new ClientSecretCredential(Authority.Tenant, Authority.Application,
         Guid.NewGuid().ToString(), new ClientSecretCredentialOptions
         {
           AuthorityHost = new Uri(issuer.Origin),
-          DisableInstanceDiscovery = true,
           Transport = new HttpClientTransport(http)
         });
     var options = new SecretClientOptions();
-    options.DisableChallengeResourceVerification = true;
     options.Transport = new HttpClientTransport(http);
     options.Retry.MaxRetries = 3;
     var client = new SecretClient(new Uri(server.Vault), credential, options);
@@ -82,7 +99,6 @@ static partial class Tests
         await Reset(client);
         var versionOptions = new SecretClientOptions(version)
         {
-          DisableChallengeResourceVerification = true,
           Transport = new HttpClientTransport(http)
         };
         var versionClient = new SecretClient(new Uri(server.Vault), credential, versionOptions);
@@ -102,7 +118,9 @@ static partial class Tests
       case "test_dotnet_get_outside_secret_validity_window":
         await test_dotnet_get_outside_secret_validity_window(client); break;
       case "test_dotnet_https_bearer_challenge":
-        await test_dotnet_https_bearer_challenge(client, issuer); break;
+        await test_dotnet_https_bearer_challenge(client, server, issuer); break;
+      case "test_dotnet_default_challenge_verification_needs_a_subdomain_host":
+        await test_dotnet_default_challenge_verification_needs_a_subdomain_host(server, credential, http); break;
       case "test_dotnet_missing_secret_client_error":
         await test_dotnet_missing_secret_client_error(client); break;
       case "test_dotnet_purge_protection_preserves_recovery":
@@ -155,17 +173,21 @@ static partial class Tests
     {
       var attributes = JsonNode.Parse(response.GetRawResponse().Content.ToString())!["attributes"];
       Check(attributes?["created"] is JsonValue created && created.TryGetValue<long>(out var creationTime)
-          && creationTime == Authority.Time
+          && creationTime >= Authority.Time && creationTime <= Authority.Time + 60
           && attributes?["updated"] is JsonValue updated && updated.TryGetValue<long>(out var updateTime)
-          && updateTime == Authority.Time
-          && response.Value.Id.IsLoopback
+          && updateTime >= Authority.Time && updateTime <= Authority.Time + 60
+          && IsLocal(response.Value.Id)
           && response.Value.Id.GetLeftPart(UriPartial.Authority) == client.VaultUri.GetLeftPart(UriPartial.Authority)
           && response.Value.Properties.Name == "sample-secret",
-          "Generated identities stay local and dates use controlled service time.");
+          "Generated identities stay local and dates use the shared service clock.");
     }
+
     Check(first.Properties.Version != second.Properties.Version, "Sets create distinct versions.");
     return (first, second);
   }
+
+  internal static bool IsLocal(Uri uri) =>
+      uri.IsLoopback || uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
   static async Task test_secret_version_lifecycle_stable(SecretClient client)
   {
@@ -228,7 +250,7 @@ static partial class Tests
     Check(deleted.GetRawResponse().Status == 200, "Delete returns 200.");
     await deleted.WaitForCompletionAsync(new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     var representation = (await client.GetDeletedSecretAsync("sample-secret")).Value;
-    Check(representation.RecoveryId is not null && representation.RecoveryId.IsLoopback
+    Check(representation.RecoveryId is not null && IsLocal(representation.RecoveryId)
         && representation.DeletedOn.HasValue && representation.ScheduledPurgeDate > representation.DeletedOn,
         "Deletion returns local recovery metadata and ordered dates.");
     foreach (var original in new[] { first, second })
@@ -321,7 +343,7 @@ static partial class Tests
     var read = await client.GetSecretAsync("sample-secret");
     Check(read.GetRawResponse().Status == 200 && read.Value.Value == "synthetic-local",
         "The local HTTPS read returns 200 with the configured value.");
-    Check(Requests.All(uri => uri.IsLoopback), "All client requests stay on local origins.");
+    Check(Requests.All(IsLocal), "All client requests stay on local origins.");
     using var untrusted = new HttpClient();
     try { await untrusted.GetAsync(server.Vault); throw new InvalidOperationException("Untrusted TLS succeeded."); }
     catch (HttpRequestException) { }
@@ -334,7 +356,6 @@ static partial class Tests
     Check(probe.RequestMessage!.RequestUri!.Scheme == "http", "The negative subcase has a responding plain HTTP listener.");
     var httpOptions = new SecretClientOptions
     {
-      DisableChallengeResourceVerification = true,
       Transport = new HttpClientTransport(http)
     };
     var httpClient = new SecretClient(
@@ -365,11 +386,12 @@ sealed class Product : IDisposable
   internal string GrantPrincipal { get; set; } = Authority.Principal;
   internal string Binary => Environment.GetEnvironmentVariable("AZURE_DOUBLE_BIN") ?? "azure-double";
 
-  internal Product()
+  internal Product(Authority authority)
   {
     var start = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var arg in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
-            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://localhost:0",
+            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
+            "--host-certificate", authority.ExportHostCertificate(state),
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;
     start.Environment.Remove("AZURE_DOUBLE_AUTHORITY_ROOT");
@@ -436,7 +458,6 @@ sealed class Product : IDisposable
       ["tenant"] = Authority.Tenant,
       ["authority"] = authority.MetadataOrigin,
       ["authorityCertificate"] = authority.Root,
-      ["time"] = Authority.Time,
       ["grants"] = new JsonObject
       {
         [Authority.Principal] =

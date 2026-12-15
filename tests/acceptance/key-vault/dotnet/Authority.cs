@@ -34,6 +34,11 @@ sealed class Authority : IDisposable
   internal string Root { get; }
   internal bool VersionOne { get; set; }
   internal bool HttpsMetadata { get; set; }
+  internal bool LocalOidc { get; set; }
+  internal string CredentialAuthority => LocalOidc ? $"{Origin}dstsv2" : Origin;
+  internal string Issuer => LocalOidc
+      ? $"{Origin}dstsv2/{Tenant}"
+      : $"https://login.microsoftonline.com/{Tenant}/v2.0";
   internal bool UserCaller { get; set; }
   internal string? Variant { get; set; }
   internal string Audience { get; set; } = "https://vault.azure.net";
@@ -54,11 +59,18 @@ sealed class Authority : IDisposable
     request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
     var names = new SubjectAlternativeNameBuilder();
     names.AddDnsName("localhost");
+    names.AddDnsName("vault.azure-double.localhost");
     names.AddIpAddress(IPAddress.Loopback);
     request.CertificateExtensions.Add(names.Build());
     using var leaf = request.Create(root, DateTimeOffset.UtcNow.AddMinutes(-30),
         DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
-    certificate = leaf.CopyWithPrivateKey(tlsKey);
+    using var ephemeral = leaf.CopyWithPrivateKey(tlsKey);
+    // Re-import through a PFX round trip so the certificate carries a persisted (not ephemeral)
+    // private key. SslStream.AuthenticateAsServerAsync on Windows rejects an ephemeral-keyed
+    // certificate for server authentication with "the platform does not support ephemeral keys",
+    // so the in-memory key from CopyWithPrivateKey needs this round trip before it can serve TLS.
+    certificate = X509CertificateLoader.LoadPkcs12(
+        ephemeral.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
     Root = root.ExportCertificatePem();
     listener.Start();
     Origin = $"{(secure ? "https" : "http")}://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}/";
@@ -71,6 +83,16 @@ sealed class Authority : IDisposable
   internal static string Encode(byte[] bytes) =>
       Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
+  internal string ExportHostCertificate(string directory)
+  {
+    Directory.CreateDirectory(directory);
+    var certificatePath = Path.GetFullPath(Path.Combine(directory, "synthetic-vault.pem"));
+    var keyPath = Path.GetFullPath(Path.Combine(directory, "synthetic-vault-key.pem"));
+    File.WriteAllText(certificatePath, certificate.ExportCertificatePem());
+    File.WriteAllText(keyPath, tlsKey.ExportPkcs8PrivateKeyPem());
+    return $"vault.azure-double.localhost={certificatePath},{keyPath}";
+  }
+
   internal string Mint(JsonObject? changes = null)
   {
     var claims = new JsonObject
@@ -79,7 +101,7 @@ sealed class Authority : IDisposable
       ["tid"] = Tenant,
       ["oid"] = Principal,
       ["azp"] = Application,
-      ["iss"] = $"https://login.microsoftonline.com/{Tenant}/v2.0",
+      ["iss"] = Issuer,
       ["aud"] = Audience,
       ["nbf"] = Time - 600,
       ["exp"] = Time + 172800,
@@ -124,7 +146,7 @@ sealed class Authority : IDisposable
     ["scopes"] = new JsonArray(scopes.Select(scope => (JsonNode?)JsonValue.Create(scope)).ToArray())
   };
 
-  internal async Task Verify(string token, bool versionOne = false)
+  internal async Task Verify(string token, bool versionOne = false, string[]? validAudiences = null)
   {
     var policy = new X509ChainPolicy
     {
@@ -149,7 +171,7 @@ sealed class Authority : IDisposable
       ValidateIssuer = true,
       ValidIssuer = versionOne ? $"https://sts.windows.net/{Tenant}/" : discovery["issuer"]!.GetValue<string>(),
       ValidateAudience = true,
-      ValidAudiences = ["https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"],
+      ValidAudiences = validAudiences ?? ["https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"],
       ValidateLifetime = true,
       RequireExpirationTime = true,
       ClockSkew = TimeSpan.Zero
@@ -204,7 +226,7 @@ sealed class Authority : IDisposable
       if (path.EndsWith("/.well-known/openid-configuration"))
         response = new JsonObject
         {
-          ["issuer"] = $"https://login.microsoftonline.com/{Tenant}/v2.0",
+          ["issuer"] = Issuer,
           ["jwks_uri"] = $"{MetadataOrigin}{Tenant}/discovery/v2.0/keys",
           ["authorization_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/authorize",
           ["token_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/token"
@@ -232,12 +254,16 @@ sealed class Authority : IDisposable
             field => Uri.UnescapeDataString(field[1].Replace('+', ' ')));
         scopes.Enqueue(form["scope"]);
         var caller = form["client_id"];
+        var resource = form["scope"].EndsWith("/.default")
+            ? form["scope"][..^"/.default".Length] : form["scope"];
         var token = Mint(new JsonObject
         {
           ["oid"] = caller == ObserverApplication ? ObserverPrincipal : UserCaller ? User : Principal,
-          [VersionOne ? "appid" : "azp"] = caller
+          [VersionOne ? "appid" : "azp"] = caller,
+          ["aud"] = resource
         });
-        if (Variant is null || caller == ObserverApplication) await Verify(token, VersionOne);
+        if (Variant is null || caller == ObserverApplication)
+          await Verify(token, VersionOne, [resource, "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"]);
         response = new JsonObject
         {
           ["access_token"] = token,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use azure_double_directory::{Collection, Directory};
+use azure_double_directory::Collection;
 use azure_double_provider::{Call, Host, Response, http::StatusCode};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
@@ -10,20 +10,24 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, authority};
 
-pub(crate) const RESOURCE: &str = "https://vault.azure.net";
+/// The Microsoft Entra application id that is an accepted alias for any vault's own audience, the
+/// same alias the real service accepts alongside `https://vault.azure.net` for tokens requested
+/// through the legacy resource id.
+const AUDIENCE_ALIAS: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 
-pub(crate) fn challenge(call: &Call<'_>, configuration: &Value) -> Response {
+pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
     let origin = configuration["authority"]
         .as_str()
         .or_else(|| call.origins.get(Host::Authority))
         .unwrap_or("http://localhost/");
     let tenant = configuration["tenant"].as_str().unwrap_or("common");
-    let mut response = KeyVault::response(
+    let resource = KeyVault::audience(call);
+    let mut response = vault.response(
         StatusCode::UNAUTHORIZED,
         &json!({"error":{"code":"Unauthorized","message":"The bearer token was not accepted."}}),
     );
     let challenge = format!(
-        "Bearer authorization=\"{}{tenant}\", resource=\"{RESOURCE}\"",
+        "Bearer authorization=\"{}{tenant}\", resource=\"{resource}\", scope=\"{resource}/.default\"",
         origin.trim_end_matches('/').to_owned() + "/"
     );
     response.headers_mut().insert(
@@ -36,13 +40,13 @@ pub(crate) fn challenge(call: &Call<'_>, configuration: &Value) -> Response {
 }
 
 pub(crate) fn authorize(
-    directory: &Directory,
+    vault: &KeyVault,
     call: &Call<'_>,
     configuration: &Value,
     now: i64,
 ) -> Result<(), Response> {
-    let principal = validate(directory, call, configuration, now)
-        .ok_or_else(|| challenge(call, configuration))?;
+    let principal = validate(vault, call, configuration, now)
+        .ok_or_else(|| challenge(vault, call, configuration))?;
     let permission = match call.route {
         "set-secret" | "update-secret" => "set",
         "get-secret" | "get-secret-version" | "get-deleted" => "get",
@@ -52,7 +56,7 @@ pub(crate) fn authorize(
         "purge-secret" => "purge",
         "backup-secret" => "backup",
         "restore-secret" => "restore",
-        _ => return Err(challenge(call, configuration)),
+        _ => return Err(challenge(vault, call, configuration)),
     };
     let allowed = configuration["grants"].as_object().is_some_and(|grants| {
         principal.iter().any(|id| {
@@ -69,7 +73,7 @@ pub(crate) fn authorize(
     if allowed {
         Ok(())
     } else {
-        Err(KeyVault::response(
+        Err(vault.response(
             StatusCode::FORBIDDEN,
             &json!({"error":{"code":"Forbidden","message":"The caller lacks the operation permission."}}),
         ))
@@ -77,7 +81,7 @@ pub(crate) fn authorize(
 }
 
 fn validate(
-    directory: &Directory,
+    vault: &KeyVault,
     call: &Call<'_>,
     configuration: &Value,
     now: i64,
@@ -96,12 +100,10 @@ fn validate(
     }
     let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    let audience = KeyVault::audience(call);
     if header["alg"] != "RS256"
         || claims["tid"].as_str()? != configuration["tenant"].as_str()?
-        || !matches!(
-            claims["aud"].as_str(),
-            Some(RESOURCE | "cfa8b339-82a2-471a-a3c9-0fc0be7a4093")
-        )
+        || !matches!(claims["aud"].as_str(), Some(aud) if aud == audience || aud == AUDIENCE_ALIAS)
         || claims["exp"].as_i64()? <= now
         || claims["nbf"].as_i64()? > now
     {
@@ -112,11 +114,13 @@ fn validate(
         .as_str()
         .or_else(|| call.origins.get(Host::Authority))?;
     let metadata = authority::fetch(
+        &vault.authority_cache,
         &format!(
             "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
             origin.trim_end_matches('/')
         ),
         configuration["authorityCertificate"].as_str(),
+        now,
     )
     .ok()?;
     let issuer = match claims["ver"].as_str()? {
@@ -128,8 +132,10 @@ fn validate(
         return None;
     }
     let keys = authority::fetch(
+        &vault.authority_cache,
         metadata["jwks_uri"].as_str()?,
         configuration["authorityCertificate"].as_str(),
+        now,
     )
     .ok()?;
     let key = keys["keys"].as_array()?.iter().find(|key| {
@@ -147,7 +153,7 @@ fn validate(
     }
     .verify(&RSA_PKCS1_2048_8192_SHA256, signed.as_bytes(), &signature)
     .ok()?;
-    let tenant = directory.tenant(tenant_id)?;
+    let tenant = vault.directory.tenant(tenant_id)?;
     let object_id = claims["oid"].as_str()?;
     let principal = if let Some(user) = tenant.user(object_id) {
         user

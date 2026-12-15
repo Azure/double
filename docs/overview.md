@@ -31,8 +31,10 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 Each emulated service has a page for test authors. It lists the operations the emulator serves, the released clients that reach it, the scenarios the acceptance run passed, and the differences from Azure.
 
-- [Microsoft Graph](services/graph.md)
-- [Azure Key Vault](providers/key-vault/README.md)
+| Page | What it covers |
+|---|---|
+| [Microsoft Graph](services/graph.md) | Operation coverage, released-client coverage, and differences from Azure for Microsoft Graph |
+| [Azure Key Vault](providers/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 
 ## The factory
 

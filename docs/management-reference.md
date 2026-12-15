@@ -204,13 +204,13 @@ Configure the local Key Vault listener.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority, grants and optional clock override. |
+| `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority and grants. |
 
 Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `document` | object | The local vault's tenant, authority, grants and optional clock override. |
+| `document` | object | The local vault's tenant, authority and grants. |
 
 ## `azure-double key vault show`
 
@@ -224,7 +224,7 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `document` | object | The local vault's tenant, authority, grants and optional clock override. |
+| `document` | object | The local vault's tenant, authority and grants. |
 
 ## `azure-double time show`
 

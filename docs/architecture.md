@@ -19,6 +19,7 @@ graph LR
         example["azure-double-provider-example<br/>contract test provider"]
         directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
         entra["azure-double-entra<br/>authority provider"]
+        keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -43,6 +44,10 @@ graph LR
     entra -- "reads tenant snapshots from" --> directory
     entra -- "implements" --> contract
     entra -- "keeps signing keys and grants in" --> state
+    keyvault -- "reads tenant snapshots from" --> directory
+    keyvault -- "implements" --> contract
+    keyvault -- "keeps secrets and deleted secrets in" --> state
+    keyvault -- "reads the service clock from" --> ambient
     cli -- "shares one directory with providers" --> directory
     cli -- "manages the installation root with" --> tls
     server -- "serves HTTPS with certificates from" --> tls

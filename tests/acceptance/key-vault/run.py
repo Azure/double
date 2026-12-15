@@ -1,6 +1,7 @@
 """Public HTTPS behavior tests with released Azure clients and an in-memory issuer."""
 
 import base64
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,11 @@ from azure.identity import ClientSecretCredential
 from azure.keyvault.secrets import SecretClient
 from azure.keyvault.secrets import __version__ as secrets_version
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3 import PoolManager
+from urllib3.connection import HTTPSConnection
+from urllib3.connectionpool import HTTPSConnectionPool
+import socket
 
 TENANT = "11111111-1111-4111-8111-111111111111"
 APPLICATION = "22222222-2222-4222-8222-222222222222"
@@ -27,11 +33,41 @@ GROUP = "55555555-5555-4555-8555-555555555555"
 TIME = int(time.time())
 PERMISSIONS = ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]
 
+class LocalConnection(HTTPSConnection):
+    """Keep the original TLS/SNI hostname; only socket connection selection is local."""
+
+    def _new_conn(self):
+        try:
+            loopback_address = ipaddress.ip_address(self.host).is_loopback
+        except ValueError:
+            loopback_address = False
+        if self.host != "localhost" and not self.host.endswith(".localhost") and not loopback_address:
+            raise ValueError("Acceptance transport accepts only loopback URLs.")
+        return socket.create_connection(("127.0.0.1", self.port), self.timeout)
+
+
+class LocalPool(HTTPSConnectionPool):
+    ConnectionCls = LocalConnection
+
+
+class LocalAdapter(HTTPAdapter):
+    def init_poolmanager(self, connections, maxsize, block=False, **kwargs):
+        self.poolmanager = PoolManager(
+            num_pools=connections, maxsize=maxsize, block=block, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = dict(self.poolmanager.pool_classes_by_scheme)
+        self.poolmanager.pool_classes_by_scheme["https"] = LocalPool
+
+
+def local_session():
+    session = requests.Session()
+    session.trust_env = False
+    session.mount("https://", LocalAdapter())
+    return session
+
 
 class Observe(RequestsTransport):
     def __init__(self, trust):
-        session = requests.Session()
-        session.trust_env = False
+        session = local_session()
         super().__init__(session=session, session_owner=True, connection_verify=trust)
         self.calls = []
 
@@ -70,7 +106,7 @@ class Cases(unittest.TestCase):
         issuer = os.environ.get("KEY_VAULT_ISSUER_DLL", str(
             Path(__file__).parent / "dotnet" / "bin" / "Debug" / "net10.0" / "KeyVaultAcceptance.dll"))
         self.authority_process = subprocess.Popen(
-            ["dotnet", issuer, "issuer"], stdout=subprocess.PIPE, text=True)
+            ["dotnet", issuer, "issuer-oidc", self.scratch.name], stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.stop, self.authority_process)
         authority = json.loads(self.authority_process.stdout.readline())
         self.authority = authority["origin"]
@@ -79,16 +115,17 @@ class Cases(unittest.TestCase):
         self.product = subprocess.Popen([
             binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
-            "https://localhost:0", "--output", "json"
+            "https://vault.azure-double.localhost:0", "--host-certificate",
+            authority["hostCertificate"], "--output", "json"
         ], env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.stop, self.product)
         endpoints = json.loads(self.product.stdout.readline())["endpoints"]
         self.vault, self.portal = endpoints["keyVault"], endpoints["portal"]
+        self.audience = f"https://azure-double.localhost:{urlparse(self.vault).port}"
         root = subprocess.check_output([binary, "certificate", "export"], env=env, text=True)
         self.trust = str(Path(self.scratch.name) / "public-roots.pem")
         Path(self.trust).write_text(root + authority["root"], encoding="ascii")
-        self.http = requests.Session()
-        self.http.trust_env = False
+        self.http = local_session()
         self.http.verify = self.trust
         self.addCleanup(self.http.close)
         document = {
@@ -107,13 +144,15 @@ class Cases(unittest.TestCase):
         self.configuration = {
             "tenant": TENANT, "authority": authority["metadata"],
             "authorityCertificate": authority["root"],
-            "time": TIME, "grants": {PRINCIPAL: PERMISSIONS, USER: PERMISSIONS},
+            "grants": {PRINCIPAL: PERMISSIONS, USER: PERMISSIONS},
         }
         self.etag = None
         self.configure()
+        self.credential_transport = Observe(self.trust)
+        self.addCleanup(self.credential_transport.close)
         self.credential = ClientSecretCredential(
-            TENANT, APPLICATION, str(uuid.uuid4()), authority=self.authority,
-            disable_instance_discovery=True, connection_verify=self.trust)
+            TENANT, APPLICATION, str(uuid.uuid4()), authority=authority["credentialAuthority"],
+            transport=self.credential_transport, connection_verify=self.trust)
         self.addCleanup(self.credential.close)
         self.observer = Observe(self.trust)
         self.client = self.make_client()
@@ -128,7 +167,7 @@ class Cases(unittest.TestCase):
             process.stdout.close()
 
     def make_client(self, version=None):
-        kwargs = {"verify_challenge_resource": False, "connection_verify": self.trust,
+        kwargs = {"connection_verify": self.trust,
                   "transport": self.observer, "retry_total": 3, "retry_status": 3}
         if version:
             kwargs["api_version"] = version
@@ -390,7 +429,7 @@ class Cases(unittest.TestCase):
                          (False, False, 401))
         self.assertTrue(writes[0]["challenge"].lower().startswith("bearer "))
         self.assertIn("authorization=", writes[0]["challenge"])
-        self.assertIn('resource="https://vault.azure.net"', writes[0]["challenge"])
+        self.assertIn(f'resource="{self.audience}"', writes[0]["challenge"])
         self.assertEqual((writes[-1]["authenticated"], writes[-1]["content"], writes[-1]["status"]),
                          (True, True, 200))
         read = self.client.get_secret("sample-secret")
@@ -398,11 +437,19 @@ class Cases(unittest.TestCase):
                          ("synthetic-challenge", "text/plain", {"purpose": "acceptance"}))
         self.assertEqual(len(list(self.client.list_properties_of_secret_versions("sample-secret"))), 1)
         stats = self.http.get(self.authority + "stats", timeout=10).json()
-        self.assertIn("https://vault.azure.net/.default", stats["scopes"])
+        self.assertIn(f"{self.audience}/.default", stats["scopes"])
+
+    def test_default_challenge_verification_needs_a_subdomain_host(self):
+        kwargs = {"connection_verify": self.trust, "transport": self.observer,
+                  "retry_total": 3, "retry_status": 3}
+        client = SecretClient(self.vault, self.credential, **kwargs)
+        self.addCleanup(client.close)
+        written = client.set_secret("sample-secret", "synthetic-own-host-challenge")
+        self.assertEqual(written.value, "synthetic-own-host-challenge")
 
     def test_accepted_version_two_token_through_discovery(self):
         self.client.set_secret("sample-secret", "synthetic-discovery")
-        response = self.call("GET", "/secrets/sample-secret", token=self.mint())
+        response = self.call("GET", "/secrets/sample-secret", token=self.mint(aud=self.audience))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["value"], "synthetic-discovery")
         stats = self.http.get(self.authority + "stats", timeout=10).json()["requests"]
@@ -411,7 +458,7 @@ class Cases(unittest.TestCase):
 
     def test_version_one_access_token(self):
         self.client.set_secret("sample-secret", "synthetic-v1")
-        for audience in ["https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"]:
+        for audience in [self.audience, "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"]:
             response = self.call("GET", "/secrets/sample-secret", token=self.mint(
                 ver="1.0", iss=f"https://sts.windows.net/{TENANT}/", appid=APPLICATION,
                 azp=None, aud=audience))
@@ -421,7 +468,7 @@ class Cases(unittest.TestCase):
     def test_key_vault_audience_alias(self):
         self.client.set_secret("sample-secret", "synthetic-audience")
         for audience in [
-            "https://vault.azure.net",
+            self.audience,
             "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
         ]:
             response = self.call(
@@ -443,7 +490,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(list(self.client.list_properties_of_secrets()), [])
 
     def operation_requests(self):
-        token = self.mint()
+        token = self.mint(aud=self.audience)
         active = self.call("PUT", "/secrets/sample-secret", {"value": "synthetic-permissions"}, token)
         self.assertEqual(active.status_code, 200)
         version = active.json()["id"].rsplit("/", 1)[1]
@@ -468,7 +515,7 @@ class Cases(unittest.TestCase):
     def snapshot(self):
         observer = next(principal for principal, permissions in self.configuration["grants"].items()
                         if all(permission in permissions for permission in PERMISSIONS))
-        token = self.mint(**({"oid": USER} if observer == USER else {}))
+        token = self.mint(aud=self.audience, **({"oid": USER} if observer == USER else {}))
         active = self.call("GET", "/secrets", token=token).json()
         deleted = self.call("GET", "/deletedsecrets", token=token).json()
         values = []
@@ -482,7 +529,7 @@ class Cases(unittest.TestCase):
     def test_rejected_bearer_tokens_do_not_mutate(self):
         baseline = self.client.set_secret("sample-secret", "synthetic-baseline")
         self.assertEqual(self.client.get_secret(baseline.name).value, baseline.value)
-        good = self.mint()
+        good = self.mint(aud=self.audience)
         forged = good.rsplit(".", 1)[0] + "." + base64.urlsafe_b64encode(bytes(256)).decode().rstrip("=")
         tokens = [None, "malformed-bearer", self.mint(aud="https://invalid.example"), forged,
                   self.mint(iss="https://invalid.example"), self.mint(tid=str(uuid.uuid4())),
@@ -496,7 +543,7 @@ class Cases(unittest.TestCase):
                     self.assertEqual(response.status_code, 401)
                     self.assertTrue(response.headers["WWW-Authenticate"].lower().startswith("bearer "))
                     self.assertIn("authorization=", response.headers["WWW-Authenticate"])
-                    self.assertIn('resource="https://vault.azure.net"', response.headers["WWW-Authenticate"])
+                    self.assertIn(f'resource="{self.audience}"', response.headers["WWW-Authenticate"])
                     self.assertIsInstance(response.json()["error"]["message"], str)
                     self.assertNotIn("synthetic-", response.text)
                     self.assertEqual(self.snapshot(), before)
@@ -515,7 +562,7 @@ class Cases(unittest.TestCase):
                 operation = self.operation_requests()[index]
                 method, path, body, permission, status = operation
                 self.configure({PRINCIPAL: PERMISSIONS} if principal == USER else {USER: PERMISSIONS})
-                token = self.mint(**claims)
+                token = self.mint(aud=self.audience, **claims)
                 before = self.snapshot()
                 response = self.call(method, path, body, token)
                 self.assertEqual(response.status_code, 403)
@@ -526,14 +573,14 @@ class Cases(unittest.TestCase):
                     self.configure({USER: PERMISSIONS, APPLICATION: [permission]})
                     self.assertEqual(self.call(method, path, body, token).status_code, 403)
                 if index == 11:
-                    observer = self.mint(oid=USER) if principal == PRINCIPAL else self.mint()
+                    observer = self.mint(aud=self.audience, oid=USER) if principal == PRINCIPAL else self.mint(aud=self.audience)
                     self.assertEqual(self.call("DELETE", "/secrets/sample-secret", token=observer).status_code, 200)
                     self.assertEqual(self.call("DELETE", "/deletedsecrets/sample-secret", token=observer).status_code, 204)
                 self.configure({PRINCIPAL: PERMISSIONS, grant: [permission]} if principal == USER
                                else {USER: PERMISSIONS, grant: [permission]})
                 self.assertEqual(self.call(method, path, body, token).status_code, status)
         self.configure({PRINCIPAL: ["list"], USER: PERMISSIONS})
-        token = self.mint()
+        token = self.mint(aud=self.audience)
         self.assertEqual(self.call("GET", "/secrets", token=token).status_code, 200)
         self.assertEqual(self.call("GET", "/secrets/sample-secret", token=token).status_code, 403)
 

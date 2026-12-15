@@ -97,12 +97,10 @@ static partial class Tests
         Guid.NewGuid().ToString(), new ClientSecretCredentialOptions
         {
           AuthorityHost = new Uri(issuer.Origin),
-          DisableInstanceDiscovery = true,
           Transport = new HttpClientTransport(http)
         });
     var observer = new SecretClient(new Uri(server.Vault), credential, new SecretClientOptions
     {
-      DisableChallengeResourceVerification = true,
       Transport = new HttpClientTransport(http)
     });
     var permissions = new[] { "set", "get", "list", "delete", "recover", "purge", "backup", "restore" };
@@ -179,8 +177,11 @@ static partial class Tests
               Check(deletion.GetRawResponse().Status == 200, "A permitted deletion succeeds."); break;
             case "deleted-get":
               var deleted = await client.GetDeletedSecretAsync(removed);
-              Check(deleted.GetRawResponse().Status == 200 && deleted.Value.Value == "synthetic-value-deleted",
-                  "A permitted deleted-secret get returns the fixture."); break;
+              // The published Get Deleted Secret example omits "value" from the response body, so the
+              // deserialized secret carries no value here; the fixture's identity is checked instead.
+              Check(deleted.GetRawResponse().Status == 200 && deleted.Value.Value is null
+                  && deleted.Value.Name == removed,
+                  "A permitted deleted-secret get returns the fixture without a value."); break;
             case "deleted-list":
               var deletedNames = new List<string>();
               await foreach (var page in client.GetDeletedSecretsAsync().AsPages())
