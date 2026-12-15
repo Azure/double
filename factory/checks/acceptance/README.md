@@ -166,4 +166,4 @@ podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Co
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 
-The container tests check the network boundary, the inventory, the client versions in each image, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. With the `engine` feature, one measured run took about 45 minutes (2,696 seconds) for `tests/acceptance.rs` and about 28 minutes (1,690 seconds) for `tests/trace.rs`.
+The container tests check the network boundary, the inventory, the client versions in each image, the scenario counts, the trace recorded for a passing run, and that two concurrent runs leave each other and a third run's resources alone. With the `engine` feature, one run on Azure Linux 4 with Rust 1.100.1, on a virtual x86-64 machine with 16 logical CPUs and 15.6 GiB of memory, took about 2 minutes (135.80 seconds) for `tests/acceptance.rs` and about 35 seconds (35.48 seconds) for `tests/trace.rs`. The whole command took 179 seconds, including 8 seconds to compile.
