@@ -26,7 +26,7 @@ A *host* is one service that `azure-double start` serves. Every host but the man
 | `Host::Authority` | Sign-in authority |
 | `Host::Graph` | Microsoft Graph |
 | `Host::KeyVault` | Key Vault |
-| `Host::DevOps` | The [experimental Azure DevOps project metadata, PR reviewer APIs and installed extension assets](azure-devops.md) |
+| `Host::DevOps` | The [experimental Azure DevOps project and Git APIs, PR reviewer operations and installed extension assets](azure-devops.md) |
 | `Host::ManagedIdentity` | Managed identity: IMDS's `/metadata/identity/oauth2/token` (`IMDS_TOKEN_PATH`) and App Service's `/MSI/token` (`APP_SERVICE_TOKEN_PATH`) |
 
 `azure-double start` runs every host but `Host::ManagedIdentity` and `Host::DevOps`. The managed identity listener requires `--managed-identity-origin`, as the [CLI guide](cli.md#run-the-managed-identity-listener) describes. The DevOps listener requires `--devops-port` or `--devops-origin`. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](cli.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.

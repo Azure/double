@@ -1,6 +1,6 @@
 # Azure DevOps experiments
 
-The experimental [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider exercises project metadata through `azure-devops-node-api` 17.0.2 and runs the unmodified [Request Review extension](https://github.com/dblock/ado-request-review) against explicit local PR fixtures. The DevOps listener runs only when selected. These are local client-compatibility experiments, not reference-validated Azure DevOps support or a replacement for Azure DevOps Server.
+The experimental [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider exercises project and Git REST workflows through `azure-devops-node-api` 17.0.2 and runs the unmodified [Request Review extension](https://github.com/dblock/ado-request-review) against stored local PRs. The DevOps listener runs only when selected. These are local client-compatibility experiments, not reference-validated Azure DevOps support or a replacement for Azure DevOps Server.
 
 ## Run the experiment
 
@@ -21,7 +21,7 @@ The [provider](../crates/azure-double-devops/src/lib.rs) registers the following
 | `OPTIONS /_apis/Location` | Advertise the resource-area discovery route; the released client's `LocationsApi.js` and `VsoClient.js` describe discovery | Implemented and client-tested; live-service comparison unresolved |
 | `GET /_apis/resourceAreas` | Return the Core and Git resource areas at this instance's local organization URL; [Microsoft's resource-area client source](https://github.com/microsoft/azure-devops-node-api/blob/cdf57a1407df00ed9465eeaed6c90c7777b74bb1/api/LocationsApi.ts#L252-L292) | Implemented and client-tested; live-service comparison unresolved |
 | `OPTIONS /_apis/core` | Advertise the projects route; the released client's `CoreApi.js` uses this discovery route | Implemented and client-tested; live-service comparison unresolved |
-| `OPTIONS /_apis/git` | Advertise the PR, reviewer and thread routes used by the released client's `GitApi.js` | Implemented and client-tested; live-service comparison unresolved |
+| `OPTIONS /_apis/git` | Advertise the repository, push, commit, ref, item, PR, reviewer and thread routes used by the released client's `GitApi.js` | Implemented and client-tested; live-service comparison unresolved |
 | `POST /_apis/projects` | Store private project metadata and a completed operation atomically; return a `202` queued operation reference; [Projects - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/create?view=azure-devops-rest-7.1) | Implemented and client-tested; `200` versus `202` response contract unresolved |
 | `GET /_apis/operations/{operationId}` | Return the completed operation and a local project-result URL; [Operations - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/operations/operations/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
 | `GET /_apis/projects/{projectId}` | Retrieve this organization's stored metadata by ID; include capabilities only with `includeCapabilities=true`; [Projects - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
@@ -36,7 +36,7 @@ The request contains a nonempty `name`, an optional string `description`, option
 }
 ```
 
-The provider stores those capabilities as metadata. Project creation initializes no Git history, process, team, permissions, pipeline, or extension; PR fixtures and local extensions are separate explicit imports described below. Unknown project fields, other capabilities or visibility, duplicate project names within one organization, history, plugin-specific polling, valueless query parameters, and API versions other than `7.1` return `501`, not a fabricated success. These are local scope errors, not reproduced Azure DevOps error contracts. A project or operation ID from another organization returns `404`. The same project name can be used in different organizations.
+The provider stores those capabilities as metadata. Project creation initializes no Git history, process, team, permissions, pipeline, or extension. Create Git repositories explicitly with the SDK, or import a PR fixture as described below; local extensions also require an explicit install. Unknown project fields, other capabilities or visibility, duplicate project names within one organization, history, plugin-specific polling, valueless query parameters, and API versions other than `7.1` return `501`, not a fabricated success. These are local scope errors, not reproduced Azure DevOps error contracts. A project or operation ID from another organization returns `404`. The same project name can be used in different organizations.
 
 Creation commits metadata and the successful operation before replying. The queued reference describes acceptance; polling immediately returns `succeeded`. Polling simulates no queue duration, background worker, failure progression, or poll-count-dependent state change. State lasts for this process only. Generated identifiers come from the provider's injected `Randomness`; the executable creates a fresh source at startup.
 
@@ -81,6 +81,96 @@ The test starts and stops only its own child processes. Node.js is required, and
 
 Live-service reference validation and isolated-container acceptance are separate requirements before promoting these experiments to the support matrix. They do not establish project-name validation, duplicate-name error semantics, real authentication or authorization, provisioning side effects, timing, failed operations, Git transport, pipelines, Marketplace installation, or delivery of review notifications.
 
+## Create repositories and pull requests through the SDK
+
+The Git client discovers its resource area and negotiates API version `7.1` through `OPTIONS /_apis/git`. The following paths are relative to `/{organization}/{projectId}/_apis/git`; project and repository path arguments are IDs. The same fictional bearer marker applies.
+
+| Method and suffix | Local behavior and Microsoft REST 7.1 source | Coverage with `azure-devops-node-api` 17.0.2 |
+|---|---|---|
+| `POST /repositories` | Create an empty repository in an existing project; [Repositories - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/repositories/create?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories` | List this project's repositories; [Repositories - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/repositories/list?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}` | Retrieve repository metadata; [Repositories - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/repositories/get-repository?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `POST /repositories/{repositoryId}/pushes` | Atomically create linear commits and update one branch using its expected old object ID; [Pushes - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pushes/create?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}/pushes/{pushId}` | Read a push, with optional `includeCommits` from 0 to 16 and boolean `includeRefUpdates`; [Pushes - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pushes/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}/commits/{commitId}` | Read immutable metadata and parent/tree IDs; [Commits - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/commits/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}/refs` | Read branch heads, optionally filtered by an encoded `filter` such as `heads/`; [Refs - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/refs/list?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `POST /repositories/{repositoryId}/refs` | Create or fast-forward one branch to an existing commit; [Refs - Update](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/refs/update-refs?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}/items` | Read UTF-8 text by path and branch/commit version, with optional content; [Items - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/items/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `POST /repositories/{repositoryId}/pullRequests` | Create an active PR between two distinct branches; [Pull Requests - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/create?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}/pullRequests` | List active PRs with empty criteria; [Pull Requests - Get Pull Requests](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1) | Implemented and client-tested; literal `searchCriteria=[object Object]` and live-service behavior unresolved |
+| `GET /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers` | List reviewers; [Reviewers - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/list?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `POST /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers` | Assign a batch of identity references; [Reviewers - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/create-pull-request-reviewers?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}` | Read one reviewer; [Reviewers - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `PUT /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}` | Assign a reviewer or set a vote; [Reviewers - Create Reviewer](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/create-pull-request-reviewer?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `DELETE /repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}` | Remove a reviewer with an empty `200`; [Reviewers - Delete](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/delete?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| Other Git operations, filters, transports and authorization | Return a named unsupported error | Unsupported |
+
+Repository names are unique within a project, compared without ASCII case. Creation accepts `name` and an optional matching `project: {id}`; other fields fail explicitly. A push accepts one `refUpdates` entry with `name` and `oldObjectId`, and 1 to 16 `commits`. Each commit has a nonempty `comment` up to 4096 bytes and 1 to 256 file `changes`. The supported change types are add, edit and delete. Add/edit supply `newContent` with raw text or base64-encoded UTF-8 text. Files are limited to 1 MiB each; a snapshot holds at most 1024 files and 16 MiB. Paths are absolute repository paths without traversal segments or `.git` directories.
+
+Commits contain immutable file snapshots, a canonical Git tree ID, and a canonical SHA-1 Git commit ID. Nested trees use Git's directory ordering and file modes. Hashing reuses `ring`, already used for TLS, rather than a custom hash implementation; SDK query strings use `percent-encoding` for UTF-8 paths. All commit authors and pushers use the fictional `Local Author <author@example.test>` identity, and timestamps come from the shared service clock. The objects stay in memory; these REST operations do not start a Git process, create files on disk or provide clone/fetch/push transport.
+
+Repository state is keyed separately by organization, project ID and repository ID. A push copies and version-checks only that repository, not every repository in the process. Repository creation checks name uniqueness atomically with insertion. Stored commits share immutable snapshot maps, and new snapshots share unchanged text allocations rather than copying all file contents for every commit. New snapshots still copy their bounded path index and hash their tree.
+
+The zero object ID, `"0".repeat(40)`, creates a branch. A normal push must supply its current head; a stale head returns `409` without storing any commits, files or push IDs. Ref-update responses instead carry the SDK's per-ref `success` and `updateStatus`, including `staleOldObjectId` and `unresolvableToCommit`. Non-fast-forward updates, branch deletion and multi-ref updates fail explicitly. A push validates its entire commit sequence before publishing one version-checked state change, so a failed later commit cannot leave an earlier one behind.
+
+The released SDK can build the review scenario without a PR import:
+
+```javascript
+const git = await api.getGitApi(); // api is WebApi configured with the local organization URL
+const repository = await git.createRepository({ name: "review-demo" }, projectId);
+const zero = "0".repeat(40);
+const initial = await git.createPush({
+  refUpdates: [{ name: "refs/heads/main", oldObjectId: zero }],
+  commits: [{
+    comment: "Initialize",
+    changes: [{
+      changeType: 1,
+      item: { path: "/README.md" },
+      newContent: { content: "Review demo\n", contentType: 0 },
+    }],
+  }],
+}, repository.id, projectId);
+await git.updateRefs([{
+  name: "refs/heads/review-demo",
+  oldObjectId: zero,
+  newObjectId: initial.commits[0].commitId,
+}], repository.id, projectId);
+await git.createPush({
+  refUpdates: [{ name: "refs/heads/review-demo", oldObjectId: initial.commits[0].commitId }],
+  commits: [{
+    comment: "Update the checklist",
+    changes: [{
+      changeType: 2,
+      item: { path: "/README.md" },
+      newContent: { content: "Updated review checklist\n", contentType: 0 },
+    }],
+  }],
+}, repository.id, projectId);
+const pr = await git.createPullRequest({
+  title: "Review the checklist",
+  sourceRefName: "refs/heads/review-demo",
+  targetRefName: "refs/heads/main",
+}, repository.id, projectId);
+const reviewers = [
+  { id: "30000000-0000-4000-8000-000000000001", displayName: "Avery Green", vote: 10 },
+  { id: "30000000-0000-4000-8000-000000000002", displayName: "Casey Reed", vote: -5 },
+  { id: "30000000-0000-4000-8000-000000000003", displayName: "Jordan Lee", vote: 0 },
+];
+await git.createPullRequestReviewers(
+  reviewers.map(({ id, displayName }) => ({ id, displayName })),
+  repository.id, pr.pullRequestId, projectId,
+);
+for (const { id, vote } of reviewers) {
+  if (vote !== 0) await git.createPullRequestReviewer({ id, vote }, repository.id, pr.pullRequestId, id, projectId);
+}
+```
+
+PR creation accepts `title`, optional `description`, `sourceRefName` and `targetRefName`. PR numbers increase within each repository; duplicate active source/target pairs return `409`. Reviewer assignment accepts `id`, optional `displayName`/`uniqueName`, and, for individual `PUT`, `vote`. Votes are `-10`, `-5`, `0`, `5` or `10`. Names are supplied local identity metadata, not a directory lookup or permission check. Existing reviewer names and flags survive vote-only writes. Invalid batch assignments commit nothing. The original reviewer-reset, thread and flag APIs read and modify this same PR state, and the Portal context can open SDK-created PRs.
+
+The [Git scenarios](../tests/clients/azure-devops/git.test.js) run the built product through the unmodified released SDK. They independently recompute Git object IDs with Node's crypto library, check historical file contents and nested/encoded paths, race stale pushes and duplicate names, reject partial multi-commit writes, exercise reviewer assignment/voting/removal, and read the resulting PR through the Portal context. The pinned SDK serializes empty PR search criteria as `searchCriteria=[object Object]`; this exact empty-filter representation is accepted for the local scenario, but its live-service contract remains unresolved. Other search filters and unrelated query options fail explicitly. Run `npm test` from the client directory after building and restoring its pinned dependencies.
+
+This slice follows [Stay on the machine](design/principles.md#p1-stay-on-the-machine) and [No telemetry leaves the machine](design/principles.md#p2-no-telemetry-leaves-the-machine): every URL is local and requests change only process state. The scenarios use the published SDK unchanged ([Work with the clients customers ship](design/principles.md#p4-work-with-the-clients-customers-ship)), stop the service clock ([Tests control every input](design/principles.md#p7-tests-control-every-input)), exercise optimistic writes ([No locks](design/principles.md#p9-no-locks)), and assert actual returned state ([Evidence decides](design/principles.md#p13-evidence-decides)). These checks establish the listed local scenario, not live-service fidelity or container isolation.
+
 ## Import a local pull request
 
 The `azure-double devops scenario import` management command creates one repository and PR fixture in an existing project. It is an Azure Double fixture loader, not an implementation of repository creation, branch pushes, commits or PR creation in Azure DevOps. Its [sample document](../tests/clients/azure-devops/review-scenario.json) contains fictional identities, a repository, and PR 42 with three different reviewer votes.
@@ -117,8 +207,8 @@ Microsoft describes [mention notifications](https://learn.microsoft.com/en-us/az
 The **Azure DevOps** page at `devops.html` installs a genuine VSIX, the ZIP package an Azure DevOps extension ships in, into this process and hosts its original HTML, JavaScript and CSS. It is Azure Double's local UI, not a replica of Azure DevOps or the Marketplace. Only install extensions whose code is suitable to run locally.
 
 1. Package [Request Review 0.1.1 at commit `e156a65ee18bc0a9ace22b192d6168d36e48efd2`](https://github.com/dblock/ado-request-review/tree/e156a65ee18bc0a9ace22b192d6168d36e48efd2) in its own checkout with its documented `npm ci` and `npm run package -- --print-path`. This source includes the [empty-success-response fix](https://github.com/dblock/ado-request-review/pull/22) required by the documented vote-reset response. This is a local `tfx-cli` package build, not a publish command. Do not edit the packaged assets or its SDK.
-2. Start Azure Double with `--devops-port 0`, create a project, and import the sample PR fixture as above.
-3. Open **Azure DevOps** in the Portal. Enter `fabrikam`, the project ID, repository ID `20000000-0000-4000-8000-000000000001`, and PR number `42`.
+2. Start Azure Double with `--devops-port 0`, create a project, and use the SDK sequence above to create a repository, main commit, changed feature branch, PR and reviewer votes. The sample fixture import remains an alternative for testing only the extension.
+3. Open **Azure DevOps** in the Portal. Enter `fabrikam` and the project, repository and PR IDs returned by the SDK. With the optional fixture import, use repository ID `20000000-0000-4000-8000-000000000001` and PR number `42` instead.
 4. Choose the VSIX in **Local extension packages**, then select **Install extension**. The success message includes the package's actual display name and version; its contributed **Reviewers** tab appears.
 5. Open **Reviewers** and select **Re-request from all who voted**. The real extension resets two votes, posts one closed mention thread, flags those reviewers, reloads the APIs, and shows its saved reviewer state. Reloading the page and reopening the tab reads that same state.
 
@@ -156,7 +246,9 @@ sequenceDiagram
 
 ## Verify and record the browser workflow
 
-The [extension scenarios](../tests/clients/azure-devops/extension.test.js) create a project with the released Node client, import the sample fixture, install the genuine VSIX through the UI, and click the unchanged extension. They check vote resets, one closed mention comment, concurrent flag writes, persistence after reload, organization isolation, all-or-nothing batch validation, invalid archives, and cross-origin installation refusal. The clock is explicitly stopped at `2030-01-02T03:04:05Z`. Browser requests outside this instance's two origins are aborted and fail the test; no supported API responses are intercepted or fabricated.
+The [browser scenario](../tests/clients/azure-devops/extension.test.js) uses the released Node client to create its project, repository, initial commit, feature branch, changed feature commit, PR and three assigned reviewers with different votes. Its [setup helper](../tests/clients/azure-devops/scenario-client.js) reuses the sample document only for fictional names, branch names and votes; it never imports that document. The test verifies that the repository exists through the SDK and that the source commit's parent is the target commit. It then installs the genuine VSIX through the UI and clicks the unchanged extension.
+
+Assertions cover vote resets, one closed mention comment from the SDK-created PR's local author, concurrent flag writes, persistence after reload, SDK readback of extension changes, invalid archives, and cross-origin installation refusal. A separate legacy fixture scenario retains organization/project/repository/PR isolation and all-or-nothing batch validation coverage. Both stop the clock at `2030-01-02T03:04:05Z`. Browser requests outside this instance's two origins are aborted and fail the test; no supported API responses are intercepted or fabricated.
 
 Build the executable and restore the client project's pinned dependencies first. Set `ADO_EXTENSION_VSIX` to the archive's absolute path and optionally `PORTAL_BROWSER` to an installed Chromium-based browser. From `tests\clients\azure-devops`, run `npm run test:extension`. `AZURE_DOUBLE_BIN` optionally selects the executable. Set `ADO_DEMO_VIDEO_DIR` to an artifact directory to record a short `.webm` and three verification screenshots of the actual install, initial reviewers, and saved request. Recording requires Playwright's matching FFmpeg binary; restore it during networked preparation if absent.
 
