@@ -41,7 +41,32 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - **Factory run.** When the [factory workflow](../../../docs/design/factory.md#workflow-execution) built the change, the description gives its exact command, with placeholders for local paths and user names, and the state the run ended in, such as completed, failed, or blocked. It lists each action taken after the run ended, with its commits, or says there were none. It links to an excerpt of the [run record](../../../docs/design/factory.md#components) that you can open, with private values removed or replaced by placeholders. Check that the excerpt records the same workflow command and the same state the run ended in, allowing only those placeholder substitutions. If you can't tell whether the factory built the change, report that as missing evidence.
 4. Flag changes to agent definitions, skills, contributor instructions, permissions, principles, or other project rules with the maintainer line at the top of the report. Its sentence says what the change affects. When principles change, check their numbering, test questions, exceptions, and references against the values and the rest of the repository. For changes to factory agent roles, check the definitions, routing table, and startup evidence against the [factory design](../../../docs/design/factory.md#agents-and-session-start).
 5. For Rust source, manifests, lockfiles, or Rust tool configuration, apply the [code instructions](../../instructions/code.instructions.md) and the [Rust conventions](references/rust-conventions.md). For other changes, skip the Rust checks.
-6. Check the writing in the pull request title, the description, each changed document, and each changed code comment or error message that a user reads. Apply the plain-language rules in the [documentation instructions](../../instructions/documentation.instructions.md) to every changed document, including one in a pull request that also changes code. Report a sentence that breaks one of the rules below as a needs-attention finding, with the sentence's `path:line` (or "description") and a rewrite. Report it as a required change only when a reader would take the wrong action or get a wrong fact from it.
+6. Check the changelog entries with [check-changelog.ps1](scripts/check-changelog.ps1), which runs in PowerShell 7 (`pwsh`). Use the review instructions and checker from the base revision. Set the base, head, and pull request number in this example, then run it from the repository root:
+
+   ```powershell
+   $base = '<base commit>'
+   $head = '<head commit>'
+   $number = '<pull request number>'
+   $checkerSource = git show "${base}:.github/skills/contribution-review/scripts/check-changelog.ps1"
+   if ($LASTEXITCODE -eq 0) {
+     $checker = Join-Path ([IO.Path]::GetTempPath()) "check-changelog-$([guid]::NewGuid()).ps1"
+     try {
+       $checkerSource | Set-Content -LiteralPath $checker -ErrorAction Stop
+       pwsh -NoProfile -File $checker -Base $base -Commit $head -PullRequestNumber $number
+     } finally {
+       Remove-Item -LiteralPath $checker
+     }
+   }
+   ```
+
+   - With `-Base`, the checker compares the head with the merge base. If `CHANGELOG.md` changes, it checks the format of the head's `## [Unreleased]` entries and requires one that credits the pull request and isn't already credited there at the merge base. For a local branch without a pull request number, omit `-PullRequestNumber` to check for any newly credited pull request. Confirm that the entry describes the change and credits its contributor.
+   - If `CHANGELOG.md` doesn't change, the checker skips the check. Report a missing entry when the change affects the product. A skip for a non-product change isn't a finding.
+   - If the base revision has no checker, review the entries by hand. Run the head's copy only with separate authorization, and say which revision you ran. If the checker can't run, report that you couldn't verify the changelog with it.
+   - To review a single commit, use the checker from its first parent and omit `-Base` and `-PullRequestNumber`. This mode checks only entry format. Review uncommitted changes by hand in either mode.
+
+   From the repository root, run the [checker tests](tests/check-changelog.ps1) with `pwsh -NoProfile -File .github/skills/contribution-review/tests/check-changelog.ps1`.
+
+7. Check the writing in the pull request title, the description, each changed document, and each changed code comment or error message that a user reads. Apply the plain-language rules in the [documentation instructions](../../instructions/documentation.instructions.md) to every changed document, including one in a pull request that also changes code. Report a sentence that breaks one of the rules below as a needs-attention finding, with the sentence's `path:line` (or "description") and a rewrite. Report it as a required change only when a reader would take the wrong action or get a wrong fact from it.
    - The first sentence states the result or the action the reader needs. Openers, recaps, and closing offers are cut.
    - Each claim says what happens. Replace a significance claim ("a big step forward", "robust", "seamless") or a metaphor that stands for a behavior with the behavior itself, or delete it.
    - Words are everyday words, and sentences are short. Each term, abbreviation, or label is defined where it first appears.
@@ -50,6 +75,7 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - No em dashes outside a quotation, no curly quotes, and US spelling. No "There is" or "There are" opener. No "not X, but Y" contrast pair where a plain statement of Y works.
    - Docs use present tense. Events in the description use past tense.
    - One source line per Markdown paragraph.
+
 ## Return the report
 
 Every report uses the same format, whoever runs the review. Return the report without posting it or submitting a review decision.
@@ -123,7 +149,7 @@ Write for a new contributor:
 - Use plain words and short sentences. Explain a term or replace it.
 - Put code, paths, commands, and SHAs in backticks. Write repository paths with forward slashes.
 - State each finding once, without filler or hedging.
-- Hold the report to the same writing rules as step 6. Lead with the result, and give each finding's rewrite in the same plain words.
+- Hold the report to the same writing rules as step 7. Lead with the result, and give each finding's rewrite in the same plain words.
 - Leave out local paths, user names, and machine names.
 
 Before you return the report, check that every repository path in it, including each Where cell, uses forward slashes.
