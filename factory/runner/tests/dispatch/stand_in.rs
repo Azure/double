@@ -2,6 +2,11 @@
 //!
 //! The script maps each step to a list of answers. The Nth dispatch of a step gets the Nth
 //! answer, or the last one. Every dispatch appends its work order to `<script>.log`.
+//!
+//! Each answer first prints `{"started": true}`, as a dispatch program reports before it starts
+//! work that can spend. `"silent": true` leaves that line out, as a program that failed before
+//! it started anything, and so does a `say` that reports `started` itself. `"stderr": "..."`
+//! writes that text to standard error.
 //! - `{"output": "...", "spent": N}` writes the output and reports N spent.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
 //! - `"say": {...}` in any answer prints that object as the last line of standard output, as a
@@ -9,7 +14,9 @@
 //! - `{"hang": true}` creates `<script>.started`, waits for `<script>.release`, then exits 1
 //!   after creating `<script>.done`. It stands for agent work still running when the runner
 //!   process is killed. With `spent`, it reports that spending after the release, before
-//!   `<script>.done`, as a program that finished reporting after the runner stopped.
+//!   `<script>.done`, as a program that finished reporting after the runner stopped. With
+//!   `output`, it writes that output after the release and exits 0, as work that finished
+//!   while the test changed something around it.
 //! - `{"spawn": true}` starts a grandchild that appends to `<script>.heartbeat` about ten
 //!   times a second until its folder is removed, creates `<script>.started`, then waits about
 //!   three minutes and exits 1. It stands for an agent host that starts its own processes and
@@ -45,12 +52,16 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
     let answers = script[&step].as_array().unwrap();
     let answer = &answers[earlier.min(answers.len() - 1)];
+    if answer["silent"] != true && answer["say"].get("started").is_none() {
+        println!("{}", serde_json::json!({ "started": true }));
+    }
+    if let Some(error) = answer["stderr"].as_str() {
+        std::io::stderr()
+            .write_all(format!("{error}\n").as_bytes())
+            .unwrap();
+    }
     if answer["hang"] == true {
-        return hang(
-            script_path(&log),
-            answer["spent"].as_u64(),
-            answer.get("say"),
-        );
+        return hang(script_path(&log), answer, &order);
     }
     if answer["spawn"] == true {
         return spawn(script_path(&log));
@@ -72,7 +83,7 @@ fn script_path(log: &str) -> &str {
     log.strip_suffix(".log").unwrap()
 }
 
-fn hang(script: &str, spent: Option<u64>, say: Option<&Value>) -> ExitCode {
+fn hang(script: &str, answer: &Value, order: &Value) -> ExitCode {
     fs::write(format!("{script}.started"), "").unwrap();
     let release = format!("{script}.release");
     // About sixty seconds of polls, counted rather than read from a clock.
@@ -82,14 +93,22 @@ fn hang(script: &str, spent: Option<u64>, say: Option<&Value>) -> ExitCode {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    if let Some(spent) = spent {
+    let output = answer["output"].as_str();
+    if let Some(output) = output {
+        fs::write(order["output"].as_str().unwrap(), output).unwrap();
+    }
+    if let Some(spent) = answer["spent"].as_u64() {
         println!("{}", serde_json::json!({ "spent": spent }));
     }
-    if let Some(report) = say {
+    if let Some(report) = answer.get("say") {
         println!("{report}");
     }
     let _ = fs::write(format!("{script}.done"), "");
-    ExitCode::FAILURE
+    if output.is_some() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 #[expect(
@@ -110,6 +129,46 @@ fn spawn(script: &str) -> ExitCode {
         thread::sleep(Duration::from_millis(100));
     }
     ExitCode::FAILURE
+}
+
+/// A check program, run as `judge judge <expected> <actual>`: exits 0 when the file `expected`,
+/// read from the working directory, has the same bytes as `actual`, and 1 otherwise. A file
+/// `reject` beside this program that names `expected` makes it exit 1 as well; it stands for a
+/// newer check that rejects an output the older one accepted.
+///
+/// Two more files change a later check while the runner is between checks:
+/// - When `judged.log` exists in the folder above this program's, the judge first appends its
+///   own SHA-256 to it, so a test learns which file each check ran.
+/// - A file `swap` beside this program names two files, one per line. The judge copies the
+///   first over the second once, moving a file already there aside, and removes `swap`.
+pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
+    let this = env::current_exe().unwrap();
+    let log = this.parent().unwrap().parent().unwrap().join("judged.log");
+    if log.exists() {
+        let digest = crate::revalidate::sha256(&this);
+        let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+        writeln!(file, "{digest}").unwrap();
+    }
+    let swap = this.with_file_name("swap");
+    if let Ok(named) = fs::read_to_string(&swap) {
+        fs::remove_file(&swap).unwrap();
+        let (from, to) = named.trim().split_once('\n').unwrap();
+        if Path::new(to).exists() {
+            fs::rename(to, format!("{to}.replaced")).unwrap();
+        }
+        fs::copy(from, to).unwrap();
+    }
+    let reject = this.with_file_name("reject");
+    if fs::read_to_string(reject).is_ok_and(|named| named.trim() == expected) {
+        println!("the newer check rejects `{expected}`");
+        return ExitCode::FAILURE;
+    }
+    if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
+        ExitCode::SUCCESS
+    } else {
+        println!("`{actual}` differs from `{expected}`");
+        ExitCode::FAILURE
+    }
 }
 
 /// The grandchild: appends a byte to `file` about ten times a second for about three minutes.

@@ -21,8 +21,15 @@ impl Run {
         command: Vec<String>,
     ) -> Result<bool, String> {
         if let Some(pending) = &self.record.pending {
+            if pending.checking.is_some() {
+                return Err(format!(
+                    "step `{}`'s work finished and its result waits for its check; confirm the \
+                     changed check program and run `runner pin` before changing inputs",
+                    pending.step
+                ));
+            }
             return Err(format!(
-                "step `{}` is awaiting its result; {} before changing inputs",
+                "step `{}` is awaiting its result; {}, before changing inputs",
                 pending.step,
                 if self.step(&pending.step)?.kind == Some(Kind::Command) {
                     "run `next` to settle it"
@@ -61,6 +68,13 @@ impl Run {
         let Some(pending) = self.record.pending.clone() else {
             return Err("no work is pending, so there is nothing to settle".into());
         };
+        if pending.checking.is_some() {
+            return Err(format!(
+                "step `{}`'s work finished and its result waits for its check; confirm the \
+                 changed check program and run `runner pin` instead",
+                pending.step
+            ));
+        }
         let change = Change::Settled {
             step: pending.step.clone(),
             attempt: pending.attempt,

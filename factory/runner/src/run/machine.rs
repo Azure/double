@@ -2,29 +2,44 @@
 //! on the retained output, and an agent's own report of success changes nothing.
 mod changes;
 mod evidence;
+mod finish;
 mod interruption;
+mod pins;
 mod process;
+mod recheck;
 mod repairs;
 mod work;
 
+pub(crate) use evidence::ending;
 pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
+use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store};
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
+    workflow::{Kind, Step, Workflow},
     yaml,
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
 
 /// How the error for a program that couldn't start begins.
 const CANNOT_START: &str = "cannot start `";
+
+/// Checks that `id` can name a run: ASCII letters, digits, and hyphens, so it is one directory
+/// under the state directory's `runs`.
+pub(crate) fn check_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(format!(
+            "run ID `{id}` must use only ASCII letters, digits, or hyphens"
+        ));
+    }
+    Ok(())
+}
 
 /// What `next` stopped at.
 #[derive(Debug)]
@@ -121,11 +136,7 @@ impl Run {
             .map_err(|error| format!("cannot read the workflow: {error}"))?;
         let folder = definition.parent().unwrap_or_else(|| Path::new("."));
         crate::validate::validate_text(&text, folder).map_err(|findings| findings.join("\n"))?;
-        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || id.is_empty() {
-            return Err(format!(
-                "run ID `{id}` must use only ASCII letters, digits, or hyphens"
-            ));
-        }
+        check_id(id)?;
         let resolved = resolve(state)?;
         if let Some(tree) = resolved.ancestors().find(|dir| dir.join(".git").exists()) {
             return Err(format!(
@@ -161,6 +172,7 @@ impl Run {
                 repairs: Vec::new(),
                 invocations: vec![evidence::invocation(command.to_vec(), None)?],
                 actions: Vec::new(),
+                checks: BTreeMap::new(),
             },
             workflow,
             stop_before: None,
@@ -169,6 +181,7 @@ impl Run {
         for (name, bytes) in supplied {
             run.retain_input(name, &bytes)?;
         }
+        run.pin_new();
         run.save()?;
         Ok(run)
     }
@@ -203,6 +216,10 @@ impl Run {
                 Status::Running => {}
             }
             if let Some(pending) = self.record.pending.clone() {
+                if let Some(kept) = pending.checking.clone() {
+                    self.finish(&pending, Some(kept.output), kept.spent, None)?;
+                    continue;
+                }
                 let step = self.step(&pending.step)?;
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
@@ -234,8 +251,12 @@ impl Run {
         }
     }
 
-    /// Checks the attempt and spending limits, then records the reservation before acting.
+    /// Checks the step's check program against its pin and the attempt and spending limits,
+    /// then records the reservation before acting.
     fn begin(&mut self, id: &str, inputs: BTreeMap<String, String>) -> Result<(), String> {
+        if let Some(changed) = self.changed(id)? {
+            return self.block_changed(id, changed);
+        }
         let step = self.step(id)?;
         let (limit, needed) = (
             step.limits.attempts.unwrap_or(1),
@@ -260,6 +281,7 @@ impl Run {
                 resume_when: when,
                 role: None,
                 decision: Some(decision),
+                check: None,
             });
             return self.save();
         }
@@ -274,6 +296,7 @@ impl Run {
             inputs,
             reserved: needed,
             prompt,
+            checking: None,
         };
         self.record.pending = Some(pending.clone());
         self.save()?;
@@ -313,6 +336,7 @@ impl Run {
             resume_when: when,
             role,
             decision: None,
+            check: None,
         });
         self.save()
     }
@@ -403,153 +427,6 @@ impl Run {
         let first = u32::try_from(self.location(&pending.step))
             .map_err(|error| format!("step `{}` has too many results: {error}", pending.step))?;
         self.store.keep_output(&pending.step, first, bytes)
-    }
-
-    /// Settles spending, runs the validation command on the retained output, and takes the
-    /// success or failure transition. A failure also records a repair task. `failure` names the
-    /// step's own command and what went wrong when that command failed.
-    fn finish(
-        &mut self,
-        pending: &Pending,
-        output: Option<String>,
-        spent: u64,
-        failure: Option<(Vec<String>, String)>,
-    ) -> Result<(), String> {
-        let step = self.step(&pending.step)?;
-        let validation = self.expand(
-            step.validation.as_deref().unwrap_or_default(),
-            &pending.inputs,
-            output.as_deref(),
-        );
-        let bytes = match &output {
-            Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string())?,
-            None => Vec::new(),
-        };
-        // When the step's own command failed, its validation doesn't run.
-        let failure = match (failure, &output) {
-            (Some(failure), _) => Some(failure),
-            (None, None) => Some((validation.clone(), "no output was retained".to_owned())),
-            (None, Some(_)) => outcome(
-                &validation,
-                self.spawn(&validation, Some(&bytes), limit(step)),
-            )
-            .1
-            .map(|detail| (validation.clone(), detail)),
-        };
-        let rules = &step.transitions;
-        let next = if failure.is_some() {
-            rules.failure.clone()
-        } else {
-            let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
-            rules
-                .branches
-                .iter()
-                .find(|branch| {
-                    checked
-                        .as_ref()
-                        .and_then(|value| value.pointer(&branch.when))
-                        == Some(&Value::Bool(true))
-                })
-                .map(|branch| branch.to.clone())
-                .or_else(|| rules.success.clone())
-        }
-        .unwrap_or_else(|| BLOCKED.to_owned());
-        if let Some((program, actual)) = &failure {
-            let role = self.role(step, &next);
-            self.record.repairs.push(Repair {
-                step: pending.step.clone(),
-                attempt: pending.attempt,
-                inputs: pending.inputs.clone(),
-                expected: format!("`{}` exits with status 0", program.join(" ")),
-                actual: actual.clone(),
-                artifacts: output.iter().cloned().collect(),
-                role,
-            });
-        }
-        self.record.budget.settle(pending.reserved, spent);
-        self.record.results.push(StepResult {
-            step: pending.step.clone(),
-            attempt: pending.attempt,
-            inputs: pending.inputs.clone(),
-            output,
-            validation,
-            passed: failure.is_none(),
-            next: next.clone(),
-            spent,
-            prompt: pending.prompt.clone(),
-            interrupted: false,
-        });
-        self.record.pending = None;
-        let passed = failure.is_none();
-        let unstarted = failure
-            .map(|(_, detail)| detail)
-            .filter(|detail| detail.starts_with(CANNOT_START));
-        self.advance(&pending.step, next, passed, false, unstarted)
-    }
-
-    /// The role that receives a repair task: the agent of the step the failure leads to, the
-    /// failing step's own agent, or diagnosis when no agent owns the fix.
-    fn role(&self, step: &Step, next: &str) -> String {
-        self.step(next)
-            .ok()
-            .and_then(|target| target.agent.clone())
-            .or_else(|| step.agent.clone())
-            .unwrap_or_else(|| "Noor".into())
-    }
-
-    /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
-    fn advance(
-        &mut self,
-        from: &str,
-        next: String,
-        passed: bool,
-        reused: bool,
-        unstarted: Option<String>,
-    ) -> Result<(), String> {
-        self.record.transitions.push(Transition {
-            from: from.to_owned(),
-            to: next.clone(),
-            passed,
-            reused,
-        });
-        if next == BLOCKED {
-            let when = unstarted.map_or_else(
-                || "a corrected input".to_owned(),
-                |reason| format!("a new run whose step programs start: {reason}"),
-            );
-            return self.block(from, Cause::FailureTransition, when, None);
-        }
-        if next == COMPLETE {
-            let missing = self.missing_checks();
-            if !missing.is_empty() {
-                let when = format!("passing results for {}", missing.join(", "));
-                return self.block(from, Cause::MissingChecks, when, None);
-            }
-            self.record.status = Status::Complete;
-        }
-        self.record.current = next;
-        self.save()
-    }
-
-    fn missing_checks(&self) -> Vec<String> {
-        let passed: BTreeSet<&String> = self
-            .workflow
-            .steps
-            .iter()
-            .filter(|step| {
-                self.record
-                    .transitions
-                    .iter()
-                    .any(|transition| transition.from == step.id && transition.passed)
-            })
-            .flat_map(|step| &step.checks)
-            .collect();
-        self.workflow
-            .required_checks
-            .iter()
-            .filter(|check| !passed.contains(check))
-            .map(|check| format!("`{check}`"))
-            .collect()
     }
 }
 

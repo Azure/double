@@ -1,8 +1,9 @@
 //! A private run directory and helpers that drive `runner` as a separate process.
 use serde_json::Value;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     env,
+    ffi::OsString,
     fs::{self, File},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
@@ -62,6 +63,10 @@ pub(crate) struct Scratch {
     script: PathBuf,
     /// The time the next commands record, or `None` for the host's time.
     clock: Cell<Option<&'static str>>,
+    /// The search path of later runner commands, when set; otherwise they inherit this one.
+    search: RefCell<Option<OsString>>,
+    /// The runner binary later commands start, when set; otherwise the one Cargo built.
+    binary: RefCell<Option<PathBuf>>,
 }
 
 impl Drop for Scratch {
@@ -91,12 +96,71 @@ impl Scratch {
             work,
             script,
             clock: Cell::new(None),
+            search: RefCell::new(None),
+            binary: RefCell::new(None),
         }
     }
 
     /// Makes the commands that follow record `at` as their time, through `FACTORY_RUNNER_CLOCK`.
     pub(crate) fn clock(&self, at: &'static str) {
         self.clock.set(Some(at));
+    }
+
+    /// Puts `dir` first on the search path of every later runner command.
+    pub(crate) fn use_checks(&self, dir: &Path) {
+        self.use_checks_from(&[dir]);
+    }
+
+    /// Puts `dirs`, in order, first on the search path of every later runner command.
+    pub(crate) fn use_checks_from(&self, dirs: &[&Path]) {
+        let inherited = env::var_os("PATH").unwrap_or_default();
+        let mut search: Vec<PathBuf> = dirs.iter().map(|dir| dir.to_path_buf()).collect();
+        search.extend(env::split_paths(&inherited));
+        *self.search.borrow_mut() = Some(env::join_paths(search).unwrap());
+    }
+
+    /// Makes `dirs`, in order, the whole search path of every later runner command.
+    #[cfg(unix)]
+    pub(crate) fn search_only(&self, dirs: &[&Path]) {
+        *self.search.borrow_mut() = Some(env::join_paths(dirs).unwrap());
+    }
+
+    /// Makes later commands start the runner binary at `binary`, such as a copy of it.
+    #[cfg(windows)]
+    pub(crate) fn use_runner(&self, binary: &Path) {
+        *self.binary.borrow_mut() = Some(binary.to_owned());
+    }
+
+    /// Two copies of this binary as the check program `judge`, in `old` and `new` under the
+    /// scratch root. The new copy has extra bytes at its end, so its SHA-256 differs while it
+    /// still runs. Returns the two folders.
+    pub(crate) fn judges(&self) -> (PathBuf, PathBuf) {
+        let this = env::current_exe().unwrap();
+        let name = format!("judge{}", env::consts::EXE_SUFFIX);
+        let folders = (self.root.join("old"), self.root.join("new"));
+        for dir in [&folders.0, &folders.1] {
+            fs::create_dir_all(dir).unwrap();
+            fs::copy(&this, dir.join(&name)).unwrap();
+        }
+        let mut new = fs::OpenOptions::new()
+            .append(true)
+            .open(folders.1.join(&name))
+            .unwrap();
+        std::io::Write::write_all(&mut new, b"a newer check").unwrap();
+        folders
+    }
+
+    /// The number of record versions `run` has written.
+    pub(crate) fn versions(&self, run: &str) -> usize {
+        let dir = self.state.join("runs").join(run).join("record");
+        fs::read_dir(dir)
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().path();
+                name.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .count()
     }
 
     /// Sets the stand-in dispatch program's answers for each step.
@@ -111,10 +175,13 @@ impl Scratch {
         fs::write(dir.join(format!("{step}.md")), text).unwrap();
     }
 
-    /// `runner` with the scratch root as its home directory, so what it shows from the home
-    /// directory doesn't depend on who runs the tests, and with the clock `clock` set.
+    /// `runner` with the scratch root as its home directory, so nothing it shows can come from the
+    /// home directory of whoever runs the tests, and with the clock `clock` set.
     fn runner(&self) -> Command {
-        let mut runner = Command::new(env!("CARGO_BIN_EXE_runner"));
+        let mut runner = match self.binary.borrow().as_ref() {
+            Some(binary) => Command::new(binary),
+            None => Command::new(env!("CARGO_BIN_EXE_runner")),
+        };
         runner
             .env("HOME", &self.root)
             .env("USERPROFILE", &self.root)
@@ -124,6 +191,9 @@ impl Scratch {
             Some(at) => runner.env(CLOCK, at),
             None => runner.env_remove(CLOCK),
         };
+        if let Some(search) = self.search.borrow().as_ref() {
+            runner.env("PATH", search);
+        }
         runner
     }
 
@@ -262,19 +332,6 @@ impl Scratch {
 
     pub(crate) fn status(&self, run: &str) -> Value {
         serde_json::from_str(&self.ok(run, "status", &[])).unwrap()
-    }
-
-    /// The number of record versions `run` has written.
-    pub(crate) fn versions(&self, run: &str) -> usize {
-        let dir = self.state.join("runs").join(run).join("record");
-        fs::read_dir(dir)
-            .unwrap()
-            .filter(|entry| {
-                let name = entry.as_ref().unwrap().path();
-                name.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .count()
     }
 
     /// The work orders the stand-in received, in order.

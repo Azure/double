@@ -1,6 +1,6 @@
 //! Work that never started or was interrupted after a charge doesn't use up a step's attempts;
 //! an interruption charged nothing does, because the budget can't bound its reruns.
-use crate::support::{BUILD, PLAN, Scratch, text};
+use crate::support::{BUILD, PLAN, Scratch, start_args, text};
 use serde_json::{Value, json};
 use std::{fs, process::Child};
 
@@ -47,6 +47,65 @@ pub(crate) fn unstarted_work_uses_no_attempt() {
     let status = scratch.status("unstarted");
     assert_eq!(status["status"], "complete");
     assert_eq!(status["budget"]["spent"], 6);
+}
+
+/// A dispatch program that exits before it reports starting the work, such as a wrapper script
+/// that can't find the program it calls, spent nothing. The runner releases the reservation,
+/// counts no attempt, and stops with the program's error output, and the next run dispatches
+/// the same attempt again.
+pub(crate) fn failure_before_starting_uses_no_attempt() {
+    let scratch = Scratch::new("silent");
+    let missing = "The term 'agent-host' is not recognized as a name of a cmdlet";
+    scratch.answers(&json!({
+        "plan": [
+            { "silent": true, "exit": 1, "stderr": missing },
+            { "output": PLAN, "spent": 2 },
+        ],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let out = scratch.start("silent", "20");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("before it reported starting the work"),
+        "{stderr}"
+    );
+    assert!(stderr.contains(missing), "{stderr}");
+    let status = scratch.status("silent");
+    assert_eq!(status["results"], json!([]), "{status}");
+    assert!(status["pending"].is_null(), "{status}");
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 20, "spent": 0, "reserved": 0 })
+    );
+
+    let out = scratch.resume("silent");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(attempts(&scratch, "plan"), [json!(1), json!(1)]);
+    let status = scratch.status("silent");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(status["budget"]["spent"], 6);
+}
+
+/// A dispatch program the runner can't find spends nothing and uses no attempt, and the error
+/// names the program and says a program named without a folder is looked up on PATH.
+pub(crate) fn missing_dispatch_program_names_path() {
+    let scratch = Scratch::new("absent");
+    let program = "no-such-dispatch-program-for-runner-tests";
+    let mut args = start_args("20").to_vec();
+    args.extend(["--", program]);
+    let out = scratch.invoke("absent", "run", &args);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("cannot start `{program}`")),
+        "{stderr}"
+    );
+    assert!(stderr.contains("PATH"), "{stderr}");
+    let status = scratch.status("absent");
+    assert_eq!(status["results"], json!([]), "{status}");
+    assert!(status["pending"].is_null(), "{status}");
+    assert_eq!(status["budget"]["spent"], 0, "{status}");
 }
 
 /// Kills the runner while the stand-in hangs in `build`, then lets that stand-in finish and
@@ -179,6 +238,49 @@ pub(crate) fn interrupted_work_is_charged_its_saved_report() {
         [(&json!(true), &json!(1)), (&Value::Null, &json!(4))]
     );
     assert_eq!(status["budget"]["spent"], 2 + 1 + 4, "{status}");
+}
+
+/// Each attempt's result names the file its dispatch program reported giving the agent in
+/// place of a long prompt, whether the attempt was checked or interrupted. A file under the
+/// state directory is cited relative to it, like the record's other files; one elsewhere
+/// keeps the path the program reported. A step whose program reported no file has none.
+pub(crate) fn results_cite_the_prompt_file_their_dispatch_reported() {
+    let scratch = Scratch::new("kept");
+    let first = "runs/kept/dispatch/build/1/prompt/prompt.md";
+    let inside = json!({ "prompt": scratch.state.join(first) });
+    let outside = scratch.work.join("long.md");
+    let outside = outside.to_str().unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [
+            { "hang": true, "spent": 1, "say": inside },
+            { "output": BUILD, "spent": 4, "say": { "prompt": outside } },
+        ],
+    }));
+    interrupt_build(&scratch, scratch.spawn("kept", "30"));
+
+    let out = scratch.resume("kept");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("kept");
+    let cited: Vec<(&Value, &Value, &Value)> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| {
+            (
+                &result["step"],
+                &result["interrupted"],
+                &result["prompt_file"],
+            )
+        })
+        .collect();
+    let expected = [
+        (&json!("plan"), &Value::Null, &Value::Null),
+        (&json!("build"), &json!(true), &json!(first)),
+        (&json!("build"), &Value::Null, &json!(outside)),
+        (&json!("record"), &Value::Null, &Value::Null),
+    ];
+    assert_eq!(cited, expected, "{status}");
 }
 
 /// `supply` refuses while a stopped runner's work is pending and names `runner settle`.

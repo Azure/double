@@ -33,6 +33,10 @@ pub(crate) struct Record {
     /// What people did after the run ended, in order. Entries are only ever added.
     #[serde(default)]
     pub(crate) actions: Vec<Followup>,
+    /// The file and SHA-256 each check program is pinned to, by the name the workflow gives it.
+    /// A check runs only the file it is pinned to; `runner pin` changes a pin.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) checks: BTreeMap<String, Check>,
 }
 
 /// A runner command that started, resumed, or changed the run, with every argument as it was
@@ -77,6 +81,64 @@ pub(crate) enum Change {
     },
     /// `act`: the number of the action it added, counting from 1.
     Acted { action: usize },
+    /// `revalidate`: each passing step checked again, in record order, up to the first whose
+    /// check failed, and the steps that went back to pending because of that failure.
+    Revalidate {
+        steps: Vec<Recheck>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reset: Vec<String>,
+    },
+    /// `pin`: each check program pinned to the file found now, with its earlier pin.
+    Pin { checks: Vec<Repin> },
+}
+
+/// A check program's pin before and after `runner pin`. `from` is absent for a program that
+/// had no pin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Repin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from: Option<Check>,
+    pub(crate) to: Check,
+}
+
+/// A check program whose file found now differs from the one the run pinned.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Changed {
+    pub(crate) pinned: Check,
+    pub(crate) found: Check,
+}
+
+/// One passing result checked again by `revalidate`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Recheck {
+    pub(crate) step: String,
+    pub(crate) attempt: u32,
+    /// The retained output that was checked.
+    pub(crate) output: String,
+    pub(crate) check: Check,
+    pub(crate) passed: bool,
+    /// Where a failed check sent the run: the step's failure transition, or `blocked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) next: Option<String>,
+}
+
+/// The program a check ran: its name in the workflow, the file the runner found for it, and
+/// that file's SHA-256.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Check {
+    pub(crate) program: String,
+    pub(crate) path: PathBuf,
+    pub(crate) sha256: String,
+}
+
+/// Why a result that passed no longer counts as passing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Revalidated {
+    /// `revalidate` checked the result again and the check failed.
+    Failed,
+    /// The result read an output whose check failed when checked again.
+    Reset,
 }
 
 /// Something done after the run ended, such as a recovery or a service-specific addition.
@@ -126,6 +188,16 @@ pub(crate) struct Pending {
     /// The expanded prompt an agent step was dispatched with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt: Option<String>,
+    /// A finished attempt's result, kept unchecked because its check program changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) checking: Option<Checking>,
+}
+
+/// The retained output and reported spending of an attempt whose check waits for `runner pin`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Checking {
+    pub(crate) output: String,
+    pub(crate) spent: u64,
 }
 
 /// One checked attempt. `inputs` maps each input to the retained file the attempt read.
@@ -137,6 +209,11 @@ pub(crate) struct StepResult {
     pub(crate) output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt: Option<String>,
+    /// The file the attempt's dispatch program reported giving the agent in place of a prompt
+    /// too long for a command line: cited like `prompt` when it lies under the state directory,
+    /// and as the program reported it otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt_file: Option<String>,
     pub(crate) validation: Vec<String>,
     pub(crate) passed: bool,
     pub(crate) next: String,
@@ -145,6 +222,9 @@ pub(crate) struct StepResult {
     /// numbered and charged, but it doesn't count toward the step's attempt limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) interrupted: bool,
+    /// Set when `revalidate` turned this passing result into a failing one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) revalidated: Option<Revalidated>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,6 +243,9 @@ pub(crate) struct Block {
     pub(crate) resume_when: String,
     pub(crate) role: Option<String>,
     pub(crate) decision: Option<Decision>,
+    /// For `check-binary-changed`, the pinned file and the file found now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) check: Option<Box<Changed>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +257,8 @@ pub(crate) enum Cause {
     UnknownOutcome,
     FailureTransition,
     MissingChecks,
+    /// A check program is now a different file from the one the run pinned.
+    CheckBinaryChanged,
 }
 
 /// Work for the role that can fix a failed check.
@@ -340,6 +425,21 @@ impl Store {
     /// The citation, relative to the state directory, of a file under the run's directory.
     pub(crate) fn cite(&self, relative: &str) -> String {
         format!("runs/{}/{relative}", self.run)
+    }
+
+    /// The citation of `path` when it lies under the state directory, in the form `cite`
+    /// gives; `None` when it lies elsewhere.
+    pub(crate) fn citation(&self, path: &Path) -> Option<String> {
+        let parts = path
+            .strip_prefix(&self.state)
+            .ok()?
+            .components()
+            .map(|part| match part {
+                std::path::Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!parts.is_empty()).then(|| parts.join("/"))
     }
 
     /// Writes a file at `runs/<run-id>/<relative>`, replacing any file there, and returns that

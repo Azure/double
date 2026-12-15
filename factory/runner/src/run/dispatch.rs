@@ -1,19 +1,27 @@
 //! `runner run`: takes steps until the run completes or is blocked, and hands each piece of
 //! agent or child-workflow work to a dispatch program.
 //!
-//! The dispatch program receives the work order's file as its last argument. It writes the
-//! work's result to the order's `output` file, may print `{"spent": N}` on a line of standard
-//! output, of which the runner takes the last that holds `spent`, and exits with status 0 when
-//! the work finished. The runner then checks the
+//! The dispatch program receives the work order's file as its last argument. Before it starts
+//! anything that can spend, it prints `{"started": true}` on a line of standard output. It
+//! writes the work's result to the order's `output` file, may print `{"spent": N}` on a line of
+//! standard output, of which the runner takes the last that holds `spent`, and exits with
+//! status 0 when the work finished. The runner then checks the
 //! output itself; the program's own report of success changes nothing. A program that could
 //! not start the work at all, such as when the agent host is missing, prints
 //! `{"started": false, "reason": "..."}` instead and spends nothing; the runner releases the
-//! reservation, counts no attempt, and stops with the reason so the operator can fix it.
+//! reservation, counts no attempt, and stops with the reason so the operator can fix it. A
+//! program that exits without reporting a start or spending, and without output, ends the same
+//! way, with its error output as the reason, as when a wrapper script can't find the program it
+//! calls. Work stopped at its time limit, or left pending by a runner that stopped, is charged
+//! its reservation when it reported nothing, because it may still have spent. A
+//! program that gave the agent its prompt in a file, because it was too long for a command
+//! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
 mod tree;
 
 use super::{
     machine::{Recovered, Run, Stop},
     record::Block,
+    report::reported,
 };
 use serde_json::Value;
 use std::{
@@ -48,7 +56,9 @@ pub(crate) fn drive(
     program: &[String],
     log: &mut impl Write,
 ) -> Result<Outcome, String> {
-    if let Some(pending) = &run.record.pending {
+    if let Some(pending) = &run.record.pending
+        && pending.checking.is_none()
+    {
         let step = pending.step.clone();
         say(log, &format!("step `{step}` was interrupted"));
     }
@@ -106,7 +116,8 @@ fn dispatch(
         Ok(child) => child,
         Err(error) => {
             run.release(&step)?;
-            return Err(format!("cannot start `{shown}`: {error}"));
+            let hint = lookup_hint(program, &error);
+            return Err(format!("cannot start `{shown}`: {error}{hint}"));
         }
     };
     let limit = order["minutes"]
@@ -122,6 +133,20 @@ fn dispatch(
             .or_else(|| Some(stderr.trim().to_owned()).filter(|text| !text.is_empty()))
             .unwrap_or_else(|| "it gave no reason".to_owned());
         return Err(format!("`{shown}` didn't start the work: {reason}"));
+    }
+    // A program that ends without saying it started, without spending, and without output
+    // failed before it started anything that can spend, such as a wrapper script whose own
+    // program is missing.
+    if let Ended::Exited(exit) = &status
+        && !report.began()
+        && !output.is_file()
+    {
+        run.release(&step)?;
+        return Err(format!(
+            "`{shown}` exited with {exit} before it reported starting the work, so it uses no \
+             attempt and spends nothing{}",
+            tail(&files.stderr)
+        ));
     }
     let failure = match status {
         Ended::Stopped(tree) => Some(format!(
@@ -144,7 +169,9 @@ fn dispatch(
     let bytes = fs::read(&output).ok();
     let failure = failure.map(|detail| (program.to_vec(), detail));
     let passed = run.complete(&step, bytes.as_deref(), report.spent, failure)?;
-    let verdict = if passed {
+    let verdict = if run.record.pending.is_some() {
+        "finished, and its check waits for `runner pin`"
+    } else if passed {
         "passed its check"
     } else {
         "failed its check"
@@ -207,25 +234,6 @@ fn wait(child: &mut std::process::Child, limit: Option<Duration>) -> std::io::Re
     }
 }
 
-/// What the dispatch program reported on standard output.
-#[derive(Default)]
-struct Report {
-    /// The last whole-number `spent`; `None` when it reported none.
-    spent: Option<u64>,
-    /// The last `started`.
-    started: Option<bool>,
-    /// The `reason` on the line that reported `started`.
-    reason: Option<String>,
-}
-
-impl Report {
-    /// Whether the program said it never started the work and reported no spending. A program
-    /// that reports spending did start something, so its attempt counts.
-    fn unstarted(&self) -> bool {
-        self.started == Some(false) && self.spent.unwrap_or(0) == 0
-    }
-}
-
 /// What the dispatch program of the pending attempt reported before the runner process that
 /// started it stopped, read from the standard output it saved beside the work order. With no
 /// saved report, such as when it is still running or was stopped first, the attempt is charged
@@ -241,28 +249,17 @@ pub(crate) fn recovered(run: &Run) -> Recovered {
     report.spent.map_or(Recovered::Unknown, Recovered::Spent)
 }
 
-/// The program's report: for each field, the last standard output line that is a JSON object
-/// with that field.
-fn reported(stdout: &Path) -> Report {
-    let Ok(text) = fs::read_to_string(stdout) else {
-        return Report::default();
-    };
-    let lines: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .collect();
-    let started = lines
-        .iter()
-        .rev()
-        .find(|line| line.get("started").is_some());
-    Report {
-        spent: lines
-            .iter()
-            .rev()
-            .find_map(|line| line.get("spent")?.as_u64()),
-        started: started.and_then(|line| line["started"].as_bool()),
-        reason: started.and_then(|line| line["reason"].as_str().map(str::to_owned)),
+/// What to check when the dispatch program can't be found by its name alone: the system looks
+/// for such a name on PATH.
+fn lookup_hint(program: &[String], error: &std::io::Error) -> String {
+    let name = program.first().map_or("", String::as_str);
+    if error.kind() != std::io::ErrorKind::NotFound || name.contains(['/', '\\']) {
+        return String::new();
     }
+    format!(
+        ". A program named without a folder is looked up on PATH, so put the folder of \
+         `{name}` on PATH or name the program by its path"
+    )
 }
 
 /// The end of the program's error output, bounded for a repair task.

@@ -3,6 +3,7 @@
 //! This test binary is also the stand-in dispatch program. The runner starts it as
 //! `<this binary> stand-in <script> <order>`, and it answers from the script instead of an agent.
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
+//! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -10,12 +11,16 @@
     reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
               tests and stand-in fail by panicking, as libtest tests do."
 )]
+mod check_fixture;
 mod evidence;
 mod folder;
 mod interruption;
+mod lookup;
 mod older_records;
 mod pinned;
+mod pins;
 mod repair;
+mod revalidate;
 mod run;
 mod stand_in;
 mod support;
@@ -55,6 +60,14 @@ const TESTS: &[(&str, fn())] = &[
         interruption::unstarted_work_uses_no_attempt,
     ),
     (
+        "failure_before_starting_uses_no_attempt",
+        interruption::failure_before_starting_uses_no_attempt,
+    ),
+    (
+        "missing_dispatch_program_names_path",
+        interruption::missing_dispatch_program_names_path,
+    ),
+    (
         "interrupted_work_reruns_past_attempt_limit",
         interruption::interrupted_work_reruns_past_attempt_limit,
     ),
@@ -73,6 +86,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "interrupted_unstarted_work_uses_no_attempt",
         interruption::interrupted_unstarted_work_uses_no_attempt,
+    ),
+    (
+        "results_cite_the_prompt_file_their_dispatch_reported",
+        interruption::results_cite_the_prompt_file_their_dispatch_reported,
     ),
     (
         "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
@@ -135,6 +152,10 @@ const TESTS: &[(&str, fn())] = &[
         older_records::the_first_command_of_an_older_record_is_not_a_start,
     ),
     (
+        "summary_matches_the_evidence_check_fixture",
+        check_fixture::summary_matches_the_evidence_check_fixture,
+    ),
+    (
         "start_accepts_a_prepared_run_folder",
         folder::start_accepts_a_prepared_run_folder,
     ),
@@ -178,6 +199,86 @@ const TESTS: &[(&str, fn())] = &[
         "repair_prompt_quotes_check_output_as_data",
         repair::repair_prompt_quotes_check_output_as_data,
     ),
+    (
+        "revalidate_keeps_a_passing_step",
+        revalidate::revalidate_keeps_a_passing_step,
+    ),
+    (
+        "revalidate_sends_a_failing_step_to_repair",
+        revalidate::revalidate_sends_a_failing_step_to_repair,
+    ),
+    (
+        "revalidate_step_limits_the_scope",
+        revalidate::revalidate_step_limits_the_scope,
+    ),
+    (
+        "revalidate_records_each_check_and_its_hash",
+        revalidate::revalidate_records_each_check_and_its_hash,
+    ),
+    (
+        "revalidate_rejects_what_it_cannot_check",
+        revalidate::revalidate_rejects_what_it_cannot_check,
+    ),
+    (
+        "revalidate_reports_a_block_when_the_failure_has_no_repair",
+        revalidate::revalidate_reports_a_block_when_the_failure_has_no_repair,
+    ),
+    (
+        "rejected_result_no_longer_covers_required_checks",
+        revalidate::rejected_result_no_longer_covers_required_checks,
+    ),
+    (
+        "each_spelling_of_a_program_finds_its_file",
+        lookup::each_spelling_of_a_program_finds_its_file,
+    ),
+    #[cfg(unix)]
+    (
+        "relative_and_empty_path_entries_start_from_the_workdir",
+        lookup::relative_and_empty_path_entries_start_from_the_workdir,
+    ),
+    #[cfg(unix)]
+    (
+        "path_entry_without_an_executable_file_is_skipped",
+        lookup::path_entry_without_an_executable_file_is_skipped,
+    ),
+    #[cfg(windows)]
+    (
+        "program_beside_the_runner_comes_before_path",
+        lookup::program_beside_the_runner_comes_before_path,
+    ),
+    #[cfg(windows)]
+    (
+        "system_folders_come_before_path",
+        lookup::system_folders_come_before_path,
+    ),
+    (
+        "changed_check_blocks_before_its_step_runs",
+        pins::changed_check_blocks_before_its_step_runs,
+    ),
+    (
+        "changed_check_does_not_judge_finished_work",
+        pins::changed_check_does_not_judge_finished_work,
+    ),
+    (
+        "revalidate_refuses_a_changed_check",
+        pins::revalidate_refuses_a_changed_check,
+    ),
+    (
+        "revalidate_refuses_a_check_replaced_before_it_starts",
+        pins::revalidate_refuses_a_check_replaced_before_it_starts,
+    ),
+    (
+        "revalidate_runs_the_check_file_it_records",
+        pins::revalidate_runs_the_check_file_it_records,
+    ),
+    (
+        "run_keeps_work_that_finished_while_its_check_changed",
+        pins::run_keeps_work_that_finished_while_its_check_changed,
+    ),
+    (
+        "check_found_after_start_is_pinned_when_needed",
+        pins::check_found_after_start_is_pinned_when_needed,
+    ),
 ];
 
 fn main() -> ExitCode {
@@ -186,6 +287,11 @@ fn main() -> ExitCode {
         && mode == "stand-in"
     {
         return stand_in::dispatch(script, order);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "judge"
+    {
+        return stand_in::judge(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"
