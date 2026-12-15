@@ -1,0 +1,25 @@
+{
+  "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+  "package": {
+    "command": "cargo test --locked -p resource-groups && podman build -t resource-groups services/resource-groups",
+    "result": "passed",
+    "image": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1"
+  },
+  "seed": "5a3c91e07b42d8f6",
+  "generated": [
+    { "scenario": "rg-create-or-update", "field": "resourceGroupName", "value": "qv7-tarn-0412" },
+    { "scenario": "rg-check-existence-absent", "field": "resourceGroupName", "value": "lomb-83kx" },
+    { "scenario": "rg-check-existence-present", "field": "resourceGroupName", "value": "pell-ward-55" },
+    { "scenario": "rg-list-follows-next-link", "field": "resourceGroupName", "value": "zirn-01, zirn-02, zirn-03" },
+    { "scenario": "rg-delete", "field": "resourceGroupName", "value": "okra-teal-9" },
+    { "scenario": "rg-create-or-update", "field": "subscriptionId", "value": "6c1f0e2a-94b7-4d3e-8a51-2f7c9b0d4e63" }
+  ],
+  "scenarios": [
+    { "id": "rg-create-or-update", "result": "passed", "artifact": "runs/check/evaluation/rg-create-or-update.json" },
+    { "id": "rg-check-existence-absent", "result": "passed", "artifact": "runs/check/evaluation/rg-check-existence-absent.json" },
+    { "id": "rg-check-existence-present", "result": "passed", "artifact": "runs/check/evaluation/rg-check-existence-present.json" },
+    { "id": "rg-list-follows-next-link", "result": "passed", "artifact": "runs/check/evaluation/rg-list-follows-next-link.json" },
+    { "id": "rg-delete", "result": "passed", "artifact": "runs/check/evaluation/rg-delete.json" }
+  ],
+  "repairs": []
+}

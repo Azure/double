@@ -1,0 +1,180 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "awaiting_reference": false,
+  "scenarios": [
+    {
+      "case": {
+        "id": "rg-create-or-update",
+        "kind": "positive",
+        "initial_state": "The subscription has no resource group with the test's name.",
+        "action": "create_or_update(resource_group_name, {\"location\": \"eastus\"}) sends PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01.",
+        "expected_result": "Status 200 or 201 with a ResourceGroup body: id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}, name {resourceGroupName}, location eastus, and properties.provisioningState Succeeded. The client accepts either status and returns the resource group.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json",
+          "license": "MIT",
+          "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+        },
+        "comparison_rules": "Compare id, name, location, and properties.provisioningState exactly after substituting the test's subscription and name. Either 200 or 201 passes.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
+      },
+      "required": true,
+      "validation": {
+        "kind": "contract",
+        "basis": [
+          "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623",
+          "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10595"
+        ],
+        "authorization": "references: the authorizations list is empty, so no reference run covers this case."
+      },
+      "locked": true,
+      "azure_validated": false
+    },
+    {
+      "case": {
+        "id": "rg-created-vs-existing",
+        "kind": "positive",
+        "initial_state": "A resource group with the test's name and location already exists.",
+        "action": "create_or_update(resource_group_name, {\"location\": \"eastus\"}) again with the same name.",
+        "expected_result": { "status": "undetermined", "investigation": "rg-put-status" },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L609-L617",
+          "license": "MIT",
+          "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+        },
+        "comparison_rules": "Status code only.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
+      },
+      "required": false,
+      "validation": {
+        "kind": "open",
+        "investigation": "rg-put-status",
+        "reason": "The specification describes 200 and 201 identically, and no recording shows which status Azure returns for an existing group."
+      },
+      "locked": false,
+      "azure_validated": false
+    },
+    {
+      "case": {
+        "id": "rg-check-existence-absent",
+        "kind": "negative",
+        "initial_state": "No resource group with the test's name exists.",
+        "action": "check_existence(resource_group_name) sends HEAD /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01.",
+        "expected_result": "Status 404, and check_existence returns False.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10482-L10488",
+          "license": "MIT",
+          "version": "23.1.1"
+        },
+        "comparison_rules": "Status code and the client's return value.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
+      },
+      "required": true,
+      "validation": {
+        "kind": "contract",
+        "basis": [
+          "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L530-L566",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10482-L10488"
+        ],
+        "authorization": "references: the authorizations list is empty, so no reference run covers this case."
+      },
+      "locked": true,
+      "azure_validated": false
+    },
+    {
+      "case": {
+        "id": "rg-check-existence-present",
+        "kind": "state-transition",
+        "initial_state": "rg-create-or-update created the resource group with the test's name.",
+        "action": "check_existence(resource_group_name) sends HEAD /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01.",
+        "expected_result": "Status 204, and check_existence returns True.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10482-L10488",
+          "license": "MIT",
+          "version": "23.1.1"
+        },
+        "comparison_rules": "Status code and the client's return value.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
+      },
+      "required": true,
+      "validation": {
+        "kind": "contract",
+        "basis": [
+          "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L530-L566",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10482-L10488"
+        ],
+        "authorization": "references: the authorizations list is empty, so no reference run covers this case."
+      },
+      "locked": true,
+      "azure_validated": false
+    },
+    {
+      "case": {
+        "id": "rg-list-follows-next-link",
+        "kind": "positive",
+        "initial_state": "The subscription holds the test's resource groups, and the service returns them across two pages.",
+        "action": "list() sends GET /subscriptions/{subscriptionId}/resourcegroups?api-version=2022-09-01 and iterates every page.",
+        "expected_result": "Every resource group appears once across the pages. The client sends GET to the first page's nextLink with api-version=2022-09-01 and stops at the page without nextLink.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L11095-L11132",
+          "license": "MIT",
+          "version": "23.1.1"
+        },
+        "comparison_rules": "Compare the set of names returned; page boundaries and order aren't compared.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
+      },
+      "required": true,
+      "validation": {
+        "kind": "contract",
+        "basis": [
+          "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L875-L876",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L11095-L11132",
+          "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/paging.py#L72-L73"
+        ],
+        "authorization": "references: the authorizations list is empty, so no reference run covers this case."
+      },
+      "locked": true,
+      "azure_validated": false
+    },
+    {
+      "case": {
+        "id": "rg-delete",
+        "kind": "state-transition",
+        "initial_state": "The resource group with the test's name exists and holds no resources.",
+        "action": "begin_delete(resource_group_name).result() sends DELETE /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01 and polls; then check_existence(resource_group_name).",
+        "expected_result": "DELETE returns 200 or 202, and the poller reaches a terminal state. check_existence then returns False.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682",
+          "license": "MIT",
+          "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+        },
+        "comparison_rules": "Compare the DELETE status, the poller's completion, and the later check_existence result. Polling headers aren't compared, because the specification doesn't declare them.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
+      },
+      "required": true,
+      "validation": {
+        "kind": "contract",
+        "basis": [
+          "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10645",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10698"
+        ],
+        "authorization": "references: the authorizations list is empty, so no reference run covers this case."
+      },
+      "locked": true,
+      "azure_validated": false
+    }
+  ]
+}

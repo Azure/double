@@ -1,0 +1,57 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "use_case": "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it.",
+  "operations": [
+    {
+      "name": "ResourceGroups_CreateOrUpdate",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "name": "ResourceGroups_CheckExistence",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L530",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "name": "ResourceGroups_List",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "name": "ResourceGroups_Delete",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    }
+  ],
+  "clients": [
+    { "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }
+  ],
+  "official_implementation": false,
+  "official_search": [
+    "Web search on 2026-12-11 for a Microsoft-published Azure Resource Manager emulator or local runtime: none found.",
+    "https://docs.localstack.cloud/azure/services/resource-manager/ (retrieved 2026-12-11): a third-party emulator, not published or supported by Microsoft."
+  ],
+  "gaps": [
+    "Microsoft Learn's REST reference for resource groups doesn't list api-version 2022-09-01; the 2022-09-01 view redirects to 2021-04-01 (retrieved 2026-12-11)."
+  ]
+}

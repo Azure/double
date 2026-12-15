@@ -1,0 +1,271 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "contract": {
+    "specification": {
+      "repository": "https://github.com/Azure/azure-rest-api-specs",
+      "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd",
+      "tag": "package-resources-2022-09",
+      "files": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/readme.md",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json"
+      ],
+      "license": "MIT"
+    },
+    "documentation": [
+      {
+        "location": "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01",
+        "retrieved_on": "2026-12-11"
+      },
+      {
+        "location": "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/check-existence?view=rest-resources-2021-04-01",
+        "retrieved_on": "2026-12-11"
+      },
+      {
+        "location": "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/list?view=rest-resources-2021-04-01",
+        "retrieved_on": "2026-12-11"
+      },
+      {
+        "location": "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2021-04-01",
+        "retrieved_on": "2026-12-11"
+      }
+    ],
+    "operations": [
+      {
+        "operation_id": "ResourceGroups_CheckExistence",
+        "method": "HEAD",
+        "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+        "api_version": "2022-09-01",
+        "long_running": false,
+        "pageable": false,
+        "examples": []
+      },
+      {
+        "operation_id": "ResourceGroups_CreateOrUpdate",
+        "method": "PUT",
+        "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+        "api_version": "2022-09-01",
+        "long_running": false,
+        "pageable": false,
+        "examples": ["examples/CreateResourceGroup.json"]
+      },
+      {
+        "operation_id": "ResourceGroups_Delete",
+        "method": "DELETE",
+        "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+        "api_version": "2022-09-01",
+        "long_running": true,
+        "pageable": false,
+        "examples": [
+          "examples/ForceDeleteVMsInResourceGroup.json",
+          "examples/ForceDeleteVMsAndVMSSInResourceGroup.json"
+        ]
+      },
+      {
+        "operation_id": "ResourceGroups_List",
+        "method": "GET",
+        "path": "/subscriptions/{subscriptionId}/resourcegroups",
+        "api_version": "2022-09-01",
+        "long_running": false,
+        "pageable": true,
+        "examples": []
+      }
+    ]
+  },
+  "clients": [
+    {
+      "client": { "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" },
+      "repository": "https://github.com/Azure/azure-sdk-for-python",
+      "commit": "19bac3b570fbd55754b3c8e6f873663f1b5cf6e0",
+      "license": "MIT",
+      "lockfile": "none: Python wheels don't ship a lockfile. install_requires in sdk/resources/azure-mgmt-resource/setup.py at the release tag azure-mgmt-resource_23.1.1 lists the dependency ranges; the versions below are the releases analyzed.",
+      "integrity": "PyPI wheel for azure-mgmt-resource 23.1.1, sha256 fcaa4eca357d216f285b04e20b7f7bfaefda738ba6d30d956193090d3e325248, compared with the registry's published hash.",
+      "settings": "Static reading of the v2022_09_01 package with the client's default configuration in _configuration.py: RetryPolicy and ARMChallengeAuthenticationPolicy.",
+      "dependencies": [
+        { "name": "azure-mgmt-core", "version": "1.4.0" },
+        { "name": "azure-core", "version": "1.30.0" }
+      ],
+      "reachable": {
+        "core": [
+          "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/paging.py",
+          "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_retry.py",
+          "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/polling/arm_polling.py",
+          "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/exceptions.py"
+        ],
+        "identity": [
+          "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py",
+          "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py"
+        ],
+        "transport": [
+          "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/transport/_requests_basic.py"
+        ],
+        "generated": [
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/_configuration.py",
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/models/_models_py3.py"
+        ]
+      },
+      "call_shapes": [
+        {
+          "operation": "ResourceGroups_CheckExistence",
+          "method": "HEAD",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+          "query": ["api-version"],
+          "headers": ["Accept"],
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2264"
+        },
+        {
+          "operation": "ResourceGroups_CreateOrUpdate",
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+          "query": ["api-version"],
+          "headers": ["Content-Type", "Accept"],
+          "body": "A ResourceGroup object; location is required.",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2293"
+        },
+        {
+          "operation": "ResourceGroups_Delete",
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+          "query": ["forceDeletionTypes", "api-version"],
+          "headers": ["Accept"],
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2325"
+        },
+        {
+          "operation": "ResourceGroups_List",
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups",
+          "query": ["$filter", "$top", "api-version"],
+          "headers": ["Accept"],
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2447"
+        }
+      ],
+      "unresolved": [
+        "The application's credential type is not part of this client; token acquisition below the TokenCredential interface depends on the credential the application passes."
+      ]
+    }
+  ],
+  "observations": {
+    "searched": [
+      "https://github.com/Azure/azure-sdk-assets/tree/python/resources/azure-mgmt-resource_890b062016 (commit 890b062016ddb11049b4d75724425e27ed651ab1): no requests to /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName} are recorded."
+    ],
+    "recordings": []
+  },
+  "behavior": {
+    "pagination": {
+      "finding": "ResourceGroups_List is x-ms-pageable with nextLinkName nextLink, and ResourceGroupListResult holds value and a read-only nextLink. The client requests the next page with GET on nextLink, replaces its api-version query with the client's own, and ends iteration when nextLink is absent or empty.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L875-L876",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2813",
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L11095-L11132",
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/paging.py#L72-L73"
+      ]
+    },
+    "authentication": {
+      "token_acquisition": {
+        "finding": "The client asks the application's TokenCredential for scope https://management.azure.com/.default, sends the token as an Authorization Bearer header, and requests a new token when the cached one expires within 300 seconds.",
+        "sources": [
+          "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/_configuration.py#L47",
+          "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py#L68-L72"
+        ]
+      },
+      "challenges": {
+        "finding": "On a 401, ARMChallengeAuthenticationPolicy reads WWW-Authenticate. When it carries a claims challenge, the policy requests a token with those claims and sends the request again; otherwise the 401 returns to the caller.",
+        "sources": [
+          "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py#L39-L68"
+        ]
+      }
+    },
+    "errors": {
+      "finding": "Every operation's default response is CloudError, whose error property is the common-types v1 ErrorResponse. The client maps 401, 404, 409, and 304 to typed exceptions and reads the body with ARMErrorFormat, which unwraps the error property.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2123",
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L11087-L11092",
+        "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/exceptions.py#L54-L65"
+      ]
+    },
+    "retries": {
+      "finding": "RetryPolicy retries 408, 429, 500, 502, 503, and 504 up to 10 times with backoff factor 0.8, and reads Retry-After.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_retry.py#L73-L81",
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_retry.py#L140"
+      ]
+    },
+    "polling": {
+      "finding": "ResourceGroups_Delete is a long-running operation that returns 200 or 202, and begin_delete polls with ARMPolling. The specification declares no response headers for 202, so the polling header Azure returns isn't in this contract.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682",
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10645",
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10698",
+        "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/polling/arm_polling.py#L168"
+      ]
+    }
+  },
+  "ambient": {
+    "time": {
+      "effect": "The client requests a new token when the cached one expires within 300 seconds. No resource group field carries a time.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py#L71-L72",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2734-L2812"
+      ]
+    },
+    "space": {
+      "effect": "Each resource group has a required location, and the create example uses eastus.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2734",
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json"
+      ]
+    },
+    "time-zone-and-locale": {
+      "effect": "no effect found",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2734-L2812"
+      ]
+    },
+    "randomness": {
+      "effect": "no effect found",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json"
+      ]
+    },
+    "latency": {
+      "effect": "Deletion is long-running; the client polls until the operation reaches a terminal state.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L682",
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10698"
+      ]
+    },
+    "faults": {
+      "effect": "Failures return CloudError, and the client retries 408, 429, 500, 502, 503, and 504.",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L2123",
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_retry.py#L73"
+      ]
+    },
+    "identity-and-sign-in-conditions": {
+      "effect": "A 401 with a WWW-Authenticate claims challenge makes the client request a token with those claims and retry.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py#L61-L66"
+      ]
+    },
+    "device-state": {
+      "effect": "no effect found",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json",
+        "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py"
+      ]
+    },
+    "injected-signals": {
+      "effect": "no effect found",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json"
+      ]
+    }
+  },
+  "gaps": [
+    "No recorded Azure run covers the selected operations at azure-mgmt-resource 23.1.1.",
+    "The specification declares no response headers for the Delete 202 response, so the polling header Azure returns is undocumented in this contract.",
+    "The specification describes the CreateOrUpdate 200 and 201 responses identically and doesn't state when each is returned.",
+    "Microsoft Learn doesn't list api-version 2022-09-01 for resource groups; the 2022-09-01 view redirects to 2021-04-01 (retrieved 2026-12-11)."
+  ]
+}
