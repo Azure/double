@@ -94,13 +94,14 @@ steps:
     after_interruption: { mode: rerun }
 
   # 6. Run acceptance offline with unchanged released clients on the image and suite the
-  # evaluation recorded. Any failure returns to step 5.
+  # evaluation recorded. The suite must require every locked required scenario, and the report's
+  # trace must match each locked case. Any failure returns to step 5.
   - id: run-acceptance
     kind: command
     command: [prompts, --run-acceptance, --evaluation, "{input:check-and-repair}"]
-    inputs: [check-and-repair, versions]
+    inputs: [check-and-repair, write-and-validate-scenarios, versions]
     output_schema: schemas/acceptance.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, run-acceptance, --output, "{output}", --input, check-and-repair, "{input:check-and-repair}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, run-acceptance, --output, "{output}", --input, check-and-repair, "{input:check-and-repair}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
     checks: [acceptance]
     transitions: { success: publish-results, failure: check-and-repair }
     limits: { attempts: 3, minutes: 90, spending: 0 }

@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Acceptance report for the packaged product and released clients",
-  "description": "The report factory/checks/acceptance writes. The check also records the suite, pack, trace, run, engine, inventory, and destinations; this schema names the fields the workflow reads.",
+  "description": "The report factory/checks/acceptance writes. The check also records the suite, pack, run, engine, inventory, and destinations; this schema names the fields the workflow reads.",
   "type": "object",
-  "required": ["product", "clients", "required", "passed", "failed", "skipped", "errors", "missing", "excluded", "scenarios", "accepted", "reasons"],
+  "required": ["product", "clients", "required", "passed", "failed", "skipped", "errors", "missing", "excluded", "scenarios", "accepted", "reasons", "trace"],
   "properties": {
     "product": {
       "description": "The packaged product's image digest.",
@@ -41,13 +41,31 @@
         "required": ["id", "outcome"],
         "properties": {
           "id": { "$ref": "common.schema.json#/$defs/text" },
-          "outcome": { "enum": ["passed", "failed", "skipped", "missing", "error"] },
+          "outcome": {
+            "description": "passed, failed, skipped, missing, or error. A runner's unknown outcome appears as the runner gave it, and the check counts it as an error.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
           "detail": { "type": "string" },
           "excluded": { "$ref": "common.schema.json#/$defs/text" }
         }
       }
     },
     "accepted": { "type": "boolean" },
-    "reasons": { "type": "array", "items": { "type": "string" } }
+    "reasons": { "type": "array", "items": { "type": "string" } },
+    "trace": {
+      "description": "For each required scenario the specification pack has a case for, keyed by scenario ID: the case's source, API version, client release, and expected result, and the validator's evidence level. The run-acceptance step compares each entry with the locked scenario.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["source", "api_version", "client", "level", "expected_result"],
+        "properties": {
+          "source": { "$ref": "../../schemas/pack.schema.json#/$defs/case/properties/source" },
+          "api_version": { "$ref": "../../schemas/pack.schema.json#/$defs/case/properties/api_version" },
+          "client": { "$ref": "../../schemas/pack.schema.json#/$defs/case/properties/client" },
+          "level": { "$ref": "common.schema.json#/$defs/text" },
+          "expected_result": { "$ref": "../../schemas/pack.schema.json#/$defs/case/properties/expected_result" }
+        }
+      }
+    }
   }
 }

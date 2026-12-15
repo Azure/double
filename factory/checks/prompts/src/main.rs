@@ -149,7 +149,11 @@ fn check_step(
                 input("write-and-validate-scenarios"),
             ));
         }
-        "run-acceptance" => defects.extend(late::accept(&output, input("check-and-repair"))),
+        "run-acceptance" => defects.extend(late::accept(
+            &output,
+            input("check-and-repair"),
+            input("write-and-validate-scenarios"),
+        )),
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
