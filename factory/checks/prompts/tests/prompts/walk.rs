@@ -264,8 +264,8 @@ pub(crate) fn unrun_authorization_holds_the_production_run() {
     );
 }
 
-/// A run in progress takes newer prompts, schemas, and check program from its working
-/// directory, but keeps the workflow it started with, and so its contract.
+/// A fixture run in progress dispatches a newer prompt template from its working directory,
+/// but keeps the workflow it started with, and so its contract.
 pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let walk = Walk::new("walk-upgrade", &fixture("references"), &[]);
     let work = walk.tree.work();
@@ -304,7 +304,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     assert_eq!(order(&walk)["step"], "select-scope");
     submit(&walk, "select-scope", &scope);
 
-    // The operator puts the newer workflow, schemas, and prompts in the working directory.
+    // The operator puts the newer workflow and discovery prompt in the working directory.
     fs::write(&workflow, &current).unwrap();
     fs::write(&template, &newer).unwrap();
 
