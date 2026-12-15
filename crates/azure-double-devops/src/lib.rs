@@ -1,15 +1,19 @@
-//! An experimental Azure DevOps project metadata lifecycle, exercised by the released Node client.
+//! Experimental Azure DevOps project metadata and local PR-extension workflows.
 //!
 //! The provider serves only the operations in `docs/azure-devops.md`. It does not establish
-//! compatibility with the live service, initialize repositories, or implement authorization.
+//! compatibility with the live service, create Git history, or implement real authorization.
 
-use azure_double_ambient::Randomness;
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
-use azure_double_provider::{Call, Host, Provider, Response, Route};
+use azure_double_provider::{
+    Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
+};
 use serde_json::json;
 
+mod extensions;
 mod projects;
 mod protocol;
+mod scenarios;
 
 use projects::Projects;
 use protocol::{error, json_response, organization_url};
@@ -18,21 +22,31 @@ use protocol::{error, json_response, organization_url};
 #[derive(Debug)]
 pub struct DevOps {
     projects: Projects,
+    scenarios: scenarios::Scenarios,
+    extensions: extensions::Extensions,
 }
 
 impl DevOps {
     /// Starts with no projects and a test-controlled source of identifiers.
     #[must_use]
     pub fn new(randomness: Randomness) -> Self {
+        Self::with_clock(randomness, ServiceClock::new())
+    }
+
+    /// Uses the instance's test-controlled clock for comment timestamps.
+    #[must_use]
+    pub fn with_clock(randomness: Randomness, clock: ServiceClock) -> Self {
         Self {
             projects: Projects::new(randomness),
+            scenarios: scenarios::Scenarios::new(clock),
+            extensions: extensions::Extensions::new(),
         }
     }
 }
 
 impl Provider for DevOps {
     fn routes(&self) -> Vec<Route> {
-        [
+        let mut routes: Vec<_> = [
             (
                 "devops.locations",
                 Method::OPTIONS,
@@ -43,6 +57,7 @@ impl Provider for DevOps {
                 Method::OPTIONS,
                 "/{organization}/_apis/core",
             ),
+            ("devops.gitLocations", Method::OPTIONS, "/{organization}/_apis/git"),
             (
                 "devops.resourceAreas",
                 Method::GET,
@@ -63,6 +78,18 @@ impl Provider for DevOps {
                 Method::GET,
                 "/{organization}/_apis/operations/{operationId}",
             ),
+            ("devops.pullRequest.get", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
+            ("devops.threads.get", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
+            ("devops.threads.create", Method::POST,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
+            ("devops.reviewers.reset", Method::PATCH,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewer.flag", Method::PATCH,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.extension.asset", Method::GET,
+                "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}"),
         ]
         .into_iter()
         .map(|(id, method, path)| Route {
@@ -71,10 +98,34 @@ impl Provider for DevOps {
             path,
             host: Host::DevOps,
         })
-        .collect()
+        .collect();
+        routes.extend([Route {
+            id: "devops.local.context",
+            method: Method::GET,
+            host: Host::Portal,
+            path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        }]);
+        routes
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
+        match call.route {
+            "devops.extension.asset" => return self.extensions.asset(call),
+            "devops.local.context" => {
+                return match self.scenarios.context(call) {
+                    Some(mut context) => {
+                        context["extensions"] = self.extensions.list(call);
+                        json_response(StatusCode::OK, &context)
+                    }
+                    None => error(
+                        StatusCode::NOT_FOUND,
+                        "LocalScenarioNotFound",
+                        "Import a local PR fixture in this project with 'azure-double devops scenario import'.",
+                    ),
+                };
+            }
+            _ => {}
+        }
         if call
             .request
             .headers()
@@ -91,6 +142,7 @@ impl Provider for DevOps {
         match call.route {
             "devops.locations" => return protocol::locations(false),
             "devops.coreLocations" => return protocol::locations(true),
+            "devops.gitLocations" => return protocol::git_locations(),
             _ => {}
         }
         if let Err(response) = protocol::check_version(call) {
@@ -100,10 +152,14 @@ impl Provider for DevOps {
             "devops.resourceAreas" => json_response(
                 StatusCode::OK,
                 &json!({
-                    "count": 1,
+                    "count": 2,
                     "value": [{
                         "id": "79134c72-4a58-4b42-976c-04e7115f32bf",
                         "name": "core",
+                        "locationUrl": organization_url(call),
+                    }, {
+                        "id": "4e080c62-fa21-4fbc-8fef-2a10a2b38049",
+                        "name": "git",
                         "locationUrl": organization_url(call),
                     }],
                 }),
@@ -111,11 +167,34 @@ impl Provider for DevOps {
             "devops.projects.create" => self.projects.create(call),
             "devops.projects.get" => self.projects.get(call),
             "devops.operations.get" => self.projects.operation(call),
+            "devops.pullRequest.get"
+            | "devops.threads.get"
+            | "devops.threads.create"
+            | "devops.reviewers.reset"
+            | "devops.reviewer.flag" => self.scenarios.handle(call),
             _ => error(
                 StatusCode::NOT_IMPLEMENTED,
                 "UnsupportedOperation",
                 call.route,
             ),
+        }
+    }
+
+    fn management(&self) -> Vec<Operation> {
+        vec![
+            scenarios::operation(),
+            scenarios::show_operation(),
+            extensions::operation(),
+            extensions::list_operation(),
+        ]
+    }
+
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        match call.operation {
+            "devops.extension.install" => self.extensions.install(call),
+            "devops.extension.list" => Ok(self.extensions.list_managed(call)),
+            "devops.scenario.show" => self.scenarios.show(call),
+            _ => self.scenarios.import(&self.projects, call),
         }
     }
 }

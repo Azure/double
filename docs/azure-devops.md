@@ -1,6 +1,6 @@
-# Azure DevOps project experiment
+# Azure DevOps experiments
 
-The experimental [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider exercises a small project metadata lifecycle through the published `azure-devops-node-api` 17.0.2 client: create a project, retrieve its operation, and read the resulting project. It runs only when explicitly selected. This is a local client-compatibility experiment, not reference-validated Azure DevOps support or a replacement for Azure DevOps Server.
+The experimental [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider exercises project metadata through `azure-devops-node-api` 17.0.2 and runs the unmodified [Request Review extension](https://github.com/dblock/ado-request-review) against explicit local PR fixtures. The DevOps listener runs only when selected. These are local client-compatibility experiments, not reference-validated Azure DevOps support or a replacement for Azure DevOps Server.
 
 ## Run the experiment
 
@@ -8,7 +8,7 @@ Build the executable from the repository root with `cargo build --locked -p azur
 
 The organization URL is that endpoint followed by a fictional organization and a trailing slash, such as `http://127.0.0.1:<port>/fabrikam/`. Organization paths are independent local namespaces, created on demand, not provisioned Azure DevOps organizations.
 
-Configure the released client with this URL and `getBearerHandler("azure-double-local")`. The marker is fictional, not a credential or an authorization model. Every declared DevOps route rejects a different marker with `401`; never supply a real token. The scenario uses the client's documented `allowRedirects: false` and `socketTimeout: 5000` options. It does not disable certificate checks or patch the client. The client accepts plain HTTP for this loopback endpoint.
+Configure the released client with this URL and `getBearerHandler("azure-double-local")`. The marker is fictional, not a credential or an authorization model. DevOps REST operations reject a different marker with `401`; installed static assets are anonymous so a browser can load the iframe and its bundled files. Never supply a real token. The scenario uses the client's documented `allowRedirects: false` and `socketTimeout: 5000` options. It does not disable certificate checks or patch the client. The client accepts plain HTTP for this loopback endpoint.
 
 The listener is off by default. `--devops-port <port>` selects plain HTTP; `--devops-origin <https-origin>` selects HTTPS through the [existing listener controls](cli.md#serve-a-listener-over-https). It participates in `--bind` like the other service listeners. The portal remains separate.
 
@@ -19,8 +19,9 @@ The [provider](../crates/azure-double-devops/src/lib.rs) registers the following
 | Method and organization-relative path | Behavior and source | Coverage with `azure-devops-node-api` 17.0.2 |
 |---|---|---|
 | `OPTIONS /_apis/Location` | Advertise the resource-area discovery route; the released client's `LocationsApi.js` and `VsoClient.js` describe discovery | Implemented and client-tested; live-service comparison unresolved |
-| `GET /_apis/resourceAreas` | Return the Core resource area at this instance's local organization URL; [Microsoft's resource-area client source](https://github.com/microsoft/azure-devops-node-api/blob/cdf57a1407df00ed9465eeaed6c90c7777b74bb1/api/LocationsApi.ts#L252-L292) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /_apis/resourceAreas` | Return the Core and Git resource areas at this instance's local organization URL; [Microsoft's resource-area client source](https://github.com/microsoft/azure-devops-node-api/blob/cdf57a1407df00ed9465eeaed6c90c7777b74bb1/api/LocationsApi.ts#L252-L292) | Implemented and client-tested; live-service comparison unresolved |
 | `OPTIONS /_apis/core` | Advertise the projects route; the released client's `CoreApi.js` uses this discovery route | Implemented and client-tested; live-service comparison unresolved |
+| `OPTIONS /_apis/git` | Advertise the PR, reviewer and thread routes used by the released client's `GitApi.js` | Implemented and client-tested; live-service comparison unresolved |
 | `POST /_apis/projects` | Store private project metadata and a completed operation atomically; return a `202` queued operation reference; [Projects - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/create?view=azure-devops-rest-7.1) | Implemented and client-tested; `200` versus `202` response contract unresolved |
 | `GET /_apis/operations/{operationId}` | Return the completed operation and a local project-result URL; [Operations - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/operations/operations/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
 | `GET /_apis/projects/{projectId}` | Retrieve this organization's stored metadata by ID; include capabilities only with `includeCapabilities=true`; [Projects - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/get?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
@@ -35,7 +36,7 @@ The request contains a nonempty `name`, an optional string `description`, option
 }
 ```
 
-The provider stores those capabilities as metadata. It does not initialize a Git repository, process, team, permissions, pipeline, or extension. Unknown project fields, other capabilities or visibility, duplicate project names within one organization, history, plugin-specific polling, and API versions other than `7.1` return `501`, not a fabricated success. These are local scope errors, not reproduced Azure DevOps error contracts. A project or operation ID from another organization returns `404`. The same project name can be used in different organizations.
+The provider stores those capabilities as metadata. Project creation initializes no Git history, process, team, permissions, pipeline, or extension; PR fixtures and local extensions are separate explicit imports described below. Unknown project fields, other capabilities or visibility, duplicate project names within one organization, history, plugin-specific polling, and API versions other than `7.1` return `501`, not a fabricated success. These are local scope errors, not reproduced Azure DevOps error contracts. A project or operation ID from another organization returns `404`. The same project name can be used in different organizations.
 
 Creation commits metadata and the successful operation before replying. The queued reference describes acceptance; polling immediately returns `succeeded`. Polling simulates no queue duration, background worker, failure progression, or poll-count-dependent state change. State lasts for this process only. Generated identifiers come from the provider's injected `Randomness`; the executable creates a fresh source at startup.
 
@@ -78,4 +79,83 @@ cargo test --locked -p azure-double --features engine --test devops_node
 
 The test starts and stops only its own child processes. Node.js is required, and `AZURE_DOUBLE_BIN` can select an executable when running `npm test` directly from the client project. For acceptance evidence, restore dependencies during the networked preparation phase, then run the test in its own [acceptance container](design/factory.md#acceptance-environment) with external networking disabled. A native test run alone does not establish that isolation.
 
-Live-service reference validation and isolated-container acceptance are separate requirements before promoting this experiment to the support matrix. The experiment does not establish project-name validation, duplicate-name error semantics, authentication, authorization, provisioning side effects, timing, failed operations, or coverage of pipelines and extensions.
+Live-service reference validation and isolated-container acceptance are separate requirements before promoting these experiments to the support matrix. They do not establish project-name validation, duplicate-name error semantics, real authentication or authorization, provisioning side effects, timing, failed operations, Git transport, pipelines, Marketplace installation, or delivery of review notifications.
+
+## Import a local pull request
+
+The `azure-double devops scenario import` management command creates one repository and PR fixture in an existing project. It is an Azure Double fixture loader, not an implementation of repository creation, branch pushes, commits or PR creation in Azure DevOps. Its [sample document](../tests/clients/azure-devops/review-scenario.json) contains fictional identities, a repository, and PR 42 with three different reviewer votes.
+
+Create the project with the Core client first, then run this command from the repository root with its returned project ID and this instance's Portal URL:
+
+```powershell
+azure-double devops scenario import --organization fabrikam --project-id <project-id> --scenario tests\clients\azure-devops\review-scenario.json --portal <portal-url>
+```
+
+The same operation appears as a form on **Management** and as `POST /api/management/devops/scenarios/{organization}/{projectId}` with `{"scenario": <document>}`. The response includes the project, repository and PR IDs and an ETag. Import creates fixtures or accepts an identical document without changing its version; a different document at the same IDs never replaces votes, comments, or notifications already stored. Use another repository or PR ID for a different scenario.
+
+Read the current fixture with `azure-double devops scenario show --organization fabrikam --project-id <project-id> --repository-id <repository-id> --pull-request-id 42 --portal <portal-url> --output json`, or `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}`. Save the response's `scenario` field as a document for `import`. Its actor, repository and current PR fields round-trip without changes, including reviewer votes and flags. Threads and notification history are separate runtime effects, not fixture fields, and are not exported or overwritten.
+
+The document has exactly `actor`, `repository`, and `pullRequest`. The actor has `id`, `displayName`, and optional `uniqueName`; the repository has `id` and `name`. The PR has `pullRequestId`, `title`, `status`, `sourceRefName`, `targetRefName`, and `reviewers`. Status is `active`, `completed`, or `abandoned`; branch references start with `refs/heads/`. Each reviewer has `id`, `displayName`, and `vote`, with optional boolean `isFlagged` and `isContainer`. Votes are `-10`, `-5`, `0`, `5`, or `10`, and reviewer IDs are distinct. Organization and identity/repository IDs use letters, digits, hyphens or underscores; the PR number is positive. Unknown fields fail the import.
+
+The following Git REST paths are relative to `/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}`. Every call uses API version `7.1` and the fictional bearer marker.
+
+| Method and suffix | Local behavior and Microsoft REST 7.1 source | Coverage with `azure-devops-node-api` 17.0.2 |
+|---|---|---|
+| `GET` | Read the stored PR and reviewers; [Get Pull Request](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-request?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `GET /threads` | Read the stored comment threads; [Threads - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/list?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `PATCH /reviewers` | Reset votes for a nonempty array of `{id}` objects; validate the whole batch before changing it; return an empty `200`; [Update Pull Request Reviewers](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/update-pull-request-reviewers?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| `POST /threads` | Store one text comment with `parentCommentId: 0` in a `closed` thread and record its local mention notifications; [Threads - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/create?view=azure-devops-rest-7.1) | Implemented and client-tested; notification delivery rules beyond the local subset unresolved |
+| `PATCH /reviewers/{reviewerId}` | Change only the boolean `isFlagged`, leaving the vote alone; [Update Pull Request Reviewer](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/update-pull-request-reviewer?view=azure-devops-rest-7.1) | Implemented and client-tested; live-service comparison unresolved |
+| Other reviewer and thread writes | Return a named unsupported error | Unsupported |
+
+Writes to inactive PRs return `409`. A missing PR or reviewer returns `404`. Other write shapes return `501`. Each successful request commits its state with a version check, including concurrent per-reviewer flag changes. Thread IDs increase within the PR, the imported actor is the comment author, and dates come from the shared [service clock](management.md#service-time), including a stopped clock. The extension's three HTTP stages are separate writes: a later failure does not roll back an earlier reset or comment.
+
+Microsoft describes [mention notifications](https://learn.microsoft.com/en-us/azure/devops/organizations/notifications/at-mentions?view=azure-devops). A local `@<identity-id>` mention records one notification per distinct imported actor or reviewer in that comment, atomically with the thread. Unknown or malformed mention identities fail without saving either effect. Each record contains `recipient` (`id` and `displayName`), `threadId`, `commentId`, and `createdDate` from the service clock. The **Azure DevOps** page shows them under **Local notifications**; **Refresh notifications** reads the latest state. The same records appear as `notifications` in `GET /api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}`. No email leaves the process. Subscriptions, notification preferences, and delivery are outside this local subset.
+
+## Install and run the real extension
+
+The **Azure DevOps** page at `devops.html` installs a genuine VSIX, the ZIP package an Azure DevOps extension ships in, into this process and hosts its original HTML, JavaScript and CSS. It is Azure Double's local UI, not a replica of Azure DevOps or the Marketplace. Only install extensions whose code is suitable to run locally.
+
+1. Package [Request Review 0.1.1 at commit `e156a65ee18bc0a9ace22b192d6168d36e48efd2`](https://github.com/dblock/ado-request-review/tree/e156a65ee18bc0a9ace22b192d6168d36e48efd2) in its own checkout with its documented `npm ci` and `npm run package -- --print-path`. This source includes the [empty-success-response fix](https://github.com/dblock/ado-request-review/pull/22) required by the documented vote-reset response. This is a local `tfx-cli` package build, not a publish command. Do not edit the packaged assets or its SDK.
+2. Start Azure Double with `--devops-port 0`, create a project, and import the sample PR fixture as above.
+3. Open **Azure DevOps** in the Portal. Enter `fabrikam`, the project ID, repository ID `20000000-0000-4000-8000-000000000001`, and PR number `42`.
+4. Choose the VSIX in **Local extension packages**, then select **Install extension**. The success message includes the package's actual display name and version; its contributed **Reviewers** tab appears.
+5. Open **Reviewers** and select **Re-request from all who voted**. The real extension resets two votes, posts one closed mention thread, flags those reviewers, reloads the APIs, and shows its saved reviewer state. Reloading the page and reopening the tab reads that same state.
+
+The local install is a declared management operation, `azure-double devops extension install --organization fabrikam --package <package.json> --portal <portal-url>`, also available on **Management**. Its package document is `{"base64": "<original VSIX bytes encoded as base64>"}`. The dedicated page reads the selected VSIX and sends that same document to `POST /api/management/devops/extensions/{organization}` as `{"package": <document>}`; the encoding changes no packaged file. The operation returns `200` with the installed contribution, local asset URLs and ETag. An invalid archive returns `400`; a duplicate publisher/extension returns `409` without replacement. The existing management boundary rejects browser writes from another origin with `403`.
+
+Read installed packages with `azure-double devops extension list --organization fabrikam --portal <portal-url> --output json`, or `GET /api/management/devops/extensions/{organization}`. The list includes each installed package's metadata and local asset URLs, in stable order, and returns an empty array for an organization with no installations.
+
+The loader uses the `zip` and `roxmltree` libraries rather than custom ZIP or XML parsers. Limits are 8 MiB compressed, 256 entries, 4 MiB per file and 16 MiB decompressed. Traversal paths and duplicate file paths are rejected; nothing is extracted to disk. The supported package subset follows Microsoft's [extension manifest reference](https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops): manifest version 1, the `vso.code_write` scope, and one `ms.vss-web.tab` contribution targeting `ms.vss-code-web.pr-tabs`. The genuine-package browser scenario tests this subset; other contributions, scopes, Marketplace installation and live-service package comparison remain unsupported or unresolved. The tab URI and served addressable assets use one folder and a filename. Installation and fixture state last only for this process.
+
+The iframe uses the separate DevOps origin, `sandbox="allow-scripts allow-same-origin"`, a local-only content security policy, and no access to the Portal's management DOM. The parent reuses the cross-document messaging (XDM) module shipped in `azure-devops-extension-sdk` 5.0.0 for the real SDK's handshake, correlation and function proxies. The implemented host calls provide project/PR context, the fictional access marker, the local Git location, navigation context, load notifications and resize acknowledgments. Other host services fail explicitly. This is not a real access token, permissions implementation, Marketplace connection or email service.
+
+The sequence shows the extension's actual browser and server interactions:
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Portal as Azure Double Portal
+    participant Frame as Unmodified VSIX iframe
+    participant DevOps as Local DevOps listener
+    User->>Portal: Install original VSIX bytes
+    Portal->>Portal: Validate and store manifest and assets
+    User->>Portal: Open contributed Reviewers tab
+    Frame->>Portal: SDK handshake and host services via XDM
+    Portal-->>Frame: Local project, PR, marker and Git location
+    Frame->>DevOps: GET PR and threads
+    User->>Frame: Re-request reviews
+    Frame->>DevOps: PATCH reviewer collection to reset votes
+    Frame->>DevOps: POST one closed mention thread
+    Frame->>DevOps: PATCH selected reviewers to flag them
+    Frame->>DevOps: GET PR and threads again
+    DevOps-->>Frame: Persisted local votes, flags and comments
+```
+
+## Verify and record the browser workflow
+
+The [extension scenarios](../tests/clients/azure-devops/extension.test.js) create a project with the released Node client, import the sample fixture, install the genuine VSIX through the UI, and click the unchanged extension. They check vote resets, one closed mention comment, concurrent flag writes, persistence after reload, organization isolation, all-or-nothing batch validation, invalid archives, and cross-origin installation refusal. The clock is explicitly stopped at `2030-01-02T03:04:05Z`. Browser requests outside this instance's two origins are aborted and fail the test; no supported API responses are intercepted or fabricated.
+
+Build the executable and restore the client project's pinned dependencies first. Set `ADO_EXTENSION_VSIX` to the archive's absolute path and optionally `PORTAL_BROWSER` to an installed Chromium-based browser. From `tests\clients\azure-devops`, run `npm run test:extension`. `AZURE_DOUBLE_BIN` optionally selects the executable. Set `ADO_DEMO_VIDEO_DIR` to an artifact directory to record a short `.webm` and three verification screenshots of the actual install, initial reviewers, and saved request. Recording requires Playwright's matching FFmpeg binary; restore it during networked preparation if absent.
+
+The test starts and stops its own server and browser. Its browser-level outbound-request check is not a container network boundary. A native browser recording establishes this local workflow only, not live Azure DevOps behavior or isolated-container acceptance.
