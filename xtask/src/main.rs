@@ -2,6 +2,7 @@
 
 mod ci;
 mod deny;
+mod dev_container;
 mod lint_fixtures;
 mod lint_map;
 mod notices;
@@ -26,6 +27,9 @@ Tasks:
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
+  dev-container-pins [<file>]
+                 Check that the version pins in .devcontainer/Containerfile,
+                 or in <file>, match the files CI reads them from
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -49,6 +53,10 @@ fn main() -> ExitCode {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }
         Some("deny") => deny::run(args),
+        Some("dev-container-pins") => match (args.next(), args.next()) {
+            (containerfile, None) => dev_container::run(containerfile.as_deref().map(Path::new)),
+            (_, Some(_)) => Err(USAGE.into()),
+        },
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("lint-map") => match (args.next(), args.next()) {
             (reference, None) => lint_map::run(reference.as_deref().map(Path::new)),

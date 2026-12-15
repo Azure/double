@@ -10,6 +10,7 @@ LICENSE text eol=lf
 THIRD-PARTY-NOTICES.txt text eol=lf
 *.sh text eol=lf
 .githooks/* text eol=lf
+.devcontainer/* text eol=lf
 *.rs text eol=lf
 *.toml text eol=lf
 Cargo.lock text eol=lf
