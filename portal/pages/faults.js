@@ -18,7 +18,7 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 // fails until it is.
 const HOSTS = [
   ["graph", "Microsoft Graph"], ["resourceManager", "Azure Resource Manager"], ["authority", "Microsoft Entra sign-in"],
-  ["keyVault", "Azure Key Vault"], ["managedIdentity", "Managed identity"], ["portal", "Azure Double portal"],
+  ["keyVault", "Azure Key Vault"], ["managedIdentity", "Managed identity"], ["devOps", "Azure DevOps"], ["portal", "Azure Double portal"],
 ];
 // How the form shows each input the set operation declares. An input not named here gets a text
 // box, or a JSON box for an object, labelled with its name, so a new input still appears.

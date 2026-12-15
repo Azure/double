@@ -8,8 +8,8 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: directory, Key Vault, fault provider, service time, and request log.
-const DECLARED: [(&str, &str, &str); 20] = [
+/// produces: directory, Key Vault, fault provider, DevOps, service time, and request log.
+const DECLARED: [(&str, &str, &str); 24] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -52,6 +52,26 @@ const DECLARED: [(&str, &str, &str); 20] = [
     ("GET", "/api/management/faults/{name}", "fault show"),
     ("PUT", "/api/management/faults/{name}", "fault set"),
     ("DELETE", "/api/management/faults/{name}", "fault delete"),
+    (
+        "POST",
+        "/api/management/devops/scenarios/{organization}/{projectId}",
+        "devops scenario import",
+    ),
+    (
+        "GET",
+        "/api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        "devops scenario show",
+    ),
+    (
+        "POST",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension install",
+    ),
+    (
+        "GET",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension list",
+    ),
     ("GET", "/api/management/time", "time show"),
     ("PUT", "/api/management/time", "time set"),
     ("POST", "/api/management/time/stop", "time stop"),

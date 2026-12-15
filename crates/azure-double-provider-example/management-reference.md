@@ -115,7 +115,7 @@ Show the service time and whether it follows the host, runs from a set instant, 
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ Set the service time, earlier or later, and keep the clock running or stopped.
 | --- | --- | --- | --- | --- | --- |
 | `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ Stop the service time at its current instant.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ Resume a stopped service time from where it stopped.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ Make the service time follow the host's time again, running.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -194,7 +194,7 @@ List the requests the listeners answered, oldest first, with what answered each.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. |
+| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or devOps. |
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
 | `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |

@@ -13,6 +13,8 @@ Every crate that Azure Double builds on becomes part of what its users run. The 
 
 The advisory check reads the database already on disk and never downloads it. The task prints the commit of the database it read, so each run records which advisories it checked. cargo-deny rejects a database downloaded more than 90 days ago.
 
+The DevOps experiment reads local VSIX archives with `zip`. Its DEFLATE backend, `zlib-rs`, also uses the existing Zlib allowance.
+
 ## Allowed duplicate versions
 
 Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside a newer version of the same crate. Each entry names one crate at one version, so any other version of that crate, and a second version of any other crate, still fails the check. This section is the one place that explains each entry.
@@ -23,7 +25,7 @@ Two crates require older versions than the rest of the graph uses. Version 0.9 o
 |---|---|---|
 | `rand` 0.8.8 | shuttle requires `rand` ^0.8.6. | `rand` 0.10 |
 | `rand_core` 0.6.4 | shuttle requires `rand_core` ^0.6.4. | `rand_core` 0.10 |
-| `getrandom` 0.2.17 | `rand_core` 0.6 requires `getrandom` ^0.2. | `getrandom` 0.4 |
+| `getrandom` 0.2.17 | `rand_core` 0.6 and `ring` require `getrandom` ^0.2. | `getrandom` 0.4, also used by `zip` |
 | `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
 | `windows-sys` 0.52.0 | ring requires `windows-sys` ^0.52 on 64-bit Arm Windows. | `windows-sys` 0.61 |
 

@@ -8,6 +8,7 @@
     "test:management": "node --test --test-concurrency=1 tests/management/*.test.mjs"
   },
   "dependencies": {
+    "azure-devops-extension-sdk": "5.0.0",
     "@fluentui/tokens": "1.0.0-alpha.25",
     "@fluentui/web-components": "3.2.5"
   },

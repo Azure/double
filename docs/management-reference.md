@@ -26,6 +26,10 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double fault show` | `GET /api/management/faults/{name}` | no |
 | `azure-double fault set` | `PUT /api/management/faults/{name}` | yes |
 | `azure-double fault delete` | `DELETE /api/management/faults/{name}` | yes |
+| `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
+| `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
+| `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
+| `azure-double devops extension list` | `GET /api/management/devops/extensions/{organization}` | no |
 | `azure-double time show` | `GET /api/management/time` | no |
 | `azure-double time set` | `PUT /api/management/time` | yes |
 | `azure-double time stop` | `POST /api/management/time/stop` | yes |
@@ -205,7 +209,7 @@ Configure the local Key Vault listener.
 | --- | --- | --- | --- | --- | --- |
 | `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority and grants. |
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -219,7 +223,7 @@ Show the local Key Vault configuration.
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -238,7 +242,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or managedIdentity. Without it, graph. |
+| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
 | `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -265,7 +269,7 @@ Returns one JSON object with these fields, and its `etag`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or managedIdentity. Without it, graph. |
+| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
 | `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -286,7 +290,7 @@ Answer the next requests on a path with an error, or change such a rule at the v
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `--host <text>` | `host` | body | string | no | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or managedIdentity. Without it, graph. |
+| `--host <text>` | `host` | body | string | no | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
 | `--method <text>` | `method` | body | string | no | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `--path <text>` | `path` | body | string | yes | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `--principal <text>` | `principal` | body | string | no | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -301,7 +305,7 @@ Returns one JSON object with these fields, and its `etag`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or managedIdentity. Without it, graph. |
+| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
 | `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -325,6 +329,96 @@ Delete a fault rule at the version you read.
 
 Returns nothing (`204 No Content`).
 
+## `azure-double devops scenario import`
+
+Create a local repository and pull-request fixture in an existing project, not a Git history or real Azure resource.
+
+- Request: `POST /api/management/devops/scenarios/{organization}/{projectId}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
+| `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/azure-devops.md. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `projectId` | string | An existing project's ID. |
+| `repositoryId` | string | The imported repository's ID. |
+| `pullRequestId` | integer | The imported pull request's number. |
+
+## `azure-double devops scenario show`
+
+Read the current local PR fixture in the format scenario import accepts.
+
+- Request: `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
+| `--repository-id <text>` | `repositoryId` | path | string | yes | The imported repository's ID. |
+| `--pull-request-id <text>` | `pullRequestId` | path | string | yes | The imported pull request's number. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `scenario` | object | The actor, repository and current pull request, ready to import. |
+
+## `azure-double devops extension install`
+
+Install a trusted local VSIX package in memory, without contacting the Marketplace.
+
+- Request: `POST /api/management/devops/extensions/{organization}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--package <file>` | `package` | body | object | yes | A JSON object with base64 containing the original VSIX bytes. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `publisherId` | string | The VSIX publisher. |
+| `extensionId` | string | The extension ID. |
+| `version` | string | The packaged version. |
+| `displayName` | string | The extension's display name. |
+| `contributionId` | string | The qualified PR tab contribution ID. |
+| `tabName` | string | The PR tab's label. |
+| `baseUri` | string | The local base URL for the original packaged assets. |
+| `uri` | string | The local tab URL. |
+
+## `azure-double devops extension list`
+
+List the local extension packages installed in an organization.
+
+- Request: `GET /api/management/devops/extensions/{organization}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `publisherId` | string | The VSIX publisher. |
+| `extensionId` | string | The extension ID. |
+| `version` | string | The packaged version. |
+| `displayName` | string | The extension's display name. |
+| `contributionId` | string | The qualified PR tab contribution ID. |
+| `tabName` | string | The PR tab's label. |
+| `baseUri` | string | The local base URL for the original packaged assets. |
+| `uri` | string | The local tab URL. |
+
 ## `azure-double time show`
 
 Show the service time and whether it follows the host, runs from a set instant, or is stopped.
@@ -333,7 +427,7 @@ Show the service time and whether it follows the host, runs from a set instant, 
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -351,7 +445,7 @@ Set the service time, earlier or later, and keep the clock running or stopped.
 | --- | --- | --- | --- | --- | --- |
 | `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -366,7 +460,7 @@ Stop the service time at its current instant.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -381,7 +475,7 @@ Resume a stopped service time from where it stopped.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -396,7 +490,7 @@ Make the service time follow the host's time again, running.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag` if it has a version:
+Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -412,7 +506,7 @@ List the requests the listeners answered, oldest first, with what answered each.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. |
+| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or devOps. |
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
 | `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |

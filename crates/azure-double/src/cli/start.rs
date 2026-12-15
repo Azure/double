@@ -49,7 +49,7 @@ struct Service {
 }
 
 /// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 5] = [
+const SERVICES: [Service; 6] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -89,6 +89,14 @@ const SERVICES: [Service; 5] = [
         option: "--key-vault-port",
         origin: Some("--key-vault-origin"),
         port: 7404,
+    },
+    Service {
+        host: Host::DevOps,
+        label: "Azure DevOps",
+        listener: "Azure DevOps",
+        option: "--devops-port",
+        origin: Some("--devops-origin"),
+        port: 7405,
     },
 ];
 
@@ -368,13 +376,13 @@ fn warn_beyond_loopback(binds: &[IpAddr]) -> io::Result<()> {
 
 /// Where clients reach each service, in [`SERVICES`] order, given the sockets each listener in the
 /// plan is bound to.
-fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Reach> {
+fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Option<Reach>> {
     plan.origins
         .iter()
         .zip(&plan.listener_of)
         .zip(&SERVICES)
         .map(|((origin, &listener), service)| {
-            let sockets = &bound[listener];
+            let sockets = &bound[listener?];
             let first = sockets.first();
             let (scheme, host) = match origin {
                 Some(origin) => ("https", origin.host.clone()),
@@ -385,18 +393,18 @@ fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Reach> {
                         |socket| {
                             server::advertised_http_name(
                                 socket.ip(),
-                                plan.binds.is_empty() && service.host != Host::Portal,
+                                advertises_localhost(service.host, &plan.binds),
                             )
                         },
                     ),
                 ),
             };
-            Reach {
+            Some(Reach {
                 scheme,
                 host,
                 port: first.map_or(0, SocketAddr::port),
                 bind: sockets.iter().map(SocketAddr::ip).collect(),
-            }
+            })
         })
         .collect()
 }
@@ -578,11 +586,16 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                 port: listener.port,
                 addresses,
                 ipv6_loopback,
-                localhost_name: plan.binds.is_empty() && !portal,
+                localhost_name: advertises_localhost(SERVICES[first].host, &plan.binds),
                 transport,
             })
         })
         .collect()
+}
+
+/// The portal and DevOps report their bound address instead of a DNS name.
+fn advertises_localhost(host: Host, binds: &[IpAddr]) -> bool {
+    binds.is_empty() && !matches!(host, Host::Portal | Host::DevOps)
 }
 
 /// The HTTPS services on the listener and their configured origin names.

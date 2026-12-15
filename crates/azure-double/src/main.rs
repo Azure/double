@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use azure_double::Faults;
 use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_devops::DevOps;
 use azure_double_directory::{Directory, Management};
 use azure_double_entra::Entra;
 use azure_double_keyvault::KeyVault;
@@ -18,7 +19,7 @@ mod graph;
 /// Every provider that reads the Microsoft Entra directory, such as Microsoft Graph and the
 /// sign-in authority, gets a clone of the same `directory`, so they all see one tenant store.
 /// A provider that issues or checks anything with a lifetime takes a clone of `clock`, the
-/// instance's one service clock, such as `Box::new(Issuer::with_clock(clock.clone()))`.
+/// instance's one service clock. The DevOps provider uses it for commit and comment timestamps.
 fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
     let faults = Faults::with_service_clock(clock.clone(), Randomness::new());
@@ -31,6 +32,7 @@ fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
         )),
         Box::new(KeyVault::with_clock(directory, clock.clone())),
         Box::new(faults),
+        Box::new(DevOps::with_clock(Randomness::new(), clock.clone())),
     ]
 }
 

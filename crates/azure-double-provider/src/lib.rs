@@ -8,6 +8,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::process::ExitCode;
 
 pub use bytes::Bytes;
@@ -165,7 +166,7 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], which it runs only when given that listener's origin;
+/// host but [`Host::ManagedIdentity`] and [`Host::DevOps`], which require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -185,6 +186,8 @@ pub enum Host {
     /// reports the local service listener, not an individual vault, and omits
     /// `--suffix-keyvault-dns` from the printed Azure CLI registration command.
     KeyVault,
+    /// Azure DevOps. Its listener runs only with `--devops-port` or `--devops-origin`.
+    DevOps,
     /// The managed identity endpoint, which gives code running in Azure tokens for the identity
     /// Azure assigns it. It serves the Azure Instance Metadata Service (IMDS) token path,
     /// [`IMDS_TOKEN_PATH`], which released clients reach at `http://169.254.169.254`, and the
@@ -211,6 +214,7 @@ impl Host {
         Self::Authority,
         Self::Graph,
         Self::KeyVault,
+        Self::DevOps,
         Self::ManagedIdentity,
     ];
 
@@ -224,6 +228,7 @@ impl Host {
             Self::Authority => "authority",
             Self::Graph => "graph",
             Self::KeyVault => "keyVault",
+            Self::DevOps => "devOps",
             Self::ManagedIdentity => "managedIdentity",
         }
     }
@@ -319,6 +324,16 @@ impl Origins {
             .iter()
             .find(|(running, _)| *running == host)
             .map(|(_, origin)| origin.as_str())
+    }
+
+    /// Returns the recorded address at which a client reaches this host's listener, or
+    /// `None` if none was recorded.
+    #[must_use]
+    pub fn address(&self, host: Host) -> Option<IpAddr> {
+        self.addresses
+            .iter()
+            .find(|(running, _)| *running == host)
+            .map(|&(_, address)| address)
     }
 }
 

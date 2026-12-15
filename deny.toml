@@ -41,7 +41,8 @@ allow = [
     # and idna.
     "Unicode-3.0",
     # Required by foldhash, the default hasher of hashbrown, which the factory
-    # runner's YAML reader, yaml-rust2, uses through hashlink.
+    # runner's YAML reader, yaml-rust2, uses through hashlink, and by zlib-rs,
+    # the DEFLATE backend that zip uses to read local VSIX archives.
     "Zlib",
     # Required by borrow-or-share, which boon, the JSON Schema validator of the
     # factory's prompts check, uses through fluent-uri. MIT-0 is MIT without the

@@ -43,8 +43,9 @@ With a port of 0, the operating system picks a free port.
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1.
 The installation root covers localhost, 127.0.0.1, and names one label below vault.localhost.
-Use --host-certificate for other local names. By default localhost HTTPS origins also bind ::1
-when available. HTTPS origins with the same port
+Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
+Use --host-certificate for other concrete local DNS names. By default localhost HTTPS origins
+also bind ::1 when available. HTTPS origins with the same port
 share one listener. It sends each request to the service whose host the request names,
 and answers 421 (Misdirected Request) when no service
 there has that name, or when the name differs from the one the client connected with.
@@ -75,10 +76,15 @@ pub(super) fn help() -> String {
         .flat_map(|service| {
             let port = (
                 format!("{} <port>", service.option),
-                format!(
-                    "The {} listener's plain-HTTP port. Default: {}.",
-                    service.listener, service.port
-                ),
+                if service.host == Host::DevOps {
+                    "Run the Azure DevOps listener on this plain-HTTP port. Off by default."
+                        .to_owned()
+                } else {
+                    format!(
+                        "The {} listener's plain-HTTP port. Default: {}.",
+                        service.listener, service.port
+                    )
+                },
             );
             let origin = service.origin.map(|origin| {
                 (
@@ -213,22 +219,25 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// `{"appService":{"IDENTITY_ENDPOINT":"<origin>MSI/token","IDENTITY_HEADER":"<secret>"}}`.
 pub(super) fn ready_json(
     origins: &Origins,
-    reach: &[Reach],
+    reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
 ) -> String {
     let mut endpoints: Map<String, Value> = SERVICES
         .iter()
-        .map(|service| {
-            (
-                service.host.name().to_owned(),
-                Value::from(endpoint(origins, service.host)),
-            )
+        .filter_map(|service| {
+            origins
+                .get(service.host)
+                .map(|origin| (service.host.name().to_owned(), Value::from(origin)))
         })
         .collect();
     let mut hosts: Vec<Value> = SERVICES
         .iter()
         .zip(reach)
-        .map(|(service, reach)| host_entry(service.host.name(), reach))
+        .filter_map(|(service, reach)| {
+            reach
+                .as_ref()
+                .map(|reach| host_entry(service.host.name(), reach))
+        })
         .collect();
     let mut ready = json!({ "ready": true });
     if let Some(managed_identity) = managed_identity {
@@ -279,7 +288,11 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 pub(super) fn banner(origins: &Origins, managed_identity: Option<&ManagedIdentity<'_>>) -> String {
     let mut rows: Vec<(&str, &str)> = SERVICES
         .iter()
-        .map(|service| (service.label, endpoint(origins, service.host)))
+        .filter_map(|service| {
+            origins
+                .get(service.host)
+                .map(|origin| (service.label, origin))
+        })
         .collect();
     if managed_identity.is_some() {
         rows.push((

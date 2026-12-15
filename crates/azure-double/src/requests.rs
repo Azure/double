@@ -44,7 +44,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault.",
+    summary: "Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or devOps.",
 };
 
 const STATUS: Field = Field {
@@ -504,6 +504,7 @@ mod tests {
             operation: LIST,
             input,
             if_match: None,
+            origins: &azure_double_provider::Origins::default(),
         }) {
             Ok(Reply::List(records)) => records.into_iter().map(|record| record.fields).collect(),
             other => panic!("a list: {other:?}"),
