@@ -188,6 +188,104 @@ fn unknown_command_is_actionable() {
 }
 
 #[test]
+fn help_lists_the_start_command() {
+    let output = run(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+    assert!(
+        help.lines()
+            .any(|line| line.trim_start().starts_with("start ")
+                && line.contains("Run Azure Double on this machine.")),
+        "{help}"
+    );
+    assert!(
+        help.contains("Run 'azure-double start --help' for its options."),
+        "{help}"
+    );
+}
+
+#[test]
+fn start_help_lists_each_listener_option_and_its_default() {
+    let output = run(&["start", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, b"");
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+    assert!(help.starts_with("Usage: azure-double start"), "{help}");
+    for (option, default) in [
+        ("--portal-port <port>", "7400"),
+        ("--resource-manager-port <port>", "7401"),
+        ("--authority-port <port>", "7402"),
+        ("--graph-port <port>", "7403"),
+        ("--key-vault-port <port>", "7404"),
+    ] {
+        let line = help
+            .lines()
+            .find(|line| line.trim_start().starts_with(option))
+            .unwrap_or_else(|| panic!("no {option} line in:\n{help}"));
+        assert!(line.contains(&format!("Default: {default}.")), "{line}");
+    }
+    for expected in ["--output json", "127.0.0.1", "az cloud register", "Ctrl+C"] {
+        assert!(help.contains(expected), "{expected}: {help}");
+    }
+}
+
+#[test]
+fn start_rejects_invalid_arguments_with_its_help() {
+    for (args, expected) in [
+        (&["start", "--bogus"][..], "Unexpected argument \"--bogus\""),
+        (&["start", "extra"], "Unexpected argument \"extra\""),
+        (
+            &["start", "--portal-port"],
+            "Missing a value for \"--portal-port\"",
+        ),
+        (
+            &["start", "--graph-port", "70000"],
+            "Invalid port \"70000\"",
+        ),
+        (&["start", "--authority-port", "-1"], "Invalid port \"-1\""),
+        (
+            &["start", "--resource-manager-port", "x"],
+            "Invalid port \"x\"",
+        ),
+        (
+            &["start", "--output", "xml"],
+            "Unsupported output format \"xml\"",
+        ),
+        (
+            &[
+                "start",
+                "--portal-port",
+                "7411",
+                "--resource-manager-port",
+                "7411",
+            ],
+            "--portal-port and --resource-manager-port both choose port \"7411\"",
+        ),
+        (
+            &["start", "--graph-port", "7400"],
+            "--portal-port and --graph-port both choose port \"7400\"",
+        ),
+        (
+            &["start", "--key-vault-port", "7403"],
+            "--graph-port and --key-vault-port both choose port \"7403\"",
+        ),
+        (
+            &["start", "--key-vault-port", "vault"],
+            "Invalid port \"vault\"",
+        ),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).expect("error is UTF-8"),
+            format!("{expected}. Run 'azure-double start --help' for usage.\n"),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn portal_help_lists_start_options() {
     for args in [
         &["portal"][..],

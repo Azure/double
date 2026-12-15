@@ -1,0 +1,162 @@
+//! A provider that exists to test the provider contract. It is never part of a release.
+//!
+//! On the portal listener it serves two routes under `/example/v1.0`, whose version is a path
+//! segment, and two routes under `/example/items`, whose version is the `api-version` query
+//! parameter. On the Resource Manager listener it serves `/example/v1.0/origins`, which answers
+//! with the origin of every running host, so a test can see that a route reaches only its own
+//! host and that a provider learns where every host is. On the Key Vault listener it serves
+//! `/example/v1.0/host`, which answers with the request's `Host` header, so a test can see that a
+//! provider receives the host name a client used. It also adds the `example` command group.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
+use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::{
+    Bytes, Call, CommandGroup, Host, Provider, Response, Route, usage_error,
+};
+use serde_json::json;
+
+mod items;
+
+const ECHO_WORD: &str = "echo-word";
+const ECHO_BODY: &str = "echo-body";
+const ITEM_GET: &str = "item-get";
+const ITEM_PUT: &str = "item-put";
+const ORIGINS: &str = "origins";
+/// A Resource Manager route with the path of a resource group, registered as Resource Manager
+/// writes it (`resourceGroups`), which answers with the `resourceGroupName` it captured, so a test
+/// can see a client's other casing (`resourcegroups`) reach it and the captured name keep its case.
+const RESOURCE_GROUP: &str = "resource-group";
+const HOST_NAME: &str = "host-name";
+
+const HELP: &str = "\
+Usage: azure-double example greet
+
+Prints a greeting. The command exists to test the provider contract.
+";
+
+const HELP_COMMAND: &str = "azure-double example --help";
+
+/// The example provider.
+#[derive(Debug)]
+pub struct Example;
+
+impl Provider for Example {
+    fn routes(&self) -> Vec<Route> {
+        vec![
+            Route {
+                id: ECHO_WORD,
+                host: Host::Portal,
+                method: Method::GET,
+                path: "/example/v1.0/echo/{word}",
+            },
+            Route {
+                id: ECHO_BODY,
+                host: Host::Portal,
+                method: Method::POST,
+                path: "/example/v1.0/echo",
+            },
+            Route {
+                id: ITEM_GET,
+                host: Host::Portal,
+                method: Method::GET,
+                path: "/example/items/{name}",
+            },
+            Route {
+                id: ITEM_PUT,
+                host: Host::Portal,
+                method: Method::PUT,
+                path: "/example/items/{name}",
+            },
+            Route {
+                id: ORIGINS,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/example/v1.0/origins",
+            },
+            Route {
+                id: RESOURCE_GROUP,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+            },
+            Route {
+                id: HOST_NAME,
+                host: Host::KeyVault,
+                method: Method::GET,
+                path: "/example/v1.0/host",
+            },
+        ]
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        let body = match call.route {
+            ECHO_WORD => {
+                let word = call.param("word").expect("the route captures {word}");
+                Bytes::copy_from_slice(word.as_bytes())
+            }
+            ECHO_BODY => call.request.body().clone(),
+            RESOURCE_GROUP => {
+                let name = call
+                    .param("resourceGroupName")
+                    .expect("the route captures {resourceGroupName}");
+                Bytes::copy_from_slice(name.as_bytes())
+            }
+            ITEM_GET => return items::get(call),
+            ITEM_PUT => return items::put(call),
+            HOST_NAME => call
+                .request
+                .headers()
+                .get(HOST)
+                .map(|host| Bytes::copy_from_slice(host.as_bytes()))
+                .unwrap_or_default(),
+            // ORIGINS, the only other route.
+            _ => return origins(call),
+        };
+        let mut response = Response::new(body);
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
+        response
+    }
+
+    fn command_group(&self) -> Option<CommandGroup> {
+        Some(CommandGroup {
+            name: "example",
+            summary: "Exercise the provider contract.",
+            run,
+        })
+    }
+}
+
+/// Answers with the origin of each host, or `null` for a host that isn't running.
+fn origins(call: &Call<'_>) -> Response {
+    let origins = call.origins;
+    items::json_response(
+        StatusCode::OK,
+        &json!({
+            "portal": origins.get(Host::Portal),
+            "resourceManager": origins.get(Host::ResourceManager),
+            "authority": origins.get(Host::Authority),
+            "graph": origins.get(Host::Graph),
+            "keyVault": origins.get(Host::KeyVault),
+        }),
+    )
+}
+
+fn run(args: &[OsString]) -> io::Result<ExitCode> {
+    let text = match args {
+        [] => HELP,
+        [flag] if flag == "--help" => HELP,
+        [command] if command == "greet" => "Hello from the example provider.\n",
+        [first, ..] => {
+            return usage_error("Unknown example command or option", first, HELP_COMMAND);
+        }
+    };
+    io::stdout().lock().write_all(text.as_bytes())?;
+    Ok(ExitCode::SUCCESS)
+}

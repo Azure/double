@@ -33,6 +33,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 name = "azure-double"
 version = "0.1.0"
 dependencies = [
+ "azure-double-provider",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -43,6 +44,23 @@ dependencies = [
 [[package]]
 name = "azure-double-ambient"
 version = "0.1.0"
+
+[[package]]
+name = "azure-double-provider"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+]
+
+[[package]]
+name = "azure-double-provider-example"
+version = "0.1.0"
+dependencies = [
+ "azure-double",
+ "azure-double-provider",
+ "serde_json",
+]
 
 [[package]]
 name = "azure-double-state"

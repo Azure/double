@@ -2,10 +2,13 @@
 
 use std::process::ExitCode;
 
-mod banner;
-mod cli;
-mod portal;
+use azure_double_provider::Provider;
+
+/// The providers this build serves. Adding a provider adds one entry here.
+fn providers() -> Vec<Box<dyn Provider>> {
+    Vec::new()
+}
 
 fn main() -> ExitCode {
-    cli::run().unwrap_or(ExitCode::FAILURE)
+    azure_double::run(providers())
 }
