@@ -8,7 +8,7 @@ use std::sync::Arc;
 use azure_double_provider::{Host, Provider, usage_error};
 
 use crate::management::Catalog;
-use crate::server::{self, Failure};
+use crate::server::{self, Failure, Listener, Transport};
 
 const HELP: &str = "\
 Usage: azure-double portal start [--port <port>] [--output json]
@@ -78,7 +78,12 @@ fn start(
         }
     }
 
-    let reported = server::run(&[(Host::Portal, port)], providers, catalog, |origins| {
+    let listener = Listener {
+        host: Host::Portal,
+        port,
+        transport: Transport::Http,
+    };
+    let reported = server::run(vec![listener], providers, catalog, |origins| {
         let url = origins.get(Host::Portal).unwrap_or_default();
         let line = if json {
             format!("{{\"url\":\"{url}\",\"ready\":true}}\n")

@@ -1,6 +1,6 @@
-//! Azure Double's server. It runs one plain-HTTP listener on the loopback address for each host
-//! it's given, and serves the portal, the management API, and every provider's routes on them until
-//! a stop request, such as Ctrl+C, arrives.
+//! Azure Double's server. It runs one listener on the loopback address for each host it's given,
+//! each serving plain HTTP or HTTPS, and serves the portal, the management API, and every
+//! provider's routes on them until a stop request, such as Ctrl+C, arrives.
 
 use std::convert::Infallible;
 use std::future;
@@ -16,9 +16,11 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime;
 use tokio::time;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
 
 mod assets;
 mod manage;
@@ -41,6 +43,35 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(1);
 /// connection closes, so the accept loop waits this long instead of spinning.
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
+/// A client that hasn't finished the TLS handshake in this time is disconnected, so a stalled
+/// client can't hold a connection open without sending a request.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+
+/// One listener the server runs.
+pub(crate) struct Listener {
+    /// The host whose routes the listener serves.
+    pub(crate) host: Host,
+    /// The port on `127.0.0.1`. Port 0 lets the operating system pick a free port.
+    pub(crate) port: u16,
+    pub(crate) transport: Transport,
+}
+
+/// How clients connect to a listener.
+pub(crate) enum Transport {
+    /// Plain HTTP, advertised on `localhost` for services and `127.0.0.1` for the portal.
+    Http,
+    /// HTTPS, for clients that reach the listener at `name` and resolve it to `127.0.0.1`. The
+    /// listener's origin is `https://<name>:<port>/`.
+    Https { name: String, tls: TlsAcceptor },
+}
+
+/// The TLS acceptor for HTTPS listeners. Clients that negotiate an application protocol get
+/// HTTP/1.1, the only one the server speaks.
+pub(crate) fn tls_acceptor(mut config: ServerConfig) -> TlsAcceptor {
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    TlsAcceptor::from(Arc::new(config))
+}
+
 /// Why the server couldn't run.
 #[derive(Debug)]
 pub(crate) enum Failure {
@@ -61,8 +92,7 @@ impl From<io::Error> for Failure {
 }
 
 /// Serves the providers' routes, and the portal and the management operations in `catalog` on
-/// [`Host::Portal`], on one listener for each
-/// `(host, port)` in `listeners`, all on `127.0.0.1`, until a stop request arrives. Port 0 lets
+/// [`Host::Portal`], on each of `listeners`, all on `127.0.0.1`, until a stop request arrives. Port 0 lets
 /// the operating system pick a free port. Before any provider's route is tried, each provider's
 /// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
 /// answers with `429 Too Many Requests`.
@@ -72,7 +102,7 @@ impl From<io::Error> for Failure {
 /// registered too, so a client that reads the origins can connect at once. Every provider call
 /// receives the same origins.
 pub(crate) fn run(
-    listeners: &[(Host, u16)],
+    listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
@@ -84,31 +114,42 @@ pub(crate) fn run(
         .block_on(serve(listeners, providers, catalog, ready))
 }
 
-/// A bound listener and the host it serves.
+/// A bound listener, the host it serves, and its transport.
 struct Bound {
     host: Host,
     socket: TcpListener,
+    transport: Transport,
 }
 
 async fn serve(
-    listeners: &[(Host, u16)],
+    listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     ready: impl FnOnce(&Origins) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let mut bound = Vec::with_capacity(listeners.len());
-    for &(host, port) in listeners {
+    for Listener {
+        host,
+        port,
+        transport,
+    } in listeners
+    {
         match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
-            Ok(socket) => bound.push(Bound { host, socket }),
+            Ok(socket) => bound.push(Bound {
+                host,
+                socket,
+                transport,
+            }),
             Err(source) => return Err(Failure::Bind { host, port, source }),
         }
     }
     let mut stop = Stop::register()?;
     let mut origins = Vec::with_capacity(bound.len());
     for listener in &bound {
+        let port = listener.socket.local_addr()?.port();
         origins.push((
             listener.host,
-            origin(listener.host, listener.socket.local_addr()?.port()),
+            origin(listener.host, &listener.transport, port),
         ));
     }
     let served = Arc::new(Served::new(
@@ -128,28 +169,39 @@ async fn serve(
                 return Poll::Ready(None);
             }
             for offset in 0..bound.len() {
-                let listener = &bound[(first + offset) % bound.len()];
-                if let Poll::Ready(accepted) = listener.socket.poll_accept(context) {
-                    return Poll::Ready(Some((listener.host, accepted)));
+                let index = (first + offset) % bound.len();
+                if let Poll::Ready(accepted) = bound[index].socket.poll_accept(context) {
+                    return Poll::Ready(Some((index, accepted)));
                 }
             }
             Poll::Pending
         })
         .await;
-        let Some((host, accepted)) = accepted else {
+        let Some((index, accepted)) = accepted else {
             break;
         };
         first = (first + 1) % bound.len();
-        match accepted {
-            Ok((stream, _)) => {
+        let listener = &bound[index];
+        let served = Arc::clone(&served);
+        match (accepted, &listener.transport) {
+            (Ok((stream, _)), Transport::Http) => {
                 tokio::spawn(serve_connection(
                     TokioIo::new(stream),
-                    host,
-                    Arc::clone(&served),
+                    listener.host,
+                    served,
                     connections.watcher(),
                 ));
             }
-            Err(_) => time::sleep(ACCEPT_RETRY).await,
+            (Ok((stream, _)), Transport::Https { tls, .. }) => {
+                tokio::spawn(serve_tls(
+                    tls.clone(),
+                    stream,
+                    listener.host,
+                    served,
+                    connections.watcher(),
+                ));
+            }
+            (Err(_), _) => time::sleep(ACCEPT_RETRY).await,
         }
     }
 
@@ -159,18 +211,34 @@ async fn serve(
     Ok(())
 }
 
-/// Advertises service listeners as `localhost` and keeps the portal on the literal loopback
-/// address. All sockets still bind to `127.0.0.1`.
-fn origin(host: Host, port: u16) -> String {
-    let name = match host {
-        Host::Portal => "127.0.0.1",
-        _ => "localhost",
+/// Advertises HTTP services on `localhost`, the HTTP portal on `127.0.0.1`, and HTTPS
+/// services on their configured names. Omits the port when it is the scheme's default.
+fn origin(host: Host, transport: &Transport, port: u16) -> String {
+    let (scheme, name, default) = match transport {
+        Transport::Http if host == Host::Portal => ("http", "127.0.0.1", 80),
+        Transport::Http => ("http", "localhost", 80),
+        Transport::Https { name, .. } => ("https", name.as_str(), 443),
     };
-    if port == 80 {
-        format!("http://{name}/")
+    if port == default {
+        format!("{scheme}://{name}/")
     } else {
-        format!("http://{name}:{port}/")
+        format!("{scheme}://{name}:{port}/")
     }
+}
+
+/// Completes a TLS handshake, then serves HTTP/1.1 over it.
+async fn serve_tls(
+    tls: TlsAcceptor,
+    stream: TcpStream,
+    host: Host,
+    served: Arc<Served>,
+    watcher: Watcher,
+) {
+    // A handshake that fails or stalls affects only its own connection.
+    let Ok(Ok(stream)) = time::timeout(HANDSHAKE_LIMIT, tls.accept(stream)).await else {
+        return;
+    };
+    serve_connection(TokioIo::new(stream), host, served, watcher).await;
 }
 
 /// Serves HTTP/1.1 on one connection until it closes or the server stops.
@@ -192,18 +260,45 @@ where
 
 #[cfg(test)]
 mod tests {
-    use azure_double_provider::Host;
+    use std::sync::Arc;
+    use std::time::{Duration, UNIX_EPOCH};
 
-    use super::origin;
+    use azure_double_provider::Host;
+    use azure_double_tls::{HostResolver, InstallationRoot, server_config};
+
+    use super::{Transport, origin, tls_acceptor};
 
     #[test]
     fn origins_end_in_a_slash_and_leave_out_the_default_port() {
+        let http = &Transport::Http;
         assert_eq!(
-            origin(Host::ResourceManager, 7401),
+            origin(Host::ResourceManager, http, 7401),
             "http://localhost:7401/"
         );
-        assert_eq!(origin(Host::KeyVault, 443), "http://localhost:443/");
-        assert_eq!(origin(Host::KeyVault, 80), "http://localhost/");
-        assert_eq!(origin(Host::Portal, 80), "http://127.0.0.1/");
+        assert_eq!(origin(Host::KeyVault, http, 443), "http://localhost:443/");
+        assert_eq!(origin(Host::KeyVault, http, 80), "http://localhost/");
+        assert_eq!(origin(Host::Portal, http, 80), "http://127.0.0.1/");
+
+        let now = UNIX_EPOCH + Duration::from_hours(500_000);
+        let root = InstallationRoot::generate(now).expect("a root");
+        let leaf = root.issue_authority_leaf(now).expect("a leaf");
+        let resolver = HostResolver::new(leaf, Vec::new()).expect("a resolver");
+        let tls = tls_acceptor(server_config(Arc::new(resolver)).expect("a configuration"));
+        let https = |name: &str| Transport::Https {
+            name: name.to_owned(),
+            tls: tls.clone(),
+        };
+        assert_eq!(
+            origin(Host::Authority, &https("localhost"), 18443),
+            "https://localhost:18443/"
+        );
+        assert_eq!(
+            origin(Host::Graph, &https("graph.localhost"), 443),
+            "https://graph.localhost/"
+        );
+        assert_eq!(
+            origin(Host::Authority, &https("localhost"), 80),
+            "https://localhost:80/"
+        );
     }
 }

@@ -149,7 +149,7 @@ The [directory tests](../crates/azure-double/tests/directory.rs) run the check o
 
 ## Start Azure Double
 
-[Start Azure Double](start-azure-double.md) to run all service listeners, choose ports, and read the startup output.
+[Start Azure Double](start-azure-double.md) to run all service listeners, choose ports or [HTTPS origins](start-azure-double.md#serve-a-listener-over-https), and read the startup output.
 
 ## Start the portal
 

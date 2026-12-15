@@ -1,7 +1,4 @@
-//! Certificates an operator supplies for named hosts such as `graph.microsoft.com`.
-//!
-//! Azure Double never creates certificates for names outside its root's constraints. The operator
-//! supplies them from a certificate authority of their own.
+//! Certificates an operator supplies for named hosts.
 
 use std::error::Error;
 use std::fmt;
@@ -10,12 +7,12 @@ use std::sync::Arc;
 
 use rustls::client::verify_server_name;
 use rustls::pki_types::pem::{self, PemObject as _};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::pki_types::{CertificateDer, DnsName, PrivateKeyDer, ServerName};
 use rustls::server::ParsedCertificate;
 use rustls::sign::CertifiedKey;
 use rustls::{Error as TlsError, InconsistentKeys};
 
-use crate::local_names::covers_dns_name;
+use crate::local_names::{covers_dns_name, is_local_dns_name};
 
 /// A certificate and key that the HTTPS listener presents for one named host.
 #[derive(Debug)]
@@ -36,24 +33,41 @@ impl HostCertificate {
     /// ECDSA, or Ed25519 key, the first certificate parses, the key matches the certificate, and the
     /// certificate's subject alternative names cover the name.
     pub fn load(name: &str, certificate: &Path, key: &Path) -> Result<Self, HostCertificateError> {
-        let given = name;
-        // Parsing drops a trailing dot, as it does for the name a client sends, so the stored name
-        // is the one the resolver compares.
-        let dns = match ServerName::try_from(given) {
-            Ok(ServerName::DnsName(dns)) => dns.to_lowercase_owned(),
-            _ => {
-                return Err(HostCertificateError::NotADnsName {
-                    name: given.to_owned(),
-                });
-            }
-        };
-        let name = dns.as_ref().to_owned();
-        let server_name = ServerName::DnsName(dns);
-        if covers_dns_name(&name) {
+        let dns = Self::dns_name(name)?;
+        if covers_dns_name(dns.as_ref()) {
             return Err(HostCertificateError::LocalName {
-                name: given.to_owned(),
+                name: name.to_owned(),
             });
         }
+        Self::load_dns(dns, certificate, key)
+    }
+
+    /// Loads an explicit certificate for `localhost` or a concrete name below `.localhost`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses other names before reading files. The certificate and key checks are the same as
+    /// in [`Self::load`].
+    pub fn load_local(
+        name: &str,
+        certificate: &Path,
+        key: &Path,
+    ) -> Result<Self, HostCertificateError> {
+        if !is_local_dns_name(name) {
+            return Err(HostCertificateError::NonLocalName {
+                name: name.to_owned(),
+            });
+        }
+        Self::load_dns(Self::dns_name(name)?, certificate, key)
+    }
+
+    fn load_dns(
+        dns: DnsName<'static>,
+        certificate: &Path,
+        key: &Path,
+    ) -> Result<Self, HostCertificateError> {
+        let name = dns.as_ref().to_owned();
+        let server_name = ServerName::DnsName(dns);
 
         let chain = load_chain(&name, certificate)?;
         let private_key = load_key(&name, key)?;
@@ -93,6 +107,15 @@ impl HostCertificate {
             name,
             key: Arc::new(certified),
         })
+    }
+
+    fn dns_name(name: &str) -> Result<DnsName<'static>, HostCertificateError> {
+        match ServerName::try_from(name) {
+            Ok(ServerName::DnsName(dns)) => Ok(dns.to_lowercase_owned()),
+            _ => Err(HostCertificateError::NotADnsName {
+                name: name.to_owned(),
+            }),
+        }
     }
 
     /// The host name in lowercase.
@@ -157,6 +180,11 @@ pub enum HostCertificateError {
     /// The installation root's constraints cover the name, and only the installation root certifies
     /// those names.
     LocalName {
+        /// The name as given.
+        name: String,
+    },
+    /// An explicit local certificate did not name `localhost` or one of its subdomains.
+    NonLocalName {
         /// The name as given.
         name: String,
     },
@@ -232,7 +260,11 @@ impl fmt::Display for HostCertificateError {
             }
             Self::LocalName { name } => write!(
                 f,
-                "host certificate for {name}: only the installation root certifies local names"
+                "host certificate for {name}: use the local certificate loader for local names"
+            ),
+            Self::NonLocalName { name } => write!(
+                f,
+                "host certificate for {name}: the name must use localhost or a .localhost subdomain"
             ),
             Self::Unreadable { name, path, source } => write!(
                 f,

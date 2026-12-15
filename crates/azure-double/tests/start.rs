@@ -345,6 +345,208 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
     );
 }
 
+/// An HTTPS origin is `https://`, a host, and an optional port, with nothing else.
+#[test]
+fn an_origin_that_isnt_https_or_has_more_than_a_host_and_port_is_refused() {
+    for origin in [
+        "http://localhost:8443",
+        "localhost:8443",
+        "https://localhost:8443/path",
+        "https://localhost:8443/?query",
+        "https://user@localhost:8443",
+        "https://localhost:port",
+        "https://[::1]:8443",
+    ] {
+        let (status, stdout, stderr) = run_start(&["--authority-origin", origin]);
+        assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
+        assert_eq!(stdout, "", "{origin}");
+        assert_eq!(
+            stderr,
+            format!(
+                "Invalid HTTPS origin \"{origin}\". Run 'azure-double start --help' for usage.\n"
+            ),
+            "{origin}"
+        );
+    }
+}
+
+#[test]
+fn a_listener_takes_a_port_or_an_origin_but_not_both() {
+    let (status, stdout, stderr) = run_start(&[
+        "--authority-port",
+        "0",
+        "--authority-origin",
+        "https://localhost:0",
+    ]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "--authority-port and --authority-origin both set the sign-in authority listener. Use one \
+         of them. Run 'azure-double start --help' for usage.\n"
+    );
+}
+
+/// The management commands reach the portal only over plain HTTP, so the portal has no origin
+/// option.
+#[test]
+fn the_portal_has_no_origin_option() {
+    let (status, stdout, stderr) = run_start(&["--portal-origin", "https://localhost:0"]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "Unexpected argument \"--portal-origin\". Run 'azure-double start --help' for usage.\n"
+    );
+}
+
+/// A certificate never makes an external name eligible to become an advertised endpoint.
+#[cfg(unix)]
+#[test]
+fn a_non_local_origin_is_refused_before_tls_setup_even_with_a_certificate_option() {
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("non-local-origin");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    for (option, host) in [
+        ("--graph-origin", "graph.microsoft.com"),
+        ("--authority-origin", "login.microsoftonline.com"),
+        ("--resource-manager-origin", "192.0.2.1"),
+        ("--key-vault-origin", "localhost.example.invalid"),
+    ] {
+        let origin = format!("https://{host}:0");
+        let certificate = format!("{host}=missing.pem,missing-key.pem");
+        let (status, stdout, stderr) = run_start_in(
+            &state,
+            &[
+                option,
+                &origin,
+                "--host-certificate",
+                &certificate,
+                "--output",
+                "json",
+            ],
+        );
+        assert_eq!(status.code(), Some(2), "{stderr}");
+        assert_eq!(stdout, "", "nothing is reported ready");
+        assert!(stderr.contains("must use localhost"), "{stderr}");
+        assert!(!state.exists(), "TLS setup must not create state");
+    }
+}
+
+#[test]
+fn a_host_certificate_needs_an_https_listener() {
+    let (status, stdout, stderr) =
+        run_start(&["--host-certificate", "localhost=local.pem,local-key.pem"]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
+         option, such as --graph-origin. Run 'azure-double start --help' for usage.\n"
+    );
+}
+
+#[test]
+fn a_local_origin_outside_the_default_leaf_needs_an_explicit_certificate() {
+    let (status, stdout, stderr) = run_start(&["--graph-origin", "https://graph.localhost:0"]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("no certificate for"), "{stderr}");
+}
+
+#[test]
+fn a_public_certificate_mapping_is_refused_even_on_a_local_listener() {
+    let (status, stdout, stderr) = run_start(&[
+        "--graph-origin",
+        "https://localhost:0",
+        "--host-certificate",
+        "graph.microsoft.com=missing.pem,missing-key.pem",
+    ]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("must use localhost"), "{stderr}");
+}
+
+/// A host certificate is read when `start` sets up HTTPS, before any listener binds, so a file
+/// that can't be read stops `start` with the file named.
+#[cfg(unix)]
+#[test]
+fn a_host_certificate_that_cant_be_read_stops_start() {
+    let state = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unreadable-host");
+    if state.exists() {
+        std::fs::remove_dir_all(&state).expect("the old test directory is removable");
+    }
+    std::fs::create_dir_all(&state).expect("the test directory is created");
+    let certificate = state.join("missing.pem");
+    let key = state.join("missing-key.pem");
+    let files = format!(
+        "graph.localhost={},{}",
+        certificate.display(),
+        key.display()
+    );
+    let (status, stdout, stderr) = run_start_in(
+        &state,
+        &[
+            "--graph-origin",
+            "https://graph.localhost:0",
+            "--host-certificate",
+            &files,
+        ],
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "", "nothing is reported ready");
+    let expected = format!(
+        "Azure Double can't serve HTTPS: host certificate for graph.localhost: cannot read {}: ",
+        certificate.display()
+    );
+    assert!(stderr.starts_with(&expected), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}
+
+/// Runs `start` with `args` and every listener's port option that `args` doesn't replace set to
+/// 0, for a command that's expected to stop before it's ready.
+fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
+    finish(
+        start_command(args).spawn().expect("azure-double starts"),
+        HANG_LIMIT,
+    )
+}
+
+/// [`run_start`], with `state` as the state directory that holds the installation root.
+#[cfg(unix)]
+fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, String) {
+    let child = start_command(args)
+        .env("XDG_STATE_HOME", state)
+        .spawn()
+        .expect("azure-double starts");
+    finish(child, HANG_LIMIT)
+}
+
+fn start_command(args: &[&str]) -> Command {
+    let mut command = Command::new(BIN);
+    command.arg("start");
+    if !args.contains(&"--portal-port") {
+        command.args(["--portal-port", "0"]);
+    }
+    for (port, origin) in [
+        ("--resource-manager-port", "--resource-manager-origin"),
+        ("--authority-port", "--authority-origin"),
+        ("--graph-port", "--graph-origin"),
+        ("--key-vault-port", "--key-vault-origin"),
+    ] {
+        if !args.contains(&port) && !args.contains(&origin) {
+            command.args([port, "0"]);
+        }
+    }
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
 /// SIGINT stops the server within its drain limit, even while a client holds a connection open,
 /// and releases every port.
 #[cfg(unix)]

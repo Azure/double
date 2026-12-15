@@ -1,16 +1,25 @@
 //! The `azure-double start` command. It runs the portal and each emulated Azure service, each on
 //! its own listener, and prints what a client needs to reach them.
 
-use std::ffi::OsString;
+use std::error::Error;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double_provider::{Host, Origins, Provider, usage_error};
+use azure_double_tls::{
+    HostCertificate, HostResolver, InstallationRoot, authority_leaf_covers, is_local_dns_name,
+    server_config,
+};
 use serde_json::{Map, Value, json};
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
 
+use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::management::Catalog;
-use crate::server::{self, Failure};
+use crate::server::{self, Failure, Listener, Transport};
 
 /// One listener that `start` runs.
 struct Service {
@@ -21,6 +30,9 @@ struct Service {
     listener: &'static str,
     /// The option that sets the listener's port.
     option: &'static str,
+    /// The option that makes the listener serve HTTPS at an origin. The portal has none, since
+    /// the management commands reach it only over plain HTTP.
+    origin: Option<&'static str>,
     /// The port the listener uses without its option. The defaults are fixed, so a cloud
     /// registered with the Azure CLI keeps working each time Azure Double starts.
     port: u16,
@@ -35,6 +47,7 @@ const SERVICES: [Service; 5] = [
         label: "Portal",
         listener: "portal",
         option: "--portal-port",
+        origin: None,
         port: 7400,
         key: "portal",
     },
@@ -43,6 +56,7 @@ const SERVICES: [Service; 5] = [
         label: "Resource Manager",
         listener: "Resource Manager",
         option: "--resource-manager-port",
+        origin: Some("--resource-manager-origin"),
         port: 7401,
         key: "resourceManager",
     },
@@ -51,6 +65,7 @@ const SERVICES: [Service; 5] = [
         label: "Sign-in authority",
         listener: "sign-in authority",
         option: "--authority-port",
+        origin: Some("--authority-origin"),
         port: 7402,
         key: "authority",
     },
@@ -59,6 +74,7 @@ const SERVICES: [Service; 5] = [
         label: "Microsoft Graph",
         listener: "Microsoft Graph",
         option: "--graph-port",
+        origin: Some("--graph-origin"),
         port: 7403,
         key: "graph",
     },
@@ -67,6 +83,7 @@ const SERVICES: [Service; 5] = [
         label: "Key Vault",
         listener: "Key Vault",
         option: "--key-vault-port",
+        origin: Some("--key-vault-origin"),
         port: 7404,
         key: "keyVault",
     },
@@ -84,67 +101,182 @@ const CLOUD: &str = "AzureDouble";
 const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 
 const HELP_HEAD: &str = "\
-Usage: azure-double start [--portal-port <port>] [--resource-manager-port <port>]
-                          [--authority-port <port>] [--graph-port <port>]
-                          [--key-vault-port <port>] [--output json]
+Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
+                          [--host-certificate <name>=<certificate>,<key>]... [--output json]
 
-Runs Azure Double in the foreground on plain HTTP. Each service has its own localhost port.
-The portal uses 127.0.0.1. Once every listener accepts connections, standard output lists
-each endpoint and the 'az cloud register' command.
-Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits with status 0.
+Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
+each on its own listener. The portal serves plain HTTP, and each other listener does too unless
+its origin option makes it serve HTTPS. Plain HTTP service URLs use localhost. Once every
+listener accepts connections, standard output lists each endpoint and the 'az cloud register'
+command. Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits with status 0.
 
 Options:
 ";
 
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
+
+An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. The host
+must be localhost, a concrete .localhost subdomain, or 127.0.0.1, where every listener binds.
+The installation root certifies localhost, 127.0.0.1, and <vault>.vault.localhost.
+'azure-double certificate --help' shows how clients can trust it. For a local DNS name,
+--host-certificate supplies an explicit PEM certificate and key. Public names are not accepted.
 ";
 
 const HELP_COMMAND: &str = "azure-double start --help";
 
+/// An option `start` takes, each followed by a value.
+enum StartOption {
+    /// A listener's port option, by its index in [`SERVICES`].
+    Port(usize),
+    /// A listener's origin option, by its index in [`SERVICES`], and the option's name.
+    Origin(usize, &'static str),
+    HostCertificate,
+    Output,
+}
+
+impl StartOption {
+    fn parse(arg: &OsStr) -> Option<Self> {
+        if let Some(index) = SERVICES.iter().position(|service| arg == service.option) {
+            return Some(Self::Port(index));
+        }
+        let origin = SERVICES.iter().enumerate().find_map(|(index, service)| {
+            service
+                .origin
+                .filter(|origin| arg == *origin)
+                .map(|origin| Self::Origin(index, origin))
+        });
+        if origin.is_some() {
+            return origin;
+        }
+        if arg == "--host-certificate" {
+            return Some(Self::HostCertificate);
+        }
+        (arg == "--output").then_some(Self::Output)
+    }
+}
+
+/// An HTTPS origin given on the command line.
+struct HttpsOrigin {
+    /// The value as given, for messages.
+    given: String,
+    /// The host, in lowercase.
+    host: String,
+    port: u16,
+}
+
+impl HttpsOrigin {
+    /// Parses `https://<host>` or `https://<host>:<port>`, with an optional trailing `/`. The
+    /// host is a DNS name or an IPv4 address, since every listener listens on `127.0.0.1`.
+    fn parse(given: &str) -> Option<Self> {
+        let scheme = given.get(..8)?;
+        if !scheme.eq_ignore_ascii_case("https://") {
+            return None;
+        }
+        let rest = &given[8..];
+        let authority = rest.strip_suffix('/').unwrap_or(rest);
+        if authority.contains(['/', '?', '#', '@', '[', ']']) {
+            return None;
+        }
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                (host, port.parse().ok()?)
+            }
+            Some(_) => return None,
+            None => (authority, 443),
+        };
+        match ServerName::try_from(host).ok()? {
+            ServerName::DnsName(_) if !host.ends_with('.') => {}
+            ServerName::IpAddress(IpAddr::V4(_)) => {}
+            _ => return None,
+        }
+        Some(Self {
+            given: given.to_owned(),
+            host: host.to_ascii_lowercase(),
+            port,
+        })
+    }
+}
+
+/// A `--host-certificate <name>=<certificate>,<key>` value.
+struct HostCertificateFiles {
+    name: String,
+    certificate: PathBuf,
+    key: PathBuf,
+}
+
+impl HostCertificateFiles {
+    /// Splits the value at its first `=` and then at the first `,` after it.
+    fn parse(value: &str) -> Option<Self> {
+        let (name, files) = value.split_once('=')?;
+        let (certificate, key) = files.split_once(',')?;
+        if name.is_empty() || certificate.is_empty() || key.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: name.to_ascii_lowercase(),
+            certificate: PathBuf::from(certificate),
+            key: PathBuf::from(key),
+        })
+    }
+}
+
+/// What the command line asks for.
+struct Arguments {
+    ports: [Option<u16>; SERVICES.len()],
+    /// Each listener's origin and the option that gave it.
+    origins: [Option<(&'static str, HttpsOrigin)>; SERVICES.len()],
+    host_certificates: Vec<HostCertificateFiles>,
+    json: bool,
+}
+
+/// The listeners to run, once the arguments pass every check.
+struct Plan {
+    /// Each listener's port and, for an HTTPS listener, its origin, in [`SERVICES`] order.
+    listeners: Vec<(u16, Option<HttpsOrigin>)>,
+    /// The option that chose each listener's port, for messages, in [`SERVICES`] order.
+    chosen_by: Vec<&'static str>,
+    host_certificates: Vec<HostCertificateFiles>,
+    json: bool,
+}
+
 pub(super) fn run(
-    mut args: impl Iterator<Item = OsString>,
+    args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
 ) -> io::Result<ExitCode> {
-    let mut ports = SERVICES.map(|service| service.port);
-    let mut json = false;
-    while let Some(arg) = args.next() {
-        if arg == "--help" {
-            io::stdout().lock().write_all(help().as_bytes())?;
-            return Ok(ExitCode::SUCCESS);
+    let plan = match parse(args).and_then(plan) {
+        Ok(plan) => plan,
+        Err(exit) => return exit,
+    };
+    let tls = if plan.listeners.iter().any(|(_, origin)| origin.is_some()) {
+        match tls_acceptor(&plan.host_certificates) {
+            Ok(tls) => Some(tls),
+            Err(message) => {
+                writeln!(io::stderr().lock(), "{message}")?;
+                return Ok(ExitCode::FAILURE);
+            }
         }
-        let service = SERVICES.iter().position(|service| arg == service.option);
-        if service.is_none() && arg != "--output" {
-            return usage_error("Unexpected argument", &arg, HELP_COMMAND);
-        }
-        let Some(value) = args.next() else {
-            return usage_error("Missing a value for", &arg, HELP_COMMAND);
-        };
-        match service {
-            Some(index) => match value.to_str().and_then(|value| value.parse().ok()) {
-                Some(port) => ports[index] = port,
-                None => return usage_error("Invalid port", &value, HELP_COMMAND),
-            },
-            None if value == "json" => json = true,
-            None => return usage_error("Unsupported output format", &value, HELP_COMMAND),
-        }
-    }
-    if let Some((first, second)) = shared_port(&ports) {
-        let problem = format!(
-            "{} and {} both choose port",
-            SERVICES[first].option, SERVICES[second].option
-        );
-        let port = OsString::from(ports[first].to_string());
-        return usage_error(&problem, &port, HELP_COMMAND);
-    }
-
-    let listeners: Vec<(Host, u16)> = SERVICES
+    } else {
+        None
+    };
+    let listeners: Vec<Listener> = SERVICES
         .iter()
-        .zip(ports)
-        .map(|(service, port)| (service.host, port))
+        .zip(plan.listeners)
+        .map(|(service, (port, origin))| Listener {
+            host: service.host,
+            port,
+            transport: match origin.zip(tls.clone()) {
+                Some((origin, tls)) => Transport::Https {
+                    name: origin.host,
+                    tls,
+                },
+                None => Transport::Http,
+            },
+        })
         .collect();
-    let reported = server::run(&listeners, providers, catalog, |origins| {
+    let json = plan.json;
+    let reported = server::run(listeners, providers, catalog, |origins| {
         let text = if json {
             ready_json(origins)
         } else {
@@ -157,12 +289,12 @@ pub(super) fn run(
     let message = match reported {
         Ok(()) => return Ok(ExitCode::SUCCESS),
         Err(Failure::Bind { host, port, source }) => {
-            let service = SERVICES
+            let index = SERVICES
                 .iter()
-                .find(|service| service.host == host)
+                .position(|service| service.host == host)
                 .expect("start runs only these hosts");
-            let listener = service.listener;
-            let option = service.option;
+            let listener = SERVICES[index].listener;
+            let option = plan.chosen_by[index];
             if source.kind() == io::ErrorKind::AddrInUse {
                 format!(
                     "Port {port} is already in use, so the {listener} listener can't start. Stop \
@@ -181,6 +313,178 @@ pub(super) fn run(
     Ok(ExitCode::FAILURE)
 }
 
+/// Reads the command line. An `Err` holds the outcome of a request for help, or of a usage error
+/// this has already reported.
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Result<ExitCode>> {
+    let mut arguments = Arguments {
+        ports: [None; SERVICES.len()],
+        origins: Default::default(),
+        host_certificates: Vec::new(),
+        json: false,
+    };
+    while let Some(arg) = args.next() {
+        if arg == "--help" {
+            let written = io::stdout().lock().write_all(help().as_bytes());
+            return Err(written.map(|()| ExitCode::SUCCESS));
+        }
+        let Some(option) = StartOption::parse(&arg) else {
+            return Err(usage_error("Unexpected argument", &arg, HELP_COMMAND));
+        };
+        let Some(value) = args.next() else {
+            return Err(usage_error("Missing a value for", &arg, HELP_COMMAND));
+        };
+        let text = value.to_str();
+        let problem = match option {
+            StartOption::Port(index) => match text.and_then(|text| text.parse().ok()) {
+                Some(port) => {
+                    arguments.ports[index] = Some(port);
+                    continue;
+                }
+                None => "Invalid port",
+            },
+            StartOption::Origin(index, option) => match text.and_then(HttpsOrigin::parse) {
+                Some(origin) => {
+                    arguments.origins[index] = Some((option, origin));
+                    continue;
+                }
+                None => "Invalid HTTPS origin",
+            },
+            StartOption::HostCertificate => match text.and_then(HostCertificateFiles::parse) {
+                Some(files) => {
+                    arguments.host_certificates.push(files);
+                    continue;
+                }
+                None => "Invalid host certificate",
+            },
+            StartOption::Output if value == "json" => {
+                arguments.json = true;
+                continue;
+            }
+            StartOption::Output => "Unsupported output format",
+        };
+        return Err(usage_error(problem, &value, HELP_COMMAND));
+    }
+    Ok(arguments)
+}
+
+/// Checks that the arguments name one port for each listener, a certificate for each HTTPS
+/// host, and a different port for each listener.
+fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
+    let Arguments {
+        ports,
+        origins,
+        host_certificates,
+        json,
+    } = arguments;
+    for (service, (port, origin)) in SERVICES.iter().zip(ports.iter().zip(&origins)) {
+        if let (Some(_), Some((option, _))) = (port, origin) {
+            return Err(usage_problem(&format!(
+                "{} and {option} both set the {} listener. Use one of them.",
+                service.option, service.listener
+            )));
+        }
+    }
+    if !host_certificates.is_empty() && origins.iter().all(Option::is_none) {
+        return Err(usage_problem(
+            "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
+             option, such as --graph-origin.",
+        ));
+    }
+    for (service, origin) in SERVICES.iter().zip(&origins) {
+        let Some((_, origin)) = origin else { continue };
+        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) {
+            return Err(usage_problem(&format!(
+                "The {} origin {} must use localhost, a .localhost subdomain, or 127.0.0.1.",
+                service.listener, origin.given
+            )));
+        }
+        let certified = authority_leaf_covers(&origin.host)
+            || host_certificates
+                .iter()
+                .any(|files| files.name == origin.host);
+        if !certified {
+            return Err(usage_problem(&format!(
+                "The {} origin {} names a host Azure Double has no certificate for. Give its \
+                 certificate with --host-certificate {}=<certificate>,<key>, or use localhost or \
+                 127.0.0.1.",
+                service.listener, origin.given, origin.host
+            )));
+        }
+    }
+    if let Some(files) = host_certificates
+        .iter()
+        .find(|files| !is_local_dns_name(&files.name))
+    {
+        return Err(usage_problem(&format!(
+            "--host-certificate name {} must use localhost or a .localhost subdomain.",
+            files.name
+        )));
+    }
+    let mut listeners = Vec::with_capacity(SERVICES.len());
+    let mut chosen_by = Vec::with_capacity(SERVICES.len());
+    for ((service, port), origin) in SERVICES.iter().zip(ports).zip(origins) {
+        if let Some((option, origin)) = origin {
+            listeners.push((origin.port, Some(origin)));
+            chosen_by.push(option);
+        } else {
+            listeners.push((port.unwrap_or(service.port), None));
+            chosen_by.push(service.option);
+        }
+    }
+    let chosen_ports: Vec<u16> = listeners.iter().map(|(port, _)| *port).collect();
+    if let Some((first, second)) = shared_port(&chosen_ports) {
+        let problem = format!(
+            "{} and {} both choose port",
+            chosen_by[first], chosen_by[second]
+        );
+        let port = OsString::from(chosen_ports[first].to_string());
+        return Err(usage_error(&problem, &port, HELP_COMMAND));
+    }
+    Ok(Plan {
+        listeners,
+        chosen_by,
+        host_certificates,
+        json,
+    })
+}
+/// Writes a usage problem that isn't about one argument, and returns exit status 2, as
+/// [`usage_error`] does.
+fn usage_problem(problem: &str) -> io::Result<ExitCode> {
+    writeln!(
+        io::stderr().lock(),
+        "{problem} Run '{HELP_COMMAND}' for usage."
+    )?;
+    Ok(ExitCode::from(2))
+}
+
+/// The TLS acceptor every HTTPS listener shares. It presents an operator's certificate to a
+/// client that asks for that certificate's host, and a new leaf from the installation root to
+/// every other client. The first HTTPS listener creates the installation root. An `Err` holds
+/// the message that explains why HTTPS can't start.
+fn tls_acceptor(host_certificates: &[HostCertificateFiles]) -> Result<TlsAcceptor, String> {
+    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
+    https_acceptor(&state, host_certificates)
+        .map_err(|error| format!("Azure Double can't serve HTTPS: {error}"))
+}
+
+fn https_acceptor(
+    state: &Path,
+    host_certificates: &[HostCertificateFiles],
+) -> Result<TlsAcceptor, Box<dyn Error>> {
+    let now = now();
+    let root = InstallationRoot::load_or_create(state, now)?;
+    let leaf = root.issue_authority_leaf(now)?;
+    let hosts = host_certificates
+        .iter()
+        .map(|files| {
+            HostCertificate::load_local(&files.name, &files.certificate, &files.key)
+                .map_err(|error| -> Box<dyn Error> { Box::new(error) })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let resolver = HostResolver::new(leaf, hosts)?;
+    Ok(server::tls_acceptor(server_config(Arc::new(resolver))?))
+}
+
 /// Finds the first two listeners given the same port, other than 0, which lets the operating
 /// system pick a different free port for each.
 fn shared_port(ports: &[u16]) -> Option<(usize, usize)> {
@@ -192,20 +496,38 @@ fn shared_port(ports: &[u16]) -> Option<(usize, usize)> {
     })
 }
 
-/// The help, with one line for each listener's port option.
+/// The help, with lines for each listener's port and origin options.
 fn help() -> String {
     let options: Vec<(String, String)> = SERVICES
         .iter()
-        .map(|service| {
-            (
+        .flat_map(|service| {
+            let port = (
                 format!("{} <port>", service.option),
                 format!(
-                    "The {} listener's port. Default: {}.",
+                    "The {} listener's plain-HTTP port. Default: {}.",
                     service.listener, service.port
                 ),
-            )
+            );
+            let origin = service.origin.map(|origin| {
+                (
+                    format!("{origin} <origin>"),
+                    format!(
+                        "Serve the {} listener over HTTPS at <origin>.",
+                        service.listener
+                    ),
+                )
+            });
+            [Some(port), origin].into_iter().flatten()
         })
         .chain([
+            (
+                "--host-certificate <name>=<certificate>,<key>".to_owned(),
+                "Present this PEM certificate and key to HTTPS".to_owned(),
+            ),
+            (
+                String::new(),
+                "clients that ask for <name>. Repeatable.".to_owned(),
+            ),
             (
                 "--output json".to_owned(),
                 "Report readiness as one JSON object:".to_owned(),
@@ -291,7 +613,69 @@ fn banner(origins: &Origins) -> String {
 mod tests {
     use azure_double_provider::{Host, Origins};
 
-    use super::banner;
+    use super::{HostCertificateFiles, HttpsOrigin, banner};
+
+    fn parsed(origin: &str) -> Option<(String, u16)> {
+        HttpsOrigin::parse(origin).map(|origin| (origin.host, origin.port))
+    }
+
+    #[test]
+    fn an_origin_without_a_port_uses_443() {
+        assert_eq!(
+            parsed("https://graph.microsoft.com"),
+            Some(("graph.microsoft.com".to_owned(), 443))
+        );
+        assert_eq!(
+            parsed("https://graph.microsoft.com/"),
+            Some(("graph.microsoft.com".to_owned(), 443))
+        );
+    }
+
+    #[test]
+    fn an_origin_keeps_its_port_and_lowercases_its_host() {
+        assert_eq!(
+            parsed("HTTPS://LocalHost:18443"),
+            Some(("localhost".to_owned(), 18443))
+        );
+        assert_eq!(
+            parsed("https://127.0.0.1:0/"),
+            Some(("127.0.0.1".to_owned(), 0))
+        );
+    }
+
+    #[test]
+    fn an_origin_with_a_malformed_port_or_host_is_refused() {
+        for origin in [
+            "https://localhost:",
+            "https://localhost:+1",
+            "https://localhost:65536",
+            "https://:443",
+            "https://",
+            "https://localhost.:443",
+            "https://::1",
+            "https://local host",
+        ] {
+            assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_host_certificate_splits_at_the_first_equals_sign_and_comma() {
+        let files =
+            HostCertificateFiles::parse("Graph.Microsoft.com=/certs/a=b.pem,/certs/key,1.pem")
+                .expect("a valid value");
+        assert_eq!(files.name, "graph.microsoft.com");
+        assert_eq!(files.certificate.to_str(), Some("/certs/a=b.pem"));
+        assert_eq!(files.key.to_str(), Some("/certs/key,1.pem"));
+        for value in [
+            "graph.microsoft.com",
+            "graph.microsoft.com=cert",
+            "=cert,key",
+            "name=,key",
+        ] {
+            assert!(HostCertificateFiles::parse(value).is_none(), "{value}");
+        }
+    }
 
     fn origins(key_vault: &str) -> Origins {
         Origins::new(vec![
