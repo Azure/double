@@ -113,9 +113,11 @@ mod pack;
 
 use serde_json::Value;
 
-/// Checks the pack JSON in `pack` and returns its checked matrix rows. The `factory-schemas`
-/// command reads a pack on standard input and calls this function, and the factory's step checks
-/// call it directly, so a step refuses the same packs acceptance refuses, with the same message.
+/// Checks the pack JSON in `pack` and returns its checked matrix rows.
+///
+/// The `factory-schemas` command reads a pack on standard input and calls this function, and the
+/// factory's step checks call it directly, so a step refuses the same packs acceptance refuses,
+/// with the same message.
 ///
 /// Each row holds the `scenario` ID, its evidence `level`, its open `investigation` if any, and
 /// the scenario as `evidence`.
