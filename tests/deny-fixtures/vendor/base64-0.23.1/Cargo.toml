@@ -1,0 +1,6 @@
+[package]
+name = "base64"
+version = "0.23.1"
+description = "Stands in for the newer crates.io release"
+edition = "2024"
+license = "MIT"

@@ -27,6 +27,12 @@ Two crates require older versions than the rest of the graph uses. Version 0.9 o
 | `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
 | `windows-sys` 0.52.0 | ring requires `windows-sys` ^0.52 on 64-bit Arm Windows. | `windows-sys` 0.61 |
 
+Version 0.6 of [boon](https://docs.rs/boon), the JSON Schema validator that the factory's checks use, requires one more older version. `factory-plugin-checks` and `factory-schemas` use boon, and no emulator crate depends on them. Version 0.6.1 is the newest release of boon, and it requires `base64` ^0.22, which does not accept `base64` 0.23. `azure-double-tls` reads certificates with `pem` 4, and `pem` 4 requires `base64` ^0.23.
+
+| Allowed version | Required by | Newer version beside it |
+|---|---|---|
+| `base64` 0.22.1 | boon 0.6.1 requires `base64` ^0.22. | `base64` 0.23, which `pem` 4 requires through `azure-double-tls` |
+
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
 1. Run `cargo tree --locked --duplicates --edges all --target all` to see each duplicated crate and the crates that require each version.

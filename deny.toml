@@ -49,7 +49,7 @@ multiple-versions = "deny"
 multiple-versions-include-dev = true
 # Exact older versions allowed beside a newer one. Every other duplicate still
 # fails. docs/dependency-policy.md#allowed-duplicate-versions explains each.
-skip = ["rand@0.8.8", "rand_core@0.6.4", "getrandom@0.2.17", "windows-sys@0.59.0", "windows-sys@0.52.0"]
+skip = ["rand@0.8.8", "rand_core@0.6.4", "getrandom@0.2.17", "windows-sys@0.59.0", "windows-sys@0.52.0", "base64@0.22.1"]
 # A version requirement of `*` accepts any future release. Path dependencies
 # between unpublished crates have no version and are allowed.
 wildcards = "deny"

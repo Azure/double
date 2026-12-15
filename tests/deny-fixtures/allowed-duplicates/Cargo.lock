@@ -6,6 +6,8 @@ version = 4
 name = "allowed-duplicates"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.2.17",
  "getrandom 0.4.4",
  "rand 0.10.5",
@@ -16,6 +18,16 @@ dependencies = [
  "windows-sys 0.59.0",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "getrandom"
