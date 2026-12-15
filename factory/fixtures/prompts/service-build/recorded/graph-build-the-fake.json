@@ -1,0 +1,231 @@
+{
+  "commit": "1ec58acdc412c45a00e6d5debc9a28665d1e7cca",
+  "branch": "feat/graph-provider",
+  "scenario_review": false,
+  "scenarios": [
+    {
+      "id": "read-directory-resources",
+      "expected_result": "Each request returns 200. Collections contain the seeded resources in value. Individual reads contain the requested ID and displayName. Directory-object responses identify their concrete resource type so the SDK constructs User or Group instances.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_read_directory_resources"]
+    },
+    {
+      "id": "lookup-groups",
+      "expected_result": "The Shared lookup returns both distinct groups and their respective Boolean securityEnabled values. The alias-or-mail lookup returns the matching group. The escaped display-name lookup returns Reader's Group. Each response is 200 with a value collection.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_lookup_groups"]
+    },
+    {
+      "id": "lookup-absent-group",
+      "expected_result": "The response is 200 with an empty value collection. The application obtains no matching group ID for authorization.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_lookup_absent_group"]
+    },
+    {
+      "id": "lookup-member-and-guest-users",
+      "expected_result": "The member query returns the matching Member once. The guest query returns the matching Guest. The selected principal-name fields and userType deserialize correctly. @odata.count is 1 for each filtered collection. The individual guest read returns 200 with the guest's ID.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_lookup_member_and_guest_users"]
+    },
+    {
+      "id": "read-direct-and-transitive-memberships",
+      "expected_result": "Each request returns 200 with a value collection. U's direct membership contains A; U's transitive membership contains A, B and C. A's direct membership contains B; A's transitive membership contains B and C. The released SDK constructs Group instances for the returned group objects.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_read_direct_and_transitive_memberships"]
+    },
+    {
+      "id": "check-transitive-group-subset",
+      "expected_result": "Each response is 200 with @odata.context and a value array of strings. Both user-target routes return A and B. The group-target route returns B. The 20-ID user request returns A and B.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_check_transitive_group_subset"]
+    },
+    {
+      "id": "check-no-matching-memberships",
+      "expected_result": "Each response is 200 with an empty value array. The application obtains no matching authorization group.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_check_no_matching_memberships"]
+    },
+    {
+      "id": "get-transitive-group-ids",
+      "expected_result": "Each response is 200 with a string value collection. The false user-target requests return A, B and D. The false group-target request returns B. The true user-target requests return A and B.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_get_transitive_group_ids"]
+    },
+    {
+      "id": "follow-collection-continuations",
+      "expected_result": "The requests return 200. Following each sequence collects exactly the matching seeded resources. The last page has no @odata.nextLink. The released collection model exposes the continuation URL without requiring the application to reconstruct its token.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_follow_collection_continuations"]
+    },
+    {
+      "id": "read-own-profile-over-trusted-https",
+      "expected_result": "Both requests return 200 with U's selected profile. Certificate validation remains enabled. Graph validates the local token's signature, configured issuer, allowed audience and lifetime, and resolves oid in the shared tenant store. Signing keys are obtained through the discovery document's jwks_uri. The application receives a User and runs its own profile-dependent logic.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_read_own_profile_over_trusted_https"]
+    },
+    {
+      "id": "reject-invalid-authentication",
+      "expected_result": "Each request returns 401 with the documented Graph JSON error envelope. No protected user representation is returned.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_reject_invalid_authentication"]
+    },
+    {
+      "id": "read-missing-user-error",
+      "expected_result": "The response is 404. The SDK throws a deserialized ODataError carrying ResponseStatusCode 404 and the response headers. The error contains code and message; emitted innerError fields deserialize using request-id, date and client-request-id.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_read_missing_user_error"]
+    },
+    {
+      "id": "reject-app-only-own-profile",
+      "expected_result": "The request is rejected. It cannot return a successful user profile through application-only authorization.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_reject_app_only_own_profile"]
+    },
+    {
+      "id": "injected-throttling-envelope",
+      "expected_result": "The host intercepts the request before Graph routing and returns 429, Retry-After: 10 and the documented Graph throttling envelope with error.code TooManyRequests. A subsequent fault-free request can reach Graph.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_injected_throttling_envelope"]
+    },
+    {
+      "id": "retry-throttling-and-recover",
+      "expected_result": "The initial request and first retry receive 429. The second retry receives 200 and returns U. The request succeeds after 3 HTTP attempts. Retried requests carry the transport's Retry-Attempt header.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_retry_throttling_and_recover"]
+    },
+    {
+      "id": "exhaust-throttling-retries",
+      "expected_result": "The initial request and 3 retries receive 429. The SDK throws AggregateException containing an ApiException for each failed response. It does not return a User or a final standalone ODataError. The separate subsequent read returns 200 with U.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_exhaust_throttling_retries"]
+    },
+    {
+      "id": "reflect-shared-tenant-edits",
+      "expected_result": "The next Graph requests return the changed display names and membership A. After removal, memberOf and checkMemberGroups no longer return A. Graph reads the shared tenant state without a second directory store.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/graph/Program.cs::test_reflect_shared_tenant_edits"]
+    },
+    {
+      "id": "check-more-than-twenty-groups",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "check-group-count-over-limit"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery read https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0, which permits up to 20 groups but does not determine the response above 20. The pinned specification and released-client analysis provide no missing wire expectation. No Azure check is authorized."
+    },
+    {
+      "id": "get-member-groups-over-result-limit",
+      "expected_result": {
+        "status": "disputed",
+        "investigation": "member-group-limit-error",
+        "conflicting_sources": [
+          {
+            "location": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+            "license": "CC-BY-4.0",
+            "retrieved_on": "2026-12-12",
+            "content": "The documented result-limit error code is Directory_ResultSizeLimitExceeded."
+          },
+          {
+            "location": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+            "license": "MIT",
+            "version": "a55727ff617f5e834137b249c424af3af5d5595b"
+          }
+        ]
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery records conflicting spellings: https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0 gives Directory_ResultSizeLimitExceeded, while the pinned OpenAPI description gives DirectoryResultSizeLimitExceeded. No qualifying recording or authorized reference result resolves the conflict."
+    },
+    {
+      "id": "continue-membership-post-results",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "membership-post-continuation"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery records x-ms-pageable annotations in the pinned OpenAPI description, but https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0 do not establish the continuation request's method, body or token rules."
+    },
+    {
+      "id": "app-only-own-profile-exact-error",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "app-only-me-error-envelope"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0 prohibits application permissions for /me. Discovery's recorded searches and released-client analysis did not establish the rejection status, code and message together."
+    },
+    {
+      "id": "membership-target-missing-exact-error",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "missing-membership-target-code"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery read https://learn.microsoft.com/en-us/graph/errors and https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0. General missing-resource guidance does not establish Request_ResourceNotFound for this action."
+    },
+    {
+      "id": "check-duplicate-and-invalid-group-ids",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "check-group-id-edge-results"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 warns that invalid IDs can fail the request, but discovery did not establish duplicate handling or exact malformed-ID responses. The released request-body model establishes serialization only."
+    },
+    {
+      "id": "principal-filter-collation-and-malformation",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "principal-filter-edge-semantics"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery read https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/aad-advanced-queries. They establish supported filtering forms but do not determine the selected property's collation or exact malformed-filter response."
+    },
+    {
+      "id": "supplied-seed-route-permissions",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "seed-route-permission-results"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery records Directory.Read.All in generic directory-object action tables and user direct-memberOf application permissions, while the seed has User.Read.All and GroupMember.Read.All. Sources: https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0, https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0. Full route-specific enforcement and exact wire errors remain unresolved."
+    },
+    {
+      "id": "conditional-access-challenge-selection",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "claims-challenge-status-conditions"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Discovery read https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge, which specifies 401 with a Bearer challenge, and https://learn.microsoft.com/en-us/graph/errors, which also describes 403 insufficient_claims. The conditions selecting these outcomes remain unresolved."
+    }
+  ],
+  "tests": [
+    "Linux offline, as dev: cargo build -j 6 --locked && cargo test -j 6 --locked && cargo deny check bans — passed.",
+    "Linux offline: dotnet tests/acceptance/graph/bin/Debug/net10.0/Graph.Acceptance.dll — 17 passed against the final executable, using Microsoft.Graph 5.99.0.",
+    "Linux offline, GRAPH_CONTROL_CLOSE=1: dotnet tests/acceptance/graph/bin/Debug/net10.0/Graph.Acceptance.dll — exited 1; all 17 tests failed against the connection-closing control.",
+    "Windows acceptance — 17 passed; connection-closing control — all 17 failed. Before repairs, the SDK suite had 8 passes and 9 failures.",
+    "cargo fmt --all -- --check; cargo clippy -j 6 --locked -p azure-double --bin azure-double; git diff --check — passed; Clippy reported the existing unused export_line warning.",
+    "Linux cargo xtask ci — seven checks passed; deny failed because the offline image lacks the advisory database. The separately required cargo deny check bans passed.",
+    "Windows cargo test -j 6 --locked and cargo xtask ci — failed on existing Windows clock precision, Unix-only certificate persistence and lint/documentation issues. Linux package checks passed.",
+    "Writing checker — passed for changed documentation and commit text. Independent reader check did not run; no separate reader was available."
+  ],
+  "documentation": [
+    "docs/graph.md",
+    "docs/architecture.md",
+    "docs/overview.md"
+  ],
+  "package": {
+    "command": "cargo build -j 6 --locked && cargo test -j 6 --locked && cargo deny check bans",
+    "result": "passed"
+  }
+}

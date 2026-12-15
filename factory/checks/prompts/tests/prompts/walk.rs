@@ -62,16 +62,25 @@ struct Walk {
 }
 
 impl Walk {
-    /// Agents answer with each step's fixture unless `answers` lists other outputs for it.
+    /// Agents answer with each step's fixture unless `answers` lists other outputs for it. The
+    /// tree's copy is a Git repository, and each build starts from and returns its first commit.
     fn new(test: &str, references: &Value, answers: &[(&str, Vec<Value>)]) -> Self {
         let tree = Tree::new(test);
+        let base = commit_all(&tree.work(), "Base");
         let bin = tree.root.join("bin");
         install_runner(&bin);
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let mut script = Map::new();
         for step in AGENT_STEPS {
             let given = answers.iter().find(|(name, _)| name == step);
-            let outputs = given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
+            let mut outputs =
+                given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
+            if *step == "build-the-fake" {
+                for output in &mut outputs {
+                    output["commit"] = json!(base);
+                    output["base"] = json!(base);
+                }
+            }
             script.insert((*step).to_owned(), Value::Array(outputs));
         }
         let script_path = tree.write("answers", &Value::Object(script));
@@ -161,6 +170,44 @@ impl Walk {
             .map(|order| order["step"].as_str().unwrap().to_owned())
             .collect()
     }
+}
+
+/// Commits everything in `dir`, making it a Git repository first if needed, and returns the
+/// commit's full ID. The identity is set here, so no Git configuration is read or written.
+fn commit_all(dir: &Path, message: &str) -> String {
+    if !dir.join(".git").exists() {
+        git(dir, &["init", "--quiet"]);
+    }
+    git(dir, &["add", "--all"]);
+    git(
+        dir,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Factory Test",
+            "-c",
+            "user.email=test@example.com",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let result = checked(&out);
+    assert_eq!(result.code, Some(0), "git {args:?}: {}", result.stderr);
+    result.stdout.trim().to_owned()
 }
 
 /// With no reference run authorized, the production workflow runs every step with its

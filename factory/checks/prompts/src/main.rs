@@ -1,22 +1,30 @@
 //! `prompts` checks the evidence a service-build step returns against that step's contract.
 //!
-//! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...`
-//!   checks one step's output. It validates the output against the schema the workflow names
-//!   for the step, then applies the rules a schema can't state, which compare the output with
-//!   the inputs it was built from. Exit status 0 prints ``step `ID` output passed its checks``.
-//!   Exit status 1 prints one `ID: CODE: DETAIL` line per defect on standard error. Exit status
-//!   2 is a usage or file error.
+//! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
+//!   [--shared PATH]...` checks one step's output. It validates the output against the schema
+//!   the workflow gives for the step, then applies the rules a schema can't state, which compare
+//!   the output with the inputs it was built from. Exit status 0 prints
+//!   ``step `ID` output passed its checks``. Exit status 1 prints one `ID: CODE: DETAIL` line per
+//!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 2`. A validation that passes none is
-//!   checked under contract 1, which holds a step to the base fields and rules and not to the
-//!   fields and rules contract 2 adds.
+//!   The service-build workflow passes `--contract 2` to every step except build-the-fake,
+//!   which it checks under contract 4. A validation that passes none is checked under
+//!   contract 1, which holds a step to the base fields and rules and not to the fields and
+//!   rules a later contract adds.
+//!
+//!   Under contract 4, build-the-fake returns `base`, the commit its build started from, and
+//!   every file its commit changed since `base` lies in the paths the registry lists for the
+//!   service the scenarios describe, or matches a `--shared` path: a file any service build may
+//!   change. A path is a repository-relative file, or a directory followed by `/**`.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 mod coverage;
+mod external;
 mod late;
 mod proof;
 mod record;
+mod registry;
 mod run;
 mod scenarios;
 mod schema;
@@ -24,6 +32,7 @@ mod scope;
 mod sources;
 mod workflow;
 
+use registry::Registry;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -35,6 +44,7 @@ use std::{
 
 const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
+                [--shared PATH]...
        prompts --run-acceptance --evaluation FILE";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -53,7 +63,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 2;
+const CURRENT: u8 = 4;
 
 /// What the command line asks for.
 enum Mode {
@@ -63,6 +73,7 @@ enum Mode {
         output: PathBuf,
         contract: u8,
         inputs: Vec<(String, PathBuf)>,
+        shared: Vec<String>,
     },
     Acceptance {
         evaluation: PathBuf,
@@ -73,6 +84,7 @@ fn arguments() -> Result<Mode, String> {
     let mut args = env::args().skip(1);
     let mut flags = std::collections::BTreeMap::new();
     let mut inputs = Vec::new();
+    let mut shared = Vec::new();
     let mut acceptance = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -81,6 +93,11 @@ fn arguments() -> Result<Mode, String> {
                 let name = args.next().ok_or("`--input` needs a name and a file")?;
                 let path = args.next().ok_or("`--input` needs a name and a file")?;
                 inputs.push((name, PathBuf::from(path)));
+            }
+            "--shared" => {
+                let path = args.next().ok_or("`--shared` needs a path")?;
+                registry::pattern(&path)?;
+                shared.push(path);
             }
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
@@ -107,6 +124,9 @@ fn arguments() -> Result<Mode, String> {
             ))?,
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
+    if acceptance && !shared.is_empty() {
+        return Err("`--shared` applies only to a step check".to_owned());
+    }
     let mode = if acceptance {
         Mode::Acceptance {
             evaluation: take("--evaluation")?.into(),
@@ -118,6 +138,7 @@ fn arguments() -> Result<Mode, String> {
             output: take("--output")?.into(),
             contract,
             inputs,
+            shared,
         }
     };
     match flags.keys().next() {
@@ -140,6 +161,7 @@ fn check_step(
     output: &Path,
     contract: u8,
     inputs: &[(String, PathBuf)],
+    shared: &[String],
 ) -> Result<Vec<Defect>, String> {
     let schema = workflow::output_schema(workflow, step)?;
     let mut defects = Vec::new();
@@ -163,10 +185,14 @@ fn check_step(
             .map(|(_, value)| value)
     };
     match step {
-        "select-scope" => defects.extend(scope::select(&output)),
+        "select-scope" => {
+            defects.extend(scope::select(&output, &Registry::load(workflow)?));
+        }
         "discover-behavior" => {
             let conditions = workflow::ambient_conditions(workflow)?;
-            defects.extend(scope::discover(&output, input("select-scope"), &conditions));
+            let registry = Registry::load(workflow)?;
+            let scope = input("select-scope");
+            defects.extend(scope::discover(&output, scope, &conditions, &registry));
         }
         "write-and-validate-scenarios" => {
             defects.extend(scenarios::check(
@@ -175,60 +201,38 @@ fn check_step(
                 input("discover-behavior"),
             ));
             if current && let Some(scope) = input("select-scope") {
-                defects.extend(coverage::check(&output, scope, input("discover-behavior")));
+                defects.extend(coverage::check(
+                    &output,
+                    scope,
+                    input("discover-behavior"),
+                    &Registry::load(workflow)?,
+                ));
             }
         }
-        "build-the-fake" => defects.extend(late::build(
-            &output,
-            input("write-and-validate-scenarios"),
-            input("discover-behavior"),
-            current,
-        )),
+        "build-the-fake" => {
+            defects.extend(late::build(
+                &output,
+                input("write-and-validate-scenarios"),
+                input("discover-behavior"),
+                current,
+            ));
+            if contract >= 4 {
+                defects.extend(late::owned(
+                    &output,
+                    input("write-and-validate-scenarios"),
+                    &Registry::load(workflow)?,
+                    &workflow::root(workflow),
+                    shared,
+                ));
+            }
+        }
         "check-and-repair" => {
             defects.extend(late::evaluate(
                 &output,
                 input("write-and-validate-scenarios"),
             ));
         }
-        "run-acceptance" => {
-            // Every contract proves implemented claims. A pinned run passes no inputs here, so
-            // the check reads what the run accepted from its record, and fails without it.
-            let needed = [
-                "check-and-repair",
-                "write-and-validate-scenarios",
-                "build-the-fake",
-            ];
-            let given: Vec<&str> = needed.into_iter().filter(|n| input(n).is_none()).collect();
-            let recorded = record::accepted(retained, &given);
-            let find = |name: &str| {
-                input(name).or_else(|| {
-                    recorded
-                        .iter()
-                        .find(|(step, _)| step == name)
-                        .map(|(_, value)| value)
-                })
-            };
-            let absent: Vec<&str> = needed.into_iter().filter(|n| find(n).is_none()).collect();
-            if !absent.is_empty() {
-                defects.push(defect(
-                    "proof-inputs-missing",
-                    format!(
-                        "{}: pass each with `--input`, or validate the output where its run's \
-                         record retains it",
-                        absent.join(", ")
-                    ),
-                ));
-            }
-            let found = late::accept(
-                &output,
-                find("check-and-repair"),
-                find("write-and-validate-scenarios"),
-            );
-            if found.is_empty() && absent.is_empty() {
-                defects.extend(proof::check(&output, find("build-the-fake")));
-            }
-            defects.extend(found);
-        }
+        "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         "publish-results" => defects.extend(late::publish(
             &output,
             input("write-and-validate-scenarios"),
@@ -237,6 +241,52 @@ fn check_step(
         _ => {}
     }
     Ok(defects)
+}
+
+/// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
+/// inputs here, so the check reads what the run accepted from its record, and fails without it.
+fn run_acceptance<'v>(
+    output: &Value,
+    retained: &Path,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let needed = [
+        "check-and-repair",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+    ];
+    let given: Vec<&str> = needed.into_iter().filter(|n| input(n).is_none()).collect();
+    let recorded = record::accepted(retained, &given);
+    let find = |name: &str| {
+        input(name).or_else(|| {
+            recorded
+                .iter()
+                .find(|(step, _)| step == name)
+                .map(|(_, value)| value)
+        })
+    };
+    let absent: Vec<&str> = needed.into_iter().filter(|n| find(n).is_none()).collect();
+    if !absent.is_empty() {
+        defects.push(defect(
+            "proof-inputs-missing",
+            format!(
+                "{}: pass each with `--input`, or validate the output where its run's \
+                 record retains it",
+                absent.join(", ")
+            ),
+        ));
+    }
+    let found = late::accept(
+        output,
+        find("check-and-repair"),
+        find("write-and-validate-scenarios"),
+    );
+    if found.is_empty() && absent.is_empty() {
+        defects.extend(proof::check(output, find("build-the-fake")));
+    }
+    defects.extend(found);
+    defects
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status.
@@ -260,7 +310,8 @@ fn main() -> ExitCode {
             output,
             contract,
             inputs,
-        } => check_step(&workflow, &step, &output, contract, &inputs).map(|defects| {
+            shared,
+        } => check_step(&workflow, &step, &output, contract, &inputs, &shared).map(|defects| {
             report(
                 &step,
                 defects,

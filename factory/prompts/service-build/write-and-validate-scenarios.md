@@ -18,6 +18,8 @@ Every case cites a source that `{input:discover-behavior}` recorded: the documen
 
 Every operation in `{input:select-scope}`, and every experience whose choice is `emulate`, `local-runtime`, or `review-surface`, needs at least one scenario. Record in each scenario's `covers` the operations and experiences it exercises, written exactly as `{input:select-scope}` writes the operation's `name` or the experience's `experience` text.
 
+An operation that `{input:select-scope}` gives a `provided_by`, and that `{input:discover-behavior}` records under `external_operations` or `dependencies` with the same registered service, is built by the run for the service that provides it, so it needs no scenario here. When the two steps give different providers, or only one of them gives a provider, the operation is this service's and needs a scenario or an `unsupported` entry. A scenario whose flow calls it, such as reading a secret after acquiring a token, may list it in `covers` beside this service's operations. A scenario that covers only such operations fails the step.
+
 When the build won't serve an in-scope item, for example because the sources show the service rejects it for the pinned clients, add it to `unsupported` with the `item`, the `reason`, and the `sources` that `{input:discover-behavior}` read that show it. An in-scope item with neither a scenario nor an `unsupported` entry fails the step, and so does a `covers` or `unsupported` item that `{input:select-scope}` doesn't name.
 
 ## Validate each case

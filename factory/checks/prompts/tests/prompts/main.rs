@@ -16,8 +16,11 @@ mod adapter;
 mod contract;
 mod coverage;
 mod early;
+mod external;
 mod late;
+mod owned;
 mod proof;
+mod providers;
 mod stand_in;
 mod support;
 mod walk;
@@ -226,6 +229,38 @@ const TESTS: &[(&str, fn())] = &[
     (
         "contract_one_keeps_the_base_fields",
         coverage::contract_one_keeps_the_base_fields,
+    ),
+    (
+        "other_service_operation_is_recorded_as_provided",
+        external::other_service_operation_is_recorded_as_provided,
+    ),
+    (
+        "other_service_operation_needs_no_scenario",
+        external::other_service_operation_needs_no_scenario,
+    ),
+    (
+        "own_request_to_another_service_is_a_dependency",
+        providers::own_request_to_another_service_is_a_dependency,
+    ),
+    (
+        "dependency_is_left_to_its_provider",
+        providers::dependency_is_left_to_its_provider,
+    ),
+    (
+        "provider_must_be_registered",
+        providers::provider_must_be_registered,
+    ),
+    (
+        "build_changes_only_its_service_files",
+        owned::build_changes_only_its_service_files,
+    ),
+    (
+        "build_within_its_service_files_passes",
+        owned::build_within_its_service_files_passes,
+    ),
+    (
+        "earlier_contract_skips_the_path_check",
+        owned::earlier_contract_skips_the_path_check,
     ),
     (
         "implemented_claim_names_its_test",

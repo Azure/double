@@ -3,9 +3,14 @@
   "title": "The fake built against the locked scenarios",
   "type": "object",
   "additionalProperties": false,
-  "required": ["commit", "branch", "scenario_review", "scenarios", "tests", "documentation", "package"],
+  "required": ["commit", "base", "branch", "scenario_review", "scenarios", "tests", "documentation", "package"],
+  "x-required-from-contract": { "4": ["base"] },
   "properties": {
     "commit": { "$ref": "common.schema.json#/$defs/sha" },
+    "base": {
+      "description": "The commit the build started from. Every file the build changed since this commit lies in the paths the service registry lists for the service, or in the shared files the workflow passes to the check.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
     "branch": { "$ref": "common.schema.json#/$defs/text" },
     "scenario_review": {
       "description": "True when the builder believes a locked expectation is wrong. The run holds for scenario review; the builder never edits the expectation.",

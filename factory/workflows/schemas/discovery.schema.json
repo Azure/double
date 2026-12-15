@@ -177,6 +177,60 @@
       "minProperties": 1,
       "additionalProperties": { "$ref": "common.schema.json#/$defs/condition" }
     },
-    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" },
+    "external_operations": {
+      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "method", "path", "provided_by", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+          "path": {
+            "description": "The request path the client sends, with parameters in braces and without the host or query.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "provided_by": {
+            "description": "The registered short name, from docs/services/services.yaml, of the service that answers the operation, never the service this run builds.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The released client files that send the request, each as <repository>/blob/<commit>/<path> for a client this discovery analyzed at its pinned commit.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "method", "path", "provided_by", "purpose", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+          "path": {
+            "description": "The request path the service sends, with parameters in braces and without the host or query.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "provided_by": {
+            "description": "The registered short name, from docs/services/services.yaml, of the service that answers the request, never the service this run builds.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "purpose": {
+            "description": "What this service does with the response, such as validating the signature of each request's access token.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The Microsoft Learn pages, or REST specification files at a 40-digit commit, that say this service sends the request.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    }
   }
 }

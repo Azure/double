@@ -1,11 +1,16 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
+use crate::registry::{self, Registry};
 use crate::{
     Defect, defect,
     scope::{items, text},
     sources::{self, normalize},
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::{Command, Stdio},
+};
 
 /// The scenarios output's entries by case id.
 fn by_id(scenarios: Option<&Value>) -> BTreeMap<&str, &Value> {
@@ -378,4 +383,80 @@ pub(crate) fn publish(
         publish_coverage(result, &cases, &reported, &mut defects);
     }
     defects
+}
+
+/// Whether `id` is a full commit ID, so it reaches Git as a revision and never as an option.
+fn commit_id(id: &str) -> bool {
+    id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The files the build's commit changed since the commit it started from, in the repository
+/// at `root`. Renames count as a removal and an addition, so both paths are checked.
+fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--name-only",
+            "--no-renames",
+        ])
+        .arg(format!("{base}...{commit}"))
+        .arg("--")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The build changes only the files of the service the scenarios describe, as the registry
+/// lists them, and the `shared` files every service build may change. Each other file the
+/// commit changed since `base` is a defect.
+pub(crate) fn owned(
+    build: &Value,
+    scenarios: Option<&Value>,
+    registry: &Registry,
+    root: &Path,
+    shared: &[String],
+) -> Vec<Defect> {
+    let base = text(build, "base");
+    let commit = text(build, "commit");
+    // The schema reports a missing or malformed commit ID; Git is never given one.
+    if !commit_id(base) || !commit_id(commit) {
+        return Vec::new();
+    }
+    let Some(scenarios) = scenarios else {
+        return vec![defect(
+            "service-unknown",
+            "pass the write-and-validate-scenarios output as an input",
+        )];
+    };
+    let service = text(scenarios, "service");
+    let Some(short) = registry.serving(service) else {
+        return vec![defect("service-unregistered", service)];
+    };
+    let files = match changed(root, base, commit) {
+        Ok(files) => files,
+        Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
+    };
+    let occupied = registry.paths(short);
+    files
+        .into_iter()
+        .filter(|file| {
+            !occupied
+                .iter()
+                .chain(shared)
+                .any(|pattern| registry::matches(pattern, file))
+        })
+        .map(|file| defect("path-not-owned", file))
+        .collect()
 }

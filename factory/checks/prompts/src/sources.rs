@@ -69,7 +69,7 @@ fn written(value: &Value, found: &mut BTreeSet<String>) {
 }
 
 /// A repository as a URL: `owner/name` is on GitHub; a trailing slash or `.git` is dropped.
-fn repository(name: &str) -> String {
+pub(crate) fn repository(name: &str) -> String {
     let name = name.trim().trim_end_matches('/');
     let name = name.strip_suffix(".git").unwrap_or(name);
     if name.contains("://") {
