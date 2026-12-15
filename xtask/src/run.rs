@@ -1,65 +1,148 @@
 //! Worktree-scoped resource lifecycle. The manifest is written before side effects.
 
+mod engine;
 mod manifest;
 mod types;
 
 use std::error::Error;
 use std::fs;
 use std::io::{self, Write};
+use std::num::NonZeroU16;
 use std::path::Path;
 
 use manifest::{Manifest, Resource};
-use types::{Kind, Runtime, State};
+use types::{Kind, Port, Runtime, State};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "\
 Usage: cargo xtask run --runtime podman <operation>
   start                              Print a new run ID
-  create ID directory ROLE           Create and print a run-owned directory name
-  cleanup ID                         Remove only directories the run created";
+  create ID directory|network|volume ROLE
+                                     Create and print a run-created name
+  reserve ID container|image ROLE    Record and print a name before create or build
+  publish ID ROLE PORT IMAGE [-- COMMAND ...]
+                                     Start a container on its own internal network
+                                     and print its loopback TCP port
+  cleanup ID                         Remove only resources the run created";
 
-fn arguments(args: &[String]) -> Result<(Runtime, Vec<&str>)> {
+struct Arguments<'a> {
+    runtime: Runtime,
+    operation: Vec<&'a str>,
+    /// Everything after the first `--`, passed on unchanged.
+    child: Option<&'a [String]>,
+}
+
+fn arguments(args: &[String]) -> Result<Arguments<'_>> {
+    let (own, child) = match args.iter().position(|arg| arg == "--") {
+        Some(at) => (&args[..at], Some(&args[at + 1..])),
+        None => (args, None),
+    };
     let mut runtime = None;
     let mut operation = Vec::new();
-    let mut args = args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
+    let mut own = own.iter().map(String::as_str);
+    while let Some(arg) = own.next() {
         if arg == "--runtime" {
             if runtime.is_some() {
                 return Err("specify --runtime only once".into());
             }
-            runtime = Some(Runtime::parse(args.next().ok_or(USAGE)?)?);
+            runtime = Some(Runtime::parse(own.next().ok_or(USAGE)?)?);
         } else {
             operation.push(arg);
         }
     }
-    Ok((runtime.ok_or(USAGE)?, operation))
+    Ok(Arguments {
+        runtime: runtime.ok_or(USAGE)?,
+        operation,
+        child,
+    })
 }
 
 pub(super) fn command(args: &[String]) -> Result<()> {
-    let (runtime, operation) = arguments(args)?;
+    let Arguments {
+        runtime,
+        operation,
+        child,
+    } = arguments(args)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask belongs to the workspace")
         .canonicalize()?;
-    let output = match operation.as_slice() {
-        ["start"] => Manifest::start(&root, runtime)?.id,
-        ["cleanup", id] => return cleanup(&Manifest::load(&root, id, runtime)?),
-        ["create", id, "directory", role] => {
-            let r = Resource::new(id, Kind::Directory, role)?;
-            let run = Manifest::update(&root, id, runtime, |run| record(run, &r))?;
-            fs::create_dir(run.dir.join(&r.name))
-                .map_err(|e| format!("create directory {}: {e}", r.name))?;
+    let output = match (operation.as_slice(), child) {
+        (["start"], None) => Manifest::start(&root, runtime)?.id,
+        (["cleanup", id], None) => return cleanup(&Manifest::load(&root, id, runtime)?),
+        (
+            [
+                "create",
+                id,
+                kind @ ("directory" | "network" | "volume"),
+                role,
+            ],
+            None,
+        ) => create(&root, runtime, id, Kind::parse(kind)?, role)?.name,
+        (["reserve", id, kind @ ("container" | "image"), role], None) => {
+            let r = Resource::new(id, Kind::parse(kind)?, role)?;
+            Manifest::update(&root, id, runtime, |run| record(run, &r))?;
+            r.name
+        }
+        (["publish", id, role, port, image], child) => {
+            let container: NonZeroU16 = port.parse()?;
+            let network = create(&root, runtime, id, Kind::Network, role)?;
+            let (r, _) = begin(&root, runtime, id, Kind::Container, role)?;
+            let host = engine::publish(
+                runtime,
+                id,
+                &r,
+                &network.name,
+                container,
+                image,
+                child.unwrap_or_default(),
+            )?;
             Manifest::update(&root, id, runtime, |run| {
-                created(run, &r);
+                created(run, &r, Some(Port { container, host }));
                 Ok(())
             })?;
-            r.name
+            host.to_string()
         }
         _ => return Err(USAGE.into()),
     };
     writeln!(io::stdout(), "{output}")?;
     Ok(())
+}
+
+/// Records a resource the run is about to create as pending.
+fn begin(
+    root: &Path,
+    runtime: Runtime,
+    id: &str,
+    kind: Kind,
+    role: &str,
+) -> Result<(Resource, Manifest)> {
+    let r = Resource::new(id, kind, role)?;
+    if kind != Kind::Directory {
+        // Check the run before asking the engine about the name.
+        Manifest::load(root, id, runtime)?;
+        if engine::owned(runtime, id, &r)? {
+            return Err("engine resource already exists".into());
+        }
+    }
+    let run = Manifest::update(root, id, runtime, |run| record(run, &r))?;
+    Ok((r, run))
+}
+
+fn create(root: &Path, runtime: Runtime, id: &str, kind: Kind, role: &str) -> Result<Resource> {
+    let (r, run) = begin(root, runtime, id, kind, role)?;
+    if kind == Kind::Directory {
+        fs::create_dir(run.dir.join(&r.name))
+            .map_err(|e| format!("create directory {}: {e}", r.name))?;
+    } else {
+        engine::create(runtime, id, &r)?;
+    }
+    Manifest::update(root, id, runtime, |run| {
+        created(run, &r, None);
+        Ok(())
+    })?;
+    Ok(r)
 }
 
 fn record(run: &mut Manifest, r: &Resource) -> Result<()> {
@@ -74,22 +157,34 @@ fn record(run: &mut Manifest, r: &Resource) -> Result<()> {
     Ok(())
 }
 
-fn created(run: &mut Manifest, r: &Resource) {
+fn created(run: &mut Manifest, r: &Resource, port: Option<Port>) {
     for e in &mut run.resources {
         if e.kind == r.kind && e.name == r.name {
             e.state = State::Created;
+            e.port = port;
         }
     }
 }
 
 fn cleanup(run: &Manifest) -> Result<()> {
-    // A pending directory may exist without the run having created it.
-    for r in run.resources.iter().rev() {
-        if r.state == State::Created {
-            match fs::remove_dir_all(run.dir.join(&r.name)) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                result => result?,
+    // Containers can hold networks, volumes, and images in use.
+    let entries = run.resources.iter().rev();
+    for r in entries
+        .clone()
+        .filter(|r| r.kind == Kind::Container)
+        .chain(entries.filter(|r| r.kind != Kind::Container))
+    {
+        match r.kind {
+            // A pending directory may exist without the run having created it.
+            Kind::Directory if r.state == State::Created => {
+                match fs::remove_dir_all(run.dir.join(&r.name)) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    result => result?,
+                }
             }
+            Kind::Directory => (),
+            // The ownership label shows whether the run made an engine resource.
+            _ => engine::remove(run.runtime, &run.id, r)?,
         }
     }
     Ok(())
