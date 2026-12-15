@@ -6,7 +6,7 @@ Every crate that Azure Double builds on becomes part of what its users run. The 
 
 | Check | A crate fails when |
 |---|---|
-| Licenses | Its license expression can't be satisfied by MIT or Apache-2.0 alone. MIT is the workspace's own license. |
+| Licenses | Its license expression can't be satisfied by MIT, Apache-2.0, ISC, or BSD-3-Clause. MIT is the workspace's own license. ISC and BSD-3-Clause cover crates that `azure-double-tls` uses for HTTPS: ring, untrusted, and rustls-webpki use ISC, and subtle uses BSD-3-Clause. |
 | Bans | Two versions of one crate appear anywhere in the graph, including development and build dependencies, unless the policy lists the extra version as an [allowed duplicate](#allowed-duplicate-versions). A dependency also fails when it uses the version requirement `*`. Path dependencies between unpublished crates are exempt from the wildcard rule. |
 | Sources | It comes from a registry other than crates.io, or from a Git repository. A published crates.io version never changes. |
 | Advisories | The [RustSec advisory database](https://github.com/rustsec/advisory-db) lists a vulnerability for it, marks it unmaintained or unsound, or its version is yanked. |
@@ -108,7 +108,7 @@ The summary line marks the failing check, as in `licenses FAILED`. This table sa
 
 | Failing check | Fix | Change `deny.toml` instead when |
 |---|---|---|
-| `licenses` | Use a crate, or a version of it, whose license MIT or Apache-2.0 satisfies. | The dependency is needed and its license is permissive. Allow the license in the pull request that adds the dependency, with a comment naming that dependency. |
+| `licenses` | Use a crate, or a version of it, whose license the allowed licenses satisfy. | The dependency is needed and its license is permissive. Allow the license in the pull request that adds the dependency, with a comment naming that dependency. |
 | `sources` | Depend on a published crates.io version instead of a Git repository or another registry. | Never. Every crate comes from crates.io, where a published version never changes. |
 | `advisories` | Update to a version that the advisory lists as fixed, or to one that isn't yanked. If no such version exists, replace the crate. | The advisory can't affect how Azure Double uses the crate. Add its ID to `ignore` in the `[advisories]` table, with a comment that says why. |
 | `bans`, two versions | Update the dependencies that bring in the older version so they agree on one. `cargo tree --duplicates` shows the paths that bring in each version. | No released versions agree yet. Add the older version to `skip` in the `[bans]` table, with a comment naming the dependency that needs it. |
