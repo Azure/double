@@ -190,15 +190,21 @@ The store follows [No locks](principles.md#p9-no-locks). A write never waits for
 
 ```mermaid
 flowchart TD
-    Load["Load the current state"] --> Check{"Precondition holds?"}
+    Yield1["Yield point"] --> Load["Load the current state"]
+    Load --> Check{"Precondition holds?"}
     Check -- No --> Fail["Return PreconditionFailed"]
-    Check -- Yes --> Build["Build the next map and version"]
-    Build --> Swap{"Compare-and-swap succeeds?"}
-    Swap -- Yes --> Done["Return the new version"]
-    Swap -- No --> Load
+    Check -- Yes --> Change{"Anything to publish?"}
+    Change -- No --> Same["Return without publishing"]
+    Change -- Yes --> Build["Build the next map and version"]
+    Build --> Yield2["Yield point"]
+    Yield2 --> Swap{"Compare-and-swap succeeds?"}
+    Swap -- Yes --> Done["Return the result"]
+    Swap -- No --> Yield1
 ```
 
 A snapshot loads the current map and shares it, so later writes leave the snapshot unchanged. Restore and reset publish a different map with the same compare-and-swap loop. A restore first checks that the snapshot shares the store's identity, which each store allocates when it's created and passes to its snapshots.
+
+A store from `Store::with_yield_point` calls the given function at the two yield points in the flowchart, where another change can interleave: before the loop loads the current state, and before the compare-and-swap. The linearizability tests pass the yield of their thread scheduler there. Without those calls, the scheduler switches threads only between whole operations, and a store that loses an update still passes. `Store::with_yield_point` is a scheduling hook for concurrency tests. Production code uses `Store::new`, which passes a function that does nothing.
 
 ### Dependencies
 
@@ -211,5 +217,17 @@ The tests run the engine itself:
 - The example in the `Store` documentation runs as a doc test. It creates a store, writes with `Absent` and then `Matches`, reads the entry back, and checks that a write at the earlier version fails.
 - [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks that a write with a stale version fails with `PreconditionFailed` and leaves every entry and the version unchanged, so the next successful put gets the previous put's version plus one. It also checks that `Absent`, `Exists`, and `Matches` fail when they should, that a version discarded by a restore or reset never matches a later write, that a saved version matches immediately after its restore, that a store rejects another store's snapshot and stays unchanged, and that eight threads writing against one version produce exactly one winner.
 - [`reference_model`](../../crates/azure-double-state/tests/reference_model.rs) generates sequences of up to 39 operations with [`proptest-state-machine`](https://docs.rs/proptest-state-machine) and runs each sequence on a store and on a plain-Rust [model](../../crates/azure-double-state/tests/support/model.rs) of the same behavior. Operations are get, put and delete under each precondition, list, snapshot, restore of an earlier snapshot, and reset, over three keys. After every operation, the store's result and its entries must equal the model's. A failing sequence is reduced to a minimal one. The test runs 1024 sequences from a fixed seed, so every run checks the same sequences, and `PROPTEST_RNG_SEED` selects another seed. Failures aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
+- [`linearizability`](../../crates/azure-double-state/tests/linearizability.rs) runs two or three operations on each of three threads against one store under [`shuttle`](https://docs.rs/shuttle), which controls the thread schedule. Each test explores 2000 random schedules and 2000 schedules from the probabilistic concurrency testing scheduler at depth 3. Every run records when each operation starts and returns, then searches for an order of the operations that keeps every operation that returned before another started ahead of it and in which the reference model gives every recorded result. A save records the keys, values, and versions in the snapshot it took, so a snapshot that disagrees with the model fails the same way. A run with no such order fails. The three tests cover conditional writes against one version, unconditional writes to different keys, and restore and reset during writes.
+
+The schedules come from a fixed seed, so every run checks the same ones. A failure prints the history and the one schedule that failed, as a hexadecimal string after `failing schedule:`. Run the tests again in one of two ways:
+
+- **Rerun with another seed.** `SHUTTLE_RANDOM_SEED` replaces the fixed seed, and each test runs a whole different series of schedules. Use it to look for failures the fixed seed misses. A seed can't pick out one schedule in a series.
+- **Replay one schedule.** `LINEARIZABILITY_SCHEDULE` holds a printed schedule, and the test runs exactly that schedule once, in place of the series. Name the failing test, because each test has its own schedules, and replay on the same code, because a schedule records thread switches in the code that printed it:
+
+  ```sh
+  LINEARIZABILITY_SCHEDULE=<schedule> cargo test --locked -p azure-double-state --test linearizability <test> -- --exact
+  ```
 
 The reference-model test uses [`proptest`](https://docs.rs/proptest) 1.12.0 and `proptest-state-machine` 0.9.0, both under MIT or Apache-2.0, as development dependencies only. `proptest-state-machine` is the state-machine testing crate the factory's [reference models](factory.md#reference-models-and-generated-tests) use, and `proptest` generates and reduces the cases. Every crate either of them brings in is available under MIT, Apache-2.0, or both.
+
+The linearizability tests use `shuttle` 0.9.11, under Apache-2.0, as a development dependency only. It is the schedule-exploration crate the factory's [reference models](factory.md#reference-models-and-generated-tests) name for code that follows [No locks](principles.md#p9-no-locks). Every crate it brings in is available under MIT, Apache-2.0, or both.

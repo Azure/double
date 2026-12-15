@@ -23,6 +23,8 @@ pub enum Outcome {
     Put(Result<Version, PreconditionFailed>),
     Deleted(Result<bool, PreconditionFailed>),
     Listed(Vec<(String, u8, Version)>),
+    /// The keys, values, and versions in the snapshot a save took.
+    Saved(Vec<(String, u8, Version)>),
     Done,
 }
 
@@ -52,15 +54,10 @@ impl Model {
                 self.check(key, precondition)
                     .map(|()| self.entries.remove(key).is_some()),
             ),
-            Op::List => Outcome::Listed(
-                self.entries
-                    .iter()
-                    .map(|(key, &(value, version))| ((*key).to_owned(), value, version))
-                    .collect(),
-            ),
+            Op::List => Outcome::Listed(self.listing()),
             Op::Save => {
                 self.saved.push(self.entries.clone());
-                Outcome::Done
+                Outcome::Saved(self.listing())
             }
             Op::Restore(index) => {
                 self.entries = self.saved[index].clone();
@@ -71,6 +68,13 @@ impl Model {
                 Outcome::Done
             }
         }
+    }
+
+    fn listing(&self) -> Vec<(String, u8, Version)> {
+        self.entries
+            .iter()
+            .map(|(key, &(value, version))| ((*key).to_owned(), value, version))
+            .collect()
     }
 
     fn check(&self, key: &str, precondition: Precondition) -> Result<(), PreconditionFailed> {
@@ -95,16 +99,12 @@ pub fn execute(store: &Store<u8>, saved: &mut Vec<Snapshot<u8>>, op: &Op) -> Out
         Op::Get(key) => Outcome::Got(store.get(key).map(|entry| (*entry.value, entry.version))),
         Op::Put(key, value, precondition) => Outcome::Put(store.put(key, value, precondition)),
         Op::Delete(key, precondition) => Outcome::Deleted(store.delete(key, precondition)),
-        Op::List => Outcome::Listed(
-            store
-                .snapshot()
-                .iter()
-                .map(|(key, entry)| (key.to_owned(), *entry.value, entry.version))
-                .collect(),
-        ),
+        Op::List => Outcome::Listed(listing(&store.snapshot())),
         Op::Save => {
-            saved.push(store.snapshot());
-            Outcome::Done
+            let snapshot = store.snapshot();
+            let outcome = Outcome::Saved(listing(&snapshot));
+            saved.push(snapshot);
+            outcome
         }
         Op::Restore(index) => {
             store
@@ -117,4 +117,12 @@ pub fn execute(store: &Store<u8>, saved: &mut Vec<Snapshot<u8>>, op: &Op) -> Out
             Outcome::Done
         }
     }
+}
+
+/// The keys, values, and versions in `snapshot`, in key order.
+fn listing(snapshot: &Snapshot<u8>) -> Vec<(String, u8, Version)> {
+    snapshot
+        .iter()
+        .map(|(key, entry)| (key.to_owned(), *entry.value, entry.version))
+        .collect()
 }
