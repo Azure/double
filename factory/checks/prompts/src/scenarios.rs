@@ -62,7 +62,7 @@ fn expected<'r>(id: &str, references: Option<&'r Value>) -> Expected<'r> {
 }
 
 /// The scenarios follow the references input, every case cites a location discovery read, and
-/// every locked or required case names the client release acceptance runs it with.
+/// every locked or required case names the client release that sends its request.
 pub(crate) fn check(
     scenarios: &Value,
     references: Option<&Value>,
@@ -142,7 +142,7 @@ pub(crate) fn check(
 }
 
 /// A locked or required case names a client release, and that release is one discovery analyzed
-/// unless the case's source is a Learn page that documents raw HTTP use.
+/// unless it names curl and the case's source is a Learn page that documents raw HTTP use.
 fn client(id: &str, entry: &Value, discovery: Option<&Value>, defects: &mut Vec<Defect>) {
     let case = &entry["case"];
     let state = match (
@@ -159,18 +159,21 @@ fn client(id: &str, entry: &Value, discovery: Option<&Value>, defects: &mut Vec<
     {
         defects.push(defect(
             "client-missing",
-            format!("{id}: the case is {state}, so it needs the client release that acceptance runs it with"),
+            format!(
+                "{id}: the case is {state}, so it needs the client release that sends its request"
+            ),
         ));
     }
     if let Some(discovery) = discovery
         && case["client"].is_object()
         && !analyzed(discovery, &case["client"])
-        && !text(&case["source"], "location").starts_with(LEARN)
+        && !(text(&case["client"], "name") == "curl"
+            && text(&case["source"], "location").starts_with(LEARN))
     {
         defects.push(defect(
             "client-unanalyzed",
             format!(
-                "{id}: {} {} isn't a client discovery analyzed, and the case's source isn't a Learn page that documents raw HTTP use",
+                "{id}: {} {} isn't a client discovery analyzed, and isn't curl with a Learn source that documents raw HTTP use",
                 text(&case["client"], "name"),
                 text(&case["client"], "version")
             ),

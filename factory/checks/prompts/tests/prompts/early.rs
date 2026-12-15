@@ -158,7 +158,7 @@ pub(crate) fn scenario_source_traces_to_discovery() {
 
 /// A case runs through a client discovery analyzed. A raw-protocol case names the tool that
 /// sends the request, at its exact version, and only a case whose source is a Learn page, which
-/// documents raw HTTP use, can name one.
+/// documents raw HTTP use, can name curl without analysis.
 pub(crate) fn scenario_client_was_analyzed() {
     let tree = Tree::new("analyzed");
     let mut other = fixture("write-and-validate-scenarios");
@@ -180,11 +180,20 @@ pub(crate) fn scenario_client_was_analyzed() {
     );
     tree.check("write-and-validate-scenarios", &documented)
         .passes("write-and-validate-scenarios");
+
+    scenario(&mut documented, "rg-create-or-update")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
+    tree.check("write-and-validate-scenarios", &documented)
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-create-or-update");
+
+    scenario(&mut documented, "rg-create-or-update")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.1.1"});
+    tree.check("write-and-validate-scenarios", &documented)
+        .passes("write-and-validate-scenarios");
 }
 
-/// Acceptance runs a locked or required scenario through the client release its case names,
-/// so a case without one fails here, whether it is locked, required, or both, at the step that wrote it, under any contract. An open
-/// case that acceptance doesn't run can leave the client out.
+/// A locked or required scenario names the client release that sends its request, under any
+/// contract. Only a case that is neither locked nor required can leave the client out.
 pub(crate) fn locked_scenario_names_its_client() {
     let tree = Tree::new("client");
     let mut missing = fixture("write-and-validate-scenarios");
@@ -199,7 +208,7 @@ pub(crate) fn locked_scenario_names_its_client() {
     entry["required"] = json!(true);
     entry["case"]["client"] = json!(null);
     tree.check("write-and-validate-scenarios", &required)
-        .names("write-and-validate-scenarios: client-missing: rg-created-vs-existing: the case is required");
+        .names("write-and-validate-scenarios: client-missing: rg-created-vs-existing: the case is required, so it needs the client release that sends its request");
 
     let mut open = fixture("write-and-validate-scenarios");
     scenario(&mut open, "rg-created-vs-existing")["case"]["client"] = json!(null);
