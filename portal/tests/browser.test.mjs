@@ -5,6 +5,7 @@ import test from "node:test";
 import { webDarkTheme, webLightTheme } from "@fluentui/tokens";
 import { chromium } from "playwright-core";
 import { startPortal, themes } from "../launch.mjs";
+import { contrast, readRing } from "./focus.mjs";
 
 const dist = new URL("../dist/", import.meta.url);
 const prefix = "/forwarded/portal/";
@@ -121,7 +122,7 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     assert.equal(await current.getAttribute("aria-current"), "page");
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
-    assert.deepEqual(labels.slice(0, 2), ["Overview", "About"]);
+    assert.deepEqual(labels, ["Overview", "Management", "Directory", "Faults", "About"]);
     const order = ["Skip to content", "Azure Double", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {
@@ -136,8 +137,11 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
         assert.ok(parseFloat(style.outlineWidth) >= 2, `${label} in ${theme}: ${style.outlineWidth}`);
       }
       if (key === "Tab") {
+        // After the navigation, focus moves into the page's own controls, or past the end of a page
+        // that has none.
         await page.keyboard.press("Tab");
-        assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+        assert.equal(await page.evaluate(() => document.activeElement === document.body
+          || document.querySelector("main").contains(document.activeElement)), true, `${file} in ${theme}`);
       }
     }
     await page.keyboard.press("Enter");
@@ -162,49 +166,6 @@ test("workspace_link_works_as_soon_as_it_appears", async (t) => {
   await waitForStatus();
   assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
 });
-
-// WCAG 2.2 contrast ratio against an opaque background, including the foreground's alpha.
-function contrast(first, second) {
-  const [r, g, b, alpha = 1] = first.match(/[\d.]+/g).map(Number);
-  const background = second.match(/[\d.]+/g).map(Number);
-  const painted = [r, g, b].map((channel, index) => channel * alpha + background[index] * (1 - alpha));
-  const luminance = (color) => {
-    const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
-      const channel = value / 255;
-      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const [lighter, darker] = [luminance(`rgb(${painted.join(", ")})`), luminance(second)].sort((a, b) => b - a);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
-// Reads the focused element's outline color and, at the middle of each edge of the outline inside
-// the viewport, the background of the element painted under it. Where no element paints a
-// background, the page background shows through.
-function readRing() {
-  const focused = document.activeElement;
-  if (focused === document.body) return null;
-  const label = focused.localName === "main" ? "main" : focused.innerText.trim();
-  const style = getComputedStyle(focused);
-  if (style.outlineStyle === "none") return { label, outline: "none", edges: [] };
-  const transparent = "rgba(0, 0, 0, 0)";
-  const canvas = [document.body, document.documentElement]
-    .map((element) => getComputedStyle(element).backgroundColor)
-    .find((color) => color !== transparent) ?? "rgb(255, 255, 255)";
-  const box = focused.getBoundingClientRect();
-  const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
-  const [midX, midY] = [box.left + box.width / 2, box.top + box.height / 2];
-  const points = { top: [midX, box.top - out], right: [box.right + out, midY], bottom: [midX, box.bottom + out], left: [box.left - out, midY] };
-  const edges = [];
-  for (const [edge, [x, y]] of Object.entries(points)) {
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-    let under = document.elementsFromPoint(x, y).find((element) => element === focused || !focused.contains(element));
-    while (under && getComputedStyle(under).backgroundColor === transparent) under = under.parentElement;
-    edges.push({ edge, background: under ? getComputedStyle(under).backgroundColor : canvas });
-  }
-  return { label, outline: style.outlineColor, edges };
-}
 
 eachTheme("focus_ring_contrasts_with_its_background", async (t, theme) => {
   const { page, base, pages, waitForStatus } = await openPortal(t, theme);
@@ -276,20 +237,59 @@ eachTheme("theme_follows_the_os", async (t, theme) => {
   }
 });
 
-eachTheme("empty_state_says_no_services_installed", async (t, theme) => {
+eachTheme("services_lists_what_the_instance_declares", async (t, theme) => {
   const { page, base, waitForStatus } = await openPortal(t, theme);
   await page.goto(base + "index.html");
   await waitForStatus();
-  const services = page.getByRole("region", { name: "Services" });
-  assert.ok(await services.isVisible());
-  assert.equal(await services.getByRole("heading", { level: 2, name: "Services" }).count(), 1);
-  const message = services.getByText("No services installed", { exact: true });
-  assert.ok(await message.isVisible());
-  assert.match(await services.ariaSnapshot(), /No services installed/);
-  assert.match(await services.ariaSnapshot(), /appear here/i);
-  await page.goto(base + "about.html");
+  const services = () => page.getByRole("region", { name: "Services" });
+  assert.equal(await services().getByRole("heading", { level: 2, name: "Services" }).count(), 1);
+  // Grouped as the Management page groups its forms: by the first word of each operation's noun,
+  // in the order the listing declares them.
+  const { operations } = await (await fetch(new URL("api/management", base))).json();
+  const groups = new Map();
+  for (const { noun } of operations) {
+    const area = noun.split(" ")[0];
+    groups.set(area, (groups.get(area) ?? 0) + 1);
+  }
+  const expected = [...groups].map(([area, n]) =>
+    `${area[0].toUpperCase()}${area.slice(1)} · ${n} management operation${n === 1 ? "" : "s"}`);
+  assert.ok(expected.includes("Tenant · 8 management operations"), expected.join("; "));
+  assert.deepEqual(await services().getByRole("listitem").allInnerTexts(), expected);
+  assert.equal(await services().getByText("No services installed").count(), 0);
+
+  // Overview shows the list again when the navigation brings it back from About.
+  await Promise.all([page.waitForURL(base + "about.html"), page.getByRole("link", { name: "About", exact: true }).click()]);
   await waitForStatus();
-  assert.equal(await page.getByRole("region", { name: "Services" }).count(), 0);
+  assert.equal(await services().count(), 0);
+  await Promise.all([page.waitForURL(base + "index.html"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
+  await waitForStatus();
+  await services().getByRole("listitem").first().waitFor();
+  assert.deepEqual(await services().getByRole("listitem").allInnerTexts(), expected);
+
+  // The link opens the Management page, which loads as its own document.
+  await Promise.all([page.waitForURL(base + "management.html"),
+    services().getByRole("link", { name: "Open Management", exact: true }).click()]);
+  await waitForStatus();
+  assert.ok(await page.getByRole("heading", { name: "Management", level: 1 }).isVisible());
+});
+
+test("services_say_none_installed_only_when_nothing_is_declared", async (t) => {
+  const { page, base, waitForStatus } = await openPortal(t, "light");
+  const services = page.getByRole("region", { name: "Services" });
+  await page.route("**/api/management", (route) => route.fulfill({ json: { operations: [] } }));
+  await page.goto(base + "index.html");
+  await waitForStatus();
+  assert.ok(await services.getByText("No services installed", { exact: true }).isVisible());
+  assert.match(await services.ariaSnapshot(), /appear here/i);
+  assert.equal(await services.getByRole("listitem").count(), 0);
+
+  // A listing that can't be read says so, and doesn't claim that nothing is installed.
+  await page.unroute("**/api/management");
+  await page.route("**/api/management", (route) => route.abort("aborted"));
+  await page.goto(base + "index.html");
+  await waitForStatus();
+  await services.getByText("The installed services are unavailable.", { exact: true }).waitFor();
+  assert.equal(await services.getByText("No services installed").count(), 0);
 });
 
 test("local_files_navigate_offline", async (t) => {
@@ -298,7 +298,11 @@ test("local_files_navigate_offline", async (t) => {
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
   await page.goto(new URL("index.html", dist).href);
-  await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
+  await page.getByRole("region", { name: "Services" })
+    .getByText("Start the portal server to see the installed services.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "About", exact: true }).click();
+  // The click returns once the navigation starts; wait for About to load before reading it.
+  await page.waitForURL((url) => url.href === new URL("about.html", dist).href);
   assert.equal(page.url(), new URL("about.html", dist).href);
   assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
   const notice = page.getByRole("note", { name: "Test double" });

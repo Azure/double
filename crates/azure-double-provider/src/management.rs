@@ -167,6 +167,16 @@ impl Kind {
                 .is_some_and(|pairs| pairs.values().all(Value::is_string)),
         }
     }
+
+    /// Reports whether a field's command-line option may repeat, once for each value. Only
+    /// [`Kind::Pairs`] repeats, once for each `name=value` pair. The command line refuses any
+    /// other option given twice, and the listing at `GET /api/management` shows this as each
+    /// input's `repeats`, so a client that writes commands from the listing can write one that
+    /// the command line accepts.
+    #[must_use]
+    pub fn repeats(self) -> bool {
+        matches!(self, Self::Pairs)
+    }
 }
 
 /// What a successful call returns.
@@ -407,6 +417,14 @@ mod tests {
         assert!(Kind::Pairs.accepts(&serde_json::json!({})));
         assert!(!Kind::Pairs.accepts(&serde_json::json!({ "a": 1 })));
         assert!(!Kind::Pairs.accepts(&serde_json::json!(["a=1"])));
+    }
+
+    #[test]
+    fn only_pairs_repeat() {
+        for kind in [Kind::Text, Kind::Integer, Kind::Boolean, Kind::Document] {
+            assert!(!kind.repeats(), "{kind:?}");
+        }
+        assert!(Kind::Pairs.repeats());
     }
 
     #[test]
