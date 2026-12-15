@@ -1,0 +1,37 @@
+# A three-step delivery for the workflows check. Agent steps write a plan, which must match
+# plan.json in the run's working directory, and a change, which passes when Git can read it.
+# A command step publishes the change as a commit in the working directory; interruption
+# cases inspect that commit.
+name: delivery
+inputs: [scope, style]
+required_checks: [scenarios]
+start: plan
+steps:
+  - id: plan
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    output_schema: schemas/result.schema.json
+    validation: [git, diff, --no-index, --quiet, plan.json, "{output}"]
+    transitions: { success: write, failure: plan }
+    limits: { attempts: 2, minutes: 5, spending: 2 }
+    after_interruption: { mode: rerun }
+  - id: write
+    kind: agent
+    agent: Sage
+    inputs: [plan, style]
+    output_schema: schemas/result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [scenarios]
+    transitions: { success: publish, failure: write }
+    limits: { attempts: 2, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+  - id: publish
+    kind: command
+    command: [git, -c, user.name=factory, -c, user.email=factory@example.invalid, -c, commit.gpgsign=false, commit, --allow-empty, --quiet, --message, publish]
+    inputs: [write]
+    output_schema: schemas/result.schema.json
+    validation: [git, rev-parse, --verify, --quiet, HEAD]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: verify, command: [git, rev-parse, --verify, --quiet, HEAD] }
