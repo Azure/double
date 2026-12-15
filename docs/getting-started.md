@@ -204,7 +204,14 @@ The `etag` is the tenant's version. To replace a tenant, send the version you re
 
 ## 4. Point clients at Azure Double
 
-A released Azure client finds Azure Double through its own settings, such as the endpoints of a cloud. This version serves no Azure service yet: a request that reaches the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), sign-in authority, Microsoft Graph, or [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) listener gets `501`, and the [request log](#5-inspect-and-manage-azure-double) shows it as `unrouted`. What works now is registering Azure Double as a cloud in the Azure CLI.
+A released Azure client finds Azure Double through its own settings, such as the endpoints of a cloud. This version serves one service, Microsoft Graph's directory reads, and only for access tokens that a test issuer signs, because no Azure Double listener issues tokens yet. [Microsoft Graph](services/graph.md) lists the reads and shows the setup. A request that reaches the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), sign-in authority, or [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) listener gets `501`, and the [request log](#5-inspect-and-manage-azure-double) shows it as `unrouted`. A request to the Microsoft Graph listener without a valid token gets `401`:
+
+```console runnable
+$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem https://localhost:7403/v1.0/users
+401
+```
+
+The other thing that works now is registering Azure Double as a cloud in the Azure CLI.
 
 ### Register Azure Double with the Azure CLI
 
@@ -226,7 +233,7 @@ The Azure CLI suggests `az login`, but registration is the only step that works 
 
 - Sign-in and commands that call Azure with the Azure CLI, such as `az login`: not yet available.
 - Sign-in with the [Microsoft Authentication Library (MSAL)](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview) or [Azure Identity](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/identity-readme): not yet available.
-- Microsoft Graph with the [Microsoft Graph SDKs](https://learn.microsoft.com/en-us/graph/sdks/sdks-overview): not yet available.
+- Microsoft Graph with the [Microsoft Graph SDKs](https://learn.microsoft.com/en-us/graph/sdks/sdks-overview) and a token from a sign-in: not yet available. Microsoft.Graph 5.99.0 for .NET works with tokens from a test issuer, as [Microsoft Graph](services/graph.md#point-a-client-at-the-emulator) describes, for the reads it lists.
 - Azure Key Vault with the Azure Key Vault client libraries: not yet available.
 - Azure Resource Manager with the Azure management libraries: not yet available.
 
@@ -261,13 +268,14 @@ document:
 
 `azure-double --help` lists every management command, and `azure-double management reference` prints each one with its HTTP request and options. [Manage Azure Double](management.md) describes how to read and change tenants and fault rules from a script.
 
-Every listener records each request it answers. When a client fails against Azure Double, `azure-double request list` shows which of its requests arrived and what answered each one. `--host graph` keeps the requests to the Microsoft Graph listener: the two that curl sent in step 2. No route serves the path `/`, so each reads `unrouted`, with status `501`. Times and durations differ on every run, so `[..]` stands for them here:
+Every listener records each request it answers. When a client fails against Azure Double, `azure-double request list` shows which of its requests arrived and what answered each one. `--host graph` keeps the requests to the Microsoft Graph listener: the two that curl sent to `/` in step 2 and the one it sent to `/v1.0/users` in step 4. No route serves the path `/`, so the first two read `unrouted`, with status `501`. The users route answered the third with `401`, because it carried no token. Times and durations differ on every run, so `[..]` stands for them here:
 
 ```console runnable
 $ azure-double request list --host graph
-TIME                      HOST   METHOD  PATH  QUERY  STATUS  DURATION-MS  ANSWERED-BY
-[..]  graph  GET     /            501     [..]  unrouted
-[..]  graph  GET     /            501     [..]  unrouted
+TIME                      HOST   METHOD  PATH         QUERY  STATUS  DURATION-MS  ANSWERED-BY
+[..]  graph  GET     /                   501     [..]  unrouted
+[..]  graph  GET     /                   501     [..]  unrouted
+[..]  graph  GET     /v1.0/users         401     [..]  route:users
 ```
 
 The log never records headers, bodies, or tokens, and it keeps only the `api-version` value of a query. [Request log](management.md#request-log) describes the other filters, how to keep the log in a file, and how to troubleshoot a failing client.
