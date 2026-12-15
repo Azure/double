@@ -36,7 +36,7 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Command groups:
-  No command groups are available.
+  directory  Check directory configuration.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -44,6 +44,167 @@ Options:
   --version  Print the package name and version.
 $ echo "exit $?"
 exit 0
+```
+
+## Check a directory configuration
+
+A directory configuration is a JSON file that groups an organization with its users, groups, and applications, using fictional test data. The tenant wrapper is specific to this file; its organization, user, group, and application objects use a supported subset of the Microsoft Graph v1.0 [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization?view=graph-rest-1.0), [user](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0), [group](https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0), and [application](https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0) resource fields. The application fields also follow the [Microsoft Graph app manifest](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest). `azure-double directory check <file>` checks that a file has this shape. It only reads the file: it doesn't change the file, start an emulator, or contact Azure. Run `azure-double directory --help` to list the command and its syntax.
+
+Check a file after you write or change it, and in a script before you rely on it. The exit status says whether the file is valid, and the report names the field to fix. Use fictional data only; never put production credentials in the file.
+
+The following table lists every field this checker accepts. It supports only the listed subset of Microsoft Graph fields; a field the table doesn't list is an error, even if Microsoft Graph supports it. Every listed field is required unless marked optional, so a misspelled name fails instead of being ignored. Directory object IDs and application IDs are GUID strings; comparisons ignore case. A GUID has the form `8-4-4-4-12`, such as `c0fd8166-d256-4c8a-9b82-d62dff44d8e5`. A string that must not be empty also can't contain only spaces.
+
+| Object | Field | Type | Rule |
+|---|---|---|---|
+| Root | `tenants` | Array of tenant entries | Holds at least one entry. Each entry groups one organization with its directory objects; it is not a Microsoft Graph resource. |
+| Tenant entry | `organization` | [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization?view=graph-rest-1.0) object | Contains the organization's Graph properties listed below. |
+| Tenant entry | `users` | Array of [user](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0) objects | Can be empty. |
+| Tenant entry | `groups` | Array of [group](https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0) objects | Can be empty. |
+| Tenant entry | `applications` | Array of [application](https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0) objects | Can be empty. |
+| Organization | `id` | GUID string | Unique among the file's organizations. |
+| Organization | `displayName` | String | Not empty. |
+| Organization | `verifiedDomains` | Array of [verifiedDomain](https://learn.microsoft.com/en-us/graph/api/resources/verifieddomain?view=graph-rest-1.0) objects | Holds at least one domain. |
+| verifiedDomain | `name` | String | Not empty, and unique among the file's verified domains. |
+| verifiedDomain | `capabilities` | String | The domain capabilities. |
+| verifiedDomain | `isDefault` | Boolean | `true` or `false`. |
+| verifiedDomain | `isInitial` | Boolean | `true` or `false`. |
+| verifiedDomain | `type` | String | Not empty. |
+| User | `id` | GUID string | Unique among users and groups in its tenant. |
+| User | `userPrincipalName` | String | Not empty. |
+| User | `displayName` | String | Not empty. |
+| User | `accountEnabled` | Boolean | `true` or `false`. |
+| User | `mailNickname` | String | Not empty. |
+| User | `passwordProfile` | [passwordProfile](https://learn.microsoft.com/en-us/graph/api/resources/passwordprofile?view=graph-rest-1.0) object | Contains the password properties listed below. |
+| passwordProfile | `password` | String | Not empty. Use a fictional value. |
+| passwordProfile | `forceChangePasswordNextSignIn` | Boolean | Optional; `true` or `false`. |
+| passwordProfile | `forceChangePasswordNextSignInWithMfa` | Boolean | Optional; `true` or `false`. |
+| Group | `id` | GUID string | Unique among users and groups in its tenant. |
+| Group | `displayName` | String | Not empty. |
+| Group | `mailNickname` | String | Not empty. |
+| Group | `mailEnabled` | Boolean | `true` or `false`. |
+| Group | `securityEnabled` | Boolean | `true` or `false`. |
+| Group | `members` | Array of [directoryObject](https://learn.microsoft.com/en-us/graph/api/resources/directoryobject?view=graph-rest-1.0) references | Each entry has an `id` GUID string matching a user or group in the same tenant. Can be empty. |
+| Application | `id` | GUID string | The object's identifier. |
+| Application | `appId` | GUID string | Unique among the tenant's applications. |
+| Application | `displayName` | String | Not empty. |
+| Application | `web` | [webApplication](https://learn.microsoft.com/en-us/graph/api/resources/webapplication?view=graph-rest-1.0) object | Contains `redirectUris`. |
+| web | `redirectUris` | Array of strings | Can be empty, but no string in it can be. |
+| Application | `keyCredentials` | Array of [keyCredential](https://learn.microsoft.com/en-us/graph/api/resources/keycredential?view=graph-rest-1.0) objects | Can be empty. Each accepted object has `keyId`, `type`, and `usage`. |
+| keyCredential | `keyId` | GUID | The credential identifier. |
+| keyCredential | `type` | String | Not empty. |
+| keyCredential | `usage` | String | Not empty. |
+| Application | `requiredResourceAccess` | Array of [requiredResourceAccess](https://learn.microsoft.com/en-us/graph/api/resources/requiredresourceaccess?view=graph-rest-1.0) objects | Can be empty. |
+| requiredResourceAccess | `resourceAppId` | String | Not empty. |
+| requiredResourceAccess | `resourceAccess` | Array of [resourceAccess](https://learn.microsoft.com/en-us/graph/api/resources/resourceaccess?view=graph-rest-1.0) objects | Can be empty. |
+| resourceAccess | `id` | GUID | The permission or app role identifier. |
+| resourceAccess | `type` | String | `Scope` or `Role`. |
+
+1. Save this fictional configuration as `directory.json`:
+
+   ```json
+   {
+     "tenants": [
+       {
+         "organization": {
+           "id": "784a16c7-f35a-4302-aea4-6f8c3619f42c",
+           "displayName": "Home",
+           "verifiedDomains": [
+             {
+               "capabilities": "Email, OfficeCommunicationsOnline",
+               "isDefault": true,
+               "isInitial": true,
+               "name": "home.test",
+               "type": "Managed"
+             }
+           ]
+         },
+         "users": [
+           {
+             "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb",
+             "userPrincipalName": "member@home.test",
+             "displayName": "Member",
+             "accountEnabled": true,
+             "mailNickname": "member",
+             "passwordProfile": {
+               "password": "not-a-real-password",
+               "forceChangePasswordNextSignIn": true
+             }
+           }
+         ],
+         "groups": [
+           {
+             "id": "3b200c10-c256-4a6e-ab17-77b4b5825602",
+             "displayName": "Administrators",
+             "mailNickname": "administrators",
+             "mailEnabled": false,
+             "securityEnabled": true,
+             "members": [
+               {
+                 "id": "e89b2e30-8b27-434e-886e-ab6c6ded30cb"
+               }
+             ]
+           }
+         ],
+         "applications": [
+           {
+             "id": "d302a4d5-f369-4a90-97d8-43521d09c12e",
+             "appId": "4011f379-f70e-4593-837d-9a40242fb760",
+             "displayName": "Web app",
+             "web": {
+               "redirectUris": ["http://localhost:5080/signin-oidc"]
+             },
+             "keyCredentials": [
+               {
+                 "keyId": "c0fd8166-d256-4c8a-9b82-d62dff44d8e5",
+                 "type": "AsymmetricX509Cert",
+                 "usage": "Verify"
+               }
+             ],
+             "requiredResourceAccess": [
+               {
+                 "resourceAppId": "00000003-0000-0000-c000-000000000000",
+                 "resourceAccess": [
+                   {
+                     "id": "df021288-bdef-4463-88db-98f22de89214",
+                     "type": "Role"
+                   }
+                 ]
+               }
+             ]
+           }
+         ]
+       }
+     ]
+   }
+   ```
+
+2. Check the file. A valid file prints one line with the counts and exits with status `0`:
+
+   ```console
+   $ ./target/debug/azure-double directory check directory.json
+   {"applications":1,"groups":1,"tenants":1,"users":1,"valid":true}
+   $ echo "exit $?"
+   exit 0
+   ```
+
+On success, the command writes one JSON object to standard output with `valid: true` and total `tenants`, `users`, `groups`, and `applications` counts, then exits with status `0`. If the file cannot be read, contains invalid JSON, or does not match the directory shape, it writes a JSON object with `valid: false` and an `errors` array to standard error, then exits with status `1`. The array lists each unknown field it reached, then the first rule the file breaks. Each error names the field path without echoing supplied values. Invalid JSON errors include the line and column. Unknown directory commands and missing or extra arguments exit with status `2` and show the command syntax.
+
+In this run, `misspelled.json` is a copy of `directory.json` whose user also has a misspelled `acountEnabled` field. The report names that field and the command exits with status `1`:
+
+```console
+$ ./target/debug/azure-double directory check misspelled.json
+{"errors":["tenants[0].users[0].acountEnabled: unknown field"],"valid":false}
+$ echo "exit $?"
+exit 1
+```
+
+In this run, the file doesn't exist, so the report on standard error names the file as the problem:
+
+```console
+$ ./target/debug/azure-double directory check missing.json
+{"errors":["file: could not be read; check that it exists and is readable"],"valid":false}
+$ echo "exit $?"
+exit 1
 ```
 
 ## Banner
@@ -88,7 +249,7 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Command groups:
-  No command groups are available.
+  directory  Check directory configuration.
   Group syntax: azure-double <group> [<subgroup>] <command> [arguments]
 
 Options:
@@ -156,6 +317,7 @@ flowchart TD
     start["azure-double [arguments]"] --> first{"First argument"}
     first -- "none or --help" --> extra{"Another argument?"}
     first -- "--version" --> extra
+    first -- "directory" --> dircmd["Directory command<br/>see Check a directory configuration"]
     first -- "anything else" --> usage["Error on standard error<br/>exit 2"]
     extra -- "yes" --> usage
     extra -- "no" --> write{"Output written?"}
@@ -165,9 +327,9 @@ flowchart TD
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output. |
-| `1` | The CLI couldn't write its output. It prints no message. |
-| `2` | Usage error. Standard error names the unexpected argument. |
+| `0` | Help or version was written to standard output, or `directory check` found the file valid. |
+| `1` | `directory check` found the file unreadable or invalid and reported it on standard error, or the CLI couldn't write its output and printed no message. |
+| `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:
 
@@ -179,29 +341,44 @@ exit 1
 
 ## Test the CLI
 
-The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, and that no invocation waits for input. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
+The [CLI tests](../crates/azure-double/tests/cli.rs) run the executable the way a person or script does. They check the help text, the version line, usage errors and their exit status, directory validation, and that no invocation waits for input. The `terminal` tests run the CLI on a pseudo-terminal and check when the banner and its color appear.
 
 ```console
 $ cargo test --locked -p azure-double --test cli
+   Compiling serde_core v1.0.230
+   Compiling serde_json v1.0.157
    Compiling azure-double v0.1.0 (/tmp/work/crates/azure-double)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
-     Running tests/cli.rs (target/debug/build/azure-double/c4b4443cfc4ecc65/out/cli-c4b4443cfc4ecc65)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.70s
+     Running tests/cli.rs (target/debug/build/azure-double/e626f6747754ff35/out/cli-e626f6747754ff35)
 
-running 12 tests
+running 25 tests
+test directory_check_rejects_a_misspelled_field ... ok
+test directory_check_accepts_ids_that_differ_only_across_tenants ... ok
+test directory_check_rejects_malformed_json_without_echoing_input ... ok
+test directory_check_reports_counts_for_valid_configuration ... ok
+test directory_check_rejects_broken_membership_without_leaking_values ... ok
+test directory_check_names_every_unknown_field_without_its_value ... ok
+test directory_check_usage_errors_show_the_command_syntax ... ok
+test directory_help_lists_the_check_command ... ok
+test unknown_command_is_actionable ... ok
 test help_lists_groups_and_notice ... ok
 test version_output_is_machine_readable ... ok
-test unknown_command_is_actionable ... ok
+test directory_check_rejects_each_root_rule_by_field_path ... ok
 test terminal::empty_no_color_keeps_color ... ok
 test terminal::banner_precedes_help ... ok
-test terminal::no_color_respected ... ok
-test terminal::version_on_terminal_has_no_banner ... ok
-test terminal::help_redirected_to_file_stays_plain ... ok
-test terminal::no_color_keeps_banner ... ok
 test closed_stdin_does_not_block ... ok
+test terminal::no_color_respected ... ok
+test directory_check_rejects_each_application_rule_by_field_path ... ok
+test terminal::version_on_terminal_has_no_banner ... ok
+test directory_check_rejects_each_user_rule_by_field_path ... ok
+test terminal::help_redirected_to_file_stays_plain ... ok
 test terminal::banner_only_on_terminal ... ok
+test terminal::no_color_keeps_banner ... ok
 test terminal::usage_errors_on_terminal_show_only_the_error ... ok
+test directory_check_rejects_each_group_rule_by_field_path ... ok
+test directory_check_rejects_each_tenant_rule_by_field_path ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 
 $ echo "exit $?"
 exit 0
