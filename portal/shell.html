@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} · Azure Double</title>
+  <link rel="stylesheet" href="./shell.css">
+  <script src="./navigation.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header>
+    <nav aria-label="Home"><a href="./index.html">Azure Double</a></nav>
+    <span>Local portal</span>
+  </header>
+  <div class="workspace">
+    <nav class="rail" aria-label="Portal">
+      <p>Workspace</p>
+      {{navigation}}
+    </nav>
+    <main id="content" tabindex="-1">
+      <aside role="note" aria-label="Test double">
+        <strong>Test double</strong> · For development and testing only. Do not use in place of Azure in production.
+      </aside>
+      <h1>{{title}}</h1>
+      <p>{{description}}</p>
+    </main>
+  </div>
+</body>
+</html>
