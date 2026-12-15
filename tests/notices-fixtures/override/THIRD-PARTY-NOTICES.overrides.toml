@@ -1,0 +1,11 @@
+# The crate's published source has no license file, so its text comes from
+# the crate's repository.
+[[override]]
+name = "unlicensed-dependency"
+version = "0.1.0"
+source = "https://example.com/unlicensed-dependency/blob/v0.1.0/LICENSE"
+text = """
+MIT License
+
+Copyright (c) The unlicensed-dependency authors
+"""

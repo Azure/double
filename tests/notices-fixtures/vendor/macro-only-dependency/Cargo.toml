@@ -1,0 +1,8 @@
+[package]
+name = "macro-only-dependency"
+version = "0.1.0"
+description = "A crate only a procedural macro uses"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/macro-only-dependency"
+publish = false

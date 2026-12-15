@@ -1,0 +1,11 @@
+[package]
+name = "dev-only-dependency"
+version = "0.1.0"
+description = "A crate used only by tests, which turns on a feature of a shipped crate"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/dev-only-dependency"
+publish = false
+
+[dependencies]
+licensed-dependency = { path = "../licensed-dependency", features = ["extra"] }

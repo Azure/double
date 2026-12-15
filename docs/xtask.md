@@ -20,6 +20,9 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
+  notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
+                 from the portal's notices and the dependency graph.
+                 --check fails when either committed file is stale
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -36,7 +39,7 @@ The `portal-assets` step needs Node.js on `PATH` and the portal's locked package
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-When every step passes, the last line is `all 8 steps passed` and the task exits with status 0. This run is shortened after the first step:
+The suite includes both `portal-assets` and `notices`. When all nine steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -53,7 +56,7 @@ advisories ok, bans ok, licenses ok, sources ok
 ok deny
 ==> portal-assets: cargo xtask portal-assets --check
 ok portal-assets
-all 8 steps passed
+...
 $ echo "exit $?"
 exit 0
 ```
@@ -81,7 +84,7 @@ FAILED fmt: exit status: 1
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-1 of 8 steps failed: fmt
+...
 $ echo "exit $?"
 exit 1
 ```
@@ -136,6 +139,21 @@ To add a lint to the policy:
 2. Add a fixture file under [tests/lint-fixtures/src](../tests/lint-fixtures/src) with code that triggers the lint, and declare its module in [src/lib.rs](../tests/lint-fixtures/src/lib.rs).
 3. Name the lint on an `// expect-lint:` line in the new file.
 4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0. If you delete the `// expect-lint:` line, the task marks the file `FAILED` and exits with status 1, as in the run above.
+
+## cargo xtask notices
+
+This task writes [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt), which a release carries, and the same text to `portal/dist/notices.txt`, which the executable embeds. The text starts with the notices of the portal's web assets from [portal/THIRD-PARTY-NOTICES.txt](../portal/THIRD-PARTY-NOTICES.txt), then lists the license and notice texts of every Rust crate a release ships, read from the dependency graph. Run it after any change to `Cargo.lock` or to the portal's notices, and commit both files. With `--check`, the task leaves both notices files unchanged and fails when either file differs from what it would write, naming the file and each crate entry that was added, removed, or changed. `cargo xtask ci` runs the check. The [dependency policy](dependency-policy.md#release-notices) says which crates the file lists and what to do when a crate ships no license text. Add `--manifest-path <path to Cargo.toml>` to write or check the notices of another workspace.
+
+Before generating or checking the notices, the task runs `cargo fetch --locked` on the selected manifest. Cargo uses its configured package sources and offline setting. A fresh cache can download the locked dependencies when network access is enabled; an offline run needs those dependencies cached first. The task then reads the graph with `cargo metadata` and `cargo tree`, both with `--locked` and `--offline`. `--check` leaves both notices files unchanged; fetching can populate Cargo's cache.
+
+The [notices tests](../xtask/tests/notices.rs) run the built task against isolated fixture workspaces. Eleven tests cover the shipped crate set, declared `license-file`, byte-stable output, stale or missing files, and overrides. A twelfth creates a local Git dependency and starts both generation and checking with an empty Cargo home. Its fetch reads only that repository on disk, so the test needs no network.
+
+```console
+$ cargo xtask notices
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask notices`
+Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed.
+```
 
 ## cargo xtask portal-assets
 

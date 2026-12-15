@@ -22,7 +22,7 @@ struct Step {
     args: &'static [&'static str],
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
@@ -63,6 +63,10 @@ const STEPS: [Step; 8] = [
     Step {
         name: "portal-assets",
         args: &["xtask", "portal-assets", "--check"],
+    },
+    Step {
+        name: "notices",
+        args: &["xtask", "notices", "--check"],
     },
 ];
 

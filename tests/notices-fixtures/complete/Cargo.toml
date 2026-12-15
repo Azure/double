@@ -1,0 +1,22 @@
+[package]
+name = "azure-double"
+version = "0.1.0"
+description = "A release package with a dependency of each kind"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+licensed-dependency = { path = "../vendor/licensed-dependency" }
+proc-macro-dependency = { path = "../vendor/proc-macro-dependency" }
+
+[build-dependencies]
+build-dependency = { path = "../vendor/build-dependency" }
+
+[dev-dependencies]
+dev-only-dependency = { path = "../vendor/dev-only-dependency" }
+
+[target.'cfg(windows)'.dependencies]
+windows-only-dependency = { path = "../vendor/windows-only-dependency" }
+
+[workspace]

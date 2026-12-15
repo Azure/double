@@ -1,0 +1,3 @@
+Example Web Font
+
+Copyright (c) The Example Web Font authors
