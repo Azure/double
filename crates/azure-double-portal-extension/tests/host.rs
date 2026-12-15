@@ -32,10 +32,13 @@ fn the_served_host_assets_are_the_files_of_the_committed_portal_build() {
     let mut built = 0;
     for entry in std::fs::read_dir(&dist).unwrap() {
         let entry = entry.unwrap();
-        // Folders hold a provider's pages, which that provider serves, not the host.
-        if entry.file_type().unwrap().is_dir() {
-            continue;
-        }
+        // A folder here would be built output that nothing serves. A provider's own files are
+        // built under portal/extensions/modules and declared by that provider.
+        assert!(
+            !entry.file_type().unwrap().is_dir(),
+            "portal/extensions/dist/{} is a folder; dist holds only the host files, and a module builds into portal/extensions/modules",
+            entry.file_name().to_string_lossy()
+        );
         let name = entry.file_name().into_string().unwrap();
         let served = portal.file(&name).unwrap_or_else(|| {
             panic!(
