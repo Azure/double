@@ -1,6 +1,6 @@
 # Start Azure Double
 
-`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). Every listener binds only to `127.0.0.1`. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 ## Default ports
 
@@ -171,9 +171,9 @@ A nonlocal or malformed origin, a port and origin for the same listener, or a lo
 
 ## Share a port among HTTPS services
 
-HTTPS origins with different names and the same nonzero port share a loopback listener. Each listener presents only its servicesÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ configured certificates, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Exact names take precedence over a wildcard such as `*.keys.localhost`, which matches one label and needs a certificate listing the same wildcard. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
+HTTPS origins with different concrete local names and the same nonzero port share a listener. Each listener presents only the configured certificates for its services, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
 
-The authority reserves the local `login.localhost` discovery alias on its listener. An explicit certificate for that name is required to use it. This does not redirect released clients that require a public discovery name.
+Use `localhost`, `127.0.0.1`, or a concrete `.localhost` name with a certificate for that name. Public DNS names, wildcard overrides, and automatic alternate host names are not accepted. No hosts-file or machine trust change is needed for a client that can supply the local URL and a process-scoped CA file.
 
 ## Choose the addresses that listeners bind
 

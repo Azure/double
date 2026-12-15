@@ -6,5 +6,8 @@ use azure_double::Faults;
 use azure_double_provider_example::Example;
 
 fn main() -> ExitCode {
-    azure_double::run(vec![Box::new(Example::default()), Box::<Faults>::default()])
+    azure_double::run(
+        azure_double_ambient::ServiceClock::new(),
+        vec![Box::new(Example::default()), Box::<Faults>::default()],
+    )
 }

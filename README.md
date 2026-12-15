@@ -10,13 +10,15 @@
 
 </div>
 
+> **Experimental.** Azure Double is an experimental project, not an official Microsoft product. Its commands, output, and behavior may change in any version.
+
 **Local test doubles for Azure applications.**
 
 Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints.
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
-The [documentation overview](docs/overview.md) explains the emulators and the factory that builds them, and links to every page.
+The [documentation overview](docs/overview.md) explains the emulators and the factory that builds them, and links to every page. To build, install, and run Azure Double step by step, follow [Get started](docs/getting-started.md).
 
 > **For development and testing only. Do not use in production or as a substitute for Azure services. Never enter production credentials.**
 

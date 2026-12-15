@@ -1,274 +1,419 @@
 # Get started with Azure Double
 
-<!-- cargo xtask guide-check runs every runnable block on this page and compares its output with the lines shown. docs/xtask.md#cargo-xtask-guide-check describes the words after each block's language. -->
+> **Experimental.** Azure Double is an experimental project, not an official Microsoft product. Its commands, output, and behavior may change in any version.
 
-Azure Double runs local fakes of Azure services on one machine, so an application's tests can call them in place of Azure. This guide takes you from the source to a running Azure Double with a test tenant in it, and registers it as a cloud in the Azure CLI. Each step shows the commands to run and what they print, so you can check that each step worked before you go on.
+<!-- cargo xtask guide-check runs each runnable block on this page and compares what the command prints with the console output block after it. docs/xtask.md#cargo-xtask-guide-check describes the format. -->
+
+Azure Double runs local *fakes* of Azure services, small working stand-ins that an application's tests call in place of Azure. In this guide, you build and install Azure Double from its source code, start it, check that it runs, load a test directory with a user, a group, and an application, get an access token for the application, and send a group-membership check to its fake of Microsoft Graph. It takes about 15 minutes, most of it for the first build.
+
+## How to read this guide
+
+- Each step is one action. Run its command in a terminal, in the `double` folder that you get in [Before you begin](#before-you-begin), unless the step says otherwise.
+- The block after a command shows what the command prints. A `...` line stands for lines left out, and `[..]` stands for text that differs on every run, such as a time. A command without such a block prints nothing.
+- Where Linux and Windows differ, a step has a Bash command for Linux and a PowerShell command for Windows. Every other command is the same in both.
+- The runs shown here use an account named `dev`, so their paths start with `/home/dev` on Linux and `C:\Users\dev` on Windows. Yours start with your own home folder.
+
+## Before you begin
 
 You need:
 
-- An Azure Linux 4 machine on x86-64 to run Azure Double. Every listener accepts connections only from programs on that machine.
-- The Rust toolchain on the machine that builds the release, as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes.
-- The .NET 10 SDK if you build and run .NET clients.
-- [curl](https://curl.se/) for the requests in this guide, and the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux) to register Azure Double as a cloud.
+- A computer with an x86-64 processor that runs Linux, such as [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), or Windows. Azure Double accepts connections only from programs on the same computer.
+- About 3 GB of free disk space for Rust and the build.
+- Internet access to download Rust, the source code, and the libraries that the build uses.
+- A GitHub account with read access to the [Azure/double](https://github.com/Azure/double) repository. The repository is private, so `git clone` asks you to sign in. On Linux, it asks for your GitHub user name and a password, and the password is a [personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) that can read the repository. On Windows, Git for Windows opens a GitHub sign-in window instead.
+- On Windows, [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) or later. Windows PowerShell 5.1 runs a different command for `curl`.
 
-In the runs shown here, Azure Double runs as an account named `dev`, whose home directory is `/home/dev`.
+### Set up Linux
 
-## 1. Build and install the release
+These commands are for Azure Linux. On another distribution, install the same packages with its package manager.
 
-From the root of the repository, `cargo xtask package` builds the release for Linux on x86-64 and writes its three files to `target/package`: an installer, a `tar.gz` archive of the files it installs, and `SHA256SUMS`, which holds their checksums. [cargo xtask package](xtask.md#cargo-xtask-package) describes the task and its output:
+1. Install [Git](https://git-scm.com/), the C compiler and linker that Rust uses, and [curl](https://curl.se/). The command ends with `Complete!`, or with `Nothing to do.` when the packages are already installed:
 
-```console runnable build copy=target/package
-$ cargo xtask package
-...
-```
+   ```bash
+   sudo tdnf install -y git gcc curl
+   ```
 
-Copy the three files to the machine that runs Azure Double. In the directory that holds them, check the files and run the installer with `sh`:
+   ```console
+   ...
+   Complete!
+   ```
 
-```console runnable
-$ sha256sum --check SHA256SUMS
-azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh: OK
-azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
-$ sh azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
-Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
-$ azure-double --version
-azure-double 0.1.0
-```
+2. Install [rustup](https://rustup.rs/), which installs Rust. `-y` accepts the standard installation without a question. `Rust is installed now. Great!` means that it worked. Some versions of rustup then print lines such as `cargo:rerun-if-env-changed=CC` and `CC = None`, which aren't errors:
 
-[Install the CLI](cli.md#install-the-cli) describes where the installer puts `azure-double`, what it does when that directory isn't on `PATH`, and how to uninstall it.
+   ```bash
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+   ```
 
-## 2. Start Azure Double
+   ```console
+   ...
+   Rust is installed now. Great!
+   ...
+   ```
 
-`azure-double start` runs the portal and each emulated service in the foreground, each on its own port of `127.0.0.1`. When every listener accepts connections, it prints each endpoint and the Azure CLI commands that register them:
+3. Put Rust's commands, such as `cargo`, on the `PATH` of this terminal. New terminals have them without this step:
 
-```console runnable background
-$ azure-double start
-Azure Double is running on this machine. It never stands in for Azure in production.
+   ```bash
+   . "$HOME/.cargo/env"
+   ```
 
-  Portal             http://127.0.0.1:7400/
-  Resource Manager   http://localhost:7401/
-  Sign-in authority  http://localhost:7402/
-  Microsoft Graph    http://localhost:7403/
-  Key Vault          http://localhost:7404/
+4. Get the source code. `git clone` copies the repository into the `double` folder in your home folder. It first asks for your GitHub user name and token, and then shows its progress:
 
-To use the Azure CLI with Azure Double, register it as a cloud and select it:
+   ```bash
+   git clone https://github.com/Azure/double.git "$HOME/double"
+   ```
 
-  az cloud register --name AzureDouble --endpoint-resource-manager http://localhost:7401/ --endpoint-active-directory http://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id http://localhost:7403/ --skip-endpoint-discovery
-  az cloud set --name AzureDouble
+   ```console
+   Cloning into '/home/dev/double'...
+   ...
+   ```
 
-Press Ctrl+C to stop.
-```
+5. Go to the `double` folder:
 
-From a second terminal on the same machine, ask the portal for its status:
+   ```bash
+   cd ~/double
+   ```
 
-```console runnable
-$ curl -sS http://127.0.0.1:7400/api/status
-{"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
-```
+### Set up Windows
 
-Every listener speaks plain HTTP by default. [Start Azure Double](start-azure-double.md) lists the listeners and the options that change their ports. Press Ctrl+C in the first terminal to stop Azure Double.
+1. Install [Git for Windows](https://git-scm.com/downloads/win).
+2. Install rustup and the Microsoft C++ Build Tools that Rust uses, as [Windows (MSVC)](https://rust-lang.github.io/rustup/installation/windows-msvc.html) describes.
+3. Open PowerShell 7, and get the source code. `git clone` copies the repository into the `double` folder in your home folder. It opens a GitHub sign-in window the first time, and then shows its progress:
 
-### Serve HTTPS
+   ```powershell
+   git clone https://github.com/Azure/double.git "$HOME\double"
+   ```
 
-Some released clients refuse plain HTTP: they ask for sign-in metadata, keys, and tokens only over HTTPS, as [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes. For them, give each listener an *origin*, the scheme, host, and port that clients use to reach it. A listener with an origin speaks HTTPS, and presents a certificate from the *installation root*, a certificate authority that Azure Double creates for this account the first time it needs one. Start Azure Double again with an HTTPS origin for every service listener:
+   ```console
+   Cloning into 'C:\Users\dev\double'...
+   ...
+   ```
 
-```console runnable background
-$ azure-double start --resource-manager-origin https://localhost:7401 --authority-origin https://localhost:7402 --graph-origin https://localhost:7403 --key-vault-origin https://localhost:7404
-Azure Double is running on this machine. It never stands in for Azure in production.
+4. Go to the `double` folder:
 
-  Portal             http://127.0.0.1:7400/
-  Resource Manager   https://localhost:7401/
-  Sign-in authority  https://localhost:7402/
-  Microsoft Graph    https://localhost:7403/
-  Key Vault          https://localhost:7404/
+   ```powershell
+   cd ~/double
+   ```
 
-To use the Azure CLI with Azure Double, register it as a cloud and select it:
+The repository asks for Rust 1.100.1 in `rust-toolchain.toml`, and the first `cargo` command in the `double` folder installs that version.
 
-  az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
-  az cloud set --name AzureDouble
+## Install
 
-Press Ctrl+C to stop.
-```
+There's no published release to download, so you build Azure Double from the source code.
 
-Leave it running for the rest of this guide. A client accepts these certificates only when it trusts the installation root. `azure-double certificate export` writes the root certificate for a program that takes a certificate file, such as `curl --cacert`. The [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) listener answers `501`, because no route matches the path `/`:
+### Install on Linux
 
-```console runnable
-$ azure-double certificate export > root.pem
-$ curl -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem https://localhost:7403/
-501
-```
+1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs Rust 1.100.1, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path:
 
-`azure-double certificate env` prints the settings that make every program started from one shell trust the root, without changing the system's trust store. [Trust the root in one shell](cli.md#trust-the-root-in-one-shell) describes each setting. Apply them with `eval`, and curl then trusts the root without `--cacert`:
+   ```bash runnable build copy=target/package
+   cargo xtask package
+   ```
 
-```console runnable
-$ azure-double certificate env
-export SSL_CERT_DIR='/home/dev/.local/state/azure-double/certificates'
-export NODE_EXTRA_CA_CERTS='/home/dev/.local/state/azure-double/installation-root-certificate.pem'
-$ eval "$(azure-double certificate env)"
-$ curl -sS -o /dev/null -w '%{http_code}\n' https://localhost:7403/
-501
-```
+   ```console output
+   ...
+       Finished `release` profile [optimized] target(s) in [..]
+   [..]  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+   [..]  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+   [..]/target/package
+   ```
 
-[Serve a listener over HTTPS](cli.md#serve-a-listener-over-https) describes origins with other host names, and [Manage the installation root](cli.md#manage-the-installation-root) describes the other ways to trust the root, including the system trust store.
+2. Run the installer. It copies `azure-double` to `~/.local/bin`. No host-name or machine trust change is needed:
 
-## 3. Seed a tenant
+   ```bash runnable
+   sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+   ```
 
-A tenant is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis) directory: its organization and the users, groups, applications, and service principals in it. A *tenant document* describes a tenant as a JSON object, with each resource in the shape that Microsoft Graph v1.0 publishes for it and with the IDs you choose. Save this document as `seed.json`. It holds the fictional Contoso organization with one user, one group that contains the user, and one application with its service principal:
+   ```console output
+   Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+   ```
 
-```json file=seed.json
-{
-  "organization": {
-    "id": "975b7a10-c962-476d-89ce-5bbafa8c8941",
-    "displayName": "Contoso",
-    "verifiedDomains": [
-      { "name": "contoso.example", "isDefault": true, "isInitial": true, "type": "Managed" }
-    ]
-  },
-  "users": [
-    {
-      "id": "6c59d957-25f0-4222-b959-c738fcc2598e",
-      "accountEnabled": true,
-      "displayName": "Avery Fox",
-      "mailNickname": "avery",
-      "userPrincipalName": "avery@contoso.example",
-      "userType": "Member",
-      "passwordProfile": { "password": "Example-Pass-1!", "forceChangePasswordNextSignIn": false }
-    }
-  ],
-  "groups": [
-    {
-      "id": "902b6599-9375-4980-b410-a52ae1d34de9",
-      "displayName": "Testers",
-      "groupTypes": [],
-      "mailEnabled": false,
-      "mailNickname": "testers",
-      "securityEnabled": true,
-      "members@odata.bind": [
-        "https://graph.microsoft.com/v1.0/directoryObjects/6c59d957-25f0-4222-b959-c738fcc2598e"
-      ]
-    }
-  ],
-  "applications": [
-    {
-      "id": "61918f1d-5e2d-4ad8-8774-31752eff11cf",
-      "appId": "4c1db1eb-f63a-40ad-967f-97d71871ef19",
-      "displayName": "Contoso Test Client",
-      "signInAudience": "AzureADMyOrg",
-      "web": { "redirectUris": ["http://localhost:5381/signin-oidc"] }
-    }
-  ],
-  "servicePrincipals": [
-    {
-      "id": "bf0d0b8c-bf68-4c9f-a883-e32af0b81ef6",
-      "appId": "4c1db1eb-f63a-40ad-967f-97d71871ef19",
-      "displayName": "Contoso Test Client",
-      "accountEnabled": true,
-      "servicePrincipalNames": ["4c1db1eb-f63a-40ad-967f-97d71871ef19"]
-    }
-  ]
-}
-```
+   If it says instead that `~/.local/bin` isn't on `PATH`, add that folder to `PATH` and run the installer again, as [Install the CLI](cli.md#install-the-cli) describes.
 
-The `organization`'s `id` is the tenant ID, and its verified domain is the domain that users sign in with. The user's `passwordProfile.password` and the group's `members@odata.bind`, the list of the group's members, are values that Microsoft Graph accepts when it creates a resource but never returns. Azure Double keeps them in the tenant. Use test credentials only. Import the document into the running Azure Double:
+### Install on Windows
 
-```console runnable
-$ azure-double tenant import --document seed.json
-tenant                  975b7a10-c962-476d-89ce-5bbafa8c8941
-displayName             Contoso
-users                   1
-groups                  1
-applications            1
-servicePrincipals       1
-appRoleAssignments      0
-oauth2PermissionGrants  0
-etag                    "1"
+1. Build and install Azure Double. `cargo install` builds it and copies `azure-double.exe` to `.cargo\bin` in your home folder, which rustup put on `PATH`. It starts with a `warning:` that `rust-toolchain.toml` overrides your default toolchain. That's expected, because the repository needs Rust 1.100.1, so don't follow its hint to use `cargo +stable install`. The first run installs Rust 1.100.1, downloads the libraries, and takes several minutes. It ends with an `Installed package` line:
 
-changes:
-  {
-    "groups[0].members@odata.bind[0]": "changed"
-  }
-```
+   ```powershell windows
+   cargo install --locked --path crates/azure-double
+   ```
 
-The import stores the member's address as `directoryObjects/<id>`, a reference that holds no address in the cloud, and `changes` lists each field it stored in another form, as [Tenants](management.md#tenants) describes.
+   ```console output
+   ...
+     Installing C:\Users\dev\.cargo\bin\azure-double.exe
+      Installed package `azure-double v0.1.0 (C:\Users\dev\double\crates\azure-double)` (executable `azure-double.exe`)
+   ```
 
-The command sends one request to the *management API*, the HTTP routes under `/api/management` on the portal listener that read and change Azure Double's data. A script can send the same request with any HTTP client. The body is `{"document": ...}` with the tenant document in it. This request creates a second tenant, Fabrikam, with only its organization:
+### Check the install
 
-```console runnable
-$ curl -sS -X POST http://127.0.0.1:7400/api/management/tenants \
-  -H 'Content-Type: application/json' \
-  -d '{"document":{"organization":{"id":"2b2134c0-3c61-489c-b772-e4b148903e1c","displayName":"Fabrikam","verifiedDomains":[{"name":"fabrikam.example","isDefault":true,"isInitial":true,"type":"Managed"}]}}}'
-{"appRoleAssignments":0,"applications":0,"changes":{},"displayName":"Fabrikam","etag":"\"2\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":0,"tenant":"2b2134c0-3c61-489c-b772-e4b148903e1c","users":0}
-```
+1. Print the version:
 
-The `etag` is the tenant's version. To replace a tenant, send the version you read, as [Versions and If-Match](management.md#versions-and-if-match) describes. [Tenants](management.md#tenants) lists every key a tenant document can hold.
+   ```bash runnable
+   azure-double --version
+   ```
 
-## 4. Point clients at Azure Double
+   ```console output
+   azure-double 0.1.0
+   ```
 
-A released Azure client finds Azure Double through its own settings, such as the endpoints of a cloud. This version serves no Azure service yet: a request that reaches the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), sign-in authority, Microsoft Graph, or [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) listener gets `501`, and the [request log](#5-inspect-and-manage-azure-double) shows it as `unrouted`. What works now is registering Azure Double as a cloud in the Azure CLI.
+## Start Azure Double
 
-### Register Azure Double with the Azure CLI
+1. Start Azure Double. It runs in this terminal until you stop it, so leave the terminal open. When it's ready, it prints the address of the portal, a web page that shows its status, and of each fake. Each address is a *listener*, a port on `127.0.0.1` where one fake answers. The Azure CLI lines are for later, and [Next steps](#next-steps) links to them:
 
-The Azure CLI keeps the endpoints of each cloud it knows. Run the commands that `azure-double start` printed to register Azure Double as a cloud named `AzureDouble` and select it:
+   ```bash runnable background
+   azure-double start
+   ```
 
-```console runnable azure-cli
-$ az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
-$ az cloud set --name AzureDouble
-WARNING: Switched active cloud to 'AzureDouble'.
-WARNING: Use 'az login' to log in to this cloud.
-WARNING: Use 'az account set' to set the active subscription.
-$ az cloud show --query endpoints.resourceManager --output tsv
-https://localhost:7401/
-```
+   ```console output
+   Azure Double is running on this machine. It never stands in for Azure in production.
 
-The Azure CLI suggests `az login`, but registration is the only step that works at this version. `az login` and the commands that call Azure don't work with Azure Double yet. `az cloud set --name AzureCloud` switches back to public Azure. [Register with the Azure CLI](cli.md#register-with-the-azure-cli) describes what the Azure CLI uses each endpoint for.
+     Portal             http://127.0.0.1:7400/
+     Resource Manager   http://localhost:7401/
+     Sign-in authority  http://localhost:7402/
+     Microsoft Graph    http://localhost:7403/
+     Key Vault          http://localhost:7404/
 
-### Not yet available
+   To use the Azure CLI with Azure Double, register it as a cloud and select it:
 
-- Sign-in and commands that call Azure with the Azure CLI, such as `az login`: not yet available.
-- Sign-in with the [Microsoft Authentication Library (MSAL)](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview) or [Azure Identity](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/identity-readme): not yet available.
-- Microsoft Graph with the [Microsoft Graph SDKs](https://learn.microsoft.com/en-us/graph/sdks/sdks-overview): not yet available.
-- Azure Key Vault with the Azure Key Vault client libraries: not yet available.
-- Azure Resource Manager with the Azure management libraries: not yet available.
+     az cloud register --name AzureDouble --endpoint-resource-manager http://localhost:7401/ --endpoint-active-directory http://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id http://localhost:7403/ --skip-endpoint-discovery
+     az cloud set --name AzureDouble
 
-## 5. Inspect and manage Azure Double
+   Press Ctrl+C to stop.
+   ```
 
-Open the portal at `http://127.0.0.1:7400/` in a browser on the same machine. Its Overview and About pages each show the live status of the running Azure Double. The [portal guide](portal.md) describes the pages.
+## Check that it runs
 
-Each management command reads or changes the running Azure Double through the management API, which the portal's origin serves under `/api/management`. `azure-double tenant list` lists the tenants, with how many resources of each kind they hold:
+1. Open a second terminal, and go to the `double` folder:
 
-```console runnable
-$ azure-double tenant list
-TENANT                                DISPLAY-NAME  USERS  GROUPS  APPLICATIONS  SERVICE-PRINCIPALS  APP-ROLE-ASSIGNMENTS  OAUTH2-PERMISSION-GRANTS  ETAG
-2b2134c0-3c61-489c-b772-e4b148903e1c  Fabrikam      0      0       0             0                   0                     0                         "2"
-975b7a10-c962-476d-89ce-5bbafa8c8941  Contoso       1      1       1             1                   0                     0                         "1"
-```
+   ```bash runnable
+   cd ~/double
+   ```
 
-`azure-double tenant resource list` lists one kind of resource in a tenant, and `azure-double tenant show` prints a whole tenant as a tenant document, shortened here:
+2. Ask the portal for its status. `"status":"ready"` means that Azure Double is ready for requests:
 
-```console runnable
-$ azure-double tenant resource list --tenant 975b7a10-c962-476d-89ce-5bbafa8c8941 --collection users
-ID                                    DISPLAY-NAME  ETAG
-6c59d957-25f0-4222-b959-c738fcc2598e  Avery Fox     "2"
-$ azure-double tenant show --tenant 975b7a10-c962-476d-89ce-5bbafa8c8941
-tenant       975b7a10-c962-476d-89ce-5bbafa8c8941
-displayName  Contoso
-etag         "1"
+   ```bash runnable
+   curl -sS http://127.0.0.1:7400/api/status
+   ```
 
-document:
-  {
-...
-```
+   ```console output
+   {"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
+   ```
 
-`azure-double --help` lists every management command, and `azure-double management reference` prints each one with its HTTP request and options. [Manage Azure Double](management.md) describes how to read and change tenants and fault rules from a script.
+## Try it: check a group membership
 
-Every listener records each request it answers. When a client fails against Azure Double, `azure-double request list` shows which of its requests arrived and what answered each one. `--host graph` keeps the requests to the Microsoft Graph listener: the two that curl sent in step 2. No route serves the path `/`, so each reads `unrouted`, with status `501`. Times and durations differ on every run, so `[..]` stands for them here:
+A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis) directory: an organization with its users, groups, and applications. [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) is the web API that applications use to read a tenant. In these steps, you load a test tenant into Azure Double, get an access token for an application from Azure Double's sign-in authority, and then ask its Microsoft Graph listener whether a user is in a group.
 
-```console runnable
-$ azure-double request list --host graph
-TIME                      HOST   METHOD  PATH  QUERY  STATUS  DURATION-MS  ANSWERED-BY
-[..]  graph  GET     /            501     [..]  unrouted
-[..]  graph  GET     /            501     [..]  unrouted
-```
+1. Create a file named `seed.json` in the `double` folder, with this content. It's a *tenant document*, which describes a tenant, and each resource in it has the fields that Microsoft Graph uses for it. It holds:
 
-The log never records headers, bodies, or tokens, and it keeps only the `api-version` value of a query. [Request log](management.md#request-log) describes the other filters, how to keep the log in a file, and how to troubleshoot a failing client.
+   - the fictional Contoso organization;
+   - the user Avery Fox, and the group Testers, whose one member is Avery;
+   - the *application* Membership Checker, a program registered in the tenant. Its *client secret*, `not-a-real-secret`, is the password it signs in with;
+   - two *service principals*, which are applications' identities in this tenant: one for Membership Checker, and one for Microsoft Graph that lists the permissions Microsoft Graph offers, its `appRoles`;
+   - two *app role assignments*, which give Membership Checker the two permissions that a group check needs: `User.ReadBasic.All` and `GroupMember.Read.All`.
 
-When you're done, press Ctrl+C in the terminal that runs `azure-double start`.
+   ```json file=seed.json
+   {
+     "organization": {
+       "id": "975b7a10-c962-476d-89ce-5bbafa8c8941",
+       "displayName": "Contoso",
+       "verifiedDomains": [
+         { "name": "contoso.example", "isDefault": true, "isInitial": true, "type": "Managed" }
+       ]
+     },
+     "users": [
+       {
+         "id": "6c59d957-25f0-4222-b959-c738fcc2598e",
+         "accountEnabled": true,
+         "displayName": "Avery Fox",
+         "mailNickname": "avery",
+         "userPrincipalName": "avery@contoso.example",
+         "userType": "Member"
+       }
+     ],
+     "groups": [
+       {
+         "id": "902b6599-9375-4980-b410-a52ae1d34de9",
+         "displayName": "Testers",
+         "groupTypes": [],
+         "mailEnabled": false,
+         "mailNickname": "testers",
+         "securityEnabled": true,
+         "members@odata.bind": ["directoryObjects/6c59d957-25f0-4222-b959-c738fcc2598e"]
+       }
+     ],
+     "applications": [
+       {
+         "id": "b9ebbb2b-3194-4564-95e3-e0c451ab11c0",
+         "appId": "f89f4970-a34c-4772-b37d-6d3a55269bdc",
+         "displayName": "Membership Checker",
+         "passwordCredentials": [
+           { "keyId": "c47026a7-fd65-485c-9a75-4c9de1fb6689", "displayName": "guide", "secretText": "not-a-real-secret" }
+         ]
+       }
+     ],
+     "servicePrincipals": [
+       {
+         "id": "9edaf957-94d7-4603-a190-2ad567a90f49",
+         "appId": "f89f4970-a34c-4772-b37d-6d3a55269bdc",
+         "displayName": "Membership Checker"
+       },
+       {
+         "id": "0f0c19dd-0873-451c-8a91-2aebc34e2ce2",
+         "appId": "00000003-0000-0000-c000-000000000000",
+         "displayName": "Microsoft Graph",
+         "servicePrincipalNames": ["https://graph.microsoft.com"],
+         "appRoles": [
+           { "id": "97235f07-e226-4f63-ace3-39588e11d3a1", "value": "User.ReadBasic.All", "allowedMemberTypes": ["Application"], "isEnabled": true },
+           { "id": "98830695-27a2-44f7-8c18-0c3ebc9698f6", "value": "GroupMember.Read.All", "allowedMemberTypes": ["Application"], "isEnabled": true }
+         ]
+       }
+     ],
+     "appRoleAssignments": [
+       {
+         "id": "47d03915-4fb9-4e3f-8641-7e9ada0c70d7",
+         "principalId": "9edaf957-94d7-4603-a190-2ad567a90f49",
+         "resourceId": "0f0c19dd-0873-451c-8a91-2aebc34e2ce2",
+         "appRoleId": "97235f07-e226-4f63-ace3-39588e11d3a1"
+       },
+       {
+         "id": "c4396f16-781d-4dbc-bea3-2a1b4eba2e22",
+         "principalId": "9edaf957-94d7-4603-a190-2ad567a90f49",
+         "resourceId": "0f0c19dd-0873-451c-8a91-2aebc34e2ce2",
+         "appRoleId": "98830695-27a2-44f7-8c18-0c3ebc9698f6"
+       }
+     ]
+   }
+   ```
+
+2. Load the tenant into the running Azure Double. The command prints how many resources of each kind the tenant holds, and the tenant's version, `etag`. `changes` lists each field that Azure Double added or stored in another form. Here, it added the secret's `hint`, its first three characters, as Microsoft Graph does:
+
+   ```bash runnable
+   azure-double tenant import --document seed.json
+   ```
+
+   ```console output
+   tenant                  975b7a10-c962-476d-89ce-5bbafa8c8941
+   displayName             Contoso
+   users                   1
+   groups                  1
+   applications            1
+   servicePrincipals       2
+   appRoleAssignments      2
+   oauth2PermissionGrants  0
+   subscriptions           0
+   etag                    "1"
+
+   changes:
+     {
+       "applications[0].passwordCredentials[0].hint": "added"
+     }
+   ```
+
+3. List the tenant's groups. `975b7a10-c962-476d-89ce-5bbafa8c8941` is the tenant's ID, the organization's `id` in `seed.json`:
+
+   ```bash runnable
+   azure-double tenant resource list --tenant 975b7a10-c962-476d-89ce-5bbafa8c8941 --collection groups
+   ```
+
+   ```console output
+   ID                                    DISPLAY-NAME  ETAG
+   902b6599-9375-4980-b410-a52ae1d34de9  Testers       "3"
+   ```
+
+4. Get an access token for Membership Checker. An *access token* is a signed statement of who's calling, and Microsoft Graph accepts a request only with one. Membership Checker asks the sign-in authority listener for a token with its ID, the `appId` in `seed.json`, and its client secret. `scope=https://graph.microsoft.com/.default` asks for a token for Microsoft Graph that carries every permission assigned to the application. `-o token.json` saves the answer in a file, so the command prints only the HTTP status, `200`, which means that the authority issued the token:
+
+   ```bash runnable
+   curl -sS -o token.json -w '%{http_code}\n' http://localhost:7402/975b7a10-c962-476d-89ce-5bbafa8c8941/oauth2/v2.0/token -d grant_type=client_credentials -d client_id=f89f4970-a34c-4772-b37d-6d3a55269bdc -d client_secret=not-a-real-secret -d scope=https://graph.microsoft.com/.default
+   ```
+
+   ```console output
+   200
+   ```
+
+5. Copy the token from `token.json` into the variable `token`, which the next step sends. The token is the value of the file's `access_token` field. On Linux, `grep` finds that field, and `cut` keeps the text between its third and fourth quotation marks:
+
+   ```bash runnable
+   token=$(grep -o '"access_token":"[^"]*"' token.json | cut -d '"' -f 4)
+   ```
+
+   On Windows:
+
+   ```powershell windows
+   $token = (Get-Content token.json | ConvertFrom-Json).access_token
+   ```
+
+6. Create a file named `body.json` in the `double` folder, with this content. It's the body of a *group check*, a Microsoft Graph request that asks which of the listed groups a user belongs to. It lists the ID of Testers:
+
+   ```json file=body.json
+   {"groupIds":["902b6599-9375-4980-b410-a52ae1d34de9"]}
+   ```
+
+7. Send the group check for Avery to the Microsoft Graph listener. `-H "Authorization: Bearer $token"` sends the access token, and `--data '@body.json'` sends the file as the request body. `-w '\n'` ends the output with a line break, which the answer doesn't have. The answer lists Testers, because Avery is a member:
+
+   ```bash runnable
+   curl -sS -w '\n' -X POST http://localhost:7403/v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups -H 'Content-Type: application/json' -H "Authorization: Bearer $token" --data '@body.json'
+   ```
+
+   ```console output
+   {"@odata.context":"http://localhost:7403/v1.0/$metadata#Collection(Edm.String)","value":["902b6599-9375-4980-b410-a52ae1d34de9"]}
+   ```
+
+8. List the requests that reached the Microsoft Graph listener. The *request log* shows each request that Azure Double answered, and what answered it: here, the group-check route, `route:user-check`, with `200`. `[..]` stands for the time and the duration:
+
+   ```bash runnable
+   azure-double request list --host graph
+   ```
+
+   ```console output
+   TIME                      HOST   METHOD  PATH                                                                QUERY  STATUS  DURATION-MS  ANSWERED-BY
+   [..]  graph  POST    /v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups         200     [..]  route:user-check
+   ```
+
+Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) secrets locally on its Key Vault listener, as [Azure Key Vault](key-vault.md) describes. This guide doesn't use that provider.
+
+## Clean up
+
+1. In the first terminal, press Ctrl+C. Azure Double stops without printing more, and the prompt returns.
+
+2. In the second terminal, delete the three files. On Linux:
+
+   ```bash runnable
+   rm seed.json body.json token.json
+   ```
+
+   On Windows:
+
+   ```powershell windows
+   Remove-Item seed.json, body.json, token.json
+   ```
+
+3. Uninstall Azure Double. On Linux, run the installer with `--uninstall`. Its first two lines say that there's no host-name change to undo, because this guide made none:
+
+   ```bash runnable
+   sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh --uninstall
+   ```
+
+   ```console output
+   Hosts file: /etc/hosts
+   The hosts file has no Azure Double block, and the program has no permission that apply gave. Nothing to change.
+   Removed azure-double from /home/dev/.local.
+   ```
+
+   On Windows:
+
+   ```powershell windows
+   cargo uninstall azure-double
+   ```
+
+   ```console output
+       Removing C:\Users\dev\.cargo\bin\azure-double.exe
+   ```
+
+4. To remove the source code and the build output too, delete the `double` folder.
+
+## Next steps
+
+- [CLI guide](cli.md): every `azure-double` command, HTTPS listeners and the certificate that clients need for them, registering Azure Double as a cloud in the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), and pointing Azure's host names at it.
+- [Manage Azure Double](management.md): read and change tenants, fault rules, and the service time, and read the request log, from the command line or a script.
+- [Microsoft Entra ID authority](entra-authority.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
+- [Microsoft Graph](services/graph.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.
+- [Portal](portal.md): the web page at `http://127.0.0.1:7400/` while Azure Double runs.
+- [Overview](overview.md): every page of the documentation.

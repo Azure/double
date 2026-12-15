@@ -1,6 +1,6 @@
 # Support
 
-Azure Double currently contains documentation and community templates only. There is no runnable emulator or released package to install.
+Azure Double is an experimental project, not an official Microsoft product. It has no published release, so you build and install it from the source code, as [Get started](docs/getting-started.md) describes.
 
 ## Questions, bugs, and ideas
 

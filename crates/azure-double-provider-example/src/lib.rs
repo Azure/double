@@ -4,7 +4,16 @@
 //! segment, and two routes under `/example/items`, whose version is the `api-version` query
 //! parameter. On the Resource Manager listener it serves `/example/v1.0/origins`, which answers
 //! with the origin of every running host, keyed by its name, so a test can see that a route
-//! reaches only its own host and that a provider learns where every host is. Also on the Resource
+//! reaches only its own host and that a provider learns where every host is. There too it serves
+//! `/example/v1.0/fetch?url=<url>`, which answers with what `Origins::fetch` returns for `url`,
+//! so a test can see a provider call another host with no setting of its own, and
+//! `/example/v1.0/own-client?url=<url>`, which reads `url` with the provider's own client built
+//! on `Origins::tls_client_config`, so a test can see whom that client trusts. Its
+//! `/example/v1.0/stored/{name}` routes there create and read items in the store its management
+//! operations keep, so a test can change and read its data with calls that run at the same time,
+//! and its `/example/v1.0/stored/{name}/wait` route holds a call until the item exists, so a test
+//! can see a management operation finish while a call is held.
+//! Also on the Resource
 //! Manager listener, it serves `/metadata/identity/oauth2/token`, the path of the managed-identity
 //! token endpoint of the Azure Instance Metadata Service (IMDS), and answers `example token`, so a
 //! test can check that a fault rule answers that path before the route does and that the route
@@ -26,6 +35,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
@@ -37,6 +47,9 @@ use serde_json::{Map, Value, json};
 
 mod items;
 mod manage;
+mod own_client;
+mod stored;
+mod token;
 
 const ECHO_WORD: &str = "echo-word";
 const ECHO_BODY: &str = "echo-body";
@@ -56,6 +69,10 @@ const GRAPH_HOST_NAME: &str = "graph-host-name";
 const AUTHORITY_DISCOVERY: &str = "authority-discovery";
 const GRAPH_DISCOVERY: &str = "graph-discovery";
 const DISCOVERY: &str = "/{tenant}/discovery/instance";
+/// A Resource Manager route that fetches the URL in its `url` query parameter with
+/// [`Origins::fetch`] and answers with what it got, as a provider fetches the sign-in authority's
+/// signing keys.
+const FETCH: &str = "fetch";
 
 const HELP: &str = "\
 Usage: azure-double example greet
@@ -67,14 +84,30 @@ const HELP_COMMAND: &str = "azure-double example --help";
 
 /// The example provider. Its management operations keep their items in its own store, which
 /// starts empty.
+///
+/// Its managed identity tokens and the route that checks them read a service clock. The default
+/// has its own clock, which follows the host; [`Example::with_clock`] shares the instance's.
 #[derive(Debug, Default)]
 pub struct Example {
     items: Store<String>,
+    clock: ServiceClock,
+}
+
+impl Example {
+    /// Creates the provider with the instance's service clock, so the tokens it issues and the
+    /// lifetimes it checks follow `azure-double time`.
+    #[must_use]
+    pub fn with_clock(clock: ServiceClock) -> Self {
+        Self {
+            items: Store::new(),
+            clock,
+        }
+    }
 }
 
 impl Provider for Example {
     fn routes(&self) -> Vec<Route> {
-        vec![
+        [
             Route {
                 id: ECHO_WORD,
                 host: Host::Portal,
@@ -159,7 +192,18 @@ impl Provider for Example {
                 method: Method::GET,
                 path: DISCOVERY,
             },
+            Route {
+                id: FETCH,
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/example/v1.0/fetch",
+            },
         ]
+        .into_iter()
+        .chain([token::route()])
+        .chain(stored::routes())
+        .chain([own_client::route()])
+        .collect()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -176,8 +220,9 @@ impl Provider for Example {
                 Bytes::copy_from_slice(name.as_bytes())
             }
             IMDS_TOKEN => Bytes::from_static(b"example token"),
-            MANAGED_IDENTITY_IMDS_TOKEN => return imds_token(call),
-            APP_SERVICE_TOKEN => return app_service_token(call),
+            MANAGED_IDENTITY_IMDS_TOKEN => return imds_token(call, token::now(&self.clock)),
+            APP_SERVICE_TOKEN => return app_service_token(call, token::now(&self.clock)),
+            token::PROTECTED => return token::protected(call, &self.clock),
             ITEM_GET => return items::get(call),
             ITEM_PUT => return items::put(call),
             HOST_NAME | AUTHORITY_HOST_NAME | GRAPH_HOST_NAME => call
@@ -188,6 +233,11 @@ impl Provider for Example {
                 .unwrap_or_default(),
             AUTHORITY_DISCOVERY => return discovery("authority", call),
             GRAPH_DISCOVERY => return discovery("graph", call),
+            FETCH => return fetch(call),
+            own_client::READ => return own_client::read(call),
+            stored::CREATE => return stored::create(&self.items, call),
+            stored::READ => return stored::read(&self.items, call),
+            stored::WAIT => return stored::wait(&self.items, call),
             // ORIGINS, the only other route.
             _ => return origins(call),
         };
@@ -230,55 +280,46 @@ fn origins(call: &Call<'_>) -> Response {
     items::json_response(StatusCode::OK, &Value::Object(origins))
 }
 
-/// How long the example token lasts, in seconds.
-const TOKEN_LIFETIME: u64 = 3599;
-
 /// The client ID that the example App Service token names: the placeholder in App Service's
 /// sample response.
 const EXAMPLE_CLIENT_ID: &str = "00001111-aaaa-2222-bbbb-3333cccc4444";
 
-/// Answers an IMDS token request with the fields of the virtual machine page's sample response,
-/// the times as strings of seconds and `resource` as the request's `resource` parameter:
+/// Answers an IMDS token request issued at service time `now` with the fields of the virtual
+/// machine page's sample response, the times as strings of seconds and `resource` as the
+/// request's `resource` parameter:
 /// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>.
-fn imds_token(call: &Call<'_>) -> Response {
-    let now = now();
+fn imds_token(call: &Call<'_>, now: u64) -> Response {
+    let resource = query_param(call, "resource");
     items::json_response(
         StatusCode::OK,
         &json!({
-            "access_token": "example token",
+            "access_token": token::issue(&resource, now),
             "refresh_token": "",
-            "expires_in": TOKEN_LIFETIME.to_string(),
-            "expires_on": (now + TOKEN_LIFETIME).to_string(),
+            "expires_in": token::LIFETIME.to_string(),
+            "expires_on": (now + token::LIFETIME).to_string(),
             "not_before": now.to_string(),
-            "resource": query_param(call, "resource"),
+            "resource": resource,
             "token_type": "Bearer",
         }),
     )
 }
 
-/// Answers an App Service token request with the fields of App Service's sample response,
-/// `expires_on` as a string of seconds and `resource` as the request's `resource` parameter:
+/// Answers an App Service token request issued at service time `now` with the fields of App
+/// Service's sample response, `expires_on` as a string of seconds and `resource` as the request's
+/// `resource` parameter:
 /// <https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#connect-to-azure-services-in-app-code>.
-fn app_service_token(call: &Call<'_>) -> Response {
+fn app_service_token(call: &Call<'_>, now: u64) -> Response {
+    let resource = query_param(call, "resource");
     items::json_response(
         StatusCode::OK,
         &json!({
-            "access_token": "example token",
-            "expires_on": (now() + TOKEN_LIFETIME).to_string(),
-            "resource": query_param(call, "resource"),
+            "access_token": token::issue(&resource, now),
+            "expires_on": (now + token::LIFETIME).to_string(),
+            "resource": resource,
             "token_type": "Bearer",
             "client_id": EXAMPLE_CLIENT_ID,
         }),
     )
-}
-
-/// The seconds since the Unix epoch on the host's clock.
-fn now() -> u64 {
-    azure_double_ambient::SystemClock::new()
-        .now()
-        .system
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// The first value of the query parameter `name`, percent-decoded with `+` as a space, or an
@@ -341,6 +382,28 @@ fn discovery(service: &str, call: &Call<'_>) -> Response {
             "query": call.request.uri().query(),
         }),
     )
+}
+
+/// Fetches the URL in the `url` query parameter and answers with the status, `Content-Type`, and
+/// body it got, or with `502` and the error's message when it got no response.
+fn fetch(call: &Call<'_>) -> Response {
+    let (status, content_type, body) = match call.origins.fetch(&query_param(call, "url")) {
+        Ok(fetched) => {
+            let content_type = fetched.headers().get(CONTENT_TYPE).cloned();
+            (fetched.status(), content_type, fetched.into_body())
+        }
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            Some(HeaderValue::from_static("text/plain; charset=utf-8")),
+            Bytes::from(error.to_string()),
+        ),
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    if let Some(content_type) = content_type {
+        response.headers_mut().insert(CONTENT_TYPE, content_type);
+    }
+    response
 }
 
 fn run(args: &[OsString]) -> io::Result<ExitCode> {

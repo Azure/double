@@ -211,12 +211,16 @@ fn record(name: &str, value: &str, version: Version) -> Record {
     }
 }
 
-fn check_name(name: &str) -> Result<(), ManagementError> {
-    let valid = (1..=63).contains(&name.len())
+/// Whether `name` is a valid item name: 1 to 63 letters, digits, and hyphens.
+pub(crate) fn valid_name(name: &str) -> bool {
+    (1..=63).contains(&name.len())
         && name
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-    if valid {
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn check_name(name: &str) -> Result<(), ManagementError> {
+    if valid_name(name) {
         Ok(())
     } else {
         Err(ManagementError::invalid_input(format!(

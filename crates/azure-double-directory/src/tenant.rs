@@ -18,8 +18,9 @@ pub struct Resource {
 }
 
 impl Resource {
-    /// The resource's id: a lowercase GUID for a directory object, and the caller's text for an
-    /// app role assignment or a delegated permission grant.
+    /// The resource's id: a lowercase GUID for a directory object, the caller's text for an app
+    /// role assignment or a delegated permission grant, and the lowercase `subscriptionId` for a
+    /// subscription, whose ARM resource id is `/subscriptions/{subscriptionId}`.
     #[must_use]
     pub fn id(&self) -> &str {
         &self.id
@@ -28,6 +29,7 @@ impl Resource {
     /// The resource as Microsoft Graph returns it: without passwords, client secrets, Azure
     /// Double's annotations, or `members@odata.bind`, and, for an app role assignment, with the
     /// read-only `principalType`, `principalDisplayName`, and `resourceDisplayName` filled in.
+    /// A subscription is in the shape of the ARM Subscription model, with its `id`, `tenantId`, and `state` filled in.
     #[must_use]
     pub fn graph(&self) -> &Map<String, Value> {
         &self.graph
@@ -81,7 +83,7 @@ pub(crate) struct ClientSecret {
 pub struct Tenant {
     pub(crate) id: String,
     pub(crate) domains: Vec<String>,
-    pub(crate) resources: [BTreeMap<String, Resource>; 7],
+    pub(crate) resources: [BTreeMap<String, Resource>; 8],
     pub(crate) passwords: BTreeMap<String, String>,
     pub(crate) home_tenants: BTreeMap<String, String>,
     pub(crate) members: BTreeMap<String, Vec<String>>,

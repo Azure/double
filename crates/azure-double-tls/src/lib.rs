@@ -9,12 +9,13 @@
 //!   local DNS loader.
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
 //!   [`server_config`] builds the rustls server configuration around it.
+//! - [`load_trust_roots`] reads the roots an operator names for every provider to trust.
 //!
 //! [`InstallationRoot::load_or_create`] keeps the root in a state directory only when no other
-//! user can read the root file or change the directory. Only Unix systems keep a root; on any
-//! other system it returns [`RootError::Unsupported`].
+//! user can read the root file or change the directory. Unix and Windows systems keep a root;
+//! on any other system it returns [`RootError::Unsupported`].
 #![cfg_attr(
-    unix,
+    any(unix, windows),
     doc = "[`InstallationRoot::load`] reads it without creating anything, and \
            [`InstallationRoot::replace`] replaces it with a new root. \
            [`InstallationRoot::publish_certificate`] writes the root certificate, without its \
@@ -27,21 +28,28 @@ mod host_certificate;
 mod host_name;
 mod key;
 mod local_names;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod published;
 mod resolver;
 mod root;
 #[cfg(unix)]
 mod storage;
-#[cfg(unix)]
+#[cfg(windows)]
+#[path = "windows_storage.rs"]
+mod storage;
+#[cfg(any(unix, windows))]
 mod subject_hash;
 #[cfg(test)]
 mod test_support;
+mod trust_root;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
-pub use host_name::host_matches;
+pub use host_name::{host_matches, preferred_for};
 pub use local_names::{authority_leaf_covers, is_local_dns_name};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
+#[cfg(windows)]
+pub use storage::powershell_string;
+pub use trust_root::{TrustRootError, load_trust_roots};

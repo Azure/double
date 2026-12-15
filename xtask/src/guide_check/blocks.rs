@@ -1,8 +1,6 @@
 //! Reads the steps from a guide's fenced blocks, and matches what a command printed with the
 //! output that the guide shows.
 
-/// The command whose output shows the exit status of the command before it.
-const STATUS_ECHO: &str = r#"echo "exit $?""#;
 /// In a line of shown output, stands for any text, such as a time that differs on every run.
 const ANY_TEXT: &str = "[..]";
 
@@ -17,7 +15,7 @@ pub(super) enum Place {
 /// One command and the output the guide shows for it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Command {
-    /// The guide line that holds the command's `$ `.
+    /// The guide line that holds the command's first line.
     pub(super) line: usize,
     pub(super) text: String,
     pub(super) output: Vec<String>,
@@ -29,12 +27,12 @@ impl Command {
     }
 }
 
-/// One fenced block that the check acts on.
+/// One fenced block that the check acts on, with the output block after it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Step {
-    Commands {
+    Run {
         place: Place,
-        commands: Vec<Command>,
+        command: Command,
         copy: Option<String>,
     },
     Background(Command),
@@ -43,52 +41,135 @@ pub(super) enum Step {
         name: String,
         contents: String,
     },
+    /// A command for Windows, which the check doesn't run.
+    Windows {
+        line: usize,
+    },
+}
+
+/// One fenced block: the line of its opening fence, its info string, and the lines inside it.
+struct Block<'a> {
+    line: usize,
+    info: &'a str,
+    body: Vec<&'a str>,
+}
+
+impl Block<'_> {
+    /// The words after the language, such as `runnable`.
+    fn words(&self) -> impl Iterator<Item = &str> {
+        self.info.split_whitespace().skip(1)
+    }
+
+    fn is_output(&self) -> bool {
+        self.words().any(|word| word == "output")
+    }
 }
 
 /// Reads the steps from the guide's fenced blocks, in order.
 pub(super) fn parse(guide: &str) -> Result<Vec<Step>, String> {
+    let mut blocks = blocks(guide)?.into_iter().peekable();
     let mut steps = Vec::new();
+    while let Some(block) = blocks.next() {
+        if block.is_output() {
+            return Err(output_alone(&block));
+        }
+        let output = blocks.next_if(Block::is_output);
+        if let Some(step) = step(&block, output.as_ref())? {
+            steps.push(step);
+        } else if let Some(output) = output {
+            return Err(output_alone(&output));
+        }
+    }
+    // A guide whose blocks the check can't read would otherwise pass without running anything.
+    if !steps
+        .iter()
+        .any(|step| matches!(step, Step::Run { .. } | Step::Background(_)))
+    {
+        return Err(
+            "1: the guide has no runnable block, so the check would run nothing".to_owned(),
+        );
+    }
+    Ok(steps)
+}
+
+fn output_alone(block: &Block<'_>) -> String {
+    if block.words().count() > 1 {
+        format!("{}: an output block takes no other words", block.line)
+    } else {
+        format!(
+            "{}: an output block follows a runnable or windows block",
+            block.line
+        )
+    }
+}
+
+/// Splits the guide into its fenced blocks. As in Markdown, a fence may be indented, as in a
+/// numbered step, the lines inside lose as many leading spaces as the opening fence has, and a
+/// closing fence has at least as many backticks as the opening fence and nothing after them.
+fn blocks(guide: &str) -> Result<Vec<Block<'_>>, String> {
+    let mut blocks = Vec::new();
     let mut lines = guide
         .lines()
         .enumerate()
         .map(|(index, text)| (index + 1, text));
     while let Some((line, text)) = lines.next() {
-        let Some(info) = text.strip_prefix("```") else {
+        let (indent, ticks, info) = fence(text);
+        if ticks < 3 {
             continue;
-        };
+        }
         let mut body = Vec::new();
         let mut closed = false;
         for (_, inner) in lines.by_ref() {
-            if inner.starts_with("```") {
+            let (_, length, rest) = fence(inner);
+            if length >= ticks && rest.is_empty() {
                 closed = true;
                 break;
             }
-            body.push(inner);
+            let spaces = inner.len() - inner.trim_start_matches(' ').len();
+            body.push(&inner[spaces.min(indent)..]);
         }
         if !closed {
             return Err(format!("{line}: the block has no closing fence"));
         }
-        if let Some(step) = step(line, info, &body)? {
-            steps.push(step);
-        }
+        blocks.push(Block { line, info, body });
     }
-    Ok(steps)
+    Ok(blocks)
 }
 
-/// Reads one block. Returns `None` for a block with only a language, which the check doesn't act
-/// on.
-fn step(line: usize, info: &str, body: &[&str]) -> Result<Option<Step>, String> {
+/// Splits a line into its indentation, the number of backticks that follow, and the rest.
+fn fence(text: &str) -> (usize, usize, &str) {
+    let rest = text.trim_start_matches(' ');
+    let after = rest.trim_start_matches('`');
+    (
+        text.len() - rest.len(),
+        rest.len() - after.len(),
+        after.trim(),
+    )
+}
+
+/// Reads one block and the output block after it. Returns `None` for a block with only a
+/// language, which the check doesn't act on.
+fn step(block: &Block<'_>, output: Option<&Block<'_>>) -> Result<Option<Step>, String> {
+    let line = block.line;
+    if let Some(output) = output
+        && output.words().count() > 1
+    {
+        return Err(output_alone(output));
+    }
+    let shown = output.map_or_else(Vec::new, |output| {
+        output.body.iter().map(|&text| text.to_owned()).collect()
+    });
     let mut place = Place::Machine;
-    let (mut runnable, mut background) = (false, false);
+    let (mut runnable, mut background, mut windows) = (false, false, false);
     let (mut copy, mut file) = (None, None);
     let mut unknown = None;
-    // The first word is the language, such as `console`.
-    for word in info.split_whitespace().skip(1) {
+    for word in block.words() {
         match word {
             "runnable" => runnable = true,
             "build" => place = Place::Build,
             "azure-cli" => place = Place::AzureCli,
             "background" => background = true,
+            "windows" => windows = true,
             _ => {
                 if let Some(directory) = word.strip_prefix("copy=") {
                     copy = Some(directory);
@@ -100,17 +181,21 @@ fn step(line: usize, info: &str, body: &[&str]) -> Result<Option<Step>, String> 
             }
         }
     }
+    let words = block.words().count();
     if let Some(name) = file {
-        if runnable || background || copy.is_some() || place != Place::Machine || unknown.is_some()
-        {
+        if words > 1 {
             return Err(format!("{line}: a file= block takes no other words"));
         }
         if name.is_empty() || name.contains('/') || name.starts_with('.') {
             return Err(format!(
-                "{line}: file={name} is not a file name in the home directory"
+                "{line}: file={name} is not the name of a file in the folder where the commands run"
             ));
         }
-        let contents = body
+        if let Some(output) = output {
+            return Err(output_alone(output));
+        }
+        let contents = block
+            .body
             .iter()
             .fold(String::new(), |contents, text| contents + text + "\n");
         return Ok(Some(Step::File {
@@ -119,12 +204,18 @@ fn step(line: usize, info: &str, body: &[&str]) -> Result<Option<Step>, String> 
             contents,
         }));
     }
+    if windows {
+        if words > 1 {
+            return Err(format!("{line}: a windows block takes no other words"));
+        }
+        return Ok(Some(Step::Windows { line }));
+    }
     if !runnable {
         // A word after the language means the author meant the check to act on the block, so a
         // misspelled `runnable` or `file=` must not skip it.
-        return match info.split_whitespace().nth(1) {
+        return match block.words().next() {
             Some(word) => Err(format!(
-                "{line}: the block has `{word}` but not `runnable` or `file=`"
+                "{line}: the block has `{word}` but not `runnable`, `file=`, or `windows`"
             )),
             None => Ok(None),
         };
@@ -132,22 +223,16 @@ fn step(line: usize, info: &str, body: &[&str]) -> Result<Option<Step>, String> 
     if let Some(word) = unknown {
         return Err(format!("{line}: unknown word `{word}` in a runnable block"));
     }
-    let commands = commands(line, body)?;
+    let command = command(line, &block.body, shown)?;
     if background {
         if place != Place::Machine || copy.is_some() {
             return Err(format!(
                 "{line}: a background block runs on the machine and copies nothing"
             ));
         }
-        let [command] = <[Command; 1]>::try_from(commands).map_err(|commands: Vec<Command>| {
-            format!(
-                "{line}: a background block holds one command, not {}",
-                commands.len()
-            )
-        })?;
-        if command.output.is_empty() {
+        if output.is_none() {
             return Err(format!(
-                "{line}: a background block shows the output that tells the reader the command is ready"
+                "{line}: a background block has an output block that shows when the command is ready"
             ));
         }
         return Ok(Some(Step::Background(command)));
@@ -155,51 +240,48 @@ fn step(line: usize, info: &str, body: &[&str]) -> Result<Option<Step>, String> 
     if copy.is_some() && place != Place::Build {
         return Err(format!("{line}: copy= works only in a build block"));
     }
-    Ok(Some(Step::Commands {
+    Ok(Some(Step::Run {
         place,
-        commands,
+        command,
         copy: copy.map(str::to_owned),
     }))
 }
 
-/// Splits a runnable block into its commands and their output.
-fn commands(block: usize, body: &[&str]) -> Result<Vec<Command>, String> {
-    let mut commands: Vec<Command> = Vec::new();
-    let mut continued = false;
-    for (offset, text) in body.iter().enumerate() {
-        let line = block + 1 + offset;
-        match (continued, commands.last_mut(), text.strip_prefix("$ ")) {
-            (true, Some(command), _) => {
-                command.text.push('\n');
-                command.text.push_str(text);
-                continued = text.ends_with('\\');
-            }
-            (_, _, Some(command)) => {
-                continued = command.ends_with('\\');
-                commands.push(Command {
-                    line,
-                    text: command.to_owned(),
-                    output: Vec::new(),
-                });
-            }
-            (_, Some(command), None) => command.output.push((*text).to_owned()),
-            (_, None, None) => {
-                return Err(format!(
-                    "{line}: a runnable block starts with a command, a line that starts with `$ `"
-                ));
-            }
-        }
-    }
-    if continued {
-        let line = block + body.len();
+/// Reads the one command of a runnable block, which a line that ends with `\` continues.
+fn command(block: usize, body: &[&str], output: Vec<String>) -> Result<Command, String> {
+    let Some(first) = body.first().filter(|text| !text.trim().is_empty()) else {
+        return Err(format!("{block}: the runnable block holds no command"));
+    };
+    if first.starts_with("$ ") {
         return Err(format!(
-            "{line}: the command ends with `\\` on the block's last line"
+            "{}: a runnable block holds the command without a `$ ` prompt, so a reader can copy it",
+            block + 1
         ));
     }
-    if commands.is_empty() {
-        return Err(format!("{block}: the runnable block holds no command"));
+    let mut text = String::new();
+    for (offset, line) in body.iter().enumerate() {
+        if offset > 0 {
+            if !text.ends_with('\\') {
+                return Err(format!(
+                    "{}: a runnable block holds one command; put the next command in its own block",
+                    block + 1 + offset
+                ));
+            }
+            text.push('\n');
+        }
+        text.push_str(line);
     }
-    Ok(commands)
+    if text.ends_with('\\') {
+        return Err(format!(
+            "{}: the command ends with `\\` on the block's last line",
+            block + body.len()
+        ));
+    }
+    Ok(Command {
+        line: block + 1,
+        text,
+        output,
+    })
 }
 
 /// Whether `printed` matches the lines the guide shows, where a `...` line stands for any number
@@ -263,13 +345,6 @@ fn same_line(shown: &str, printed: &str) -> bool {
     true
 }
 
-/// Whether the guide shows the exit status of `commands[index]`: the next command echoes it.
-pub(super) fn status_shown(commands: &[Command], index: usize) -> bool {
-    commands
-        .get(index + 1)
-        .is_some_and(|next| next.text == STATUS_ECHO)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -287,8 +362,11 @@ mod tests {
         let guide = "\
 # Guide
 
-```console runnable build copy=target/package
-$ cargo xtask package
+```bash runnable build copy=target/package
+cargo xtask package
+```
+
+```console output
 ...
 ```
 
@@ -300,95 +378,156 @@ not run
 {\"a\": 1}
 ```
 
-```console runnable background
-$ azure-double start
+```bash runnable background
+azure-double start
+```
+
+```console output
 Ready.
 ```
 
-```console runnable
-$ azure-double tenant list
-ID
-$ echo \"exit $?\"
-exit 0
+```bash runnable
+azure-double tenant list
 ```
 
-```console runnable azure-cli
-$ az cloud set --name AzureDouble
+```console output
+ID
+```
+
+```bash runnable azure-cli
+az cloud set --name AzureDouble
+```
+
+```powershell windows
+cargo install --locked --path crates/azure-double
+```
+
+```console output
+Installed.
 ```
 ";
         assert_eq!(
             parse(guide).unwrap(),
             vec![
-                Step::Commands {
+                Step::Run {
                     place: Place::Build,
-                    commands: vec![Command {
+                    command: Command {
                         line: 4,
                         text: "cargo xtask package".into(),
                         output: lines("..."),
-                    }],
+                    },
                     copy: Some("target/package".into()),
                 },
                 Step::File {
-                    line: 12,
+                    line: 15,
                     name: "seed.json".into(),
                     contents: "{\"a\": 1}\n".into(),
                 },
                 Step::Background(Command {
-                    line: 17,
+                    line: 20,
                     text: "azure-double start".into(),
                     output: lines("Ready."),
                 }),
-                Step::Commands {
+                Step::Run {
                     place: Place::Machine,
-                    commands: vec![
-                        Command {
-                            line: 22,
-                            text: "azure-double tenant list".into(),
-                            output: lines("ID"),
-                        },
-                        Command {
-                            line: 24,
-                            text: STATUS_ECHO.into(),
-                            output: lines("exit 0"),
-                        },
-                    ],
+                    command: Command {
+                        line: 28,
+                        text: "azure-double tenant list".into(),
+                        output: lines("ID"),
+                    },
                     copy: None,
                 },
-                Step::Commands {
+                Step::Run {
                     place: Place::AzureCli,
-                    commands: vec![Command {
-                        line: 29,
+                    command: Command {
+                        line: 36,
                         text: "az cloud set --name AzureDouble".into(),
                         output: Vec::new(),
-                    }],
+                    },
                     copy: None,
+                },
+                Step::Windows { line: 39 },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_getting_started_guide_parses_with_a_build_a_background_command_and_windows_commands() {
+        let guide = fs::read_to_string(workspace_root().join(GUIDE)).unwrap();
+        let steps = parse(&guide).unwrap();
+        assert!(steps.iter().any(|step| matches!(
+            step,
+            Step::Run {
+                place: Place::Build,
+                copy: Some(_),
+                ..
+            }
+        )));
+        assert!(steps.iter().any(|step| matches!(step, Step::Background(_))));
+        assert!(
+            steps
+                .iter()
+                .any(|step| matches!(step, Step::Windows { .. }))
+        );
+    }
+
+    #[test]
+    fn a_fence_in_a_numbered_step_is_read_without_its_indentation() {
+        let guide = "\
+1. Start it:
+
+   ```bash runnable background
+   azure-double start
+   ```
+
+   ```console output
+   Ready.
+
+     Portal  http://127.0.0.1:7400/
+   ```
+
+2. Write a file:
+
+   ````markdown file=notes.md
+   ```bash
+   true
+   ```
+   ````
+";
+        assert_eq!(
+            parse(guide).unwrap(),
+            vec![
+                Step::Background(Command {
+                    line: 4,
+                    text: "azure-double start".into(),
+                    output: vec![
+                        "Ready.".into(),
+                        String::new(),
+                        "  Portal  http://127.0.0.1:7400/".into(),
+                    ],
+                }),
+                Step::File {
+                    line: 15,
+                    name: "notes.md".into(),
+                    contents: "```bash\ntrue\n```\n".into(),
                 },
             ]
         );
     }
 
     #[test]
-    fn the_getting_started_guide_parses_and_the_check_acts_on_every_block() {
-        let guide = fs::read_to_string(workspace_root().join(GUIDE)).unwrap();
-        let steps = parse(&guide).unwrap();
-        let fences = guide.lines().filter(|line| line.starts_with("```")).count();
-        assert_eq!(steps.len() * 2, fences);
-    }
-
-    #[test]
     fn a_line_that_ends_with_a_backslash_continues_the_command() {
-        let guide =
-            "```console runnable\n$ curl -sS \\\n  -X POST http://127.0.0.1:7400/\n404\n```\n";
-        let steps = parse(guide).unwrap();
-        let Step::Commands { commands, .. } = &steps[0] else {
-            panic!("{steps:?}");
-        };
+        let guide = "```bash runnable\ncurl -sS \\\n  -X POST http://127.0.0.1:7400/\n```\n\n```console output\n404\n```\n";
         assert_eq!(
-            commands,
-            &vec![Command {
-                line: 2,
-                text: "curl -sS \\\n  -X POST http://127.0.0.1:7400/".into(),
-                output: lines("404"),
+            parse(guide).unwrap(),
+            vec![Step::Run {
+                place: Place::Machine,
+                command: Command {
+                    line: 2,
+                    text: "curl -sS \\\n  -X POST http://127.0.0.1:7400/".into(),
+                    output: lines("404"),
+                },
+                copy: None,
             }]
         );
     }
@@ -397,56 +536,92 @@ $ az cloud set --name AzureDouble
     fn a_malformed_block_is_refused_with_its_line() {
         for (guide, error) in [
             (
-                "text\n```console runnable\nexit 0\n```\n",
-                "3: a runnable block starts with a command, a line that starts with `$ `",
+                "text\n```bash runnable\n$ true\n```\n",
+                "3: a runnable block holds the command without a `$ ` prompt, so a reader can copy it",
             ),
             (
-                "```console runnable\n```\n",
+                "```bash runnable\n```\n",
                 "1: the runnable block holds no command",
             ),
             (
-                "```console runnable backgroud\n$ true\n```\n",
+                "```bash runnable\ntrue\nfalse\n```\n",
+                "3: a runnable block holds one command; put the next command in its own block",
+            ),
+            (
+                "```bash runnable backgroud\ntrue\n```\n",
                 "1: unknown word `backgroud` in a runnable block",
             ),
             (
-                "```console runnable\n$ true\n",
+                "```bash runnable\ntrue\n",
                 "1: the block has no closing fence",
             ),
             (
-                "```console runnable background\n$ azure-double start\n```\n",
-                "1: a background block shows the output that tells the reader the command is ready",
+                "```bash runnable\ntrue\n```bash\n",
+                "1: the block has no closing fence",
             ),
             (
-                "```console runnable background\n$ a\nA\n$ b\nB\n```\n",
-                "1: a background block holds one command, not 2",
+                "# Guide\n\n```json file=seed.json\n{}\n```\n\n```powershell windows\nGet-Date\n```\n",
+                "1: the guide has no runnable block, so the check would run nothing",
             ),
             (
-                "```console runnable copy=target\n$ true\n```\n",
+                "```bash runnable background\nazure-double start\n```\n",
+                "1: a background block has an output block that shows when the command is ready",
+            ),
+            (
+                "```bash runnable background build\nazure-double start\n```\n```console output\nReady.\n```\n",
+                "1: a background block runs on the machine and copies nothing",
+            ),
+            (
+                "```bash runnable copy=target\ntrue\n```\n",
                 "1: copy= works only in a build block",
             ),
             (
                 "```json file=../seed.json\n{}\n```\n",
-                "1: file=../seed.json is not a file name in the home directory",
+                "1: file=../seed.json is not the name of a file in the folder where the commands run",
             ),
             (
                 "```json runnable file=seed.json\n{}\n```\n",
                 "1: a file= block takes no other words",
             ),
             (
-                "```console runnable\n$ true\n$ curl -sS \\\n```\n",
-                "3: the command ends with `\\` on the block's last line",
+                "```bash runnable\ncurl -sS \\\n```\n",
+                "2: the command ends with `\\` on the block's last line",
             ),
             (
-                "```console runable\n$ true\n```\n",
-                "1: the block has `runable` but not `runnable` or `file=`",
+                "```bash runable\ntrue\n```\n",
+                "1: the block has `runable` but not `runnable`, `file=`, or `windows`",
             ),
             (
                 "```json fiel=seed.json\n{}\n```\n",
-                "1: the block has `fiel=seed.json` but not `runnable` or `file=`",
+                "1: the block has `fiel=seed.json` but not `runnable`, `file=`, or `windows`",
             ),
             (
-                "```console background\n$ azure-double start\nReady.\n```\n",
-                "1: the block has `background` but not `runnable` or `file=`",
+                "```bash background\nazure-double start\n```\n",
+                "1: the block has `background` but not `runnable`, `file=`, or `windows`",
+            ),
+            (
+                "```powershell windows runnable\ncargo install\n```\n",
+                "1: a windows block takes no other words",
+            ),
+            (
+                "```console output\nok\n```\n",
+                "1: an output block follows a runnable or windows block",
+            ),
+            (
+                "```bash\nsudo tdnf install -y git\n```\n\n```console output\nok\n```\n",
+                "5: an output block follows a runnable or windows block",
+            ),
+            (
+                "```json file=seed.json\n{}\n```\n```console output\nok\n```\n",
+                "4: an output block follows a runnable or windows block",
+            ),
+            (
+                "```bash runnable\ntrue\n```\n```console output\nA\n```\n```console output\nB\n```\n",
+                "7: an output block follows a runnable or windows block",
+            ),
+            (
+                "```bash runnable\ntrue\n```\n```console output runnable\nok\n```\n",
+                "4: an output block takes no other words",
             ),
         ] {
             assert_eq!(parse(guide), Err(error.to_owned()), "{guide}");
@@ -511,29 +686,5 @@ $ az cloud set --name AzureDouble
         assert!(!matches(&lines("ab[..]ba"), "aba\n"));
         assert!(matches(&lines("ab[..]ba"), "abba\n"));
         assert!(!matches(&lines("[..]"), ""));
-    }
-
-    #[test]
-    fn a_command_may_fail_only_where_the_guide_shows_its_status() {
-        let commands = [
-            Command {
-                line: 1,
-                text: "false".into(),
-                output: Vec::new(),
-            },
-            Command {
-                line: 2,
-                text: STATUS_ECHO.into(),
-                output: lines("exit 1"),
-            },
-            Command {
-                line: 3,
-                text: "false".into(),
-                output: Vec::new(),
-            },
-        ];
-        assert!(status_shown(&commands, 0));
-        assert!(!status_shown(&commands, 1));
-        assert!(!status_shown(&commands, 2));
     }
 }

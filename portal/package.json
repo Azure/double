@@ -4,12 +4,15 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:management": "node --test --test-concurrency=1 tests/management/*.test.mjs"
   },
   "dependencies": {
+    "@fluentui/tokens": "1.0.0-alpha.25",
     "@fluentui/web-components": "3.2.5"
   },
   "devDependencies": {
+    "accessibility-insights-scan": "3.5.0",
     "esbuild": "0.28.1",
     "playwright-core": "1.65.2"
   }

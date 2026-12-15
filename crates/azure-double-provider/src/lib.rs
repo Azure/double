@@ -12,13 +12,18 @@ use std::process::ExitCode;
 
 pub use bytes::Bytes;
 pub use http;
+pub use rustls;
 pub use serde_json;
 
+mod fetch;
 mod management;
+mod trust;
 
+pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
+pub use trust::TrustError;
 
 /// A request whose body the server has read in full.
 pub type Request = http::Request<Bytes>;
@@ -241,9 +246,17 @@ impl Host {
 /// listeners actually bound, rather than from a request's `Host` header. A wildcard origin keeps
 /// its wildcard, such as `https://*.keys.localhost/`, and a provider puts a name such as the
 /// vault's in place of the `*`.
+///
+/// The origins also carry the root certificates that Azure Double trusts, and the certificates an
+/// operator gave for host names, so that a provider can call another host with [`Origins::fetch`],
+/// or build an HTTPS client with [`Origins::tls_client_config`], and no setting of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
+    aliases: Vec<(Host, String)>,
+    addresses: Vec<(Host, IpAddr)>,
+    roots: Vec<Vec<u8>>,
+    certificates: Vec<(String, Vec<u8>)>,
 }
 
 impl Origins {
@@ -251,7 +264,52 @@ impl Origins {
     /// with `/`.
     #[must_use]
     pub fn new(entries: Vec<(Host, String)>) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            aliases: Vec::new(),
+            addresses: Vec::new(),
+            roots: Vec::new(),
+            certificates: Vec::new(),
+        }
+    }
+
+    /// Records the other origins at which a running host's listener serves it, such as
+    /// `https://authority.localhost:7402/` for an authority whose origin is
+    /// `https://localhost:7402/`. [`Origins::fetch`] calls these too; [`Origins::get`] still
+    /// returns each host's own origin.
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: Vec<(Host, String)>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// Records the address at which a client on this machine connects to each running host's
+    /// listener, such as `127.0.0.1`.
+    #[must_use]
+    pub fn with_addresses(mut self, addresses: Vec<(Host, IpAddr)>) -> Self {
+        self.addresses = addresses;
+        self
+    }
+
+    /// Records the root certificates, each DER encoded, that Azure Double trusts: the roots the
+    /// HTTPS listeners' certificates chain to and any an operator names.
+    /// [`Origins::tls_client_config`] trusts these roots and the recorded certificates, and no
+    /// others. [`Origins::fetch`] trusts these roots for a name with no recorded certificate.
+    #[must_use]
+    pub fn with_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
+        self.roots = roots;
+        self
+    }
+
+    /// Records the certificates, each DER encoded, that an operator gave the HTTPS listeners for
+    /// host names, each with its name, such as `graph.microsoft.com` or `*.vault.azure.net`.
+    /// [`Origins::tls_client_config`] trusts exactly these certificates, each for the names it
+    /// lists, as well as the roots. [`Origins::fetch`] trusts the certificate recorded for the
+    /// name it calls, chosen as the listener chooses it, and nothing else for that name.
+    #[must_use]
+    pub fn with_certificates(mut self, certificates: Vec<(String, Vec<u8>)>) -> Self {
+        self.certificates = certificates;
+        self
     }
 
     /// Returns the origin of `host`, or `None` if that host isn't running.

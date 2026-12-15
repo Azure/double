@@ -43,7 +43,7 @@ struct Step {
 }
 
 /// Uses every management operation the plain example binary declares, and leaves one item behind.
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 13] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -127,6 +127,42 @@ const STEPS: [Step; 8] = [
         if_match: None,
         body: None,
     },
+    // Each instance keeps its own service clock, which `steady_time` compares.
+    Step {
+        args: &["time", "stop"],
+        method: "POST",
+        path: "/api/management/time/stop",
+        if_match: None,
+        body: Some("{}"),
+    },
+    Step {
+        args: &["time", "set", "--instant", "2030-01-02T03:04:05.000Z"],
+        method: "PUT",
+        path: "/api/management/time",
+        if_match: None,
+        body: Some(r#"{"instant":"2030-01-02T03:04:05.000Z"}"#),
+    },
+    Step {
+        args: &["time", "show"],
+        method: "GET",
+        path: "/api/management/time",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["time", "run"],
+        method: "POST",
+        path: "/api/management/time/run",
+        if_match: None,
+        body: Some("{}"),
+    },
+    Step {
+        args: &["time", "synchronize"],
+        method: "POST",
+        path: "/api/management/time/synchronize",
+        if_match: None,
+        body: Some("{}"),
+    },
 ];
 
 /// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
@@ -156,7 +192,12 @@ fn api_without_portal_or_cli() {
         } else {
             let printed: Value = serde_json::from_str(&printed)
                 .unwrap_or_else(|error| panic!("{:?} printed {printed:?}: {error}", step.args));
-            assert_eq!(printed, answer.json(), "{:?}", step.args);
+            let (printed, answered) = if step.path.starts_with("/api/management/time") {
+                (steady_time(step, printed), steady_time(step, answer.json()))
+            } else {
+                (printed, answer.json())
+            };
+            assert_eq!(printed, answered, "{:?}", step.args);
         }
         exercised.insert(command_of(step.args));
     }
@@ -166,6 +207,15 @@ fn api_without_portal_or_cli() {
         listed.json(),
         json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
     );
+}
+
+/// A service clock reading with its instant kept only after `step` puts the clock at a set
+/// instant, since every other reading depends on when each instance answers.
+fn steady_time(step: &Step, mut reading: Value) -> Value {
+    if !matches!(step.args, ["time", "set" | "show", ..]) {
+        reading["instant"] = Value::Null;
+    }
+    reading
 }
 
 /// One way an operation fails, sent once over HTTP and once as a command line.
@@ -940,8 +990,8 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The plain example declares five provider operations and one request-log operation.
-    assert_eq!(operations(&server).len(), 6);
+    // The plain example declares five provider operations and five service-clock operations and one request-log operation.
+    assert_eq!(operations(&server).len(), 11);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

@@ -17,10 +17,11 @@ use crate::host_name::host_matches;
 /// certificate covers, for a resolver from [`HostResolver::new`], or the names given to
 /// [`HostResolver::for_names`]. For such a name, an exact match on a named host's name, ignoring
 /// case, picks that host's certificate. Otherwise a wildcard host such as `*.vault.azure.net`
-/// picks its certificate for a name one label under it. Every other handshake, including one for
-/// `localhost`, one for an IP address, one without a server name, and one for a name the resolver
-/// doesn't serve, gets the authority leaf. A client that asked for another name then rejects the
-/// authority leaf through its own name check.
+/// picks its certificate for a name one label under it. An operator's certificate for `localhost`
+/// therefore wins over the authority leaf for `localhost`. Every other handshake, including one
+/// for an IP address, one without a server name, and one for a name the resolver doesn't serve,
+/// gets the authority leaf. A client that asked for another name then rejects the authority leaf
+/// through its own name check.
 #[derive(Debug)]
 pub struct HostResolver {
     authority: Arc<CertifiedKey>,
@@ -40,6 +41,23 @@ impl HostResolver {
         authority: CertifiedKey,
         hosts: Vec<HostCertificate>,
     ) -> Result<Self, HostCertificateError> {
+        Self::check_distinct(&hosts)?;
+        let served = hosts.iter().map(|host| host.name().to_owned()).collect();
+        Ok(Self {
+            authority: Arc::new(authority),
+            hosts: hosts.into(),
+            served,
+        })
+    }
+
+    /// Checks that no two of `hosts` name the same host, the check [`HostResolver::new`] makes. A
+    /// caller can make it before it has the authority leaf, so that a refused start changes
+    /// nothing on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostCertificateError::Duplicate`] when two certificates name the same host.
+    pub fn check_distinct(hosts: &[HostCertificate]) -> Result<(), HostCertificateError> {
         for (index, host) in hosts.iter().enumerate() {
             if hosts[..index]
                 .iter()
@@ -50,12 +68,7 @@ impl HostResolver {
                 });
             }
         }
-        let served = hosts.iter().map(|host| host.name().to_owned()).collect();
-        Ok(Self {
-            authority: Arc::new(authority),
-            hosts: hosts.into(),
-            served,
-        })
+        Ok(())
     }
 
     /// A resolver with the same certificates that serves only `names`, each a host name or a
@@ -198,6 +211,34 @@ mod tests {
         let fixture = fixture("resolver-localhost");
         let presented = fixture.connect("localhost").unwrap();
         assert_eq!(&presented, fixture.authority_leaf());
+    }
+
+    /// With an operator's certificate for `localhost`, a client that trusts only the operator's
+    /// certificate authority completes a handshake for `localhost`. A handshake for an IP address
+    /// sends no server name, so it still gets the authority leaf.
+    #[test]
+    fn an_operator_certificate_for_localhost_is_presented_for_localhost() {
+        let directory = ScratchDirectory::new("resolver-operator-localhost");
+        let root = InstallationRoot::generate(now()).unwrap();
+        let operator = OperatorAuthority::new();
+        let issued = operator.issue(&["localhost"]);
+        let host = HostCertificate::load_local(
+            "localhost",
+            &directory.write("localhost.pem", &issued.certificate),
+            &directory.write("localhost-key.pem", &issued.key),
+        )
+        .unwrap();
+        let authority = root.issue_authority_leaf(now()).unwrap();
+        let resolver = Arc::new(HostResolver::new(authority, vec![host]).unwrap());
+        let server = Arc::new(server_config(Arc::clone(&resolver)).unwrap());
+
+        let trusts_operator = client_config(&[operator.certificate()]);
+        let presented = handshake(Arc::clone(&server), trusts_operator, "localhost").unwrap();
+        assert_eq!(presented, issued.der);
+
+        let trusts_root = client_config(&[root.certificate_der()]);
+        let presented = handshake(server, trusts_root, "127.0.0.1").unwrap();
+        assert_eq!(presented, resolver.authority.cert[0]);
     }
 
     #[test]

@@ -4,21 +4,38 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double::Faults;
-use azure_double_ambient::{Clock, Randomness, SystemClock};
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Directory, Management};
+use azure_double_entra::Entra;
+use azure_double_keyvault::KeyVault;
 use azure_double_provider::Provider;
+
+mod graph;
 
 /// The providers this build serves. Adding a provider adds one entry here.
 ///
 /// `Management` serves the management operations of the one tenant store, `directory`.
-/// `Faults` serves the built-in fault rule commands; an executable that doesn't want them leaves
-/// it out.
-fn providers() -> Vec<Box<dyn Provider>> {
+/// Every provider that reads the Microsoft Entra directory, such as Microsoft Graph and the
+/// sign-in authority, gets a clone of the same `directory`, so they all see one tenant store.
+/// A provider that issues or checks anything with a lifetime takes a clone of `clock`, the
+/// instance's one service clock, such as `Box::new(Issuer::with_clock(clock.clone()))`.
+fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    let faults = Faults::new(SystemClock::new(), Clock::default(), Randomness::new());
-    vec![Box::new(Management::new(directory)), Box::new(faults)]
+    let faults = Faults::with_service_clock(clock.clone(), Randomness::new());
+    vec![
+        Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
+        Box::new(Management::new(Arc::clone(&directory))),
+        Box::new(graph::Graph::with_clock(
+            Arc::clone(&directory),
+            clock.clone(),
+        )),
+        Box::new(KeyVault::with_clock(directory, clock.clone())),
+        Box::new(faults),
+    ]
 }
 
 fn main() -> ExitCode {
-    azure_double::run(providers())
+    let clock = ServiceClock::new();
+    let providers = providers(&clock);
+    azure_double::run(clock, providers)
 }

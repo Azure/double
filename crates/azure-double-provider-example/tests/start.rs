@@ -8,11 +8,16 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
+/// A service instant no host running these tests is set to, and its seconds since 1970.
+const ISSUED_AT: &str = "2030-01-02T03:04:05Z";
+const ISSUED: u64 = 1_893_553_445;
 
 #[test]
 fn each_listener_serves_the_routes_on_its_host() {
@@ -188,12 +193,13 @@ fn a_provider_on_the_managed_identity_host_issues_tokens_for_checked_requests() 
         .to_owned();
     let query = format!("{path}?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net");
 
+    server.stop_clock_at(ISSUED_AT);
     let (status, head, body) = request_with(
         managed_identity,
         &query,
         &[("X-IDENTITY-HEADER", "synthetic-secret")],
     );
-    assert_app_service_token(status, &head, &body);
+    assert_app_service_token(status, &head, &body, ISSUED);
     let (status, head, body) =
         request_with(managed_identity, &query, &[("X-IDENTITY-HEADER", "guess")]);
     assert_eq!(status, 401, "{head}");
@@ -263,8 +269,15 @@ fn start_with_managed_identity() -> Server {
 /// Checks the test issuer's App Service token answer against the sample response that App Service
 /// documents, which has exactly these fields, `expires_on` as a string of seconds:
 /// <https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#connect-to-azure-services-in-app-code>.
-fn assert_app_service_token(status: u16, head: &str, body: &[u8]) {
+/// The token was issued at `issued` seconds of service time and lasts 3599 seconds, so its `iat`
+/// and `nbf` claims are `issued`, and its `exp` claim and `expires_on` are 3599 seconds later.
+fn assert_app_service_token(status: u16, head: &str, body: &[u8], issued: u64) {
     let token = token_fields(status, head, body);
+    let claims = jwt_claims(&token);
+    assert_eq!(claims["iat"], issued, "{claims}");
+    assert_eq!(claims["nbf"], issued, "{claims}");
+    assert_eq!(claims["exp"], issued + 3599, "{claims}");
+    assert_eq!(token["expires_on"], (issued + 3599).to_string(), "{token}");
     assert_eq!(
         keys(&token),
         [
@@ -317,7 +330,8 @@ fn token_fields(status: u16, head: &str, body: &[u8]) -> Value {
     assert_eq!(status, 200, "{head}");
     assert!(head.contains("content-type: application/json"), "{head}");
     let token: Value = serde_json::from_slice(body).expect("the answer is JSON");
-    assert_eq!(token["access_token"], "example token", "{token}");
+    let access = token["access_token"].as_str().unwrap_or_default();
+    assert_eq!(access.split('.').count(), 3, "a JWT: {token}");
     assert_eq!(token["token_type"], "Bearer", "{token}");
     let expires_on: u64 = token["expires_on"]
         .as_str()
@@ -325,6 +339,19 @@ fn token_fields(status: u16, head: &str, body: &[u8]) -> Value {
         .unwrap_or_else(|| panic!("expires_on is a number of seconds: {token}"));
     assert!(expires_on > 1_700_000_000, "{token}");
     token
+}
+
+/// The claims of the JWT in a token answer's `access_token`.
+fn jwt_claims(token: &Value) -> Value {
+    let access = token["access_token"].as_str().unwrap_or_default();
+    let payload = access
+        .split('.')
+        .nth(1)
+        .unwrap_or_else(|| panic!("a JWT has a payload: {token}"));
+    let json = URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap_or_else(|error| panic!("{error}: {token}"));
+    serde_json::from_slice(&json).unwrap_or_else(|error| panic!("{error}: {token}"))
 }
 
 /// The names of a JSON object's fields, sorted.
@@ -435,6 +462,29 @@ impl Server {
         };
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
         Self { child, ready }
+    }
+
+    /// Stops the service clock and sets it to `instant` with `azure-double time`.
+    fn stop_clock_at(&self, instant: &str) {
+        let portal = self.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("a portal endpoint");
+        for args in [
+            &["time", "stop"][..],
+            &["time", "set", "--instant", instant],
+        ] {
+            let output = Command::new(BIN)
+                .args(args)
+                .args(["--portal", portal])
+                .stdin(Stdio::null())
+                .output()
+                .expect("azure-double-example runs");
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 }
 

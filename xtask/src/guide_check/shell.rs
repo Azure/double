@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
-use super::{COMMAND_LIMIT, HOME, indent};
+use super::{COMMAND_LIMIT, HOME, REPOSITORY, indent};
 use crate::run::{LABEL, Run};
 use crate::workspace_root;
 
@@ -70,7 +70,8 @@ impl Container {
     }
 
     /// Adds the `dev` account, with a home directory copied from `/etc/skel`, as a new account
-    /// gets it. The image has no `useradd`, so the account entries are written directly.
+    /// gets it, and the folder where `dev` keeps the repository. The image has no `useradd`, so
+    /// the account entries are written directly.
     pub(super) fn add_dev(&self) -> Result<(), String> {
         podman_ok(&[
             "exec",
@@ -79,18 +80,28 @@ impl Container {
             &self.name,
             "sh",
             "-c",
-            "echo 'dev:x:1000:1000::/home/dev:/bin/bash' >> /etc/passwd && \
-             echo 'dev:x:1000:' >> /etc/group && \
-             cp -R /etc/skel /home/dev && chown -R 1000:1000 /home/dev",
+            &format!(
+                "echo 'dev:x:1000:1000::{HOME}:/bin/bash' >> /etc/passwd && \
+                 echo 'dev:x:1000:' >> /etc/group && \
+                 cp -R /etc/skel {HOME} && mkdir {REPOSITORY} && chown -R 1000:1000 {HOME}"
+            ),
         ])
         .map(drop)
     }
 
-    /// A Bash login shell as `dev` in its home directory, as a terminal on the machine opens.
+    /// A Bash login shell as `dev` in the repository folder, where a reader runs the guide's
+    /// commands.
     pub(super) fn login(&self) -> Result<Shell, String> {
         let mut command = process::Command::new("podman");
         command
-            .args(["exec", "--interactive", "--user", "dev", "--workdir", HOME])
+            .args([
+                "exec",
+                "--interactive",
+                "--user",
+                "dev",
+                "--workdir",
+                REPOSITORY,
+            ])
             .args(["--env", &format!("HOME={HOME}")])
             .args([&self.name, "bash", "--login"]);
         Shell::start(command)
@@ -105,11 +116,26 @@ impl Container {
         Shell::start(command)
     }
 
-    /// Writes `bytes` to `name` in the home directory of `dev`.
-    pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+    /// Writes `bytes` to `path`, relative to the repository folder of `dev`, and creates the
+    /// folders on the way.
+    pub(super) fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let mut child = process::Command::new("podman")
-            .args(["exec", "--interactive", "--user", "dev", "--workdir", HOME])
-            .args([&self.name, "sh", "-c", "cat > \"$1\"", "sh", name])
+            .args([
+                "exec",
+                "--interactive",
+                "--user",
+                "dev",
+                "--workdir",
+                REPOSITORY,
+            ])
+            .args([
+                &self.name,
+                "sh",
+                "-c",
+                "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"",
+                "sh",
+                path,
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -118,23 +144,23 @@ impl Container {
         let mut stdin = child.stdin.take().ok_or("no standard input")?;
         stdin
             .write_all(bytes)
-            .map_err(|error| format!("could not write {name}: {error}"))?;
+            .map_err(|error| format!("could not write {path}: {error}"))?;
         drop(stdin);
         let output = child
             .wait_with_output()
-            .map_err(|error| format!("could not write {name}: {error}"))?;
+            .map_err(|error| format!("could not write {path}: {error}"))?;
         if output.status.success() {
             Ok(())
         } else {
             Err(format!(
-                "could not write {name}: {}",
+                "could not write {path}: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ))
         }
     }
 
-    /// Copies each file in `directory`, relative to the workspace root, to the home directory of
-    /// `dev`, and returns their names in order.
+    /// Copies each file in `directory`, relative to the workspace root, to the same directory in
+    /// the repository folder of `dev`, and returns their names in order.
     pub(super) fn copy(&self, directory: &str) -> Result<Vec<String>, Box<dyn Error>> {
         let path = workspace_root().join(directory);
         let mut names = Vec::new();
@@ -153,7 +179,7 @@ impl Container {
         }
         names.sort();
         for name in &names {
-            self.write(name, &fs::read(path.join(name))?)?;
+            self.write(&format!("{directory}/{name}"), &fs::read(path.join(name))?)?;
         }
         Ok(names)
     }

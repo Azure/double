@@ -1,0 +1,480 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "secret-version-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "An empty synthetic vault and a directory principal with set/get/list permissions.",
+        "action": "Set sample to synthetic-one with contentType text/plain and tag purpose=test. Set sample to synthetic-two. Get latest and both returned versions. Update only the first version's contentType to application/json, omitting tags and enabled. Read both versions and enumerate versions.",
+        "expected_result": "PUT, GET, PATCH and list return 200. SET creates distinct versions. Latest returns synthetic-two; each selected version returns its original value. PATCH changes only the first version's contentType, preserves omitted properties and creates no version.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare statuses, supplied values and properties exactly. Capture generated IDs and reuse their opaque versions; require distinct versions and the configured local origin/name, not an identifier algorithm. Compare version sets without ordering. Compare JSON structurally. Returned date fields are integer UTC Unix times; compare creation/update times within the controlled request interval rather than to wall-clock literals. Do not prescribe unlisted headers.",
+        "api_version": "2026-04-01, 7.5, 7.4",
+        "conditions": "Run independently for each API version using SecretClientOptions.ServiceVersion. These are shared .NET conditions for cases that reference this case: an isolated local instance, outbound traffic denied, a synthetic tenant in the shared directory, and a generated test RSA issuer. Capture the current UTC second as T and explicitly freeze service time at T. The authority serves discovery and jwks_uri locally; no real keys or credentials are used or retained. The test issuer uses a compatible current client clock. Serve the vault over HTTPS with certificate validation enabled and product-level process trust; no per-service trust setting. For these non-host-verification localhost cases only, use DisableChallengeResourceVerification=true as documented at https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/SecretClientOptions.cs. Full challenge-host verification belongs to the vaults unit. No concurrent writers or faults unless specified. Each case must run through its named released client, not only raw HTTP. No recording establishes identical dependency versions and local conditions. Released-client execution and Azure validation remain open. Authoring checks: fields, scope strings, sources, client pins and validation flags were compared manually with both schemas, select-scope/13, discover-behavior/18 and references/2. The prose checker passed. Executable schema/workflow validation and independent reader review did not run because execution and separate-reader tools are unavailable.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-latest-property-update",
+        "kind": "state-transition",
+        "initial_state": "An empty synthetic vault and a principal with set/get/list permissions.",
+        "action": "Use Python SecretClient to set 2 versions with distinct values. Call get_secret without a version. Call update_secret_properties without a version to change tags. Get both versions and list versions.",
+        "expected_result": "SET, GET, PATCH and list return 200. GET and PATCH without a version use an empty version segment. Only the latest version's tags change. Both original values and the older version's properties remain unchanged; the version count remains 2.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_client.py",
+          "license": "MIT",
+          "version": "9030ffbf15e91548d736952546a2d881a77f2e36"
+        },
+        "comparison_rules": "Compare values and supplied tags exactly, and version identity sets without ordering. Capture generated versions rather than assuming an alphabet or length. Observe the trailing slash and exact api-version without retaining Authorization. Compare integer UTC date fields within controlled request intervals; ignore JSON property order.",
+        "api_version": "2026-04-01",
+        "conditions": "Use the isolated state, clock, issuer and HTTPS conditions of secret-version-lifecycle. These are shared Python conditions for cases that reference this case: use azure-keyvault-secrets 4.12.0 with azure-core 1.41.0 and azure-identity 1.27.1, with certificate validation enabled and product-level process trust. For these non-host-verification localhost cases only, use verify_challenge_resource=False, documented by this case's released-client source. No authorityCertificate or other per-service trust option. Run Python requests through the Python client itself. Acceptance and Azure validation remain open.",
+        "client": {
+          "name": "azure-keyvault-secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "enumerate-secret-pages",
+        "kind": "positive",
+        "initial_state": "A vault with 30 active names, 30 versions of one active name and 30 deleted names. A list-authorized principal.",
+        "action": "Use .NET GetPropertiesOfSecrets, GetPropertiesOfSecretVersions and GetDeletedSecrets. Walk AsPages() without a page-size hint, following every continuation until complete.",
+        "expected_result": "Each request returns 200 with a value array containing metadata, not secret values. Every seeded matching item appears exactly once across the enumeration. The client sends no maxresults. The service returns at most 25 items per page when maxresults is omitted. A continuation requires another request even if its preceding page is empty.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/SecretClient.cs",
+          "license": "MIT",
+          "version": "fb1d070c608ad8b8696470024a2bb100e3565142"
+        },
+        "comparison_rules": "Compare identity sets and cardinalities, not item order or exact page count. Assert absent maxresults, never a requested page size. Treat continuation strings and generated versions as opaque; follow returned links and require their origins stay local. An empty nonterminal page is permitted, not required. Ignore variable request IDs and compare timestamp types, not literals.",
+        "api_version": "2026-04-01, 7.5, 7.4",
+        "conditions": "Use secret-version-lifecycle conditions with separate fixtures per API version and no concurrent writers. The wrapper passes maxresults: default; pageSizeHint does not change it. The source and default-page bound are recorded in inputs/references/2#/sources and discover-behavior/18#/behavior/pagination.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-enumerate-secret-pages",
+        "kind": "positive",
+        "initial_state": "A vault with 5 active names, 5 versions of one active name and 5 deleted names; a principal with list permission.",
+        "action": "Enumerate list_properties_of_secrets, list_properties_of_secret_versions and list_deleted_secrets with max_page_size=2, following the client's continuation iterator.",
+        "expected_result": "The client sends maxresults=2. Each list request returns 200; each page contains at most 2 metadata items and no secret values. All matching identities appear exactly once after following continuations. Missing or empty nextLink ends enumeration.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/_operations/_operations.py",
+          "license": "MIT",
+          "version": "9030ffbf15e91548d736952546a2d881a77f2e36"
+        },
+        "comparison_rules": "Compare complete identity sets and cardinalities, not page count or order. Treat nextLink and versions as opaque and require local link origins. Permit short or empty pages with continuation; do not require the service to manufacture them. Compare supplied metadata structurally; ignore generated IDs except for identity consistency.",
+        "api_version": "2026-04-01",
+        "conditions": "Use python-latest-property-update conditions. No concurrent writers, injected faults or snapshot-consistency expectation. .NET page-size behavior is tested separately and is not inferred from Python.",
+        "client": {
+          "name": "azure-keyvault-secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "delete-recover-purge",
+        "kind": "state-transition",
+        "initial_state": "A 2-version secret; soft delete enabled, purge protection disabled, 90-day retention; a principal with get/list/delete/recover/purge permissions.",
+        "action": "Delete and wait through the SDK operation. Read and enumerate deleted secrets, and attempt active reads of both versions. Recover and wait, then read both versions. Delete again, wait, purge, and query the deleted name.",
+        "expected_result": "DELETE returns 200 with recoveryId, deletedDate and scheduledPurgeDate. All versions leave the active namespace and active reads return 404. Deleted GET returns 200 after visibility and enumeration includes the name. Recovery returns 200 and restores both original versions and values. Purge returns 204 with no body; the deleted name subsequently returns 404. SDK polling uses deleted/active resource GETs, not an ARM operation endpoint.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare statuses, original values and recovered version identities exactly. RecoveryId addresses the deleted local name. Require integer UTC deletion/purge times with scheduled purge later than deletion; do not assume boundary rounding. Permit pending 404 visibility responses without requiring a delay or fixed polling count. Do not require Azure-AsyncOperation or Location.",
+        "api_version": "2026-04-01, 7.5, 7.4",
+        "conditions": "Use secret-version-lifecycle conditions independently per version. Control retention and service time away from retention boundaries. A 60-second cancellation deadline is a local harness budget, not an Azure SLA. Timeout fails the case explicitly.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "backup-restore-versions",
+        "kind": "state-transition",
+        "initial_state": "A synthetic 2-version secret with distinct values and tags; backup/restore/delete/purge/get/list permissions; purge protection disabled.",
+        "action": "Back up the secret, delete it and wait, purge it, restore exactly the returned backup bytes, enumerate versions and read each version.",
+        "expected_result": "Backup returns 200 with a base64url value, exposed by the SDK as bytes. Restore posts those bytes as value and returns 200. All backed-up versions, values and supplied properties are restored.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Treat the nonempty backup as opaque bytes and replay them exactly. Require no internal blob structure, deterministic ciphertext or Azure-blob interoperability. Compare restored version identity sets, values and supplied properties, not ordering or variable request IDs.",
+        "api_version": "2026-04-01, 7.5, 7.4",
+        "conditions": "Use secret-version-lifecycle conditions independently per API version. Keep vault, subscription and geography unchanged. No restore conflict or retention-boundary expectation. Poll deletion with a bounded 60-second harness deadline.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "disabled-secret-transition",
+        "kind": "state-transition",
+        "initial_state": "An enabled secret and a principal with set/get permission.",
+        "action": "Read the secret. Disable its selected version with UpdateSecretProperties, attempt GET, re-enable the same version and read again.",
+        "expected_result": "Both updates return 200. The initial and final GET return 200 with the same version and value. Disabled GET returns 403 with error.code Forbidden; RequestFailedException exposes Status 403 and ErrorCode Forbidden.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/6828ad1b463f21f2da8509c00d0ec19a05eea9f9/net/sdk/keyvault/Azure.Security.KeyVault.Secrets/tests/SessionRecords/SecretClientLiveTests/UpdateEnabled.json",
+          "license": "MIT",
+          "version": "6828ad1b463f21f2da8509c00d0ec19a05eea9f9"
+        },
+        "comparison_rules": "Compare status, code, enabled flags, version identity and value exactly. Require an error message but not literal wording or innererror. Generated request IDs vary. Updating enabled must not create another version.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions with secret nbf/exp absent and token lifetime valid. The recording establishes the status/code, not an identical complete local run; recording-producer dependency versions were not established.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-outside-validity-window",
+        "kind": "positive",
+        "initial_state": "Service time T; 2 enabled secrets, one with nbf=T+3600 seconds and one with exp=T-3600 seconds. A get-authorized principal with a currently valid bearer.",
+        "action": "Read both secrets through SecretClient and inspect their properties.",
+        "expected_result": "Both requests return 200 with their stored values. Secret nbf and exp are returned as properties; neither alone denies GET.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/secrets/about-secrets",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-12",
+          "content": "The documented exceptions permit GET for not-yet-valid and expired secrets."
+        },
+        "comparison_rules": "Compare statuses and values exactly. Convert SDK date properties to integer UTC Unix seconds and compare to the supplied nbf/exp. Do not infer token validity from secret validity. Capture versions without prescribing their format.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions. Set T explicitly and keep it fixed during requests. Secret enabled is true; no faults or permission denials.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "permission-isolation",
+        "kind": "state-transition",
+        "initial_state": "Independent valid fixtures for each secret operation, an authenticated caller with no secret permissions, and a permitted observer. Separate direct-user, service-principal and direct-group-member grant fixtures.",
+        "action": "For each operation, call it without its permission, inspect state with the permitted observer, supply the matching grant as fixture configuration and repeat. Include a GET grant through direct group membership. Use existing active/deleted objects and a valid locally produced restore backup.",
+        "expected_result": "Authenticated calls without permission return 403 and perform no requested mutation. The matching grant permits the operation. SetSecret and UpdateSecret require set; GetSecret and GetDeletedSecret require get; all 3 list operations require list; delete, recover, purge, backup and restore require their corresponding permissions. A direct group member receives the granted GET access.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare 403 and the semantic state before/after each denial. Denied SET/PATCH creates no version or property change; denied delete/recover/purge/restore changes no active/deleted membership or value. Reads and backup create no secret mutation. Require the documented error envelope, not an undocumented denial code/message. Successful operations use their lifecycle case's status and body comparisons.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions. Caller IDs and direct groups resolve through the shared tenant store. Configure grants through fixture inputs, not invented ARM routes. Separate each operation so another operation's permission is not a prerequisite under test. Nested groups, overage, propagation and RBAC inheritance remain in advanced-authorization-evidence.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "https-bearer-challenge",
+        "kind": "positive",
+        "initial_state": "An empty vault, a fresh .NET client with an empty challenge cache, and a test issuer able to authenticate a synthetic service principal with set/get permission.",
+        "action": "Set a secret through SecretClient using the released credential flow, then get it. Observe sanitized request metadata at the vault and test issuer.",
+        "expected_result": "The initial unauthenticated request receives 401 with WWW-Authenticate Bearer authorization and resource parameters. The client derives the challenged tenant and resource/.default scope, obtains a token and resends its JSON body. Authenticated SET and GET return 200 with the supplied value.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs",
+          "license": "MIT",
+          "version": "fb1d070c608ad8b8696470024a2bb100e3565142"
+        },
+        "comparison_rules": "Parse the Bearer challenge semantically, without requiring parameter order, casing of header names or fixed ports. Its authority resolves locally and its resource is the documented Key Vault resource. Compare replayed synthetic body/value exactly. Observe requested scope without saving tokens, secret credentials, Authorization values or authenticated traffic. Do not fix total token-cache calls beyond the fresh challenge flow.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions with Azure.Identity 1.21.0 and Azure.Core 1.64.0. No patched or wrapped credential. The test issuer, not an Entra crate or a shared signing key, supplies tokens, discovery and JWKS. Resource-server discovery follows configured authority wiring; it is not a SecretClient JWKS request.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "v1-v2-token-validation",
+        "kind": "negative",
+        "initial_state": "A secret, a set/get-authorized caller in its tenant, and a test issuer that can mint v1 and v2 tokens with independently varied validation claims.",
+        "action": "Use SecretClient to read with valid v1 and v2 tokens obtained from separate test-issuer configurations. Then use the same released client to attempt SET with a wrong signature, wrong issuer, wrong tenant, wrong audience or expired token, one defect at a time. Observe the initial no-bearer challenge and use a valid observer client to read the value and enumerate versions after each rejected attempt.",
+        "expected_result": "Valid v1 and v2 requests return 200 with the stored value. The initial missing bearer and each rejected bearer receive 401 with a Bearer WWW-Authenticate challenge. Rejections return the documented JSON error envelope and do not create a version or change the value. Signature, issuer, tenant, audience and lifetime are checked. v1 uses ver=1.0, appid and the sts.windows.net tenant issuer; v2 uses ver=2.0, azp and the login.microsoftonline.com tenant v2 issuer.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-12",
+          "content": "The claims reference distinguishes v1 and v2 issuer, client identity and audience claims. Resource servers validate token signature, issuer, audience and lifetime."
+        },
+        "comparison_rules": "Compare success values, 401 status and semantic Bearer challenge parameters. Require error.code and error.message strings but do not lock rejection-specific code, wording or innererror. Compare version sets and values before/after rejected SET exactly. Keep bearer bytes only in process memory; retain no token or key material. Vary only the intended defect. Generated request IDs and JWT bytes are not literals.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions and Azure.Security.KeyVault.Secrets 4.12.0 for every attempted operation. Configure the test token endpoint, rather than a replacement credential, to issue each token variant. v1 iss is https://sts.windows.net/{synthetic-tenant}/; v2 iss is https://login.microsoftonline.com/{synthetic-tenant}/v2.0. These are claim strings, not outbound destinations. Use aud=https://vault.azure.net here. Fetch verification keys over local HTTP from configured-authority OIDC discovery and its jwks_uri; no Rust signing-key API, second issuer or validation bypass. Client caches are fresh per variant; arrange server-side expiry without having the credential discard the token first.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "key-vault-audience-alias",
+        "kind": "positive",
+        "initial_state": "A secret and a get-authorized caller; a generated local test issuer with valid tenant, issuer, signature and lifetime settings.",
+        "action": "For each of v1 and v2, read the secret using aud=https://vault.azure.net, then aud=cfa8b339-82a2-471a-a3c9-0fc0be7a4093. Repeat with an unrelated synthetic API audience.",
+        "expected_result": "Both Key Vault audiences permit GET and return 200 with the stored value for both token versions. The unrelated audience receives 401 with the Bearer challenge and changes no secret state.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-12",
+          "content": "aud identifies an Application ID URI or GUID. The references input identifies the Key Vault application GUID and settles acceptance of both Key Vault audience forms."
+        },
+        "comparison_rules": "Compare status and value exactly. Parse challenge parameters semantically; do not require an undocumented rejection-specific error code or message. Compare the unchanged version/value after rejection. Treat signatures, generated keys, request IDs and ports as variable.",
+        "api_version": "2026-04-01",
+        "conditions": "Use the client and issuer setup of v1-v2-token-validation, varying only aud. The GUID is Microsoft's public Key Vault application ID, not a tenant or credential. inputs/references/2#/sources records the audience ruling and its Microsoft sources. Discovery 18 already recorded the claims-reference URL; the newer reference input settles its earlier alias gap. Do not infer an Azure resource-server discovery implementation from alias acceptance.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "missing-secret-error-and-request-id",
+        "kind": "negative",
+        "initial_state": "An empty vault and a set/get-authorized principal.",
+        "action": "Get an absent name, set that name, then get it again. Inspect sanitized response metadata and the SDK exception.",
+        "expected_result": "The absent GET returns 404 with error.code SecretNotFound and an error.message. RequestFailedException exposes Status 404 and ErrorCode SecretNotFound. SET and the subsequent GET return 200. The successful GET includes x-ms-request-id.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/6828ad1b463f21f2da8509c00d0ec19a05eea9f9/net/sdk/keyvault/Azure.Security.KeyVault.Secrets/tests/SessionRecords/SecretClientLiveTests/GetSecret.json",
+          "license": "MIT",
+          "version": "6828ad1b463f21f2da8509c00d0ec19a05eea9f9"
+        },
+        "comparison_rules": "Compare status, error code and supplied value exactly. Require a nonempty error message and successful-GET request ID, not their literals. Do not assert request-ID format, uniqueness, echo behavior or presence on other responses. Compare header names case-insensitively and JSON structurally.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions. No faults or disabled secret. Recording facts support the expectation, but identical recording-producer dependencies and local conditions were not established.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "malformed-backup-error",
+        "kind": "negative",
+        "initial_state": "An empty vault and a restore/list-authorized principal.",
+        "action": "Pass a nonempty synthetic byte array that is not a backup to RestoreSecretBackup. Enumerate secrets afterward.",
+        "expected_result": "Restore returns 400 with error.code equal to Malformed backup blob and an error.message. The SDK raises RequestFailedException with Status 400 and that ErrorCode. No secret is created.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/6828ad1b463f21f2da8509c00d0ec19a05eea9f9/net/sdk/keyvault/Azure.Security.KeyVault.Secrets/tests/SessionRecords/SecretClientLiveTests/RestoreMalformedBackup.json",
+          "license": "MIT",
+          "version": "6828ad1b463f21f2da8509c00d0ec19a05eea9f9"
+        },
+        "comparison_rules": "Compare status and the space-containing error code exactly; do not normalize it to a new code. Require a message, not literal prose or innererror. The SDK serializes bytes as base64url; do not invent backup internals. Compare the post-error secret set to the initial empty set.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions. Send SDK-valid bytes so rejection comes from the service, not local argument validation. No retained backup contains real data.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "retry-read-without-mutation",
+        "kind": "positive",
+        "initial_state": "A secret with captured version/value/properties, a get-authorized principal and a warmed client. No active faults.",
+        "action": "For separate 429 and 503 subcases, set a GET-only fault for the vault host through azure-double fault set, with Retry-After: 1 and a synthetic contract-shaped error body. Start GetSecret with a bounded retry budget. After observing the first fault response, clear only this test's fault using the product's existing control, allowing a retry to reach the provider. Read again and enumerate versions.",
+        "expected_result": "The released client retries the eligible GET with Retry-After supplied and ultimately receives 200 with the original version, value and properties. Retried reads do not create versions or alter secret state. This is a client-policy check with injected input, not a claim that Azure emits the exact sequence or fault body.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/254a1b693af968afee40958e77d0762b44a1b13c/sdk/core/Azure.Core/src/Pipeline/RetryPolicy.cs",
+          "license": "MIT",
+          "version": "254a1b693af968afee40958e77d0762b44a1b13c"
+        },
+        "comparison_rules": "Observe at least one faulted GET and a subsequent successful GET. Compare final state and successful body exactly; do not assert exact retries, jitter or wall-clock delay. Record that the fault supplied Retry-After, not a measured delay guarantee. Precise delay and header-precedence expectations remain a reference-evidence gap. The injected status/header/body are test inputs, not a service error-format expectation.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions with Azure.Core 1.64.0. Use only the target base's fault facility, with host/method/status/header/body selection; add no provider fault code. Isolate faults to this instance and clear them on completion. Set MaxRetries=3 and a 60-second harness cancellation budget. Retry sleeps use client time, not the frozen service clock.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-retry-read-without-mutation",
+        "kind": "positive",
+        "initial_state": "A secret with captured version/value/properties, a get-authorized principal and a warmed Python client.",
+        "action": "Repeat the independent 429 and 503 fault-and-clear flows of retry-read-without-mutation using Python get_secret. Read and enumerate versions after the retry completes.",
+        "expected_result": "The Python client retries eligible GET failures with Retry-After supplied, within its configured budget, and ultimately returns the unchanged secret with HTTP 200. The secret's version set, value and properties are unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/d32e9734264a0d7dd8daceba6effc3514a8fffbd/sdk/core/azure-core/azure/core/pipeline/policies/_retry.py",
+          "license": "MIT",
+          "version": "d32e9734264a0d7dd8daceba6effc3514a8fffbd"
+        },
+        "comparison_rules": "Observe a faulted request followed by a successful retry and compare state structurally. Do not require .NET retry counts, Python's default total budget, exact elapsed timing or a particular jitter sample. Injected Retry-After: 1 and the synthetic error envelope are test inputs.",
+        "api_version": "2026-04-01",
+        "conditions": "Use python-latest-property-update conditions and azure-core 1.41.0. Set retry_total=3 and retry_status=3 with a 60-second harness deadline. Use only the existing fault control and clear this test's fault. No precise timing claim or Azure fault-sequence claim.",
+        "client": {
+          "name": "azure-keyvault-secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dotnet-refuses-http-authentication",
+        "kind": "negative",
+        "initial_state": "A fresh .NET client and a local HTTP vault endpoint; a valid synthetic credential configuration.",
+        "action": "Attempt GetSecret using an http vault URI with the released challenge policy unchanged.",
+        "expected_result": "The client refuses bearer authentication over HTTP and surfaces a client-side failure. No authenticated HTTP request reaches the listener.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs",
+          "license": "MIT",
+          "version": "fb1d070c608ad8b8696470024a2bb100e3565142"
+        },
+        "comparison_rules": "Assert the client failure and absence of an authenticated HTTP request, without prescribing exception wording, an HTTP status or an error response body. There is no service response expectation. Do not record bearer bytes.",
+        "api_version": "2026-04-01",
+        "conditions": "Use an isolated local listener and fresh caches. Do not bypass HTTPS enforcement, substitute a transport or enable an insecure-client option. Other identity/state settings follow secret-version-lifecycle. This negative case intentionally uses HTTP; all success cases retain HTTPS and certificate checks.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-https-and-http-authentication",
+        "kind": "negative",
+        "initial_state": "An empty synthetic vault, a fresh Python client and a test issuer for a set/get-authorized principal.",
+        "action": "First set and get a secret over trusted HTTPS using the released credential and challenge policy. Then create a fresh client with an http vault URI and attempt get_secret.",
+        "expected_result": "HTTPS challenge authentication succeeds: the initial request receives 401 with a Bearer challenge, authenticated SET and GET return 200, and the original JSON value survives the authenticated resend. The HTTP client refuses bearer authentication and surfaces a client-side failure without sending an authenticated HTTP request.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/challenge_auth_policy.py",
+          "license": "MIT",
+          "version": "9030ffbf15e91548d736952546a2d881a77f2e36"
+        },
+        "comparison_rules": "Compare HTTPS status/value and semantic challenge parameters. Require the HTTP client failure and no authenticated HTTP traffic; prescribe no HTTP error body, status or exception wording for a client-side failure. Ports and request IDs vary. Retain no tokens or credential material.",
+        "api_version": "2026-04-01",
+        "conditions": "Use python-latest-property-update conditions, with fresh challenge caches for both subcases. Use the released ClientSecretCredential and a test issuer, not a wrapped credential or patched SDK. Keep HTTPS certificate checks enabled; use the documented non-host-verification option only in the HTTPS localhost subcase.",
+        "client": {
+          "name": "azure-keyvault-secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "purge-protection-preserves-recovery",
+        "kind": "negative",
+        "initial_state": "A deleted synthetic secret; soft delete and purge protection enabled, 90-day retention; deletion age 1 day; purge/recover/get permissions.",
+        "action": "Attempt early purge, read the deleted representation, recover the secret and read its original version.",
+        "expected_result": "Early purge fails and does not remove the deleted secret. The deleted object remains retrievable, recovery succeeds and the original value is readable. This case does not lock an exact purge-failure status or error code.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-12",
+          "content": "Purge protection prevents permanent deletion before the retention period elapses."
+        },
+        "comparison_rules": "Require a non-success purge response, then compare recovered version identity and value exactly. Do not invent the purge error code, message or retention-boundary rounding. Compare integer deletion/purge timestamps relationally against controlled time.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions with explicit retention, deletion time and service time. Keep token lifetime valid independently. No automatic-retention-boundary expectation and no ARM configuration route. Recovery uses a 60-second harness deadline.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "advanced-authorization-evidence",
+        "kind": "state-transition",
+        "initial_state": "Independent synthetic nested-group, group-overage and inherited-RBAC fixtures, without a direct secret permission grant.",
+        "action": "For each fixture, attempt GetSecret before and after the relevant grant or membership change, using the same released client.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "advanced-authorization"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "No pass/fail behavior is assigned for nested membership, overage, RBAC inheritance or propagation timing until evidence settles each condition. Keep these questions separate from the direct-group permission-isolation case. Do not invent role IDs or data-action wildcard rules.",
+        "api_version": "2026-04-01",
+        "conditions": "Synthetic shared-directory inputs only. No Graph or ARM endpoint is implemented here and no Azure check is authorized. Use the .NET setup of secret-version-lifecycle if this investigation becomes executable.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "api-version-rejection-details",
+        "kind": "negative",
+        "initial_state": "An enabled secret and a get-authorized principal with a valid token.",
+        "action": "Investigate otherwise identical GET requests with omitted api-version and with an unsupported version. Identify a documented released-client request option before making this an acceptance requirement.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "api-version-errors"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Do not assign a status, error code, wording, default version or supported-version list. Distinguish omission from a syntactically valid but unsupported version. Do not patch the SDK or count a raw-HTTP-only probe as released-client acceptance.",
+        "api_version": "omitted or unsupported",
+        "conditions": "The pinned .NET client is the prospective acceptance client, not evidence that its public methods can omit api-version. Supported versions are exercised in the locked lifecycle cases. No reference run is authorized.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "authority-key-selection-and-audience-alias",
+        "kind": "positive",
+        "initial_state": "A local issuer serves versioned metadata and JWKS; a synthetic caller has get permission.",
+        "action": "Investigate whether published Key Vault evidence specifies v2-only metadata and JWKS selection when validating both v1 and v2 tokens. Exercise GetSecret through the pinned client only after an expectation is settled.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "keyvault-authority-key-selection"
+        },
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-12",
+          "content": "General resource-server guidance discusses token validation and version-matched metadata; discovery did not establish Key Vault's internal metadata-selection implementation."
+        },
+        "comparison_rules": "Do not assert that Azure itself uses v2-only discovery for a v1 token. Do not infer a SecretClient JWKS call; this is a resource-server dependency. GUID audience acceptance is settled separately in key-vault-audience-alias and is not an open expectation here.",
+        "api_version": "2026-04-01",
+        "conditions": "The operator requires the emulator's configured-authority v2 discovery and jwks_uri wiring; locked authentication cases use that local wiring without representing it as an observed Azure implementation. No shared signing key, second issuer or per-service trust option. No real authority request is authorized.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    }
+  ]
+}

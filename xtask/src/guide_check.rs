@@ -1,39 +1,48 @@
 //! Runs the commands of a guide, such as the [getting-started guide](../../docs/getting-started.md),
 //! the way a reader runs them, and checks that each command prints what the guide shows.
 //!
-//! A fenced block whose info string has the word `runnable` after its language holds commands.
-//! Each line that starts with `$ ` is a command, and a command line that ends with `\` continues
-//! on the next line. The lines up to the next command are the output that the guide shows. A
-//! `...` line among them stands for any number of lines, and `[..]` within a line stands for any
-//! text, such as a time that differs on every run. One more word chooses where the commands
-//! run:
+//! A fenced block whose info string has the word `runnable` after its language holds one
+//! command, without a `$ ` prompt, so a reader can copy the block as it is. A line that ends with
+//! `\` continues the command on the next line. A `console output` block right after it holds the
+//! output that the guide shows. A `...` line in it stands for any number of lines, and `[..]`
+//! within a line stands for any text, such as a time that differs on every run. A command without
+//! an output block must print nothing. One more word chooses where the command runs:
 //!
 //! - No word: on the *machine*, a container of the pinned Azure Linux 4 core image with no
-//!   network, as the `dev` account in one Bash login shell. Variables and the working directory
-//!   carry over from one command to the next, as in a terminal.
+//!   network, as the `dev` account in one Bash login shell that starts in `/home/dev/double`, the
+//!   folder where a reader keeps the repository. Variables and the working directory carry over
+//!   from one command to the next, as in a terminal.
 //! - `build`: on this computer, in the workspace root, in one Bash shell, without
 //!   `CARGO_TARGET_DIR`, so Cargo writes to `target` as it does for a reader.
 //! - `azure-cli`: in a container of the pinned Azure CLI image that shares the machine's loopback
 //!   network, so `127.0.0.1` reaches the same listeners.
 //! - `background`: on the machine, for one command that keeps running, such as
-//!   `azure-double start`. The check waits until the command has printed the output that the
-//!   guide shows, then runs the next blocks, as a reader does in a second terminal. Before the
-//!   next `background` block, and after the last block, it sends SIGINT, as Ctrl+C does, and
-//!   expects exit status 0.
+//!   `azure-double start`. Its output block is required. The check waits until the command has
+//!   printed that output, then runs the next blocks, as a reader does in a second terminal.
+//!   Before the next `background` block, and after the last block, it sends SIGINT, as Ctrl+C
+//!   does, and expects exit status 0.
 //!
 //! `copy=<directory>` on a `build` block copies each file in that directory, relative to the
-//! workspace root, into the machine's home directory after the block's commands run. A block with
-//! `file=<name>` in its info string, and no `runnable`, is written to that file in the machine's
-//! home directory.
+//! workspace root, to the same directory under the machine's `/home/dev/double` after the
+//! command runs. A block with `file=<name>`, and no other word, is written to that file in the
+//! machine's `/home/dev/double`.
 //!
-//! The check doesn't act on a block with only a language. Any other word in a block's info string
-//! must be one of the words above, and a block with words after its language must have `runnable`
-//! or `file=`, so a misspelled word stops the check instead of skipping a block.
+//! A block with the word `windows`, such as `powershell windows`, holds a command for Windows.
+//! The check doesn't run it, and reports that it skipped it. It may have an output block.
 //!
-//! A command must exit with status 0, unless the next command is `echo "exit $?"`, whose output
-//! shows the status. The check stops at the first command that fails, since later steps build on
-//! earlier ones. A command that runs past its time limit fails, and its shell stops together with
-//! every process the shell started, so a build left behind doesn't keep running.
+//! The check doesn't act on a block with only a language, and such a block has no output block.
+//! Any other word in a block's info string must be one of the words above, and a block with words
+//! after its language must have `runnable`, `file=`, or `windows`, so a misspelled word stops the
+//! check instead of skipping a block.
+//!
+//! A block may be indented, as in a numbered step. The check then reads each line of the block
+//! without the fence's indentation, as Markdown does. A guide without a `runnable` block fails,
+//! so a guide whose blocks the check can't read can't pass without running anything.
+//!
+//! Every command must exit with status 0. The check stops at the first command that fails, since
+//! later steps build on earlier ones. A command that runs past its time limit fails, and its shell
+//! stops together with every process the shell started, so a build left behind doesn't keep
+//! running.
 
 mod blocks;
 mod shell;
@@ -47,7 +56,7 @@ use std::time::Duration;
 
 use crate::run::Run;
 use crate::workspace_root;
-use blocks::{Command, Place, Step, matches, parse, status_shown};
+use blocks::{Command, Place, Step, matches, parse};
 use shell::{Container, Shell};
 
 const USAGE: &str = "Usage: cargo xtask guide-check [<guide>]";
@@ -58,6 +67,8 @@ const MACHINE_IMAGE: &str = "mcr.microsoft.com/azurelinux/core:4-2026120601@sha2
 /// Azure CLI 2.94.1, the release that the CLI guide cites for `az cloud register`.
 const AZURE_CLI_IMAGE: &str = "mcr.microsoft.com/azure-cli:2.94.1@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a";
 const HOME: &str = "/home/dev";
+/// The folder where a reader keeps the repository, and where the machine's commands run.
+const REPOSITORY: &str = "/home/dev/double";
 /// A build compiles the release, so it may take minutes.
 const BUILD_LIMIT: Duration = Duration::from_mins(30);
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
@@ -92,7 +103,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     if steps.iter().any(|step| {
         matches!(
             step,
-            Step::Commands {
+            Step::Run {
                 place: Place::AzureCli,
                 ..
             }
@@ -167,9 +178,9 @@ fn walk(
                 )?;
                 background = Some(command);
             }
-            Step::Commands {
+            Step::Run {
                 place,
-                commands,
+                command,
                 copy,
             } => {
                 let (shell, limit) = match place {
@@ -196,15 +207,15 @@ fn walk(
                         )
                     }
                 };
-                for (index, command) in commands.iter().enumerate() {
-                    check(shell, commands, index, limit)
-                        .map_err(|error| failed(guide, command, &error))?;
-                    writeln!(out, "ok {guide}:{} $ {}", command.line, command.title())?;
-                }
+                check(shell, command, limit).map_err(|error| failed(guide, command, &error))?;
+                writeln!(out, "ok {guide}:{} $ {}", command.line, command.title())?;
                 if let Some(directory) = copy {
                     let names = machine.copy(directory)?;
                     writeln!(out, "ok copy {directory}: {}", names.join(" "))?;
                 }
+            }
+            Step::Windows { line } => {
+                writeln!(out, "skip {guide}:{line} windows")?;
             }
         }
         out.flush()?;
@@ -216,18 +227,12 @@ fn walk(
     Ok(())
 }
 
-/// Runs `commands[index]` and compares its status and output with the guide.
-fn check(
-    shell: &mut Shell,
-    commands: &[Command],
-    index: usize,
-    limit: Duration,
-) -> Result<(), String> {
-    let command = &commands[index];
+/// Runs `command` and checks that it exits with status 0 and prints what the guide shows.
+fn check(shell: &mut Shell, command: &Command, limit: Duration) -> Result<(), String> {
     let (printed, status) = shell.run(&command.text, limit)?;
-    if status != 0 && !status_shown(commands, index) {
+    if status != 0 {
         return Err(format!(
-            "it exited with status {status}, and the guide doesn't show that status; it printed\n{}",
+            "it exited with status {status}; it printed\n{}",
             indent(&printed)
         ));
     }

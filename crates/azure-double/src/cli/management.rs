@@ -245,7 +245,7 @@ fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Par
         if !known {
             return refuse("Unexpected argument", arg, help);
         }
-        let repeats = field.is_some_and(|field| field.kind == Kind::Pairs);
+        let repeats = field.is_some_and(|field| field.kind.repeats());
         if seen.contains(&arg) && !repeats {
             return refuse("Repeated option", arg, help);
         }

@@ -12,7 +12,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double_provider::{Host, Provider, usage_error};
-use azure_double_tls::{HostCertificate, HostResolver, InstallationRoot, server_config};
+use azure_double_tls::{
+    HostCertificate, HostResolver, InstallationRoot, load_trust_roots, server_config,
+};
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::management::Catalog;
@@ -90,9 +92,6 @@ const SERVICES: [Service; 5] = [
     },
 ];
 
-/// The loopback-only name reserved for instance discovery on the authority listener.
-const AUTHORITY_DISCOVERY_HOST: &str = "login.localhost";
-
 const HELP_COMMAND: &str = "azure-double start --help";
 
 /// An option `start` takes, each followed by a value.
@@ -102,6 +101,7 @@ enum StartOption {
     /// A listener's origin option, by its index in [`SERVICES`], and the option's name.
     Origin(usize, &'static str),
     HostCertificate,
+    TrustRoot,
     ManagedIdentityOrigin,
     ManagedIdentityHeader,
     Output,
@@ -126,6 +126,9 @@ impl StartOption {
         if arg == "--host-certificate" {
             return Some(Self::HostCertificate);
         }
+        if arg == "--trust-root" {
+            return Some(Self::TrustRoot);
+        }
         if arg == "--request-log" {
             return Some(Self::RequestLog);
         }
@@ -148,6 +151,8 @@ struct Arguments {
     /// Each listener's origin and the option that gave it.
     origins: [Option<(&'static str, HttpsOrigin)>; SERVICES.len()],
     host_certificates: Vec<HostCertificateFiles>,
+    /// The files `--trust-root` names, in order.
+    trust_roots: Vec<PathBuf>,
     managed_identity: Option<HttpOrigin>,
     identity_header: Option<String>,
     json: bool,
@@ -403,6 +408,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         ports: [None; SERVICES.len()],
         origins: Default::default(),
         host_certificates: Vec::new(),
+        trust_roots: Vec::new(),
         managed_identity: None,
         identity_header: None,
         json: false,
@@ -443,6 +449,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 }
                 None => "Invalid host certificate",
             },
+            StartOption::TrustRoot if value.is_empty() => "Invalid trust root",
+            StartOption::TrustRoot => {
+                arguments.trust_roots.push(PathBuf::from(value));
+                continue;
+            }
             StartOption::ManagedIdentityOrigin => match text.and_then(HttpOrigin::parse) {
                 Some(origin) => {
                     arguments.managed_identity = Some(origin);
@@ -525,7 +536,7 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 /// address, and some, such as those on Debian, try `::1` first.
 fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
-        Some(host_resolver(&plan.host_certificates)?)
+        Some(host_resolver(&plan.host_certificates, &plan.trust_roots)?)
     } else {
         None
     };
@@ -534,7 +545,7 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
         .map(|listener| {
             let first = listener.services[0];
             let transport = match (&plan.origins[first], &resolver) {
-                (Some(_), Some(resolver)) => {
+                (Some(_), Some((resolver, roots, certificates))) => {
                     let hosts = https_hosts(plan, &listener.services);
                     let names = hosts.iter().map(|(_, name)| name.clone());
                     let config = server_config(Arc::new(resolver.for_names(names)))
@@ -542,6 +553,8 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                     Transport::Https {
                         hosts,
                         tls: server::tls_acceptor(config),
+                        roots: roots.clone(),
+                        certificates: certificates.clone(),
                     }
                 }
                 _ => Transport::Http(SERVICES[first].host),
@@ -572,19 +585,15 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
         .collect()
 }
 
-/// The hosts an HTTPS listener serves, each with the name of its origin. The sign-in authority
-/// also has [`AUTHORITY_DISCOVERY_HOST`], whatever its origin.
+/// The HTTPS services on the listener and their configured origin names.
 fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
-    let mut hosts = Vec::with_capacity(services.len() + 1);
+    let mut hosts = Vec::with_capacity(services.len());
     for &index in services {
         let Some(origin) = &plan.origins[index] else {
             continue;
         };
         let host = SERVICES[index].host;
         hosts.push((host, origin.host.clone()));
-        if host == Host::Authority && origin.host != AUTHORITY_DISCOVERY_HOST {
-            hosts.push((host, AUTHORITY_DISCOVERY_HOST.to_owned()));
-        }
     }
     hosts
 }
@@ -595,21 +604,29 @@ fn is_local_name(name: &str) -> bool {
     name == "localhost" || name.ends_with(".localhost")
 }
 
+/// A resolver, the DER of each root to trust, and each operator's name and certificate DER.
+type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
+
 /// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
-/// root, and each operator's certificate. The first HTTPS listener creates the installation root.
-/// An `Err` holds the message that explains why HTTPS can't start.
-fn host_resolver(host_certificates: &[HostCertificateFiles]) -> Result<HostResolver, String> {
+/// root, and each operator's certificate, with the roots every provider trusts and each operator's
+/// name and certificate DER, which a provider trusts for the names it lists. The roots are the
+/// installation root and each certificate in a file `--trust-root` names. A certificate that
+/// follows the first in an operator's file is only part of the chain the listener presents. The
+/// first HTTPS listener creates the installation root. An `Err` holds the message that explains
+/// why HTTPS can't start.
+fn host_resolver(
+    host_certificates: &[HostCertificateFiles],
+    trust_roots: &[PathBuf],
+) -> Result<Resolver, String> {
     let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
-    load_resolver(&state, host_certificates).map_err(https_problem)
+    load_resolver(&state, host_certificates, trust_roots).map_err(https_problem)
 }
 
 fn load_resolver(
     state: &Path,
     host_certificates: &[HostCertificateFiles],
-) -> Result<HostResolver, Box<dyn Error>> {
-    let now = now();
-    let root = InstallationRoot::load_or_create(state, now)?;
-    let leaf = root.issue_authority_leaf(now)?;
+    trust_roots: &[PathBuf],
+) -> Result<Resolver, Box<dyn Error>> {
     let hosts = host_certificates
         .iter()
         .map(|files| {
@@ -617,7 +634,23 @@ fn load_resolver(
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(HostResolver::new(leaf, hosts)?)
+    HostResolver::check_distinct(&hosts)?;
+    let now = now();
+    let root = InstallationRoot::load_or_create(state, now)?;
+    let leaf = root.issue_authority_leaf(now)?;
+    let certificates = hosts
+        .iter()
+        .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
+        .collect();
+    let mut roots = vec![root.certificate_der().to_vec()];
+    for path in trust_roots {
+        for added in load_trust_roots(path)? {
+            if !roots.iter().any(|known| known.as_slice() == added.as_ref()) {
+                roots.push(added.to_vec());
+            }
+        }
+    }
+    Ok((HostResolver::new(leaf, hosts)?, roots, certificates))
 }
 
 /// The message that explains why HTTPS can't start.

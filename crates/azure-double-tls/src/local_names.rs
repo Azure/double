@@ -43,7 +43,8 @@ pub(crate) fn covers_dns_name(name: &str) -> bool {
 /// Whether a concrete DNS name belongs to `localhost` without a DNS lookup.
 #[must_use]
 pub fn is_local_dns_name(name: &str) -> bool {
-    !name.ends_with('.')
+    !name.contains('*')
+        && !name.ends_with('.')
         && matches!(ServerName::try_from(name), Ok(ServerName::DnsName(_)))
         && covers_dns_name(name)
 }

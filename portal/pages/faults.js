@@ -1,0 +1,143 @@
+// The Faults page: rules that make a service answer the next matching requests with an error, such
+// as Microsoft Graph's 429 Too Many Requests. Every action runs a declared fault operation,
+// and the form shows the command that makes the same change. A refused request changes a rule's
+// version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
+// so saving keeps what the form doesn't change.
+
+import { bare, busy, call, commandLine, count, empty, field, h, start, table } from "./api.js";
+
+const SET = "azure-double fault set";
+const LIST = "azure-double fault list";
+const SHOW = "azure-double fault show";
+const DELETE = "azure-double fault delete";
+
+const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+// The listeners a rule can answer, by the names azure-double start gives their endpoints. The server
+// lists them nowhere a page can read, so a listener added to Host::ALL in
+// crates/azure-double-provider/src/lib.rs is added here too. The test service_offers_every_listener
+// fails until it is.
+const HOSTS = [
+  ["graph", "Microsoft Graph"], ["resourceManager", "Azure Resource Manager"], ["authority", "Microsoft Entra sign-in"],
+  ["keyVault", "Azure Key Vault"], ["managedIdentity", "Managed identity"], ["portal", "Azure Double portal"],
+];
+// How the form shows each input the set operation declares. An input not named here gets a text
+// box, or a JSON box for an object, labelled with its name, so a new input still appears.
+const FIELDS = {
+  name: ["Name", () => text(), "Letters, digits, and hyphens, such as graph-users."],
+  host: ["Service", () => h("select", {}, HOSTS.map(([value, label]) => h("option", { value }, label))),
+    "The service whose requests the rule answers."],
+  method: ["Method", () => h("select", {}, h("option", { value: "" }, "Any"), METHODS.map((method) => h("option", {}, method))),
+    "Answer only requests with this method."],
+  path: ["Path", () => text(), "Starts with /. A * matches one path segment, such as /v1.0/users/*. The query is ignored."],
+  principal: ["Caller object ID", () => text(), "Optional. Only requests whose access token has this object ID (oid) match."],
+  status: ["Answer status", () => text("numeric"), "Optional. 400 to 599. Without it, 429 Too Many Requests."],
+  body: ["Answer body (JSON)", () => json(), "Optional for Microsoft Graph's 429, which has a documented body. Required otherwise."],
+  header: ["Answer headers (JSON)", () => json(),
+    "Optional. Header names with text values, such as {\"x-ms-ratelimit-remaining-subscription-reads\": \"0\"}."],
+  count: ["Requests to refuse", () => text("numeric"), "How many matching requests the rule answers before requests go through again."],
+  retryAfter: ["Retry after (seconds)", () => text("numeric"), "Optional. The Retry-After value each answer carries."],
+};
+
+function text(mode) {
+  return h("input", { type: "text", autocomplete: "off", spellcheck: "false", inputMode: mode });
+}
+
+function json() {
+  return h("textarea", { rows: 3, spellcheck: "false" });
+}
+
+// The text an input shows for a rule's value: JSON for an object.
+const shown = (value) => (value !== null && typeof value === "object" ? JSON.stringify(value, null, 2) : String(value ?? ""));
+
+function ruleForm(operation, reload) {
+  const files = {};
+  const line = h("code", { className: "command", "data-command-line": true });
+  const result = h("div", { role: "status", className: "result notice", "aria-live": "polite" });
+  const form = h("form", { noValidate: true, className: "panel", "data-command": SET, "aria-labelledby": "rule-heading" },
+    h("h2", { id: "rule-heading" }, "Set a rule"));
+  for (const input of operation.input) {
+    const [label, make, hint] = FIELDS[input.name] ?? [input.name, () => (input.kind === "object" ? json() : text()), input.summary];
+    const control = make();
+    control.name = input.name;
+    if (input.required) control.setAttribute("aria-required", "true");
+    form.append(field(label, control, hint));
+  }
+  const version = text();
+  version.name = "if-match";
+  form.append(field("Version (if-match)", version, "Edit fills this in. Leave it empty to create a new rule."));
+  const values = () => Object.fromEntries(operation.input.map((input) => [input.name, form.elements[input.name].value]));
+  const changed = () => { line.textContent = commandLine(operation, values(), version.value, files); };
+  form.addEventListener("input", changed);
+  form.addEventListener("change", changed);
+  form.append(h("p", { className: "label" }, "Command"), line,
+    h("div", { className: "actions" }, h("button", { type: "submit", className: "primary" }, "Save rule")), result);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = values().name;
+    void busy(result, async () => {
+      await call(operation, values(), version.value);
+      form.reset();
+      changed();
+      await reload();
+      return `Saved ${name}.`;
+    });
+  });
+  changed();
+  // Fills the form with a rule as it is now, at its current version. A value a list doesn't offer
+  // is added to it, so nothing the rule has is lost.
+  const fill = (rule) => {
+    for (const input of operation.input) {
+      const control = form.elements[input.name];
+      const value = shown(rule[input.name]);
+      if (control instanceof HTMLSelectElement && value && ![...control.options].some((option) => option.value === value)) {
+        control.append(h("option", { value }, value));
+      }
+      control.value = value;
+    }
+    version.value = bare(rule.etag);
+    changed();
+    form.elements[operation.input[0].name].focus();
+  };
+  return { form, fill, result };
+}
+
+void start([SET, LIST, SHOW, DELETE], "No fault service installed", "This instance doesn't declare the fault operations.", async (find, status) => {
+  const rules = h("div", {});
+  const notice = h("div", { role: "status", className: "notice", "aria-live": "polite" });
+  const refresh = h("button", { type: "button" }, "Refresh");
+  let editor;
+  const reload = async () => {
+    const listed = await call(find(LIST), {});
+    rules.replaceChildren(listed.length === 0
+      ? empty("No fault rules", "Set a rule above to make a service answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests.")
+      : table("Fault rules", ["Name", "Service", "Method", "Path", "Caller", "Answer", "Requests left", "Retry after", "Actions"],
+        listed.map((rule) => [rule.name, rule.host, rule.method ?? "Any", h("code", {}, rule.path), rule.principal ?? "Any",
+          String(rule.status ?? 429), `${rule.remaining} of ${rule.count}`,
+          rule.retryAfter === undefined ? "None" : `${rule.retryAfter} s`, actions(rule.name)])));
+    return listed;
+  };
+  const current = (name) => call(find(SHOW), { name });
+  function actions(name) {
+    const edit = h("button", { type: "button", "aria-label": `Edit ${name}` }, "Edit");
+    const remove = h("button", { type: "button", "aria-label": `Delete ${name}` }, "Delete");
+    edit.addEventListener("click", () => void busy(editor.result, async () => {
+      editor.fill(await current(name));
+      return `Editing ${name}. Change it, then save.`;
+    }));
+    remove.addEventListener("click", () => void busy(notice, async () => {
+      const rule = await current(name);
+      await call(find(DELETE), { name }, rule.etag);
+      await reload();
+      refresh.focus();
+      return `Deleted ${name}.`;
+    }));
+    return h("td", {}, h("div", { className: "actions" }, edit, remove));
+  }
+  editor = ruleForm(find(SET), reload);
+  refresh.addEventListener("click", () => void busy(notice, async () => `Showing ${count((await reload()).length, "rule")}.`));
+  await reload();
+  status.replaceChildren();
+  status.dataset.state = "ready";
+  status.after(editor.form, h("section", { "aria-labelledby": "rules-heading" },
+    h("h2", { id: "rules-heading" }, "Rules"), h("div", { className: "actions" }, refresh), rules, notice));
+});

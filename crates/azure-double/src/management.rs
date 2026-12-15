@@ -266,6 +266,7 @@ fn describe(operation: &Operation) -> Value {
                 "option": field.option(),
                 "in": place(operation, field),
                 "kind": field.kind.name(),
+                "repeats": field.kind.repeats(),
                 "required": field.required,
                 "summary": field.summary,
             })
@@ -603,6 +604,7 @@ mod tests {
         assert_eq!(listing["operations"][1]["input"][0]["in"], "path");
         assert_eq!(listing["operations"][1]["input"][1]["in"], "body");
         assert_eq!(listing["operations"][1]["input"][1]["option"], "--color");
+        assert_eq!(listing["operations"][1]["input"][1]["repeats"], false);
         assert!(matches!(
             catalog.find(&Method::PUT, "/sample/things/a"),
             Lookup::Operation { captured, .. } if captured == [("name", "a")]

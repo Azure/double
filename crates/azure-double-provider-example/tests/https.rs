@@ -16,6 +16,10 @@ use std::time::Duration;
 use serde_json::Value;
 
 #[path = "support/https.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need no intermediate authority and no root file for --trust-root"
+)]
 mod support;
 
 use support::{

@@ -27,8 +27,12 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 
 mod assets;
+#[cfg(test)]
+mod dispatch;
 mod hosts;
 mod manage;
+#[cfg(test)]
+mod overlap;
 mod query;
 mod respond;
 mod routes;
@@ -82,17 +86,23 @@ pub(crate) struct Listener {
 /// How clients connect to a listener, and the hosts it serves.
 pub(crate) enum Transport {
     /// Plain HTTP for one host, whose origin is `http://<address>:<port>/` for the listener's
-    /// first address, as [`http_name`] writes it.
+    /// first address, as [`advertised_http_name`] writes it.
     Http(Host),
     /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
     /// to one of the listener's addresses. A host can be listed with more than one name; its
     /// origin is `https://<name>:<port>/` for the first. A name may be a wildcard, such as
     /// `*.keys.localhost`, for every name one label under it. A listener whose hosts are all one
     /// host answers every request with it. A listener with more chooses by the name each request
-    /// targets. `tls` presents an operator's certificate only for the names in `hosts`.
+    /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `roots`
+    /// holds the DER of the installation root that the listener's own certificates chain to, and of
+    /// each root an operator named with `--trust-root`, which every provider trusts when it calls a
+    /// host with [`Origins::fetch`] or its own client. `certificates` holds each
+    /// operator's certificate, DER encoded, with its name, which a provider trusts for that name.
     Https {
         hosts: Vec<(Host, String)>,
         tls: TlsAcceptor,
+        roots: Vec<Vec<u8>>,
+        certificates: Vec<(String, Vec<u8>)>,
     },
 }
 
@@ -142,18 +152,54 @@ pub(crate) fn run(
     identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
-    runtime::Builder::new_current_thread()
+    let runtime = runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
-        .build()?
-        .block_on(serve(
-            listeners,
-            providers,
-            catalog,
-            requests,
-            identity_header,
-            ready,
-        ))
+        .build()?;
+    let result = runtime.block_on(serve(
+        listeners,
+        providers,
+        catalog,
+        requests,
+        identity_header,
+        ready,
+    ));
+    // Provider calls run on the blocking pool, and dropping the runtime would wait for each one
+    // still running, however long it takes.
+    runtime.shutdown_timeout(DRAIN_LIMIT);
+    result
+}
+
+/// The distinct roots, each DER encoded, that the HTTPS listeners trust: the installation root and
+/// each root an operator named.
+fn roots(listeners: &[Listener]) -> Vec<Vec<u8>> {
+    let mut roots: Vec<Vec<u8>> = Vec::new();
+    for listener in listeners {
+        if let Transport::Https { roots: added, .. } = &listener.transport {
+            for root in added {
+                if !roots.contains(root) {
+                    roots.push(root.clone());
+                }
+            }
+        }
+    }
+    roots
+}
+
+/// The distinct operator's certificates, each DER encoded with its name, that the HTTPS listeners
+/// present.
+fn certificates(listeners: &[Listener]) -> Vec<(String, Vec<u8>)> {
+    let mut all: Vec<(String, Vec<u8>)> = Vec::new();
+    for listener in listeners {
+        if let Transport::Https { certificates, .. } = &listener.transport {
+            for certificate in certificates {
+                if !all.contains(certificate) {
+                    all.push(certificate.clone());
+                }
+            }
+        }
+    }
+    all
 }
 
 /// A bound socket, the hosts its listener serves, and its TLS acceptor if it serves HTTPS.
@@ -171,9 +217,11 @@ async fn serve(
     identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
+    let roots = roots(&listeners);
+    let certificates = certificates(&listeners);
     let mut bound = Vec::with_capacity(listeners.len());
     let mut addresses = Vec::with_capacity(listeners.len());
-    let mut origins = Vec::with_capacity(listeners.len());
+    let mut served = Vec::with_capacity(listeners.len());
     for (index, listener) in listeners.into_iter().enumerate() {
         let sockets = bind(index, &listener)?;
         let local = sockets
@@ -194,13 +242,14 @@ async fn serve(
                 )],
                 None,
             ),
-            Transport::Https { hosts, tls } => ("https", hosts, Some(tls)),
+            Transport::Https { hosts, tls, .. } => ("https", hosts, Some(tls)),
         };
-        for (host, name) in &hosts {
-            if !origins.iter().any(|(running, _)| running == host) {
-                origins.push((*host, origin(scheme, name, first.port())));
-            }
-        }
+        let reached = reached_from(&local);
+        served.extend(
+            hosts
+                .iter()
+                .map(|&(host, ref name)| (host, origin(scheme, name, first.port()), reached)),
+        );
         let hosts: Hosts = hosts.into();
         for socket in sockets {
             bound.push(Bound {
@@ -215,7 +264,9 @@ async fn serve(
     let served = Arc::new(Served::new(
         Routes::new(providers),
         catalog,
-        Origins::new(origins),
+        origins(served)
+            .with_roots(roots)
+            .with_certificates(certificates),
         providers.to_vec(),
         requests,
         identity_header,
@@ -349,6 +400,50 @@ fn listen(address: SocketAddr) -> io::Result<TcpListener> {
 /// turned off doesn't.
 fn has_ipv6_loopback() -> bool {
     std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
+}
+
+/// The address at which a client on this machine reaches a listener bound to `address`. An
+/// unspecified address, such as `0.0.0.0`, includes its family's loopback address, which every
+/// client on this machine reaches, so it's reached there.
+fn reached_at(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(address) if address.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(address) if address.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        address => address,
+    }
+}
+
+/// The origins of the running hosts from each name a listener serves for a host, in order, with
+/// its origin and the address a client reaches the listener at. A host's first name gives its
+/// origin and its address; any other name it serves is an alias of it.
+fn origins(served: Vec<(Host, String, IpAddr)>) -> Origins {
+    let mut origins: Vec<(Host, String)> = Vec::with_capacity(served.len());
+    let mut aliases = Vec::new();
+    let mut reached = Vec::with_capacity(served.len());
+    for (host, origin, address) in served {
+        if origins.iter().any(|&(running, _)| running == host) {
+            aliases.push((host, origin));
+        } else {
+            origins.push((host, origin));
+            reached.push((host, address));
+        }
+    }
+    Origins::new(origins)
+        .with_aliases(aliases)
+        .with_addresses(reached)
+}
+
+/// The address at which a client on this machine reaches a listener bound to the addresses
+/// `local`: the first loopback address, or else the first reported bound address. A listener
+/// always has an address; with none, this gives `127.0.0.1`.
+fn reached_from(local: &[SocketAddr]) -> IpAddr {
+    let mut reached = local.iter().map(|address| reached_at(address.ip()));
+    let first = reached.next().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    if first.is_loopback() {
+        first
+    } else {
+        reached.find(IpAddr::is_loopback).unwrap_or(first)
+    }
 }
 
 /// The name in the origin of a plain-HTTP listener bound to `address`. An unspecified address,

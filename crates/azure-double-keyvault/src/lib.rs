@@ -1,0 +1,441 @@
+//! The Azure Key Vault secrets data-plane provider.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_directory::Directory;
+use azure_double_provider::{
+    Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
+    Reply, Response, Route,
+    http::{Method, StatusCode, header::CONTENT_TYPE},
+};
+use azure_double_state::{Precondition, Store};
+use serde_json::{Value, json};
+
+mod authentication;
+mod authority;
+mod backup;
+mod paging;
+mod routing;
+mod store;
+
+const DOCUMENT: Field = Field {
+    name: "document",
+    kind: Kind::Document,
+    required: true,
+    summary: "The local vault's tenant, authority and grants.",
+};
+/// The published pattern the REST spec's `SetSecret` operation requires of `secret-name`
+/// (`specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json`).
+const SECRET_NAME_PATTERN: &str = "^[0-9a-zA-Z-]+$";
+
+#[derive(Debug, Clone)]
+struct SecretVersion {
+    version: String,
+    value: String,
+    content_type: Option<String>,
+    enabled: bool,
+    not_before: Option<i64>,
+    expires: Option<i64>,
+    created: i64,
+    updated: i64,
+    tags: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+struct Secret {
+    name: String,
+    versions: Vec<SecretVersion>,
+}
+
+#[derive(Debug, Clone)]
+struct DeletedSecret {
+    secret: Secret,
+    recovery_id: String,
+    deleted_date: i64,
+    scheduled_purge_date: i64,
+}
+
+#[derive(Debug, Clone)]
+enum SecretState {
+    Live(Secret),
+    Deleted(DeletedSecret),
+}
+
+/// A stateful Key Vault secrets provider.
+#[derive(Debug, Default)]
+pub struct KeyVault {
+    secrets: Store<SecretState>,
+    directory: Arc<Directory>,
+    configuration: Store<Value>,
+    /// Cached OIDC discovery documents and JWKS, keyed by their metadata URL, alongside the
+    /// instant (shared service clock seconds) each entry expires at. Uses the same lock-free,
+    /// optimistic-concurrency [`Store`] every other piece of shared state in this provider uses,
+    /// per this codebase's no-locks rule: a cache has no reason to be the one exception.
+    authority_cache: Store<(Value, i64)>,
+    clock: ServiceClock,
+    seed: u64,
+    identifiers: AtomicU64,
+    request_ids: AtomicU64,
+}
+
+impl KeyVault {
+    /// Creates a provider that reads the runtime's shared tenant store, on its own clock that
+    /// follows the host.
+    #[must_use]
+    pub fn new(directory: Arc<Directory>) -> Self {
+        Self::with_clock(directory, ServiceClock::new())
+    }
+
+    /// Creates a provider that reads the runtime's shared tenant store on the instance's service
+    /// clock, which dates secret versions and deletions and checks token lifetimes.
+    #[must_use]
+    pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
+        Self {
+            secrets: Store::new(),
+            directory,
+            configuration: Store::new(),
+            authority_cache: Store::new(),
+            clock,
+            seed: Randomness::new().seed(),
+            identifiers: AtomicU64::new(0),
+            request_ids: AtomicU64::new(0),
+        }
+    }
+
+    /// Returns the next version identifier: 32 lowercase hexadecimal digits, as Azure's version
+    /// identifiers are. Each identifier draws from the vault's seed at its own position, so one
+    /// seed and one request order give the same identifiers.
+    fn version_identifier(&self) -> String {
+        let position = self.identifiers.fetch_add(1, Ordering::Relaxed);
+        Randomness::from_seed(self.seed.wrapping_add(position))
+            .next_guid()
+            .to_string()
+            .replace('-', "")
+    }
+
+    fn recovery_level(&self) -> &'static str {
+        if self.purge_protected() {
+            "Recoverable"
+        } else {
+            "Recoverable+Purgeable"
+        }
+    }
+
+    fn recoverable_conflict(&self) -> Response {
+        self.response(
+            StatusCode::CONFLICT,
+            &json!({"error":{"code":"Conflict","message":"The secret is currently in a deleted but recoverable state, and its name cannot be reused; in this state, the secret can only be recovered or purged.","innererror":{"code":"ObjectIsDeletedButRecoverable"}}}),
+        )
+    }
+
+    /// Reports a collision between a Restore target and an existing live secret of the same
+    /// name (see `backup::restore`). The live
+    /// service's documented behavior for this family of operation is a conflict, not an
+    /// overwrite (`Restore-AzKeyVaultSecret`: "If the key vault already has a secret by the same
+    /// name, this cmdlet fails instead of overwriting the original secret",
+    /// <https://learn.microsoft.com/en-us/powershell/module/az.keyvault/restore-azkeyvaultsecret>),
+    /// and a recorded live-service response for the analogous key collision uses `code: Conflict`
+    /// (<https://learn.microsoft.com/en-us/answers/questions/1328126/key-restoration-from-backup>).
+    /// No secret-specific message text is independently sourced, so only `code` is asserted by
+    /// tests of this path.
+    fn live_secret_conflict(&self) -> Response {
+        self.response(
+            StatusCode::CONFLICT,
+            &json!({"error":{"code":"Conflict","message":"A secret with this name already exists in this key vault. To restore this specific backup, it is necessary to first remove or rename the existing live secret."}}),
+        )
+    }
+
+    /// Returns the current time from the instance's shared service clock. The vault has no clock
+    /// override of its own; `azure-double time set` (and the other shared clock commands) are the
+    /// only way to change what this returns, the same as every other provider.
+    fn now(&self) -> i64 {
+        i64::try_from(
+            self.clock
+                .now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .expect("the host clock is after the Unix epoch")
+                .as_secs(),
+        )
+        .expect("the host time fits an epoch integer")
+    }
+
+    /// Returns the next request id: a lowercase hyphenated GUID, as `x-ms-request-id` carries in
+    /// the real service. Draws from a sequence distinct from `version_identifier`'s (offset by a
+    /// fixed constant) so the two never collide, but is just as deterministic: one seed and one
+    /// request order give the same request ids.
+    fn request_id(&self) -> String {
+        let position = self.request_ids.fetch_add(1, Ordering::Relaxed);
+        Randomness::from_seed(
+            self.seed
+                .wrapping_add(0x5245_5155_4553_5449)
+                .wrapping_add(position),
+        )
+        .next_guid()
+        .to_string()
+    }
+
+    fn response(&self, status: StatusCode, body: &Value) -> Response {
+        azure_double_provider::http::Response::builder()
+            .status(status)
+            .header("x-ms-request-id", self.request_id())
+            .header(CONTENT_TYPE, "application/json")
+            .body(Bytes::from(body.to_string()))
+            .expect("static response builder is valid")
+    }
+
+    fn empty(status: StatusCode) -> Response {
+        azure_double_provider::http::Response::builder()
+            .status(status)
+            .body(Bytes::new())
+            .expect("static response builder is valid")
+    }
+
+    fn origin<'a>(call: &'a Call<'_>) -> &'a str {
+        call.origins
+            .get(Host::KeyVault)
+            .unwrap_or("http://127.0.0.1/")
+    }
+
+    fn uri(call: &Call<'_>, name: &str, version: &str) -> String {
+        format!("{}secrets/{name}/{version}", Self::origin(call))
+    }
+
+    /// The unversioned identifier `ListSecrets` uses for each secret: no version segment, as the
+    /// published REST spec's example shows (`GetSecrets-example.json`, whose `value[].id` carries
+    /// no version segment, unlike `GetSecret-example.json`'s single-item response).
+    fn unversioned_uri(call: &Call<'_>, name: &str) -> String {
+        format!("{}secrets/{name}", Self::origin(call))
+    }
+
+    /// The scheme and host (no port, no trailing slash) this vault's own listener answers requests
+    /// on, derived from `call.origins` rather than any fixed string, so the bearer challenge's
+    /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
+    /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds).
+    pub(crate) fn audience(call: &Call<'_>) -> String {
+        let origin: azure_double_provider::http::Uri = Self::origin(call)
+            .parse()
+            .expect("the vault's own configured/bound origin is a valid URI");
+        let host = origin.host().unwrap_or("localhost");
+        if host.ends_with(".azure-double.localhost") {
+            return format!(
+                "{}://azure-double.localhost{}",
+                origin.scheme_str().unwrap_or("https"),
+                origin
+                    .port_u16()
+                    .map_or_else(String::new, |port| format!(":{port}")),
+            );
+        }
+        format!("{}://{}", origin.scheme_str().unwrap_or("https"), host)
+    }
+
+    fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
+        serde_json::from_slice(call.request.body()).map_err(|_error| {
+            self.response(
+                StatusCode::BAD_REQUEST,
+                &json!({"error":{"code":"InvalidRequest","message":format!("The {} request body must be valid JSON.", call.route)}}),
+            )
+        })
+    }
+
+    fn tags(value: Option<&Value>) -> BTreeMap<String, String> {
+        value
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|object| object.iter())
+            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+            .collect()
+    }
+
+    /// Checks `name` against the published secret-name pattern (`SECRET_NAME_PATTERN`), without a
+    /// regex engine: every character must be an ASCII letter, digit or hyphen, and there must be
+    /// at least one of them.
+    fn valid_secret_name(name: &str) -> bool {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    }
+
+    /// Builds one secret's JSON representation. The id carries a version segment unless `versioned`
+    /// is `false`, which only `ListSecrets` sets: the published REST spec's examples carry a bare
+    /// `id` for `ListSecrets` and a versioned one everywhere else. Fields the spec's examples omit
+    /// when unset (`contentType`, `nbf`, `exp`, `tags` with none set, and `value` unless `include_value`
+    /// is set) are left out of the body entirely rather than sent as explicit `null`s.
+    fn item(
+        &self,
+        call: &Call<'_>,
+        secret: &Secret,
+        version: &SecretVersion,
+        include_value: bool,
+        versioned: bool,
+    ) -> Value {
+        let id = if versioned {
+            Self::uri(call, &secret.name, &version.version)
+        } else {
+            Self::unversioned_uri(call, &secret.name)
+        };
+        let mut attributes = serde_json::Map::new();
+        attributes.insert("enabled".to_owned(), json!(version.enabled));
+        attributes.insert("created".to_owned(), json!(version.created));
+        attributes.insert("updated".to_owned(), json!(version.updated));
+        if let Some(not_before) = version.not_before {
+            attributes.insert("nbf".to_owned(), json!(not_before));
+        }
+        if let Some(expires) = version.expires {
+            attributes.insert("exp".to_owned(), json!(expires));
+        }
+        attributes.insert("recoveryLevel".to_owned(), json!(self.recovery_level()));
+        attributes.insert("recoverableDays".to_owned(), json!(90));
+        let mut item = serde_json::Map::new();
+        item.insert("id".to_owned(), json!(id));
+        item.insert("attributes".to_owned(), Value::Object(attributes));
+        if let Some(content_type) = &version.content_type {
+            item.insert("contentType".to_owned(), json!(content_type));
+        }
+        if !version.tags.is_empty() {
+            item.insert("tags".to_owned(), json!(version.tags));
+        }
+        if include_value {
+            item.insert("value".to_owned(), json!(version.value));
+        }
+        Value::Object(item)
+    }
+
+    fn secret(&self, name: &str) -> Option<Secret> {
+        self.secrets
+            .get(name)
+            .and_then(|entry| match &*entry.value {
+                SecretState::Live(secret) => Some(secret.clone()),
+                SecretState::Deleted(_) => None,
+            })
+    }
+
+    fn purge_protected(&self) -> bool {
+        self.configuration
+            .get("vault")
+            .as_ref()
+            .and_then(|entry| entry.value["purgeProtection"].as_bool())
+            .unwrap_or(false)
+    }
+}
+
+impl Provider for KeyVault {
+    fn management(&self) -> Vec<Operation> {
+        vec![
+            Operation {
+                id: "key-vault-configure",
+                summary: "Configure the local Key Vault listener.",
+                noun: "key vault",
+                verb: "configure",
+                method: Method::PUT,
+                path: "/key-vault/configuration",
+                input: &[DOCUMENT],
+                output: Output::Item(&[DOCUMENT]),
+            },
+            Operation {
+                id: "key-vault-show",
+                summary: "Show the local Key Vault configuration.",
+                noun: "key vault",
+                verb: "show",
+                method: Method::GET,
+                path: "/key-vault/configuration",
+                input: &[],
+                output: Output::Item(&[DOCUMENT]),
+            },
+        ]
+    }
+
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        if call.operation == "key-vault-configure" {
+            let document = call
+                .document("document")
+                .expect("checked configuration document");
+            let valid = document.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "tenant" | "authority" | "authorityCertificate" | "grants" | "purgeProtection"
+                )
+            }) && document
+                .get("tenant")
+                .and_then(Value::as_str)
+                .is_some_and(|tenant| self.directory.tenant(tenant).is_some())
+                && document
+                    .get("authority")
+                    .and_then(Value::as_str)
+                    .is_some_and(|url| {
+                        authority::local_uri(url)
+                            .is_some_and(|uri| uri.path() == "/" && uri.query().is_none())
+                    })
+                && document
+                    .get("authorityCertificate")
+                    .is_none_or(Value::is_string)
+                && document
+                    .get("grants")
+                    .and_then(Value::as_object)
+                    .is_some_and(|grants| {
+                        grants.values().all(|permissions| {
+                            permissions.as_array().is_some_and(|permissions| {
+                                permissions.iter().all(|permission| {
+                                    matches!(
+                                        permission.as_str(),
+                                        Some(
+                                            "set"
+                                                | "get"
+                                                | "list"
+                                                | "delete"
+                                                | "recover"
+                                                | "purge"
+                                                | "backup"
+                                                | "restore"
+                                        )
+                                    )
+                                })
+                            })
+                        })
+                    })
+                && document
+                    .get("purgeProtection")
+                    .is_none_or(Value::is_boolean);
+            if !valid {
+                return Err(ManagementError::invalid_input(
+                    "The vault configuration is invalid. Supply an imported tenant, a loopback authority origin and operation grants.",
+                ));
+            }
+            let precondition = call.if_match.map_or(Precondition::Absent, |version| {
+                Precondition::Matches(azure_double_state::Version::new(version))
+            });
+            self.configuration
+                .put("vault", Value::Object(document.clone()), precondition)
+                .map_err(|_failed| {
+                    ManagementError::stale(
+                        "Key Vault configuration",
+                        call.if_match,
+                        self.configuration
+                            .get("vault")
+                            .map(|entry| entry.version.get()),
+                    )
+                })?;
+        }
+        let entry = self.configuration.get("vault").ok_or_else(|| {
+            ManagementError::not_found(
+                "The vault is not configured. Run azure-double key vault configure.",
+            )
+        })?;
+        Ok(Reply::Item(Record {
+            fields: serde_json::Map::from_iter([("document".to_owned(), (*entry.value).clone())]),
+            version: Some(entry.version.get()),
+        }))
+    }
+
+    fn routes(&self) -> Vec<Route> {
+        routing::routes()
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        routing::handle(self, call)
+    }
+}

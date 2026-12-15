@@ -1,0 +1,156 @@
+//! The selected equality filters and collection options in the supported Graph scenarios.
+
+use azure_double_provider::Request;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Map, Value};
+
+pub(super) struct Query {
+    pub select: Option<Vec<String>>,
+    pub top: Option<usize>,
+    pub offset: usize,
+    pub count: bool,
+    filter: Vec<(String, String)>,
+    raw: Vec<String>,
+}
+
+impl Query {
+    pub fn parse(request: &Request) -> Result<Self, &'static str> {
+        let mut query = Self {
+            select: None,
+            top: None,
+            offset: 0,
+            count: false,
+            filter: Vec::new(),
+            raw: Vec::new(),
+        };
+        for part in request
+            .uri()
+            .query()
+            .unwrap_or_default()
+            .split('&')
+            .filter(|p| !p.is_empty())
+        {
+            let (name, value) = part
+                .split_once('=')
+                .ok_or("Query parameters require values.")?;
+            let name = decode(name)?;
+            let value = decode(value)?;
+            match name.as_str() {
+                "$select" => query.select = Some(value.split(',').map(str::to_owned).collect()),
+                "$top" => {
+                    let top = value
+                        .parse()
+                        .map_err(|_error| "The $top value must be positive.")?;
+                    if top == 0 {
+                        return Err("The $top value must be positive.");
+                    }
+                    query.top = Some(top);
+                }
+                "$count" if value == "true" || value == "false" => query.count = value == "true",
+                "$filter" => query.filter = filter_terms(&value)?,
+                "$skiptoken" => {
+                    let bytes = URL_SAFE_NO_PAD
+                        .decode(value)
+                        .map_err(|_error| "Invalid continuation token.")?;
+                    query.offset = std::str::from_utf8(&bytes)
+                        .map_err(|_error| "Invalid continuation token.")?
+                        .parse()
+                        .map_err(|_error| "Invalid continuation token.")?;
+                }
+                _ => return Err("This query option is not modeled."),
+            }
+            if name != "$skiptoken" {
+                query.raw.push(part.to_owned());
+            }
+        }
+        Ok(query)
+    }
+
+    pub fn matches(&self, resource: &Map<String, Value>) -> bool {
+        self.filter.is_empty()
+            || self.filter.iter().any(|(name, expected)| {
+                resource
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value == expected)
+            })
+    }
+
+    pub fn continuation(&self, cursor: &str) -> String {
+        let mut parameters = self.raw.clone();
+        parameters.push(format!("$skiptoken={cursor}"));
+        parameters.join("&")
+    }
+}
+
+fn filter_terms(mut text: &str) -> Result<Vec<(String, String)>, &'static str> {
+    let mut terms = Vec::new();
+    loop {
+        let (field, rest) = text
+            .split_once(" eq ")
+            .ok_or("Only equality filters joined by or are modeled.")?;
+        if !matches!(
+            field,
+            "displayName"
+                | "mailNickname"
+                | "mail"
+                | "userPrincipalName"
+                | "onPremisesUserPrincipalName"
+        ) {
+            return Err("This filter field is not modeled.");
+        }
+        let mut rest = rest
+            .strip_prefix('\'')
+            .ok_or("Filter literals must be quoted.")?;
+        let mut value = String::new();
+        loop {
+            let end = rest.find('\'').ok_or("Unterminated filter literal.")?;
+            value.push_str(&rest[..end]);
+            rest = &rest[end + 1..];
+            if let Some(escaped) = rest.strip_prefix('\'') {
+                value.push('\'');
+                rest = escaped;
+            } else {
+                break;
+            }
+        }
+        terms.push((field.to_owned(), value));
+        if rest.is_empty() {
+            return Ok(terms);
+        }
+        text = rest
+            .strip_prefix(" or ")
+            .ok_or("Only equality filters joined by or are modeled.")?;
+    }
+}
+
+pub(super) fn decode(value: &str) -> Result<String, &'static str> {
+    let mut output = Vec::with_capacity(value.len());
+    let mut bytes = value.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let high = bytes
+                .next()
+                .and_then(hex)
+                .ok_or("Invalid percent encoding.")?;
+            let low = bytes
+                .next()
+                .and_then(hex)
+                .ok_or("Invalid percent encoding.")?;
+            output.push(high * 16 + low);
+        } else {
+            output.push(byte);
+        }
+    }
+    String::from_utf8(output).map_err(|_error| "Query text must be UTF-8.")
+}
+
+fn hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}

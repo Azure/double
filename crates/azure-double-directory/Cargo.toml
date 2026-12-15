@@ -17,3 +17,6 @@ serde_json = "1.0.157"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+shuttle = "0.9.11"

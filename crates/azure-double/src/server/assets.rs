@@ -21,12 +21,18 @@ macro_rules! asset {
     };
 }
 
-static ASSETS: [(&str, Asset); 6] = [
+static ASSETS: [(&str, Asset); 12] = [
     asset!("index.html", "text/html; charset=utf-8"),
     asset!("about.html", "text/html; charset=utf-8"),
+    asset!("management.html", "text/html; charset=utf-8"),
+    asset!("directory.html", "text/html; charset=utf-8"),
+    asset!("faults.html", "text/html; charset=utf-8"),
     asset!("shell.css", "text/css; charset=utf-8"),
     asset!("navigation.js", "text/javascript; charset=utf-8"),
     asset!("portal.js", "text/javascript; charset=utf-8"),
+    asset!("management.js", "text/javascript; charset=utf-8"),
+    asset!("directory.js", "text/javascript; charset=utf-8"),
+    asset!("faults.js", "text/javascript; charset=utf-8"),
     asset!("notices.txt", "text/plain; charset=utf-8"),
 ];
 
@@ -49,10 +55,8 @@ mod tests {
 
     use super::find;
 
-    /// `portal/build.mjs` copies these sources into `portal/dist` unchanged, so each embedded
-    /// copy must equal its source. A Windows checkout may convert the source to CRLF, so only
-    /// the source side has its line endings normalized; the tracked build must use LF, as the
-    /// build writes it on Linux.
+    /// The build copies scripts and notices unchanged, and prepends theme tokens to the CSS.
+    /// Normalize a Windows checkout's source line endings; the tracked build must use LF.
     #[test]
     fn embedded_copies_match_their_sources() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -65,8 +69,13 @@ mod tests {
                 .expect("the source is readable")
                 .replace("\r\n", "\n");
             let embedded = find(path).expect("the asset is embedded").body;
+            let matches = if path == "/shell.css" {
+                embedded.ends_with(source.as_bytes())
+            } else {
+                embedded == source.as_bytes()
+            };
             assert!(
-                embedded == source.as_bytes(),
+                matches,
                 "portal/dist{path} differs from its source; run `cargo xtask portal-assets` and \
                  commit portal/dist"
             );
