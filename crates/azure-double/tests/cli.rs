@@ -136,6 +136,10 @@ fn start_help_lists_each_listener_option_and_its_default() {
     for expected in ["--output json", "127.0.0.1", "az cloud register", "Ctrl+C"] {
         assert!(help.contains(expected), "{expected}: {help}");
     }
+    assert!(
+        help.contains("\n\nOptions:\n"),
+        "a blank line precedes Options: {help}"
+    );
 }
 
 #[test]

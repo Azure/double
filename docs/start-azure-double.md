@@ -171,9 +171,62 @@ A nonlocal or malformed origin, a port and origin for the same listener, or a lo
 
 ## Share a port among HTTPS services
 
-HTTPS origins with different names and the same nonzero port share a loopback listener. Each listener presents only its servicesÃ¢â‚¬â„¢ configured certificates, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Exact names take precedence over a wildcard such as `*.keys.localhost`, which matches one label and needs a certificate listing the same wildcard. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
+HTTPS origins with different names and the same nonzero port share a loopback listener. Each listener presents only its servicesÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ configured certificates, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Exact names take precedence over a wildcard such as `*.keys.localhost`, which matches one label and needs a certificate listing the same wildcard. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
 
 The authority reserves the local `login.localhost` discovery alias on its listener. An explicit certificate for that name is required to use it. This does not redirect released clients that require a public discovery name.
+
+## Choose the addresses that listeners bind
+
+By default, every listener binds `127.0.0.1`, and an HTTPS listener whose host is `localhost` or a name under it also binds `::1`, so only programs on the same machine can reach Azure Double. A client in another container or on another machine can't. `--bind <address>` makes every listener except the portal's and the managed identity listener bind the IP address it names, in place of `127.0.0.1` and `::1`. Repeat it to bind more than one address. `0.0.0.0` stands for every IPv4 address on the machine, and `::` for every IPv6 address. A listener binds the same port on each address, and its IPv6 sockets accept only IPv6 connections, so `0.0.0.0` and `::` can share a port. To keep loopback as well, name it too, as in `--bind 127.0.0.1 --bind <address>`.
+
+The portal's listener binds `127.0.0.1` whatever `--bind` names, because it serves the [management API](management.md), which has no authentication. Any program that reaches the management API can change the tenant data and the fault rules of the running Azure Double ([CWE-306: Missing Authentication for Critical Functionality](https://cwe.mitre.org/data/definitions/306.html)).
+
+The [managed identity listener](#run-the-managed-identity-listener), when it runs, binds the address its origin names, such as `169.254.169.254` or a loopback address, whatever `--bind` names. Released clients look for the managed identity endpoints only at that address.
+
+The emulated services have no authentication either. A machine that reaches an address that `--bind` names beyond loopback can call them, so the command warns about each such address on standard error. In this run, every service but the portal accepts connections on every IPv4 and IPv6 address of the machine:
+
+```console
+$ ./target/debug/azure-double start --bind 0.0.0.0 --bind :: --output json
+Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
+Warning: --bind :: lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
+{"endpoints":{"authority":"http://127.0.0.1:7402/","graph":"http://127.0.0.1:7403/","keyVault":"http://127.0.0.1:7404/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7402,"scheme":"http","service":"authority"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7403,"scheme":"http","service":"graph"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7404,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+Each plain-HTTP endpoint names an address that clients on the same machine reach, and `bind` lists every address that the listener binds. A client on another machine uses an address of this machine in its place.
+
+In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. Then curl, trusting the installation root in `root.pem` that `azure-double certificate export` wrote, reaches it over IPv6 and over IPv4. This build has no Microsoft Graph provider, so the listener answers `501`:
+
+```console
+$ ./target/debug/azure-double start --graph-origin https://localhost:18443 --output json
+{"endpoints":{"authority":"http://127.0.0.1:7402/","graph":"https://localhost:18443/","keyVault":"http://127.0.0.1:7404/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7402,"scheme":"http","service":"authority"},{"bind":["127.0.0.1","::1"],"host":"localhost","port":18443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7404,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+```console
+$ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -6 https://localhost:18443/v1.0/me
+501
+$ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -4 https://localhost:18443/v1.0/me
+501
+```
+
+These problems are usage errors, which exit with status `2`:
+
+- A `--bind` value that isn't an IPv4 or IPv6 address, such as a host name.
+- An IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`. Give its IPv4 form, `127.0.0.1`, instead.
+- The same address twice, or `0.0.0.0` or `::` together with another address of the same family, which it already covers.
+
+```text
+Invalid bind address "localhost". Run 'azure-double start --help' for usage.
+--bind 0.0.0.0 covers --bind 127.0.0.2, since 0.0.0.0 is every IPv4 address on this machine. Give only one of them. Run 'azure-double start --help' for usage.
+```
+
+An address that this machine doesn't have can't be bound, so the command exits with status `1`:
+
+```console
+$ ./target/debug/azure-double start --bind 192.0.2.1
+The Resource Manager listener can't listen on 192.0.2.1: Cannot assign requested address (os error 99). Choose an address this machine has with --bind.
+$ echo "exit $?"
+exit 1
+```
 
 ## Register with the Azure CLI
 

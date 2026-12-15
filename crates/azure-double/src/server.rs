@@ -1,12 +1,12 @@
-//! Azure Double's server. It runs each listener it's given on its address, usually the loopback
-//! address, each serving one host over plain HTTP, or one or more hosts that share its port over HTTPS, and serves the
-//! portal, the management API, and every provider's routes on them until a stop request, such as
-//! Ctrl+C, arrives.
+//! Azure Double's server. It runs each listener it's given on the addresses it's given, usually
+//! the loopback address, each serving one host over plain HTTP, or one or more hosts that share
+//! its port over HTTPS, and serves the portal, the management API, and every provider's routes on
+//! them until a stop request, such as Ctrl+C, arrives.
 
 use std::convert::Infallible;
 use std::future;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
@@ -19,7 +19,8 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
-use tokio::net::{TcpListener, TcpStream};
+use socket2::SockRef;
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime;
 use tokio::time;
 use tokio_rustls::TlsAcceptor;
@@ -54,35 +55,38 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 /// client can't hold a connection open without sending a request.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 
-/// The name in the origin of a plain-HTTP listener.
-pub(crate) fn http_name(host: Host) -> &'static str {
-    if host == Host::Portal {
-        "127.0.0.1"
-    } else {
-        "localhost"
-    }
-}
+/// The connections a socket can queue before the server accepts them, as for the sockets that
+/// `std` and tokio bind.
+const BACKLOG: u32 = 128;
+
+/// How many ports a listener on more than one address and port 0 tries. The operating system
+/// picks a port free on the first address, and another program can hold it on another.
+const PORT_ATTEMPTS: usize = 8;
 
 /// The hosts a listener serves, each with the name clients reach it at.
 type Hosts = Arc<[(Host, String)]>;
 
 /// One listener the server runs.
 pub(crate) struct Listener {
-    /// The address it listens on: `127.0.0.1` for every listener but one whose origin names
-    /// another address, such as the managed identity listener at `169.254.169.254`.
-    pub(crate) address: Ipv4Addr,
-    /// The port on `address`. Port 0 lets the operating system pick a free port.
+    /// The port, the same on every address. Port 0 lets the operating system pick a free port.
     pub(crate) port: u16,
+    /// The addresses it listens on. It needs at least one, and each must be free on `port`.
+    pub(crate) addresses: Vec<IpAddr>,
+    /// Whether it also listens on `::1`, on the same port, when this machine has that address.
+    pub(crate) ipv6_loopback: bool,
+    /// Whether a default plain HTTP service advertises localhost instead of the bound IP.
+    pub(crate) localhost_name: bool,
     pub(crate) transport: Transport,
 }
 
 /// How clients connect to a listener, and the hosts it serves.
 pub(crate) enum Transport {
-    /// Plain HTTP for one host, whose origin is `http://<address>:<port>/`.
+    /// Plain HTTP for one host, whose origin is `http://<address>:<port>/` for the listener's
+    /// first address, as [`http_name`] writes it.
     Http(Host),
     /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
-    /// to `127.0.0.1`. A host can be listed with more than one name; its origin is
-    /// `https://<name>:<port>/` for the first. A name may be a wildcard, such as
+    /// to one of the listener's addresses. A host can be listed with more than one name; its
+    /// origin is `https://<name>:<port>/` for the first. A name may be a wildcard, such as
     /// `*.keys.localhost`, for every name one label under it. A listener whose hosts are all one
     /// host answers every request with it. A listener with more chooses by the name each request
     /// targets. `tls` presents an operator's certificate only for the names in `hosts`.
@@ -102,9 +106,10 @@ pub(crate) fn tls_acceptor(mut config: ServerConfig) -> TlsAcceptor {
 /// Why the server couldn't run.
 #[derive(Debug)]
 pub(crate) enum Failure {
-    /// The listener at index `listener` couldn't listen on `port`.
+    /// The listener at index `listener` couldn't listen on `port` at `address`.
     Bind {
         listener: usize,
+        address: IpAddr,
         port: u16,
         source: io::Error,
     },
@@ -125,16 +130,17 @@ impl From<io::Error> for Failure {
 /// answers with `429 Too Many Requests`. Each answered request is recorded in `requests`. `identity_header` is the App Service secret, if enabled.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
-/// reported ready. `ready` then receives the origin of each host and the port each listener is
-/// bound to, in the order of `listeners`, once the stop requests are registered too, so a client
-/// that reads the origins can connect at once. Every provider call receives the same origins.
+/// reported ready. `ready` then receives the origin of each host and, for each listener in the
+/// order of `listeners`, the address and port of each socket it's bound to, once the stop requests
+/// are registered too, so a client that reads the origins can connect at once. Every provider call
+/// receives the same origins.
 pub(crate) fn run(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
     requests: Arc<Requests>,
     identity_header: Option<String>,
-    ready: impl FnOnce(&Origins, &[u16]) -> io::Result<()>,
+    ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     runtime::Builder::new_current_thread()
         .enable_io()
@@ -150,46 +156,7 @@ pub(crate) fn run(
         ))
 }
 
-/// Binds each of `listeners`, in order, or names the first that can't be bound.
-async fn bind(listeners: Vec<Listener>) -> Result<Vec<Bound>, Failure> {
-    let mut bound = Vec::with_capacity(listeners.len());
-    for (
-        listener,
-        Listener {
-            address,
-            port,
-            transport,
-        },
-    ) in listeners.into_iter().enumerate()
-    {
-        let socket = TcpListener::bind((address, port))
-            .await
-            .map_err(|source| Failure::Bind {
-                listener,
-                port,
-                source,
-            })?;
-        let (hosts, tls) = match transport {
-            Transport::Http(host) => {
-                let name = if host == Host::ManagedIdentity {
-                    address.to_string()
-                } else {
-                    http_name(host).to_owned()
-                };
-                (vec![(host, name)], None)
-            }
-            Transport::Https { hosts, tls } => (hosts, Some(tls)),
-        };
-        bound.push(Bound {
-            socket,
-            hosts: hosts.into(),
-            tls,
-        });
-    }
-    Ok(bound)
-}
-
-/// A bound listener, the hosts it serves, and its TLS acceptor if it serves HTTPS.
+/// A bound socket, the hosts its listener serves, and its TLS acceptor if it serves HTTPS.
 struct Bound {
     socket: TcpListener,
     hosts: Hosts,
@@ -202,26 +169,49 @@ async fn serve(
     catalog: Catalog,
     requests: Arc<Requests>,
     identity_header: Option<String>,
-    ready: impl FnOnce(&Origins, &[u16]) -> io::Result<()>,
+    ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
-    let bound = bind(listeners).await?;
-    let mut stop = Stop::register()?;
-    let mut origins = Vec::with_capacity(bound.len());
-    let mut ports = Vec::with_capacity(bound.len());
-    for listener in &bound {
-        let port = listener.socket.local_addr()?.port();
-        let scheme = if listener.tls.is_some() {
-            "https"
-        } else {
-            "http"
+    let mut bound = Vec::with_capacity(listeners.len());
+    let mut addresses = Vec::with_capacity(listeners.len());
+    let mut origins = Vec::with_capacity(listeners.len());
+    for (index, listener) in listeners.into_iter().enumerate() {
+        let sockets = bind(index, &listener)?;
+        let local = sockets
+            .iter()
+            .map(TcpListener::local_addr)
+            .collect::<io::Result<Vec<_>>>()?;
+        let Some(first) = local.first() else {
+            return Err(
+                io::Error::new(io::ErrorKind::InvalidInput, "a listener has no address").into(),
+            );
         };
-        for (host, name) in listener.hosts.iter() {
+        let (scheme, hosts, tls) = match listener.transport {
+            Transport::Http(host) => (
+                "http",
+                vec![(
+                    host,
+                    advertised_http_name(first.ip(), listener.localhost_name),
+                )],
+                None,
+            ),
+            Transport::Https { hosts, tls } => ("https", hosts, Some(tls)),
+        };
+        for (host, name) in &hosts {
             if !origins.iter().any(|(running, _)| running == host) {
-                origins.push((*host, origin(scheme, name, port)));
+                origins.push((*host, origin(scheme, name, first.port())));
             }
         }
-        ports.push(port);
+        let hosts: Hosts = hosts.into();
+        for socket in sockets {
+            bound.push(Bound {
+                socket,
+                hosts: Arc::clone(&hosts),
+                tls: tls.clone(),
+            });
+        }
+        addresses.push(local);
     }
+    let mut stop = Stop::register()?;
     let served = Arc::new(Served::new(
         Routes::new(providers),
         catalog,
@@ -230,8 +220,7 @@ async fn serve(
         requests,
         identity_header,
     ));
-    ready(served.origins(), &ports)?;
-
+    ready(served.origins(), &addresses)?;
     let connections = GracefulShutdown::new();
     // Each accept starts with a different listener, so a busy one can't starve the others.
     let mut first = 0;
@@ -283,6 +272,103 @@ async fn serve(
     drop(bound);
     let _ = time::timeout(DRAIN_LIMIT, connections.shutdown()).await;
     Ok(())
+}
+
+/// Binds a listener's sockets: one on each of its addresses, then one on `::1` if it asks for that
+/// and this machine has it, all on one port. With port 0, the operating system picks a port that's
+/// free on the first address. When another program holds that port on a later address, this tries
+/// again with a new port, up to [`PORT_ATTEMPTS`] times.
+fn bind(index: usize, listener: &Listener) -> Result<Vec<TcpListener>, Failure> {
+    let mut attempt = 1;
+    loop {
+        let (address, port, source) = match bind_once(listener) {
+            Ok(sockets) => return Ok(sockets),
+            Err(failure) => failure,
+        };
+        let chosen = listener.port == 0 && port != 0;
+        if !(chosen && source.kind() == io::ErrorKind::AddrInUse && attempt < PORT_ATTEMPTS) {
+            return Err(Failure::Bind {
+                listener: index,
+                address,
+                port,
+                source,
+            });
+        }
+        attempt += 1;
+    }
+}
+
+/// One attempt for [`bind`]. An `Err` holds the address and port that couldn't be bound, and why.
+fn bind_once(listener: &Listener) -> Result<Vec<TcpListener>, (IpAddr, u16, io::Error)> {
+    let mut port = listener.port;
+    let mut sockets = Vec::with_capacity(listener.addresses.len() + 1);
+    for &address in &listener.addresses {
+        let socket = listen(SocketAddr::new(address, port))
+            .map_err(move |source| (address, port, source))?;
+        port = socket
+            .local_addr()
+            .map_err(move |source| (address, port, source))?
+            .port();
+        sockets.push(socket);
+    }
+    if listener.ipv6_loopback {
+        let address = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        match listen(SocketAddr::new(address, port)) {
+            Ok(socket) => sockets.push(socket),
+            // Without `::1`, no client on this machine can connect to it either.
+            Err(_) if !has_ipv6_loopback() => {}
+            Err(source) => return Err((address, port, source)),
+        }
+    }
+    Ok(sockets)
+}
+
+/// Listens on `address`, as tokio's `TcpListener::bind` does, except that an IPv6 socket accepts
+/// only IPv6 connections. Linux otherwise lets a socket on `::` take its port on every IPv4
+/// address too, so a listener couldn't listen on both `0.0.0.0` and `::`. Windows already accepts
+/// only IPv6 connections on an IPv6 socket by default.
+fn listen(address: SocketAddr) -> io::Result<TcpListener> {
+    let socket = match address {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => {
+            let socket = TcpSocket::new_v6()?;
+            SockRef::from(&socket).set_only_v6(true)?;
+            socket
+        }
+    };
+    // Lets the server start again at once on a port whose old connections are still closing. On
+    // Windows the same option would let another program take a port in use, so tokio leaves it
+    // off there too.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    socket.listen(BACKLOG)
+}
+
+/// Whether this machine has the IPv6 loopback address, `::1`. A machine or container with IPv6
+/// turned off doesn't.
+fn has_ipv6_loopback() -> bool {
+    std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
+}
+
+/// The name in the origin of a plain-HTTP listener bound to `address`. An unspecified address,
+/// such as `0.0.0.0`, includes its family's loopback address, which every client on this machine
+/// reaches, so the origin names that. An IPv6 address is in brackets, as a URL writes it.
+pub(crate) fn advertised_http_name(address: IpAddr, localhost_name: bool) -> String {
+    if localhost_name {
+        "localhost".to_owned()
+    } else {
+        http_name(address)
+    }
+}
+
+fn http_name(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) if address.is_unspecified() => Ipv4Addr::LOCALHOST.to_string(),
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) if address.is_unspecified() => format!("[{}]", Ipv6Addr::LOCALHOST),
+        IpAddr::V6(address) => format!("[{address}]"),
+    }
 }
 
 /// Writes the origin `<scheme>://<name>:<port>/`. It leaves out the port when it's the scheme's
@@ -347,7 +433,23 @@ async fn serve_connection<I>(
 
 #[cfg(test)]
 mod tests {
-    use super::origin;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    use super::{http_name, origin};
+
+    #[test]
+    fn a_plain_http_origin_names_an_address_clients_on_this_machine_reach() {
+        assert_eq!(http_name(Ipv4Addr::LOCALHOST.into()), "127.0.0.1");
+        assert_eq!(http_name(Ipv4Addr::new(127, 0, 0, 2).into()), "127.0.0.2");
+        assert_eq!(http_name(Ipv4Addr::new(10, 1, 2, 3).into()), "10.1.2.3");
+        // Every address includes loopback, which every client on this machine reaches.
+        assert_eq!(http_name(Ipv4Addr::UNSPECIFIED.into()), "127.0.0.1");
+        assert_eq!(http_name(Ipv6Addr::UNSPECIFIED.into()), "[::1]");
+        // A URL writes an IPv6 address in brackets (RFC 3986, section 3.2.2).
+        assert_eq!(http_name(Ipv6Addr::LOCALHOST.into()), "[::1]");
+        let unique_local = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+        assert_eq!(http_name(unique_local.into()), "[fd00::1]");
+    }
 
     #[test]
     fn origins_end_in_a_slash_and_leave_out_the_default_port() {

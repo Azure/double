@@ -144,6 +144,7 @@ fn readiness_lists_every_host_on_the_shared_port() {
         let entry = host_entry(ready, service);
         assert_eq!(entry["scheme"], "https", "{entry}");
         assert_eq!(entry["host"], host, "{entry}");
+        assert_eq!(entry["bind"], json!(["127.0.0.1"]), "{entry}");
         assert_eq!(entry["port"], port, "{entry}");
     }
     // An HTTPS origin with another port keeps its own listener.

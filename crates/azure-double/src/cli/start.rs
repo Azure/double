@@ -6,6 +6,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::io::{self, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -105,6 +106,7 @@ enum StartOption {
     ManagedIdentityHeader,
     Output,
     RequestLog,
+    Bind,
 }
 
 impl StartOption {
@@ -133,6 +135,9 @@ impl StartOption {
         if arg == managed_identity::HEADER_OPTION {
             return Some(Self::ManagedIdentityHeader);
         }
+        if arg == "--bind" {
+            return Some(Self::Bind);
+        }
         (arg == "--output").then_some(Self::Output)
     }
 }
@@ -148,6 +153,8 @@ struct Arguments {
     json: bool,
     /// The file `--request-log` names, if any.
     request_log: Option<PathBuf>,
+    /// The addresses `--bind` names, in order.
+    binds: Vec<IpAddr>,
 }
 
 pub(super) fn run(
@@ -190,9 +197,13 @@ pub(super) fn run(
         return Ok(ExitCode::FAILURE);
     };
     if let Some(origin) = &plan.managed_identity {
+        // Released clients look for the managed identity endpoints only at the address the origin
+        // names, so --bind doesn't move this listener.
         listeners.push(Listener {
-            address: origin.address,
             port: origin.port,
+            addresses: vec![IpAddr::V4(origin.address)],
+            ipv6_loopback: false,
+            localhost_name: false,
             transport: Transport::Http(Host::ManagedIdentity),
         });
     }
@@ -203,19 +214,24 @@ pub(super) fn run(
             catalog,
             requests,
             secret.clone(),
-            |origins, ports| {
+            |origins, bound| {
+                warn_beyond_loopback(&plan.binds)?;
                 let managed_identity = plan.managed_identity.as_ref().zip(secret.as_deref()).map(
-                    |(origin, secret)| ManagedIdentity {
-                        reach: Reach {
-                            scheme: "http",
-                            host: origin.address.to_string(),
-                            port: ports[plan.listeners.len()],
-                        },
-                        secret,
+                    |(origin, secret)| {
+                        let sockets = &bound[plan.listeners.len()];
+                        ManagedIdentity {
+                            reach: Reach {
+                                scheme: "http",
+                                host: origin.address.to_string(),
+                                port: sockets.first().map_or(0, SocketAddr::port),
+                                bind: sockets.iter().map(SocketAddr::ip).collect(),
+                            },
+                            secret,
+                        }
                     },
                 );
                 let text = if plan.json {
-                    ready_json(origins, &reach(&plan, ports), managed_identity.as_ref())
+                    ready_json(origins, &reach(&plan, bound), managed_identity.as_ref())
                 } else {
                     banner(origins, managed_identity.as_ref())
                 };
@@ -255,11 +271,13 @@ fn failure_message(plan: &Plan, failure: Failure) -> String {
             listener,
             port,
             source,
+            ..
         } if listener == plan.listeners.len() => {
             managed_identity_bind_failure(plan.managed_identity.as_ref(), port, &source)
         }
         Failure::Bind {
             listener,
+            address,
             port,
             source,
         } => {
@@ -272,14 +290,25 @@ fn failure_message(plan: &Plan, failure: Failure) -> String {
                     in_words(services.iter().map(|&index| SERVICES[index].listener))
                 ),
             };
+            let place = if address == IpAddr::V4(Ipv4Addr::LOCALHOST) {
+                String::new()
+            } else {
+                format!(" on {address}")
+            };
             if source.kind() == io::ErrorKind::AddrInUse {
                 format!(
-                    "Port {port} is already in use, so {listener} can't start. Stop the program \
-                     that uses it, or choose another port with {options}."
+                    "Port {port}{place} is already in use, so {listener} can't start. Stop the \
+                     program that uses it, or choose another port with {options}."
+                )
+            } else if plan.binds.contains(&address) {
+                format!(
+                    "{} can't listen on {address}: {source}. Choose an address this machine has \
+                     with --bind.",
+                    capitalized(&listener)
                 )
             } else {
                 format!(
-                    "{} can't listen on port {port}: {source}. Choose another port with \
+                    "{} can't listen on port {port}{place}: {source}. Choose another port with \
                      {options}.",
                     capitalized(&listener)
                 )
@@ -317,26 +346,56 @@ fn managed_identity_bind_failure(
     }
 }
 
-/// Where clients reach each service, in [`SERVICES`] order, given the port each listener in the
+/// Writes a warning for each address in `binds` beyond loopback, which other machines may reach.
+/// The management API has no authentication, so only the portal's listener serves it, and that
+/// listener stays on 127.0.0.1 (CWE-306, missing authentication for critical functionality).
+fn warn_beyond_loopback(binds: &[IpAddr]) -> io::Result<()> {
+    let mut stderr = io::stderr().lock();
+    for address in binds.iter().filter(|address| !address.is_loopback()) {
+        writeln!(
+            stderr,
+            "Warning: --bind {address} lets any machine that reaches this address call the \
+             emulated services. The portal and the management API stay on 127.0.0.1."
+        )?;
+    }
+    stderr.flush()
+}
+
+/// Where clients reach each service, in [`SERVICES`] order, given the sockets each listener in the
 /// plan is bound to.
-fn reach(plan: &Plan, ports: &[u16]) -> Vec<Reach> {
+fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Reach> {
     plan.origins
         .iter()
         .zip(&plan.listener_of)
         .zip(&SERVICES)
         .map(|((origin, &listener), service)| {
+            let sockets = &bound[listener];
+            let first = sockets.first();
             let (scheme, host) = match origin {
                 Some(origin) => ("https", origin.host.clone()),
-                None => ("http", server::http_name(service.host).to_owned()),
+                None => (
+                    "http",
+                    first.map_or_else(
+                        || Ipv4Addr::LOCALHOST.to_string(),
+                        |socket| {
+                            server::advertised_http_name(
+                                socket.ip(),
+                                plan.binds.is_empty() && service.host != Host::Portal,
+                            )
+                        },
+                    ),
+                ),
             };
             Reach {
                 scheme,
                 host,
-                port: ports[listener],
+                port: first.map_or(0, SocketAddr::port),
+                bind: sockets.iter().map(SocketAddr::ip).collect(),
             }
         })
         .collect()
 }
+
 /// Reads the command line. An `Err` holds the outcome of a request for help, or of a usage error
 /// this has already reported.
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Result<ExitCode>> {
@@ -348,6 +407,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         identity_header: None,
         json: false,
         request_log: None,
+        binds: Vec::new(),
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
@@ -408,6 +468,18 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 arguments.request_log = Some(PathBuf::from(value));
                 continue;
             }
+            StartOption::Bind => match text.and_then(|text| text.parse().ok()) {
+                // An IPv4-mapped address names an IPv4 address (RFC 4291, section 2.5.5.2), and
+                // an IPv6-only socket can't bind it.
+                Some(IpAddr::V6(address)) if address.to_ipv4_mapped().is_some() => {
+                    "Give --bind the IPv4 form of the IPv4-mapped address"
+                }
+                Some(address) => {
+                    arguments.binds.push(address);
+                    continue;
+                }
+                None => "Invalid bind address",
+            },
         };
         return Err(usage_error(problem, &value, HELP_COMMAND));
     }
@@ -445,6 +517,12 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 
 /// The listeners to run, in the plan's order, each HTTPS listener with a TLS acceptor for its own
 /// hosts. An `Err` holds the message that explains why HTTPS can't start.
+///
+/// Each listener listens on the addresses `--bind` names, or on 127.0.0.1 without it. The
+/// portal's listener always listens on 127.0.0.1, since the management API it serves has no
+/// authentication. A listener on 127.0.0.1 whose HTTPS hosts include a name under `localhost`
+/// also listens on `::1` when this machine has it, since clients can resolve `localhost` to either
+/// address, and some, such as those on Debian, try `::1` first.
 fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
         Some(host_resolver(&plan.host_certificates)?)
@@ -468,9 +546,26 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                 }
                 _ => Transport::Http(SERVICES[first].host),
             };
+            let portal = listener
+                .services
+                .iter()
+                .any(|&index| SERVICES[index].host == Host::Portal);
+            let (addresses, ipv6_loopback) = if plan.binds.is_empty() || portal {
+                let local = match &transport {
+                    Transport::Https { hosts, .. } => {
+                        hosts.iter().any(|(_, name)| is_local_name(name))
+                    }
+                    Transport::Http(_) => false,
+                };
+                (vec![IpAddr::V4(Ipv4Addr::LOCALHOST)], local)
+            } else {
+                (plan.binds.clone(), false)
+            };
             Ok(Listener {
-                address: Ipv4Addr::LOCALHOST,
                 port: listener.port,
+                addresses,
+                ipv6_loopback,
+                localhost_name: plan.binds.is_empty() && !portal,
                 transport,
             })
         })
@@ -492,6 +587,12 @@ fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
         }
     }
     hosts
+}
+
+/// Whether `name` is `localhost` or a name under it, which clients resolve to a loopback address
+/// (RFC 6761, section 6.3). `name` can be a wildcard, such as `*.vault.localhost`.
+fn is_local_name(name: &str) -> bool {
+    name == "localhost" || name.ends_with(".localhost")
 }
 
 /// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
@@ -522,4 +623,21 @@ fn load_resolver(
 /// The message that explains why HTTPS can't start.
 fn https_problem(error: impl Display) -> String {
     format!("Azure Double can't serve HTTPS: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_local_name;
+
+    #[test]
+    fn localhost_and_the_names_under_it_are_local() {
+        assert!(is_local_name("localhost"));
+        assert!(is_local_name("contoso.vault.localhost"));
+        assert!(is_local_name("*.vault.localhost"));
+
+        assert!(!is_local_name("127.0.0.1"));
+        assert!(!is_local_name("graph.microsoft.com"));
+        assert!(!is_local_name("notlocalhost"));
+        assert!(!is_local_name("localhost.example"));
+    }
 }
