@@ -1,68 +1,26 @@
-use std::collections::HashSet;
+//! `azure-double directory check`: checks a tenant document, the file `azure-double tenant import`
+//! reads, with the same check the import makes, without starting Azure Double.
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
+use azure_double_directory::{Collection, DOCUMENT_REFERENCE, Problem};
+use serde_json::{Map, Value, json};
+
+use crate::server::BODY_LIMIT;
 
 const HELP: &str = "\
 Usage: azure-double directory <command> [arguments]
 
 Commands:
-  check <file>  Validate a directory configuration file.
+  check <file>  Check a tenant document, as tenant import reads it.
 
 Options:
   --help        Show this help.
 ";
 const CHECK_USAGE: &str = "Usage: azure-double directory check <file>";
-
-const ROOT_FIELDS: &[&str] = &["tenants"];
-const TENANT_FIELDS: &[&str] = &["organization", "users", "groups", "applications"];
-const ORGANIZATION_FIELDS: &[&str] = &["id", "displayName", "verifiedDomains"];
-const VERIFIED_DOMAIN_FIELDS: &[&str] = &["capabilities", "isDefault", "isInitial", "name", "type"];
-const USER_FIELDS: &[&str] = &[
-    "id",
-    "userPrincipalName",
-    "displayName",
-    "accountEnabled",
-    "mailNickname",
-    "passwordProfile",
-];
-const PASSWORD_PROFILE_FIELDS: &[&str] = &[
-    "password",
-    "forceChangePasswordNextSignIn",
-    "forceChangePasswordNextSignInWithMfa",
-];
-const GROUP_FIELDS: &[&str] = &[
-    "id",
-    "displayName",
-    "mailNickname",
-    "mailEnabled",
-    "securityEnabled",
-    "members",
-];
-const MEMBER_FIELDS: &[&str] = &["id"];
-const APPLICATION_FIELDS: &[&str] = &[
-    "id",
-    "appId",
-    "displayName",
-    "web",
-    "keyCredentials",
-    "requiredResourceAccess",
-];
-const WEB_FIELDS: &[&str] = &["redirectUris"];
-const KEY_CREDENTIAL_FIELDS: &[&str] = &["keyId", "type", "usage"];
-const REQUIRED_RESOURCE_ACCESS_FIELDS: &[&str] = &["resourceAppId", "resourceAccess"];
-const RESOURCE_ACCESS_FIELDS: &[&str] = &["id", "type"];
-
-#[derive(Default)]
-struct Counts {
-    tenants: usize,
-    users: usize,
-    groups: usize,
-    applications: usize,
-}
 
 pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
     let mut args = args;
@@ -78,7 +36,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
     }
 
     let Some(path) = args.next() else {
-        return usage_error("Missing directory file", None);
+        return usage_error("Missing tenant document", None);
     };
     if path == "--help" {
         return help(args);
@@ -87,7 +45,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
         return usage_error("Unexpected argument", Some(&extra));
     }
 
-    check_file(path)
+    check_file(&path)
 }
 
 fn help(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
@@ -113,408 +71,103 @@ fn usage_error(problem: &str, argument: Option<&OsStr>) -> io::Result<ExitCode> 
     Ok(ExitCode::from(2))
 }
 
-fn check_file(path: OsString) -> io::Result<ExitCode> {
-    let Ok(input) = fs::read(path) else {
-        return report_errors(&[
-            "file: could not be read; check that it exists and is readable".to_owned(),
-        ]);
-    };
-    let document = match serde_json::from_slice::<Value>(&input) {
+/// Reads the tenant document at `path` and checks it. Prints the tenant's id and how many of each
+/// resource it holds, or the problem to fix.
+fn check_file(path: &OsStr) -> io::Result<ExitCode> {
+    let document = match read(path) {
         Ok(document) => document,
-        Err(error) => {
-            return report_errors(&[format!(
-                "document: invalid JSON at line {} column {}",
-                error.line(),
-                error.column()
-            )]);
+        Err(problem) => return report(&problem),
+    };
+    if let Some(problem) = too_large(&document) {
+        return report(&problem);
+    }
+    match azure_double_directory::check(&document) {
+        Ok(tenant) => {
+            let mut counts = Map::new();
+            counts.insert("valid".to_owned(), Value::Bool(true));
+            counts.insert("tenant".to_owned(), Value::from(tenant.id()));
+            for collection in &Collection::ALL[1..] {
+                counts.insert(
+                    collection.name().to_owned(),
+                    Value::from(tenant.resources(*collection).count()),
+                );
+            }
+            writeln!(io::stdout().lock(), "{}", Value::Object(counts))?;
+            Ok(ExitCode::SUCCESS)
         }
-    };
-    let counts = match validate_directory(&document) {
-        Ok(counts) => counts,
-        Err(errors) => return report_errors(&errors),
-    };
-
-    let report = json!({
-        "valid": true,
-        "tenants": counts.tenants,
-        "users": counts.users,
-        "groups": counts.groups,
-        "applications": counts.applications
-    });
-    writeln!(io::stdout().lock(), "{report}")?;
-    Ok(ExitCode::SUCCESS)
+        Err(problem) => report(&problem),
+    }
 }
 
-fn report_errors(errors: &[String]) -> io::Result<ExitCode> {
+/// The tenant document in the file at `path`, without a leading byte order mark, as
+/// `tenant import` reads it. A problem never repeats the file's text, which may hold passwords.
+fn read(path: &OsStr) -> Result<Map<String, Value>, Problem> {
+    let problem = |path: &str, message: String| Problem {
+        path: path.to_owned(),
+        message,
+        reference: DOCUMENT_REFERENCE,
+    };
+    let bytes = fs::read(path).map_err(|_unreadable| {
+        problem(
+            "file",
+            "The file can't be read. Check that it exists and that you can read it.".to_owned(),
+        )
+    })?;
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(Value::Object(document)) => Ok(document),
+        Ok(_) => Err(problem(
+            "document",
+            "needs to be a JSON object: a tenant document, which tenant import reads.".to_owned(),
+        )),
+        Err(error) => Err(problem(
+            "document",
+            format!(
+                "isn't valid JSON: the first error is at line {} column {}.",
+                error.line(),
+                error.column()
+            ),
+        )),
+    }
+}
+
+fn report(problem: &Problem) -> io::Result<ExitCode> {
     let report = json!({
         "valid": false,
-        "errors": errors
+        "errors": [{
+            "path": problem.path,
+            "message": problem.message,
+            "doc": problem.reference,
+        }],
     });
     writeln!(io::stderr().lock(), "{report}")?;
     Ok(ExitCode::FAILURE)
 }
 
-/// Validates `document` and returns its counts, or its errors: each unknown field that the check
-/// reached, by path, then the first rule that the document breaks.
-fn validate_directory(document: &Value) -> Result<Counts, Vec<String>> {
-    let mut unknown = Vec::new();
-    match check_directory(document, &mut unknown) {
-        Ok(counts) if unknown.is_empty() => Ok(counts),
-        Ok(_) => Err(unknown),
-        Err(error) => {
-            unknown.push(error);
-            Err(unknown)
+/// The problem with a document that `tenant import` can't send: the import sends
+/// `{"document": ...}` as compact JSON, and the management API refuses a request body over
+/// [`BODY_LIMIT`] before it reads the document.
+fn too_large(document: &Map<String, Value>) -> Option<Problem> {
+    /// Counts the bytes written to it.
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
         }
     }
-}
-
-fn check_directory(document: &Value, unknown: &mut Vec<String>) -> Result<Counts, String> {
-    let root = object(document, "document")?;
-    unknown_fields(root, ROOT_FIELDS, "", unknown);
-    let tenants = array_field(root, "tenants", "")?;
-    if tenants.is_empty() {
-        return Err("tenants: expected at least one tenant".to_owned());
-    }
-
-    let mut counts = Counts::default();
-    let mut organization_ids = HashSet::new();
-    let mut verified_domains = HashSet::new();
-
-    for (tenant_index, tenant) in tenants.iter().enumerate() {
-        let tenant_path = format!("tenants[{tenant_index}]");
-        let tenant = object(tenant, &tenant_path)?;
-        unknown_fields(tenant, TENANT_FIELDS, &tenant_path, unknown);
-        check_organization(
-            tenant,
-            &tenant_path,
-            &mut organization_ids,
-            &mut verified_domains,
-            unknown,
-        )?;
-        let users = array_field(tenant, "users", &tenant_path)?;
-        let groups = array_field(tenant, "groups", &tenant_path)?;
-        let applications = array_field(tenant, "applications", &tenant_path)?;
-        let mut object_ids = HashSet::new();
-        check_users(users, &tenant_path, &mut object_ids, unknown)?;
-        let memberships = check_groups(groups, &tenant_path, &mut object_ids, unknown)?;
-        for (member_id, member_path) in memberships {
-            if !object_ids.contains(&member_id) {
-                return Err(format!("{member_path}: no user or group has this ID"));
-            }
-        }
-        check_applications(applications, &tenant_path, unknown)?;
-
-        counts.tenants += 1;
-        counts.users += users.len();
-        counts.groups += groups.len();
-        counts.applications += applications.len();
-    }
-
-    Ok(counts)
-}
-
-fn check_organization(
-    tenant: &serde_json::Map<String, Value>,
-    tenant_path: &str,
-    organization_ids: &mut HashSet<String>,
-    verified_domains: &mut HashSet<String>,
-    unknown: &mut Vec<String>,
-) -> Result<(), String> {
-    let path = field_path(tenant_path, "organization");
-    let organization = object(field(tenant, "organization", tenant_path)?, &path)?;
-    unknown_fields(organization, ORGANIZATION_FIELDS, &path, unknown);
-    let id = guid_field(organization, "id", &path)?;
-    if !organization_ids.insert(id.to_ascii_lowercase()) {
-        return Err(format!("{path}.id: duplicate organization ID"));
-    }
-    non_empty_string_field(organization, "displayName", &path)?;
-
-    let domains = array_field(organization, "verifiedDomains", &path)?;
-    if domains.is_empty() {
-        return Err(format!(
-            "{path}.verifiedDomains: expected at least one domain"
-        ));
-    }
-    for (index, domain) in domains.iter().enumerate() {
-        let domain_path = format!("{path}.verifiedDomains[{index}]");
-        let domain = object(domain, &domain_path)?;
-        unknown_fields(domain, VERIFIED_DOMAIN_FIELDS, &domain_path, unknown);
-        let name = non_empty_string_field(domain, "name", &domain_path)?;
-        if !verified_domains.insert(name.to_ascii_lowercase()) {
-            return Err(format!("{domain_path}.name: duplicate verified domain"));
-        }
-        string_field(domain, "capabilities", &domain_path)?;
-        boolean_field(domain, "isDefault", &domain_path)?;
-        boolean_field(domain, "isInitial", &domain_path)?;
-        non_empty_string_field(domain, "type", &domain_path)?;
-    }
-    Ok(())
-}
-
-fn check_users(
-    users: &[Value],
-    tenant_path: &str,
-    object_ids: &mut HashSet<String>,
-    unknown: &mut Vec<String>,
-) -> Result<(), String> {
-    for (index, user) in users.iter().enumerate() {
-        let path = format!("{tenant_path}.users[{index}]");
-        let user = object(user, &path)?;
-        unknown_fields(user, USER_FIELDS, &path, unknown);
-        let id = guid_field(user, "id", &path)?;
-        if !object_ids.insert(id.to_ascii_lowercase()) {
-            return Err(format!("{path}.id: duplicate object ID"));
-        }
-        non_empty_string_field(user, "userPrincipalName", &path)?;
-        non_empty_string_field(user, "displayName", &path)?;
-        boolean_field(user, "accountEnabled", &path)?;
-        non_empty_string_field(user, "mailNickname", &path)?;
-        let profile_path = field_path(&path, "passwordProfile");
-        let profile = object(field(user, "passwordProfile", &path)?, &profile_path)?;
-        unknown_fields(profile, PASSWORD_PROFILE_FIELDS, &profile_path, unknown);
-        non_empty_string_field(profile, "password", &profile_path)?;
-        optional_boolean_field(profile, "forceChangePasswordNextSignIn", &profile_path)?;
-        optional_boolean_field(
-            profile,
-            "forceChangePasswordNextSignInWithMfa",
-            &profile_path,
-        )?;
-    }
-    Ok(())
-}
-
-fn check_groups(
-    groups: &[Value],
-    tenant_path: &str,
-    object_ids: &mut HashSet<String>,
-    unknown: &mut Vec<String>,
-) -> Result<Vec<(String, String)>, String> {
-    let mut memberships = Vec::new();
-    for (index, group) in groups.iter().enumerate() {
-        let path = format!("{tenant_path}.groups[{index}]");
-        let group = object(group, &path)?;
-        unknown_fields(group, GROUP_FIELDS, &path, unknown);
-        let id = guid_field(group, "id", &path)?;
-        if !object_ids.insert(id.to_ascii_lowercase()) {
-            return Err(format!("{path}.id: duplicate object ID"));
-        }
-        non_empty_string_field(group, "displayName", &path)?;
-        non_empty_string_field(group, "mailNickname", &path)?;
-        boolean_field(group, "mailEnabled", &path)?;
-        boolean_field(group, "securityEnabled", &path)?;
-        let members = array_field(group, "members", &path)?;
-        for (index, member) in members.iter().enumerate() {
-            let member_path = format!("{path}.members[{index}]");
-            let member = object(member, &member_path)?;
-            unknown_fields(member, MEMBER_FIELDS, &member_path, unknown);
-            let id = guid_field(member, "id", &member_path)?;
-            memberships.push((id.to_ascii_lowercase(), field_path(&member_path, "id")));
-        }
-    }
-    Ok(memberships)
-}
-
-fn check_applications(
-    applications: &[Value],
-    tenant_path: &str,
-    unknown: &mut Vec<String>,
-) -> Result<(), String> {
-    let mut application_ids = HashSet::new();
-    for (index, application) in applications.iter().enumerate() {
-        let path = format!("{tenant_path}.applications[{index}]");
-        let application = object(application, &path)?;
-        unknown_fields(application, APPLICATION_FIELDS, &path, unknown);
-        guid_field(application, "id", &path)?;
-        let app_id = guid_field(application, "appId", &path)?;
-        if !application_ids.insert(app_id.to_ascii_lowercase()) {
-            return Err(format!("{path}.appId: duplicate application ID"));
-        }
-        non_empty_string_field(application, "displayName", &path)?;
-        let web_path = field_path(&path, "web");
-        let web = object(field(application, "web", &path)?, &web_path)?;
-        unknown_fields(web, WEB_FIELDS, &web_path, unknown);
-        string_array_field(web, "redirectUris", &web_path)?;
-        let credentials = array_field(application, "keyCredentials", &path)?;
-        for (index, credential) in credentials.iter().enumerate() {
-            let credential_path = format!("{path}.keyCredentials[{index}]");
-            let credential = object(credential, &credential_path)?;
-            unknown_fields(credential, KEY_CREDENTIAL_FIELDS, &credential_path, unknown);
-            guid_field(credential, "keyId", &credential_path)?;
-            non_empty_string_field(credential, "type", &credential_path)?;
-            non_empty_string_field(credential, "usage", &credential_path)?;
-        }
-
-        let resources = array_field(application, "requiredResourceAccess", &path)?;
-        for (index, resource) in resources.iter().enumerate() {
-            let resource_path = format!("{path}.requiredResourceAccess[{index}]");
-            let resource = object(resource, &resource_path)?;
-            unknown_fields(
-                resource,
-                REQUIRED_RESOURCE_ACCESS_FIELDS,
-                &resource_path,
-                unknown,
-            );
-            non_empty_string_field(resource, "resourceAppId", &resource_path)?;
-            let accesses = array_field(resource, "resourceAccess", &resource_path)?;
-            for (index, access) in accesses.iter().enumerate() {
-                let access_path = format!("{resource_path}.resourceAccess[{index}]");
-                let access = object(access, &access_path)?;
-                unknown_fields(access, RESOURCE_ACCESS_FIELDS, &access_path, unknown);
-                guid_field(access, "id", &access_path)?;
-                let kind = string_field(access, "type", &access_path)?;
-                if !matches!(kind, "Scope" | "Role") {
-                    return Err(format!("{access_path}.type: expected Scope or Role"));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn object<'a>(value: &'a Value, path: &str) -> Result<&'a serde_json::Map<String, Value>, String> {
-    value
-        .as_object()
-        .ok_or_else(|| format!("{path}: expected an object"))
-}
-
-/// Adds the path of each field in `value` that `known` doesn't name. The path names the field
-/// but never its value.
-fn unknown_fields(
-    value: &serde_json::Map<String, Value>,
-    known: &[&str],
-    parent: &str,
-    unknown: &mut Vec<String>,
-) {
-    for name in value.keys() {
-        if !known.contains(&name.as_str()) {
-            unknown.push(format!("{}: unknown field", field_path(parent, name)));
-        }
-    }
-}
-
-fn field<'a>(
-    value: &'a serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<&'a Value, String> {
-    value.get(name).ok_or_else(|| {
-        let path = field_path(parent, name);
-        format!("{path}: required field is missing")
+    let mut body = Count(0);
+    serde_json::to_writer(&mut body, &json!({ "document": document }))
+        .expect("a JSON value serializes");
+    (body.0 > BODY_LIMIT).then(|| Problem {
+        path: "document".to_owned(),
+        message: format!(
+            "is larger than {} MiB as tenant import sends it, the most a management request can send. Import fewer resources, then add the rest with tenant resource set.",
+            BODY_LIMIT / (1024 * 1024)
+        ),
+        reference: DOCUMENT_REFERENCE,
     })
-}
-
-fn field_path(parent: &str, name: &str) -> String {
-    if parent.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{parent}.{name}")
-    }
-}
-
-fn array_field<'a>(
-    value: &'a serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<&'a [Value], String> {
-    let path = field_path(parent, name);
-    field(value, name, parent)?
-        .as_array()
-        .map(Vec::as_slice)
-        .ok_or_else(|| format!("{path}: expected an array"))
-}
-
-fn string_field<'a>(
-    value: &'a serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<&'a str, String> {
-    let path = field_path(parent, name);
-    field(value, name, parent)?
-        .as_str()
-        .ok_or_else(|| format!("{path}: expected a string"))
-}
-
-fn non_empty_string_field<'a>(
-    value: &'a serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<&'a str, String> {
-    let path = field_path(parent, name);
-    let content = string_field(value, name, parent)?;
-    if content.trim().is_empty() {
-        return Err(format!("{path}: expected a non-empty string"));
-    }
-    Ok(content)
-}
-
-fn boolean_field(
-    value: &serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<bool, String> {
-    let path = field_path(parent, name);
-    field(value, name, parent)?
-        .as_bool()
-        .ok_or_else(|| format!("{path}: expected a boolean"))
-}
-
-fn optional_boolean_field(
-    value: &serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<(), String> {
-    if value.contains_key(name) {
-        boolean_field(value, name, parent)?;
-    }
-    Ok(())
-}
-
-fn guid_field<'a>(
-    value: &'a serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<&'a str, String> {
-    let path = field_path(parent, name);
-    guid(field(value, name, parent)?, &path)
-}
-
-fn guid<'a>(value: &'a Value, path: &str) -> Result<&'a str, String> {
-    let id = value
-        .as_str()
-        .ok_or_else(|| format!("{path}: expected a GUID string"))?;
-    if !is_guid(id) {
-        return Err(format!("{path}: expected a GUID string"));
-    }
-    Ok(id)
-}
-
-fn is_guid(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && [8, 13, 18, 23]
-            .into_iter()
-            .all(|index| bytes[index] == b'-')
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
-}
-
-fn string_array_field(
-    value: &serde_json::Map<String, Value>,
-    name: &str,
-    parent: &str,
-) -> Result<(), String> {
-    let path = field_path(parent, name);
-    let values = array_field(value, name, parent)?;
-    for (index, value) in values.iter().enumerate() {
-        let item_path = format!("{path}[{index}]");
-        let item = value
-            .as_str()
-            .ok_or_else(|| format!("{item_path}: expected a string"))?;
-        if item.trim().is_empty() {
-            return Err(format!("{item_path}: expected a non-empty string"));
-        }
-    }
-    Ok(())
 }
