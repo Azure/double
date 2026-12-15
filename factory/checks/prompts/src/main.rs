@@ -1,0 +1,196 @@
+//! `prompts` checks the evidence a service-build step returns against that step's contract.
+//!
+//! - `prompts --workflow FILE --step ID --output FILE [--input NAME FILE]...` checks one step's
+//!   output. It validates the output against the schema the workflow names for the step, then
+//!   applies the rules a schema can't state, which compare the output with the inputs it was
+//!   built from. Exit status 0 prints ``step `ID` output passed its checks``. Exit status 1
+//!   prints one `ID: CODE: DETAIL` line per defect on standard error. Exit status 2 is a usage
+//!   or file error.
+//! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
+//!   suite the evaluation step recorded, prints the report, and exits with the check's status.
+mod late;
+mod run;
+mod scenarios;
+mod schema;
+mod scope;
+mod workflow;
+
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+const USAGE: &str = "usage: prompts --workflow FILE --step ID --output FILE [--input NAME FILE]...
+       prompts --run-acceptance --evaluation FILE";
+
+/// One defect in a step's output: a stable code and what it concerns.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Defect {
+    pub(crate) code: &'static str,
+    pub(crate) detail: String,
+}
+
+/// A defect with `code` about `detail`.
+pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
+    Defect {
+        code,
+        detail: detail.into(),
+    }
+}
+
+/// What the command line asks for.
+enum Mode {
+    Step {
+        workflow: PathBuf,
+        step: String,
+        output: PathBuf,
+        inputs: Vec<(String, PathBuf)>,
+    },
+    Acceptance {
+        evaluation: PathBuf,
+    },
+}
+
+fn arguments() -> Result<Mode, String> {
+    let mut args = env::args().skip(1);
+    let mut flags = std::collections::BTreeMap::new();
+    let mut inputs = Vec::new();
+    let mut acceptance = false;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--run-acceptance" => acceptance = true,
+            "--input" => {
+                let name = args.next().ok_or("`--input` needs a name and a file")?;
+                let path = args.next().ok_or("`--input` needs a name and a file")?;
+                inputs.push((name, PathBuf::from(path)));
+            }
+            "--workflow" | "--step" | "--output" | "--evaluation" => {
+                let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
+                if flags.insert(flag.clone(), value).is_some() {
+                    return Err(format!("`{flag}` is given twice"));
+                }
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
+    let mode = if acceptance {
+        Mode::Acceptance {
+            evaluation: take("--evaluation")?.into(),
+        }
+    } else {
+        Mode::Step {
+            workflow: take("--workflow")?.into(),
+            step: take("--step")?,
+            output: take("--output")?.into(),
+            inputs,
+        }
+    };
+    match flags.keys().next() {
+        Some(flag) => Err(format!("`{flag}` doesn't apply here")),
+        None => Ok(mode),
+    }
+}
+
+/// Reads a file as one JSON value: an unreadable file is an error, unparsable text a defect.
+pub(crate) fn read_json(path: &Path) -> Result<Result<Value, String>, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    Ok(serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+}
+
+/// Checks one step's output; the defects, or an error that stops the check.
+fn check_step(
+    workflow: &Path,
+    step: &str,
+    output: &Path,
+    inputs: &[(String, PathBuf)],
+) -> Result<Vec<Defect>, String> {
+    let schema = workflow::output_schema(workflow, step)?;
+    let mut defects = Vec::new();
+    let output = match read_json(output)? {
+        Ok(value) => value,
+        Err(error) => return Ok(vec![defect("output-not-json", error)]),
+    };
+    let mut read = Vec::new();
+    for (name, path) in inputs {
+        match read_json(path)? {
+            Ok(value) => read.push((name.clone(), value)),
+            Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
+        }
+    }
+    defects.extend(schema::validate(&schema, &output)?);
+    let input = |name: &str| {
+        read.iter()
+            .find(|(given, _)| given == name)
+            .map(|(_, value)| value)
+    };
+    match step {
+        "select-scope" => defects.extend(scope::select(&output)),
+        "discover-behavior" => {
+            let conditions = workflow::ambient_conditions(workflow)?;
+            defects.extend(scope::discover(&output, input("select-scope"), &conditions));
+        }
+        "write-and-validate-scenarios" => defects.extend(scenarios::check(
+            &output,
+            input("references"),
+            input("discover-behavior"),
+        )),
+        "build-the-fake" => {
+            defects.extend(late::build(&output, input("write-and-validate-scenarios")));
+        }
+        "check-and-repair" => {
+            defects.extend(late::evaluate(
+                &output,
+                input("write-and-validate-scenarios"),
+            ));
+        }
+        "run-acceptance" => defects.extend(late::accept(&output, input("check-and-repair"))),
+        "publish-results" => defects.extend(late::publish(
+            &output,
+            input("write-and-validate-scenarios"),
+            input("run-acceptance"),
+        )),
+        _ => {}
+    }
+    Ok(defects)
+}
+
+/// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status.
+fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
+    if defects.is_empty() {
+        let _ = writeln!(io::stdout().lock(), "{passed}");
+        return ExitCode::SUCCESS;
+    }
+    let mut stderr = io::stderr().lock();
+    for found in defects.into_iter().collect::<BTreeSet<_>>() {
+        let _ = writeln!(stderr, "{step}: {}: {}", found.code, found.detail);
+    }
+    ExitCode::FAILURE
+}
+
+fn main() -> ExitCode {
+    let result = arguments().and_then(|mode| match mode {
+        Mode::Step {
+            workflow,
+            step,
+            output,
+            inputs,
+        } => check_step(&workflow, &step, &output, &inputs).map(|defects| {
+            report(
+                &step,
+                defects,
+                &format!("step `{step}` output passed its checks"),
+            )
+        }),
+        Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
+    });
+    result.unwrap_or_else(|error| {
+        let _ = writeln!(io::stderr().lock(), "prompts: {error}\n{USAGE}");
+        ExitCode::from(2)
+    })
+}

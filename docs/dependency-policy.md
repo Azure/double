@@ -6,7 +6,7 @@ Every crate that Azure Double builds on becomes part of what its users run. The 
 
 | Check | A crate fails when |
 |---|---|
-| Licenses | Its license expression can't be satisfied by MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0, or Zlib. MIT is the workspace's own license. ISC and BSD-3-Clause cover crates that `azure-double-tls` uses for HTTPS: ring, untrusted, and rustls-webpki use ISC, and subtle uses BSD-3-Clause. `unicode-ident`, which serde's derive macros use, requires Unicode-3.0 beside MIT or Apache-2.0 for its tables derived from the Unicode Character Database. The ICU crates that the JSON Schema validator of the factory's prompts check, `boon`, uses through `url` and `idna` (`icu_properties`, `zerovec`, `litemap`, and their dependencies) are licensed under Unicode-3.0 alone. `foldhash`, which the factory runner's YAML reader uses, is licensed under Zlib. |
+| Licenses | Its license expression can't be satisfied by MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0, Zlib, or MIT-0. MIT is the workspace's own license. ISC and BSD-3-Clause cover crates that `azure-double-tls` uses for HTTPS: ring, untrusted, and rustls-webpki use ISC, and subtle uses BSD-3-Clause. `unicode-ident`, which serde's derive macros use, requires Unicode-3.0 beside MIT or Apache-2.0 for its tables derived from the Unicode Character Database. The ICU crates that the JSON Schema validator of the factory's prompts check, `boon`, uses through `url` and `idna` (`icu_properties`, `zerovec`, `litemap`, and their dependencies) are licensed under Unicode-3.0 alone. `foldhash`, which the factory runner's YAML reader uses, is licensed under Zlib. `borrow-or-share`, which the JSON Schema validator of the factory's prompts check uses through `fluent-uri`, is licensed under MIT-0, which is MIT without the condition to include the copyright and permission notice in copies. |
 | Bans | Two versions of one crate appear anywhere in the graph, including development and build dependencies, unless the policy lists the extra version as an [allowed duplicate](#allowed-duplicate-versions). A dependency also fails when it uses the version requirement `*`. Path dependencies between unpublished crates are exempt from the wildcard rule. |
 | Sources | It comes from a registry other than crates.io, or from a Git repository. A published crates.io version never changes. |
 | Advisories | The [RustSec advisory database](https://github.com/rustsec/advisory-db) lists a vulnerability for it, marks it unmaintained or unsound, or its version is yanked. |
@@ -57,6 +57,12 @@ warning[license-not-encountered]: license was not encountered
    │
 27 │     "Apache-2.0",
    │      ━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /tmp/work/deny.toml:37:6
+   │
+37 │     "MIT-0",
+   │      ━━━━━ unmatched license allowance
 
 warning[license-not-encountered]: license was not encountered
    ┌─ /tmp/work/deny.toml:30:6
@@ -117,6 +123,12 @@ warning[license-not-encountered]: license was not encountered
    │
 27 │     "Apache-2.0",
    │      ━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /tmp/work/deny.toml:37:6
+   │
+37 │     "MIT-0",
+   │      ━━━━━ unmatched license allowance
 
 warning[license-not-encountered]: license was not encountered
    ┌─ /tmp/work/deny.toml:30:6

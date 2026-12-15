@@ -17,6 +17,26 @@ You are Sage. This step records the build's checked results for the caller. It r
 3. For each scenario, record whether it is required, its acceptance outcome (`open` when it wasn't run), its evidence level (`implemented` or `released-client passed`; `reference-compared` only with an Azure reference result), and whether it is Azure-validated.
 4. List every scenario whose Azure validation is open in `azure_validated_open`. Report open validation as open; never describe a scenario locked from the contract as validated against Azure.
 5. List excluded cases with reasons, and every gap: open cases, missing recordings, and unresolved client paths. Set `gap` to `true` when the caller still needs evidence or input before the change is complete.
+6. Write the pull request draft in `pull_request`: a `title` that says what the change adds, and a `body` that a reviewer can read without the run record:
+   - What the change adds, and why the service needs it.
+   - Each unfamiliar term, explained where it first appears.
+   - What the change establishes and what it doesn't: the evidence level of the scenarios, the Azure validation that remains open, and the gaps.
+   - The exact verification commands with their results, including the acceptance counts from `{input:run-acceptance}`.
+   - The base it builds on, `{input:target-base}`.
+
+   Don't add a workflow run section. When the run ends, the operator appends the output of `runner summary`: the exact command that started the run and each that resumed it, its terminal state, and each action taken after it ended, with its commit.
+
+## After the run ends
+
+The operator runs these commands after the run ends. The operator records each action taken after the run ended, appends the summary to the pull request description, and checks the description with the [evidence check](../../checks/evidence/README.md):
+
+```console
+runner act --state <dir> --run <id> --by <who> --action <what> --reason <why> --commit <sha>
+runner summary --state <dir> --run <id>
+cargo run --locked -p factory-evidence-check -- --body <file> --state <dir> --run <id> --base <revision> --head <revision>
+```
+
+The evidence check exits 0 only when the description shows, under the run's heading, each runner command in the order it ran, the run's terminal state, and each action taken after the run ended, with a commit the pull request adds.
 
 ## Credentials
 
@@ -24,4 +44,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/service-result.schema.json`.
+Return one JSON object that matches `factory/workflows/schemas/service-result.schema.json`, including `pull_request`.

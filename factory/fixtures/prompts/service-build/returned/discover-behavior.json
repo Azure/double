@@ -201,6 +201,35 @@
       ]
     }
   },
+  "experiences": [
+    {
+      "experience": "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.",
+      "findings": [
+        {
+          "finding": "create_or_update sends PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName} with a ResourceGroup body whose location is required; the specification answers 200 or 201 with the ResourceGroup.",
+          "sources": [
+            "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2293",
+            "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569"
+          ]
+        },
+        {
+          "finding": "check_existence sends HEAD on the same path and returns True for 204 and False for 404.",
+          "sources": [
+            "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2264",
+            "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L530"
+          ]
+        },
+        {
+          "finding": "list sends GET /subscriptions/{subscriptionId}/resourcegroups and follows nextLink until a page has none; begin_delete sends DELETE and polls the long-running operation to a terminal state.",
+          "sources": [
+            "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2447",
+            "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L2325",
+            "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682"
+          ]
+        }
+      ]
+    }
+  ],
   "ambient": {
     "time": {
       "effect": "The client requests a new token when the cached one expires within 300 seconds. No resource group field carries a time.",

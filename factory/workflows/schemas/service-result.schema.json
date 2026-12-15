@@ -3,7 +3,7 @@
   "title": "Published result of one service build",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap"],
+  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request"],
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "commit": { "$ref": "common.schema.json#/$defs/sha" },
@@ -52,6 +52,16 @@
     "gap": {
       "description": "True when the build returns the evidence or input still needed instead of a fully tested change.",
       "type": "boolean"
+    },
+    "pull_request": {
+      "description": "The pull request draft. Before opening it, the operator appends the output of `runner summary` for the run, which factory/checks/evidence checks.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "body"],
+      "properties": {
+        "title": { "$ref": "common.schema.json#/$defs/text" },
+        "body": { "$ref": "common.schema.json#/$defs/text" }
+      }
     }
   }
 }

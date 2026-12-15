@@ -3,7 +3,7 @@
   "title": "Discovered behavior for one service",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "contract", "clients", "observations", "behavior", "ambient", "gaps"],
+  "required": ["service", "contract", "clients", "observations", "behavior", "experiences", "ambient", "gaps"],
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "contract": {
@@ -149,22 +149,24 @@
         "polling": { "$ref": "common.schema.json#/$defs/finding" }
       }
     },
-    "ambient": {
-      "description": "Every condition in docs/design/ambient-conditions.md, with its effect on what the client observes.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["time", "space", "time-zone-and-locale", "randomness", "latency", "faults", "identity-and-sign-in-conditions", "device-state", "injected-signals"],
-      "properties": {
-        "time": { "$ref": "common.schema.json#/$defs/condition" },
-        "space": { "$ref": "common.schema.json#/$defs/condition" },
-        "time-zone-and-locale": { "$ref": "common.schema.json#/$defs/condition" },
-        "randomness": { "$ref": "common.schema.json#/$defs/condition" },
-        "latency": { "$ref": "common.schema.json#/$defs/condition" },
-        "faults": { "$ref": "common.schema.json#/$defs/condition" },
-        "identity-and-sign-in-conditions": { "$ref": "common.schema.json#/$defs/condition" },
-        "device-state": { "$ref": "common.schema.json#/$defs/condition" },
-        "injected-signals": { "$ref": "common.schema.json#/$defs/condition" }
+    "experiences": {
+      "description": "What the sources show for each experience the scope chose to emulate, run on a local runtime, or record for review. The experience text matches the scope's.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["experience", "findings"],
+        "properties": {
+          "experience": { "$ref": "common.schema.json#/$defs/text" },
+          "findings": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/finding" } }
+        }
       }
+    },
+    "ambient": {
+      "description": "Every condition in the Conditions table of docs/design/ambient-conditions.md, keyed by its anchor, with its effect on what the client observes. The check reads the table, so a condition added there is required here.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/condition" }
     },
     "gaps": { "$ref": "common.schema.json#/$defs/texts" }
   }

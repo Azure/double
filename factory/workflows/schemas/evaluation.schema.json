@@ -9,11 +9,15 @@
     "package": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["command", "result", "image"],
+      "required": ["command", "result", "image", "suite"],
       "properties": {
         "command": { "$ref": "common.schema.json#/$defs/text" },
         "result": { "enum": ["passed", "failed"] },
-        "image": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        "image": { "type": "string", "pattern": "^(sha256:)?[0-9a-f]{64}$" },
+        "suite": {
+          "description": "The acceptance suite file, relative to the service worktree, that names the required scenarios and the released clients that run them.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
       }
     },
     "seed": { "type": "string", "pattern": "^[0-9a-f]{16}$" },

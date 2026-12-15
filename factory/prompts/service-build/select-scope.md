@@ -15,7 +15,42 @@ Read all three files before you start.
 1. Name each operation the use case calls. For each one, record its name, its plane (`control` for Azure Resource Manager, `data` for a service endpoint, or `identity` for Microsoft Entra ID sign-in and tokens), and the exact API version the pinned clients send. Cite the published REST specification or protocol document that defines it, with its commit or version, or the retrieval date for unversioned documentation.
 2. Pin every client to one released version, such as `12.19.0`. Never write a range, a wildcard, or a moving tag such as `latest`. When `{input:versions}` names a range, resolve it to the release the use case runs and say so in `gaps`.
 3. Search for a Microsoft emulator or local runtime for this service, such as a published container image, a local development server, or an SDK-supplied test server. List every place you searched in `official_search`, even when you found nothing. Set `official_implementation` to `true` only when Microsoft publishes and supports one that covers the selected operations, and record its name, version, and source in `official`.
-4. List anything you couldn't settle in `gaps`: an operation whose API version is unknown, a client that isn't released yet, or a use case that needs the requester's choice.
+4. List every experience a user will want to test against this service, and choose how far the double goes for each one. Record each in `experiences`, as described in [Choose what to emulate](#choose-what-to-emulate).
+5. List anything you couldn't settle in `gaps`: an operation whose API version is unknown, a client that isn't released yet, or a use case that needs the requester's choice.
+
+## Choose what to emulate
+
+The double emulates the Azure-specific surface that applications and tools see: the Azure Resource Manager resources, the service's own endpoints, and the platform values an application reads. It doesn't reimplement a general-purpose runtime that already runs locally.
+
+Think through each experience a user will want to test: a deployment script, the application itself, a scaling rule firing, a notification being sent. For each one, record:
+
+- `experience`: what the user does or expects, in their words.
+- `surface`: the requests, endpoints, or values that experience reaches.
+- `choice`, one of:
+  - `emulate`: the double serves this Azure-specific surface.
+  - `local-runtime`: an existing local runtime, such as a self-hosted process or a container, serves it. The double emulates only the Azure surface around it.
+  - `official`: a Microsoft emulator or local runtime for this service serves it. Set `official_implementation` to `true`; the build then routes to official integration.
+  - `review-surface`: a side effect that can't happen in a hermetic environment and that neither the data plane nor the control plane shows, such as an email. The double records it where the Azure portal, the Azure CLI, and the API can show it for review.
+  - `not-emulated`: left out. Say why in `tradeoffs`.
+- `tradeoffs`: what the choice gains and costs, and the [design principle](../../../docs/design/principles.md) it applies, such as [Support only proven behavior](../../../docs/design/principles.md#p3-support-only-proven-behavior) or [Evidence decides](../../../docs/design/principles.md#p13-evidence-decides).
+- `sources`: the public pages that show the surface exists and how it behaves. Each source starts with the page's `https://` URL, or with the path of a file in this repository, such as `docs/design/principles.md`.
+
+Base each choice on what the sources show. When the sources don't settle a choice, record it in `gaps`.
+
+### Worked example: Azure App Service
+
+This example shows the reasoning. It doesn't belong in any other service's output.
+
+| Experience | Choice | Why |
+|---|---|---|
+| The web app appears in its resource group and can be created, read, and deleted. | `emulate` | `Microsoft.Web/sites` is the Azure Resource Manager resource that templates and the CLI manage. ([Web Apps - Create Or Update](https://learn.microsoft.com/rest/api/appservice/web-apps/create-or-update)) |
+| A deployment script runs `az webapp deploy` with a zip package. | `emulate` | The CLI posts the package to Kudu, the deployment service at `https://<app>.scm.azurewebsites.net`, at `/api/publish?type=zip`. ([az webapp deploy](https://learn.microsoft.com/cli/azure/webapp#az-webapp-deploy), [Deploy files to App Service](https://learn.microsoft.com/azure/app-service/deploy-zip), [Kudu service overview](https://learn.microsoft.com/azure/app-service/resources-kudu), [Kudu REST API](https://github.com/projectkudu/kudu/wiki/REST-API)) |
+| The application reads platform values such as `WEBSITE_SITE_NAME` and `IDENTITY_ENDPOINT`. | `emulate` | Applications observe these environment variables and the managed identity endpoint directly. ([Environment variables and app settings](https://learn.microsoft.com/azure/app-service/reference-app-settings), [Managed identity REST endpoint reference](https://learn.microsoft.com/azure/app-service/overview-managed-identity#rest-endpoint-reference)) |
+| The application code runs and serves requests. | `local-runtime` | The application already runs as a local process or container. The runtime App Service supplies is general-purpose and has no Azure-specific contract to emulate. ([Configure a custom container](https://learn.microsoft.com/azure/app-service/configure-custom-container)) |
+| A scaling rule fires and the instance count changes. | `emulate` for the setting and the instance count that the control plane reports; `not-emulated` for real capacity | The rule and the count are observable through Azure Resource Manager. Adding real capacity isn't. ([Autoscale overview](https://learn.microsoft.com/azure/azure-monitor/autoscale/autoscale-overview), [Automatic scaling](https://learn.microsoft.com/azure/app-service/manage-automatic-scaling)) |
+| An alert sends an email through an action group. | `review-surface` | Sending email can't happen in a hermetic environment, and neither plane shows the message. The double records it for review in the portal, the CLI, and the API. ([Action groups](https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups)) |
+
+When Microsoft already ships an emulator or local runtime for the service being built, such as [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) for Azure Storage or [Azure Functions Core Tools](https://learn.microsoft.com/azure/azure-functions/functions-run-local) for Azure Functions, the experiences it serves are `official`, `official_implementation` is `true`, and the build routes to official integration instead of building a double. An App Service application that also uses Storage runs against Azurite as it is; that dependency isn't part of the App Service build.
 
 ## Evidence rules
 
@@ -28,4 +63,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.
+Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.
