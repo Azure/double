@@ -1,39 +1,27 @@
 //! Run transitions. Only checks advance a step: the runner runs the step's validation command
 //! on the retained output, and an agent's own report of success changes nothing.
+mod interruption;
+mod process;
+mod work;
+
+pub(crate) use interruption::Recovered;
+
+use process::{limit, outcome};
+
 use super::record::{Block, Cause, Pending, Record, Repair, Status, StepResult, Store, Transition};
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow},
+    workflow::{BLOCKED, COMPLETE, Kind, Step, Workflow},
     yaml,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc::{self, Receiver},
-    thread,
-    time::{Duration, Instant},
 };
 
 /// How the error for a program that couldn't start begins.
 const CANNOT_START: &str = "cannot start `";
-
-/// How long the runner waits between checks on a program it started.
-const POLL: Duration = Duration::from_millis(10);
-
-/// The longest command or validator output kept in a repair task, in bytes.
-const DETAIL: usize = 4096;
-
-/// How a program that the runner started ended.
-#[derive(Debug)]
-enum Ended {
-    /// It exited with this status, standard output, and standard error.
-    Exited(ExitStatus, Vec<u8>, Vec<u8>),
-    /// It ran past the step's time limit, and the runner stopped it.
-    Stopped,
-}
 
 /// What `next` stopped at.
 #[derive(Debug)]
@@ -42,6 +30,26 @@ pub(crate) enum Stop {
     Dispatch(Value),
     Blocked(Block),
     Complete,
+    /// The step the caller asked to stop before would begin a new attempt. Nothing is reserved
+    /// for it and the run stays running.
+    Paused(String),
+}
+
+/// What a new run starts from: the flags `runner start` and `runner run` share.
+#[derive(Debug)]
+pub(crate) struct Start<'a> {
+    /// The state directory, outside every Git working tree.
+    pub(crate) state: &'a Path,
+    /// The run's ID.
+    pub(crate) id: &'a str,
+    /// The workflow file.
+    pub(crate) definition: &'a Path,
+    /// The budget, in spending units.
+    pub(crate) budget: u64,
+    /// The directory step programs run in.
+    pub(crate) workdir: &'a Path,
+    /// Each named input and the file that supplies it.
+    pub(crate) inputs: &'a [(String, PathBuf)],
 }
 
 /// A loaded run: the store, the record's version, and the workflow it was started with.
@@ -51,6 +59,8 @@ pub(crate) struct Run {
     version: u64,
     pub(crate) record: Record,
     workflow: Workflow,
+    /// The step this process stops before, for `runner run --stop-before`. Not recorded.
+    stop_before: Option<String>,
 }
 
 impl Run {
@@ -63,19 +73,40 @@ impl Run {
             version,
             record,
             workflow,
+            stop_before: None,
         })
+    }
+
+    /// Makes `next` stop where step `id` would begin a new attempt.
+    pub(crate) fn stop_before(&mut self, id: &str) -> Result<(), String> {
+        self.step(id)?;
+        self.stop_before = Some(id.to_owned());
+        Ok(())
+    }
+
+    /// Checks that the valid workflow at `definition` has step `id`, so a command that names a
+    /// step can be refused before it creates a run.
+    pub(crate) fn defines(definition: &Path, id: &str) -> Result<(), String> {
+        crate::validate::validate(definition).map_err(|findings| findings.join("\n"))?;
+        let text = fs::read_to_string(definition).map_err(|error| error.to_string())?;
+        if parse(&text)?.steps.iter().any(|step| step.id == id) {
+            Ok(())
+        } else {
+            Err(format!("the workflow has no step `{id}`"))
+        }
     }
 
     /// Starts a run from a valid workflow. The state directory must be outside every Git
     /// working tree, so the run never writes into the repository.
-    pub(crate) fn start(
-        state: &Path,
-        id: &str,
-        definition: &Path,
-        budget: u64,
-        workdir: &Path,
-        inputs: &[(String, PathBuf)],
-    ) -> Result<Self, String> {
+    pub(crate) fn start(options: &Start<'_>) -> Result<Self, String> {
+        let Start {
+            state,
+            id,
+            definition,
+            budget,
+            workdir,
+            inputs,
+        } = *options;
         let text = fs::read_to_string(definition)
             .map_err(|error| format!("cannot read the workflow: {error}"))?;
         let folder = definition.parent().unwrap_or_else(|| Path::new("."));
@@ -120,6 +151,7 @@ impl Run {
                 repairs: Vec::new(),
             },
             workflow,
+            stop_before: None,
         };
         for (name, bytes) in supplied {
             run.retain_input(name, &bytes)?;
@@ -161,7 +193,7 @@ impl Run {
                 if step.kind != Some(Kind::Command) {
                     return Ok(Stop::Dispatch(self.order(step, &pending)));
                 }
-                self.interrupted(pending)?;
+                self.interrupted(pending, Recovered::Unknown)?;
                 continue;
             }
             let id = self.record.current.clone();
@@ -181,6 +213,9 @@ impl Run {
                 self.advance(&id, next, true, true, None)?;
                 continue;
             }
+            if self.stop_before.as_deref() == Some(id.as_str()) {
+                return Ok(Stop::Paused(id));
+            }
             self.begin(&id, inputs)?;
         }
     }
@@ -193,8 +228,9 @@ impl Run {
             step.limits.spending.unwrap_or(0),
         );
         let command = step.kind == Some(Kind::Command);
-        let attempts = self.attempts(id, &inputs);
-        if attempts >= limit {
+        let agent = step.kind == Some(Kind::Agent);
+        let (tried, counted) = self.attempts(id, &inputs);
+        if counted >= limit {
             let when = "a corrected input after diagnosis".to_owned();
             return self.block(id, Cause::Attempts, when, Some("Noor".into()));
         }
@@ -213,11 +249,17 @@ impl Run {
             });
             return self.save();
         }
+        let prompt = if agent {
+            self.prompt(id, &inputs)?
+        } else {
+            None
+        };
         let pending = Pending {
             step: id.to_owned(),
-            attempt: attempts + 1,
+            attempt: tried + 1,
             inputs,
             reserved: needed,
+            prompt,
         };
         self.record.pending = Some(pending.clone());
         self.save()?;
@@ -228,15 +270,19 @@ impl Run {
         }
     }
 
-    /// Counts attempts on the same inputs; a changed input starts a new count.
-    fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> u32 {
-        let count = self
-            .record
-            .results
-            .iter()
-            .filter(|result| result.step == id && &result.inputs == inputs)
-            .count();
-        u32::try_from(count).unwrap_or(u32::MAX)
+    /// Counts attempts on the same inputs; a changed input starts a new count. Returns every
+    /// attempt, which numbers the next one, and those that count toward the attempt limit:
+    /// all but interrupted ones that were charged something, which the budget bounds instead.
+    fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> (u32, u32) {
+        let same = || {
+            self.record
+                .results
+                .iter()
+                .filter(|result| result.step == id && &result.inputs == inputs)
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let limited = |result: &&StepResult| !result.interrupted || result.spent == 0;
+        (count(same().count()), count(same().filter(limited).count()))
     }
 
     fn block(
@@ -305,25 +351,6 @@ impl Run {
             .find(|result| result.step == id && result.passed && &result.inputs == inputs)
     }
 
-    /// The work order for a dispatched agent or child workflow.
-    fn order(&self, step: &Step, pending: &Pending) -> Value {
-        let inputs: BTreeMap<&String, PathBuf> = pending
-            .inputs
-            .iter()
-            .map(|(name, cited)| (name, self.store.path(cited)))
-            .collect();
-        json!({
-            "run": self.record.run,
-            "step": step.id,
-            "agent": step.agent,
-            "workflow": step.workflow,
-            "attempt": pending.attempt,
-            "inputs": inputs,
-            "minutes": step.limits.minutes,
-            "reserved": pending.reserved,
-        })
-    }
-
     /// Runs a command step whose reservation is recorded, then checks and records its output.
     fn execute(&mut self, pending: &Pending) -> Result<(), String> {
         let step = self.step(&pending.step)?;
@@ -335,48 +362,31 @@ impl Run {
         let (stdout, failure) = outcome(&argv, self.spawn(&argv, None, limit(step)));
         let output = self.retain_output(pending, &stdout)?;
         let failure = failure.map(|detail| (argv, detail));
-        self.finish(pending, output, pending.reserved, failure)
+        self.finish(pending, Some(output), pending.reserved, failure)
     }
 
-    /// Records an agent's output for its dispatched step and checks it.
-    pub(crate) fn submit(&mut self, id: &str, output: &Path, spent: u64) -> Result<bool, String> {
-        let pending = match &self.record.pending {
-            Some(pending) if pending.step == id && self.step(id)?.kind != Some(Kind::Command) => {
-                pending.clone()
-            }
-            _ => {
-                return Err(format!(
-                    "step `{id}` has no dispatched work awaiting a result"
-                ));
-            }
-        };
-        let bytes = fs::read(output).map_err(|error| format!("cannot read the output: {error}"))?;
-        let output = self.retain_output(&pending, &bytes)?;
-        self.finish(&pending, output, spent, None)?;
-        Ok(self
-            .record
-            .results
-            .last()
-            .is_some_and(|result| result.passed))
-    }
-
-    /// Retains an output at the step's next unused location. Locations are numbered per step
-    /// across all inputs, apart from the attempt number. They follow the step's result count and
-    /// the highest number any of its results cites, so a new result never replaces an output
-    /// that an earlier result or a dependent step cites.
-    fn retain_output(&self, pending: &Pending, bytes: &[u8]) -> Result<String, String> {
+    /// The step's next result number. It numbers the step's next dispatch directory and is the
+    /// first output location tried. It follows the step's result count and the highest number
+    /// any of its results cites, so a skipped number never lets a new result cite a location an
+    /// earlier result or a dependent step already cites.
+    fn location(&self, id: &str) -> usize {
         let results = || {
             self.record
                 .results
                 .iter()
-                .filter(|result| result.step == pending.step)
+                .filter(|result| result.step == id)
         };
         let cited = results()
             .filter_map(|result| result.output.as_deref())
             .filter_map(|output| output.rsplit('/').next()?.parse::<usize>().ok())
             .max()
             .unwrap_or(0);
-        let first = u32::try_from(cited.max(results().count()) + 1)
+        cited.max(results().count()) + 1
+    }
+
+    /// Keeps an output at the step's first free location from its next result number on.
+    fn retain_output(&self, pending: &Pending, bytes: &[u8]) -> Result<String, String> {
+        let first = u32::try_from(self.location(&pending.step))
             .map_err(|error| format!("step `{}` has too many results: {error}", pending.step))?;
         self.store.keep_output(&pending.step, first, bytes)
     }
@@ -387,7 +397,7 @@ impl Run {
     fn finish(
         &mut self,
         pending: &Pending,
-        output: String,
+        output: Option<String>,
         spent: u64,
         failure: Option<(Vec<String>, String)>,
     ) -> Result<(), String> {
@@ -395,18 +405,23 @@ impl Run {
         let validation = self.expand(
             step.validation.as_deref().unwrap_or_default(),
             &pending.inputs,
-            Some(&output),
+            output.as_deref(),
         );
-        let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
+        let bytes = match &output {
+            Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string())?,
+            None => Vec::new(),
+        };
         // When the step's own command failed, its validation doesn't run.
-        let failure = failure.or_else(|| {
-            outcome(
+        let failure = match (failure, &output) {
+            (Some(failure), _) => Some(failure),
+            (None, None) => Some((validation.clone(), "no output was retained".to_owned())),
+            (None, Some(_)) => outcome(
                 &validation,
                 self.spawn(&validation, Some(&bytes), limit(step)),
             )
             .1
-            .map(|detail| (validation.clone(), detail))
-        });
+            .map(|detail| (validation.clone(), detail)),
+        };
         let rules = &step.transitions;
         let next = if failure.is_some() {
             rules.failure.clone()
@@ -433,7 +448,7 @@ impl Run {
                 inputs: pending.inputs.clone(),
                 expected: format!("`{}` exits with status 0", program.join(" ")),
                 actual: actual.clone(),
-                artifacts: vec![output.clone()],
+                artifacts: output.iter().cloned().collect(),
                 role,
             });
         }
@@ -442,11 +457,13 @@ impl Run {
             step: pending.step.clone(),
             attempt: pending.attempt,
             inputs: pending.inputs.clone(),
-            output: Some(output),
+            output,
             validation,
             passed: failure.is_none(),
             next: next.clone(),
             spent,
+            prompt: pending.prompt.clone(),
+            interrupted: false,
         });
         self.record.pending = None;
         let passed = failure.is_none();
@@ -521,136 +538,6 @@ impl Run {
             .collect()
     }
 
-    /// Handles a command step that was running when the process stopped. The possible charge
-    /// counts as spent. `rerun` starts a new attempt. `verify` exits 0 when the action took
-    /// effect, 1 when it did not, and anything else leaves the outcome unknown for diagnosis.
-    fn interrupted(&mut self, pending: Pending) -> Result<(), String> {
-        let step = self.step(&pending.step)?;
-        let verified = match &step.after_interruption {
-            Some(Interruption::Verify { command }) => {
-                let argv = self.expand(command, &pending.inputs, None);
-                Some(self.verify(&argv, limit(step)))
-            }
-            _ => None,
-        };
-        match verified {
-            Some(Some((true, stdout))) => {
-                let output = self.retain_output(&pending, &stdout)?;
-                return self.finish(&pending, output, pending.reserved, None);
-            }
-            Some(None) => {
-                self.record
-                    .budget
-                    .settle(pending.reserved, pending.reserved);
-                self.record.pending = None;
-                let when = "diagnosis establishes whether the interrupted action took effect";
-                return self.block(
-                    &pending.step,
-                    Cause::UnknownOutcome,
-                    when.into(),
-                    Some("Noor".into()),
-                );
-            }
-            Some(Some((false, _))) | None => {}
-        }
-        self.record
-            .budget
-            .settle(pending.reserved, pending.reserved);
-        self.record.results.push(StepResult {
-            step: pending.step.clone(),
-            attempt: pending.attempt,
-            inputs: pending.inputs,
-            output: None,
-            validation: Vec::new(),
-            passed: false,
-            next: pending.step.clone(),
-            spent: pending.reserved,
-        });
-        self.record.pending = None;
-        self.save()
-    }
-
-    fn verify(&self, argv: &[String], limit: Duration) -> Option<(bool, Vec<u8>)> {
-        let Ok(Ended::Exited(status, stdout, _)) = self.spawn(argv, None, limit) else {
-            return None;
-        };
-        match status.code() {
-            Some(0) => Some((true, stdout)),
-            Some(1) => Some((false, stdout)),
-            _ => None,
-        }
-    }
-
-    /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations.
-    fn expand(
-        &self,
-        argv: &[String],
-        inputs: &BTreeMap<String, String>,
-        output: Option<&str>,
-    ) -> Vec<String> {
-        argv.iter()
-            .map(|arg| {
-                let cited = match arg
-                    .strip_prefix("{input:")
-                    .and_then(|rest| rest.strip_suffix('}'))
-                {
-                    Some(name) => inputs.get(name).map(String::as_str),
-                    None if arg == "{output}" => output,
-                    None => None,
-                };
-                cited.map_or_else(
-                    || arg.clone(),
-                    |cited| self.store.path(cited).display().to_string(),
-                )
-            })
-            .collect()
-    }
-
-    fn command(&self, argv: &[String]) -> Command {
-        let mut command = Command::new(argv.first().map_or("", String::as_str));
-        command
-            .args(argv.iter().skip(1))
-            .current_dir(&self.record.workdir);
-        command
-    }
-
-    /// Runs a program, feeding `stdin` when given, and stops it when it runs past `limit`. On
-    /// Unix the program starts a process group, and stopping it stops every process in the group.
-    fn spawn(
-        &self,
-        argv: &[String],
-        stdin: Option<&[u8]>,
-        limit: Duration,
-    ) -> Result<Ended, String> {
-        let mut command = self.command(argv);
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("{CANNOT_START}{}`: {error}", argv.join(" ")))?;
-        if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            let bytes = bytes.to_vec();
-            // A validator may exit without reading its input; its exit status still decides.
-            thread::spawn(move || pipe.write_all(&bytes));
-        }
-        let streams = [
-            child.stdout.take().map(read_all),
-            child.stderr.take().map(read_all),
-        ];
-        let ended = wait(&mut child, streams.each_ref().map(Option::as_ref), limit);
-        if !matches!(ended, Ok(Ended::Exited(..))) {
-            stop(&mut child);
-        }
-        ended
-    }
-
     /// Supplies or changes a workflow input. A change restarts the walk from the start step, so
     /// results whose inputs still match are reused and only dependent steps run again.
     pub(crate) fn supply(&mut self, name: &str, file: &Path) -> Result<bool, String> {
@@ -661,7 +548,7 @@ impl Run {
                 if self.step(&pending.step)?.kind == Some(Kind::Command) {
                     "run `next` to settle it"
                 } else {
-                    "submit it"
+                    "submit it, or end it with `runner settle` if no process will"
                 }
             ));
         }
@@ -739,104 +626,6 @@ fn resolve(path: &Path) -> Result<PathBuf, String> {
         }
     }
     Ok(resolved)
-}
-
-/// The step's time limit, which bounds each program the runner starts for the step.
-fn limit(step: &Step) -> Duration {
-    Duration::from_secs(u64::from(step.limits.minutes.unwrap_or(1)) * 60)
-}
-
-/// Reads a stream to its end on another thread.
-fn read_all(mut stream: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>>> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let read = stream.read_to_end(&mut bytes).map(|_| bytes);
-        let _ = sender.send(read);
-    });
-    receiver
-}
-
-/// Waits up to `limit` for `child` to exit and for its standard output and error to close.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "A step's time limit bounds a real process, and P7 allows real elapsed time for \
-              process timeouts."
-)]
-fn wait(
-    child: &mut Child,
-    streams: [Option<&Receiver<io::Result<Vec<u8>>>>; 2],
-    limit: Duration,
-) -> Result<Ended, String> {
-    let deadline = Instant::now() + limit;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            return Ok(Ended::Stopped);
-        }
-        thread::sleep(POLL);
-    };
-    // A process that the program left running can hold its output open.
-    let mut read = [Vec::new(), Vec::new()];
-    for (bytes, stream) in read.iter_mut().zip(streams) {
-        let Some(stream) = stream else { continue };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match stream.recv_timeout(remaining) {
-            Ok(result) => *bytes = result.map_err(|error| error.to_string())?,
-            Err(_) => return Ok(Ended::Stopped),
-        }
-    }
-    let [stdout, stderr] = read;
-    Ok(Ended::Exited(status, stdout, stderr))
-}
-
-/// A program's standard output and, unless it exited with status 0, a bounded description of
-/// how it ended for the repair task.
-fn outcome(argv: &[String], ended: Result<Ended, String>) -> (Vec<u8>, Option<String>) {
-    let (status, stdout, stderr) = match ended {
-        Ok(Ended::Exited(status, stdout, stderr)) => (status, stdout, stderr),
-        Ok(Ended::Stopped) => {
-            let detail = format!(
-                "`{}` ran past the step's time limit and was stopped",
-                argv.join(" ")
-            );
-            return (Vec::new(), Some(detail));
-        }
-        Err(error) => return (Vec::new(), Some(error)),
-    };
-    if status.success() {
-        return (stdout, None);
-    }
-    let ended = status.code().map_or_else(
-        || format!("ended without an exit status ({status})"),
-        |code| format!("exited with status {code}"),
-    );
-    let mut detail = format!("`{}` {ended}", argv.join(" "));
-    for stream in [&stdout, &stderr] {
-        let text = String::from_utf8_lossy(stream);
-        let text = text.trim();
-        if !text.is_empty() {
-            let end = (0..=DETAIL.min(text.len()))
-                .rev()
-                .find(|&end| text.is_char_boundary(end))
-                .unwrap_or(0);
-            detail = format!("{detail}\n{}", &text[..end]);
-        }
-    }
-    (stdout, Some(detail))
-}
-
-/// Stops a program and reaps it. On Unix this also stops every other process in its group.
-fn stop(child: &mut Child) {
-    #[cfg(unix)]
-    let _ = rustix::process::kill_process_group(
-        rustix::process::Pid::from_child(child),
-        rustix::process::Signal::KILL,
-    );
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 fn parse(text: &str) -> Result<Workflow, String> {

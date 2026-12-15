@@ -1,0 +1,121 @@
+//! `runner run` dispatches agent steps through a dispatch program and keeps its own record.
+//!
+//! This test binary is also the stand-in dispatch program. The runner starts it as
+//! `<this binary> stand-in <script> <order>`, and it answers from the script instead of an agent.
+//! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
+//! A plain test harness lets one binary play both parts.
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "A plain harness has no cfg(test), so it reports through standard output, and its \
+              tests and stand-in fail by panicking, as libtest tests do."
+)]
+mod interruption;
+mod pinned;
+mod run;
+mod stand_in;
+mod support;
+mod timeout;
+
+use std::{env, panic, process::ExitCode};
+
+/// Each test, by name.
+const TESTS: &[(&str, fn())] = &[
+    (
+        "dispatch_uses_runner_work_order",
+        run::dispatch_uses_runner_work_order,
+    ),
+    ("run_completes_a_workflow", run::run_completes_a_workflow),
+    (
+        "resume_after_kill_skips_completed_steps",
+        run::resume_after_kill_skips_completed_steps,
+    ),
+    (
+        "resume_keeps_cumulative_spending",
+        run::resume_keeps_cumulative_spending,
+    ),
+    (
+        "failed_dispatch_keeps_runner_record",
+        run::failed_dispatch_keeps_runner_record,
+    ),
+    (
+        "stop_before_pauses_without_dispatching_the_step",
+        run::stop_before_pauses_without_dispatching_the_step,
+    ),
+    (
+        "time_limit_stops_the_whole_process_tree",
+        timeout::time_limit_stops_the_whole_process_tree,
+    ),
+    (
+        "unstarted_work_uses_no_attempt",
+        interruption::unstarted_work_uses_no_attempt,
+    ),
+    (
+        "interrupted_work_reruns_past_attempt_limit",
+        interruption::interrupted_work_reruns_past_attempt_limit,
+    ),
+    (
+        "interrupted_work_is_charged_its_saved_report",
+        interruption::interrupted_work_is_charged_its_saved_report,
+    ),
+    (
+        "settle_ends_a_stopped_runners_work",
+        interruption::settle_ends_a_stopped_runners_work,
+    ),
+    (
+        "free_interruptions_use_up_attempts",
+        interruption::free_interruptions_use_up_attempts,
+    ),
+    (
+        "interrupted_unstarted_work_uses_no_attempt",
+        interruption::interrupted_unstarted_work_uses_no_attempt,
+    ),
+    (
+        "running_run_keeps_its_workflow_and_reads_prompts_and_checks_live",
+        pinned::running_run_keeps_its_workflow_and_reads_prompts_and_checks_live,
+    ),
+];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let [mode, script, order] = args.as_slice()
+        && mode == "stand-in"
+    {
+        return stand_in::dispatch(script, order);
+    }
+    if let [mode, file] = args.as_slice()
+        && mode == "heartbeat"
+    {
+        return stand_in::heartbeat(file);
+    }
+    if args.iter().any(|arg| arg == "--list") {
+        for (name, _) in TESTS {
+            println!("{name}: test");
+        }
+        return ExitCode::SUCCESS;
+    }
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
+    let selected: Vec<_> = TESTS
+        .iter()
+        .filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())))
+        .collect();
+    println!("running {} tests", selected.len());
+    let mut failed = Vec::new();
+    for (name, test) in &selected {
+        let outcome = panic::catch_unwind(test);
+        println!(
+            "test {name} ... {}",
+            if outcome.is_ok() { "ok" } else { "FAILED" }
+        );
+        if outcome.is_err() {
+            failed.push(*name);
+        }
+    }
+    let passed = selected.len() - failed.len();
+    println!("test result: {passed} passed; {} failed", failed.len());
+    if failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

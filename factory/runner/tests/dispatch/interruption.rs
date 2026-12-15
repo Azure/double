@@ -1,0 +1,230 @@
+//! Work that never started or was interrupted after a charge doesn't use up a step's attempts;
+//! an interruption charged nothing does, because the budget can't bound its reruns.
+use crate::support::{BUILD, PLAN, Scratch, text};
+use serde_json::{Value, json};
+use std::{fs, process::Child};
+
+/// The attempt number of each work order the stand-in received for `step`.
+fn attempts(scratch: &Scratch, step: &str) -> Vec<Value> {
+    scratch
+        .dispatches()
+        .iter()
+        .filter(|order| order["step"] == step)
+        .map(|order| order["attempt"].clone())
+        .collect()
+}
+
+/// A dispatch program that reports it never started the work spends nothing and uses no
+/// attempt: the runner releases the reservation and stops with the program's reason, and the
+/// next run dispatches the same attempt again.
+pub(crate) fn unstarted_work_uses_no_attempt() {
+    let scratch = Scratch::new("unstarted");
+    scratch.answers(&json!({
+        "plan": [
+            { "exit": 1, "say": { "started": false, "reason": "no agent host" } },
+            { "output": PLAN, "spent": 2 },
+        ],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let out = scratch.start("unstarted", "20");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("didn't start the work: no agent host"),
+        "{stderr}"
+    );
+    let status = scratch.status("unstarted");
+    assert_eq!(status["results"], json!([]), "{status}");
+    assert!(status["pending"].is_null(), "{status}");
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 20, "spent": 0, "reserved": 0 })
+    );
+
+    let out = scratch.resume("unstarted");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(attempts(&scratch, "plan"), [json!(1), json!(1)]);
+    let status = scratch.status("unstarted");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(status["budget"]["spent"], 6);
+}
+
+/// Kills the runner while the stand-in hangs in `build`, then lets that stand-in finish and
+/// rearms the markers for the next hang.
+fn interrupt_build(scratch: &Scratch, mut runner: Child) {
+    scratch.wait_while_running(&mut runner, "started");
+    runner.kill().unwrap();
+    runner.wait().unwrap();
+    scratch.release();
+    scratch.wait_for("done");
+    scratch.rearm();
+}
+
+/// An interrupted agent attempt whose step says `rerun` runs again, even after more
+/// interruptions than the step's attempt limit. Each interruption whose dispatch program saved
+/// no report is charged its reservation, so the budget still bounds the reruns, and attempt
+/// numbers keep counting up.
+pub(crate) fn interrupted_work_reruns_past_attempt_limit() {
+    let scratch = Scratch::new("reruns");
+    let hang = json!({ "hang": true });
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [hang, hang, hang, { "output": BUILD, "spent": 4 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("reruns", "30"));
+    // The flow's build step allows three attempts; interrupt every one of them.
+    for _ in 0..2 {
+        interrupt_build(&scratch, scratch.spawn_resume("reruns"));
+    }
+
+    let out = scratch.resume("reruns");
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{shown}");
+    assert_eq!(
+        attempts(&scratch, "build"),
+        [json!(1), json!(2), json!(3), json!(4)]
+    );
+    let status = scratch.status("reruns");
+    assert_eq!(status["status"], "complete", "{status}");
+    let interrupted: Vec<bool> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == "build")
+        .map(|result| result["interrupted"] == true)
+        .collect();
+    assert_eq!(interrupted, [true, true, true, false]);
+    assert_eq!(status["budget"]["spent"], 2 + 3 * 5 + 4);
+}
+
+/// An interruption charged nothing counts toward the step's attempt limit, because the budget
+/// can't bound its reruns. After as many free interruptions as the step's limit, the next
+/// resume blocks the step on attempts instead of dispatching it again.
+pub(crate) fn free_interruptions_use_up_attempts() {
+    let scratch = Scratch::new("free");
+    let hang = json!({ "hang": true, "spent": 0 });
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [hang, hang, hang, { "output": BUILD, "spent": 4 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("free", "30"));
+    // The flow's build step allows three attempts.
+    for _ in 0..2 {
+        interrupt_build(&scratch, scratch.spawn_resume("free"));
+    }
+
+    let out = scratch.resume("free");
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{shown}");
+    let last: Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+    assert_eq!(
+        (&last["blocked"]["step"], &last["blocked"]["cause"]),
+        (&json!("build"), &json!("attempts")),
+        "{last}"
+    );
+    assert_eq!(attempts(&scratch, "build"), [json!(1), json!(2), json!(3)]);
+    let status = scratch.status("free");
+    assert_eq!(status["budget"]["spent"], 2, "{status}");
+}
+
+/// Work a stopped runner left pending whose dispatch program then reported it never started
+/// is settled like work that never started while the runner watched: nothing is charged, no
+/// attempt is counted, and the resumed run dispatches the same attempt again.
+pub(crate) fn interrupted_unstarted_work_uses_no_attempt() {
+    let scratch = Scratch::new("late");
+    let never = json!({ "started": false, "reason": "no agent host" });
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true, "say": never }, { "output": BUILD, "spent": 4 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("late", "20"));
+
+    let out = scratch.resume("late");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(attempts(&scratch, "build"), [json!(1), json!(1)]);
+    let status = scratch.status("late");
+    let build: Vec<&Value> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == "build")
+        .collect();
+    assert_eq!(build.len(), 1, "{status}");
+    assert_ne!(build[0]["interrupted"], true, "{status}");
+    assert_eq!(status["budget"]["spent"], 2 + 4, "{status}");
+}
+
+/// An interrupted attempt is charged the spending its dispatch program reported, when the
+/// program finished its report after the runner stopped, instead of the whole reservation.
+pub(crate) fn interrupted_work_is_charged_its_saved_report() {
+    let scratch = Scratch::new("measured");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true, "spent": 1 }, { "output": BUILD, "spent": 4 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("measured", "30"));
+
+    let out = scratch.resume("measured");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("measured");
+    let build: Vec<(&Value, &Value)> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == "build")
+        .map(|result| (&result["interrupted"], &result["spent"]))
+        .collect();
+    assert_eq!(
+        build,
+        [(&json!(true), &json!(1)), (&Value::Null, &json!(4))]
+    );
+    assert_eq!(status["budget"]["spent"], 2 + 1 + 4, "{status}");
+}
+
+/// `supply` refuses while a stopped runner's work is pending and names `runner settle`.
+/// `settle` ends that work as an interrupted attempt without dispatching anything, charges its
+/// reservation when its program saved no report, and prints what it settled. Then `supply`
+/// works, and the run completes. With nothing pending, `settle` fails.
+pub(crate) fn settle_ends_a_stopped_runners_work() {
+    let scratch = Scratch::new("settle");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true }, { "output": BUILD, "spent": 4 }],
+    }));
+    let mut runner = scratch.spawn("settle", "30");
+    scratch.wait_while_running(&mut runner, "started");
+    runner.kill().unwrap();
+    runner.wait().unwrap();
+    fs::write(scratch.work.join("scope2.txt"), "gadgets\n").unwrap();
+    let supply = ["--input", "scope=scope2.txt"];
+    let out = scratch.invoke("settle", "supply", &supply);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`runner settle`"), "{stderr}");
+
+    let settled = json!({ "settled": { "step": "build", "attempt": 1, "spent": 5 } });
+    let shown = scratch.ok("settle", "settle", &[]);
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(shown, settled);
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build"]);
+    let status = scratch.status("settle");
+    assert!(status["pending"].is_null(), "{status}");
+    assert_eq!(status["results"][1]["interrupted"], true, "{status}");
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 30, "spent": 7, "reserved": 0 })
+    );
+
+    let again = scratch.invoke("settle", "settle", &[]);
+    assert_eq!(again.status.code(), Some(1), "{}", text(&again.stdout));
+
+    scratch.release();
+    scratch.wait_for("done");
+    assert_eq!(
+        scratch.ok("settle", "supply", &supply),
+        "input `scope` changed\n"
+    );
+    let out = scratch.resume("settle");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.status("settle")["status"], "complete");
+}

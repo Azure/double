@@ -4,13 +4,17 @@ mod schema {
     pub(crate) mod yaml;
 }
 mod run {
+    pub(crate) mod dispatch;
     pub(crate) mod machine;
     pub(crate) mod record;
     pub(crate) mod spending;
 }
 mod validate;
 
-use run::machine::{Run, Stop};
+use run::{
+    dispatch::{self, Outcome},
+    machine::{Run, Start, Stop},
+};
 use std::{
     env, fmt,
     io::{self, Write},
@@ -46,9 +50,17 @@ const STATE: FlagSpec = FlagSpec::required("--state", "<dir>");
 const RUN: FlagSpec = FlagSpec::required("--run", "<id>");
 const WORKFLOW: FlagSpec = FlagSpec::required("--workflow", "<file>");
 const INPUT: FlagSpec = FlagSpec::required("--input", "<name>=<file>");
+const INPUTS: FlagSpec = FlagSpec {
+    arity: Arity::Repeated,
+    ..INPUT
+};
 const WORKDIR: FlagSpec = FlagSpec {
     arity: Arity::Optional,
     ..FlagSpec::required("--workdir", "<dir>")
+};
+const STOP_BEFORE: FlagSpec = FlagSpec {
+    arity: Arity::Optional,
+    ..FlagSpec::required("--stop-before", "<step>")
 };
 const STEP: FlagSpec = FlagSpec::required("--step", "<step>");
 const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
@@ -56,60 +68,90 @@ const BUDGET: FlagSpec = FlagSpec::required("--budget", "<units>");
 const SPENT: FlagSpec = FlagSpec::required("--spent", "<units>");
 const AMOUNT: FlagSpec = FlagSpec::required("--amount", "<units>");
 
+/// The line a command prints on standard output and the status it exits with, or why it failed.
+type Exit = Result<(String, u8), String>;
+
+/// What a command does with the flags it admits.
+#[derive(Clone, Copy, Debug)]
+enum Execute {
+    /// Prints one line on standard output and exits 0.
+    Record(fn(&Flags<'_>) -> Result<String, String>),
+    /// Dispatches the run's work to the program after `--`, then prints where the run stopped
+    /// and exits with that stop's status.
+    Dispatch(fn(&Flags<'_>, &[String]) -> Exit),
+}
+
 #[derive(Debug)]
 struct Command {
     name: &'static str,
     options: &'static [FlagSpec],
-    execute: fn(&Flags<'_>) -> Result<String, String>,
+    execute: Execute,
 }
 
+/// The commands, in the order usage lists them. A command listed twice has two forms, and a
+/// command line runs the first form it fits.
 const COMMANDS: &[Command] = &[
     Command {
         name: "validate",
         options: &[WORKFLOW],
-        execute: validate_workflow,
+        execute: Execute::Record(validate_workflow),
+    },
+    Command {
+        name: "run",
+        options: &[STATE, RUN, WORKFLOW, BUDGET, WORKDIR, INPUTS, STOP_BEFORE],
+        execute: Execute::Dispatch(drive),
+    },
+    Command {
+        name: "run",
+        options: &[STATE, RUN, STOP_BEFORE],
+        execute: Execute::Dispatch(drive),
     },
     Command {
         name: "start",
-        options: &[
-            STATE,
-            RUN,
-            WORKFLOW,
-            BUDGET,
-            WORKDIR,
-            FlagSpec {
-                arity: Arity::Repeated,
-                ..INPUT
-            },
-        ],
-        execute: start,
+        options: &[STATE, RUN, WORKFLOW, BUDGET, WORKDIR, INPUTS],
+        execute: Execute::Record(start),
     },
     Command {
         name: "next",
         options: &[STATE, RUN],
-        execute: next,
+        execute: Execute::Record(next),
     },
     Command {
         name: "submit",
         options: &[STATE, RUN, STEP, OUTPUT, SPENT],
-        execute: submit,
+        execute: Execute::Record(submit),
     },
     Command {
         name: "supply",
         options: &[STATE, RUN, INPUT],
-        execute: supply,
+        execute: Execute::Record(supply),
     },
     Command {
         name: "authorize",
         options: &[STATE, RUN, AMOUNT],
-        execute: authorize,
+        execute: Execute::Record(authorize),
+    },
+    Command {
+        name: "settle",
+        options: &[STATE, RUN],
+        execute: Execute::Record(settle),
     },
     Command {
         name: "status",
         options: &[STATE, RUN],
-        execute: status,
+        execute: Execute::Record(status),
     },
 ];
+
+impl Command {
+    /// Whether `program`, the arguments after `--`, fits the command.
+    fn admits(&self, program: Option<&[String]>) -> bool {
+        match self.execute {
+            Execute::Record(_) => program.is_none(),
+            Execute::Dispatch(_) => program.is_some_and(|program| !program.is_empty()),
+        }
+    }
+}
 
 impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -122,30 +164,61 @@ impl fmt::Display for Command {
                 Arity::Repeated => write!(f, " [{name} {value}]...")?,
             }
         }
+        if let Execute::Dispatch(_) = self.execute {
+            write!(f, " -- <program> [<arg>...]")?;
+        }
         Ok(())
     }
 }
 
+/// `runner run`'s exit status when the run stops at a block.
+const BLOCKED: u8 = 3;
+
+/// `runner run`'s exit status when it stops before the step `--stop-before` names.
+const PAUSED: u8 = 4;
+
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let Some((command, rest)) = args.split_first().and_then(|(name, rest)| {
-        let command = COMMANDS.iter().find(|command| command.name == name)?;
-        Some((command, rest))
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    let program = args
+        .iter()
+        .position(|arg| arg == "--")
+        .map(|split| args.split_off(split).split_off(1));
+    let Some((name, rest)) = args.split_first() else {
+        return usage(COMMANDS);
+    };
+    let forms: Vec<&Command> = COMMANDS
+        .iter()
+        .filter(|command| command.name == name)
+        .collect();
+    if forms.is_empty() {
+        return usage(COMMANDS);
+    }
+    let Some((command, flags)) = forms.iter().find_map(|command| {
+        let flags = Flags::parse(rest, command.options)?;
+        command
+            .admits(program.as_deref())
+            .then_some((*command, flags))
     }) else {
-        let usage = COMMANDS
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n       ");
-        return report(&mut io::stderr().lock(), &format!("usage: {usage}"), 2);
+        return usage(forms);
     };
-    let Some(flags) = Flags::parse(rest, command.options) else {
-        return report(&mut io::stderr().lock(), &format!("usage: {command}"), 2);
+    let outcome = match command.execute {
+        Execute::Record(execute) => execute(&flags).map(|out| (out, 0)),
+        Execute::Dispatch(execute) => execute(&flags, program.as_deref().unwrap_or_default()),
     };
-    match (command.execute)(&flags) {
-        Ok(line) => report(&mut io::stdout().lock(), &line, 0),
+    match outcome {
+        Ok((out, status)) => report(&mut io::stdout().lock(), &out, status),
         Err(error) => report(&mut io::stderr().lock(), &error, 1),
     }
+}
+
+/// Prints the usage of `commands` and exits 2.
+fn usage<'a>(commands: impl IntoIterator<Item = &'a Command>) -> ExitCode {
+    let usage = commands
+        .into_iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n       ");
+    report(&mut io::stderr().lock(), &format!("usage: {usage}"), 2)
 }
 
 fn validate_workflow(flags: &Flags<'_>) -> Result<String, String> {
@@ -159,26 +232,75 @@ fn validate_workflow(flags: &Flags<'_>) -> Result<String, String> {
     })
 }
 
-fn start(flags: &Flags<'_>) -> Result<String, String> {
-    let state = Path::new(flags.one(STATE));
+/// Starts or resumes a run and dispatches its work to `program` until it completes or is
+/// blocked, or until the step `--stop-before` names would begin a new attempt. Progress goes to
+/// standard error; the final line and status say where it stopped.
+fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> {
     let id = flags.one(RUN);
+    let mut run = match flags.optional(WORKFLOW) {
+        Some(workflow) => {
+            if let Some(step) = flags.optional(STOP_BEFORE) {
+                Run::defines(Path::new(workflow), step)?;
+            }
+            begin(flags)?
+        }
+        None => Run::open(Path::new(flags.one(STATE)), id)?,
+    };
+    if let Some(step) = flags.optional(STOP_BEFORE) {
+        run.stop_before(step)?;
+    }
+    Ok(
+        match dispatch::drive(&mut run, program, &mut io::stderr().lock())? {
+            Outcome::Complete => (format!("run `{id}` is complete"), 0),
+            Outcome::Blocked(block) => {
+                let line = serde_json::json!({ "blocked": block }).to_string();
+                (line, BLOCKED)
+            }
+            Outcome::Paused(step) => {
+                let line = serde_json::json!({ "stopped": { "before": step } }).to_string();
+                (line, PAUSED)
+            }
+        },
+    )
+}
+
+/// Starts a run from the flags `start` and `run` share.
+fn begin(flags: &Flags<'_>) -> Result<Run, String> {
+    let state = Path::new(flags.one(STATE));
     let workflow = Path::new(flags.one(WORKFLOW));
     let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
     let budget = units(flags.one(BUDGET))?;
-    let run = Run::start(state, id, workflow, budget, workdir, &inputs)?;
+    Run::start(&Start {
+        state,
+        id: flags.one(RUN),
+        definition: workflow,
+        budget,
+        workdir,
+        inputs: &inputs,
+    })
+}
+
+fn start(flags: &Flags<'_>) -> Result<String, String> {
+    let run = begin(flags)?;
     Ok(format!(
-        "run `{id}` started at step `{}`",
+        "run `{}` started at step `{}`",
+        flags.one(RUN),
         run.record.current
     ))
 }
 
+fn open(flags: &Flags<'_>) -> Result<Run, String> {
+    Run::open(Path::new(flags.one(STATE)), flags.one(RUN))
+}
+
 fn next(flags: &Flags<'_>) -> Result<String, String> {
     let id = flags.one(RUN);
-    Ok(match Run::open(Path::new(flags.one(STATE)), id)?.next()? {
+    Ok(match open(flags)?.next()? {
         Stop::Dispatch(order) => order.to_string(),
         Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
         Stop::Complete => format!("run `{id}` is complete"),
+        Stop::Paused(step) => serde_json::json!({ "stopped": { "before": step } }).to_string(),
     })
 }
 
@@ -186,8 +308,7 @@ fn submit(flags: &Flags<'_>) -> Result<String, String> {
     let step = flags.one(STEP);
     let output = Path::new(flags.one(OUTPUT));
     let spent = units(flags.one(SPENT))?;
-    let mut run = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?;
-    let passed = run.submit(step, output, spent)?;
+    let passed = open(flags)?.submit(step, output, spent)?;
     let verdict = if passed {
         "passed its check"
     } else {
@@ -198,26 +319,34 @@ fn submit(flags: &Flags<'_>) -> Result<String, String> {
 
 fn supply(flags: &Flags<'_>) -> Result<String, String> {
     let (name, file) = pair(flags.one(INPUT))?;
-    let changed = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?.supply(&name, &file)?;
+    let changed = open(flags)?.supply(&name, &file)?;
     let effect = if changed { "changed" } else { "is unchanged" };
     Ok(format!("input `{name}` {effect}"))
 }
 
 fn authorize(flags: &Flags<'_>) -> Result<String, String> {
     let amount = units(flags.one(AMOUNT))?;
-    let mut run = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?;
+    let mut run = open(flags)?;
     run.authorize(amount)?;
     Ok(serde_json::json!({ "budget": run.record.budget }).to_string())
 }
 
+fn settle(flags: &Flags<'_>) -> Result<String, String> {
+    let mut run = open(flags)?;
+    let spent = dispatch::recovered(&run);
+    let settled = run.settle(spent)?;
+    Ok(serde_json::json!({ "settled": settled }).to_string())
+}
+
 fn status(flags: &Flags<'_>) -> Result<String, String> {
-    let run = Run::open(Path::new(flags.one(STATE)), flags.one(RUN))?;
-    serde_json::to_string_pretty(&run.record).map_err(|error| error.to_string())
+    serde_json::to_string_pretty(&open(flags)?.record).map_err(|error| error.to_string())
 }
 
 /// Flag and value pairs admitted by the command.
 #[derive(Debug)]
-struct Flags<'a>(Vec<(&'static str, &'a str)>);
+struct Flags<'a> {
+    pairs: Vec<(&'static str, &'a str)>,
+}
 
 impl<'a> Flags<'a> {
     fn parse(args: &'a [String], options: &[FlagSpec]) -> Option<Self> {
@@ -239,7 +368,7 @@ impl<'a> Flags<'a> {
                 option.arity != Arity::Required
                     || pairs.iter().any(|(name, _)| *name == option.name)
             })
-            .then_some(Self(pairs))
+            .then_some(Self { pairs })
     }
 
     fn one(&self, option: FlagSpec) -> &str {
@@ -251,7 +380,7 @@ impl<'a> Flags<'a> {
     }
 
     fn all(&self, option: FlagSpec) -> impl Iterator<Item = &str> {
-        self.0
+        self.pairs
             .iter()
             .filter(move |(name, _)| *name == option.name)
             .map(|(_, value)| *value)

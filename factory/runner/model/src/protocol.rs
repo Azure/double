@@ -98,7 +98,7 @@ impl Runner {
         let Some(step) = record.current else {
             return Phase::Down;
         };
-        if record.tries(step) >= ATTEMPTS {
+        if record.checked(step) >= ATTEMPTS {
             return write(record.block(Cause::Attempts), Then::Exit);
         }
         if step.cost() > record.remaining() {

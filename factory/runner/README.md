@@ -82,11 +82,13 @@ The schema test compares numbers as floats, so it checks the spending bound with
 The `runner` executable also runs a valid definition and keeps its durable run record ([Recovery and spending](../../docs/design/factory.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` resolves `..` and symbolic links in the path, then refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
 
 ```text
+runner run --state STATE --run RUN [--workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...] [--stop-before STEP] -- PROGRAM [ARG]...
 runner start --state STATE --run RUN --workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...
 runner next --state STATE --run RUN
 runner submit --state STATE --run RUN --step STEP --output FILE --spent UNITS
 runner supply --state STATE --run RUN --input NAME=FILE
 runner authorize --state STATE --run RUN --amount UNITS
+runner settle --state STATE --run RUN
 runner status --state STATE --run RUN
 ```
 
@@ -95,7 +97,7 @@ runner status --state STATE --run RUN
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
 - A `command` step runs its program, and its standard output becomes the step's output.
-- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, reserved spending, and time limit in `minutes`. Running `next` again before the result arrives prints the same order and reserves nothing more.
+- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, output file, time limit in minutes, and reserved spending. Running `next` again before the result arrives prints the same order and reserves nothing more.
 - A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
 - A complete run prints ``run `RUN` is complete``.
 
@@ -122,18 +124,42 @@ A run blocks for one of these causes:
 | Cause | When | What continues the run |
 |---|---|---|
 | `missing-input` | A workflow input wasn't supplied. A step's output can't be missing, because `start` refuses a definition in which a step reads it before that step passes. | `supply` the input. |
-| `attempts` | The step used its attempt limit on the same inputs. | A corrected input after diagnosis by Noor. |
+| `attempts` | The step used its attempt limit on the same inputs. Interrupted attempts that were charged something don't count toward the limit; ones charged nothing do. | A corrected input after diagnosis by Noor. |
 | `failure-transition` | A failed check's transition is `blocked`. | A corrected input. When a program of the step couldn't start, the block names the start error, and a new run whose step programs start. |
-| `unknown-outcome` | An interrupted step's verification command exited with a status other than 0 or 1, or ran past the step's time limit. | A corrected input after diagnosis by Noor. |
+| `unknown-outcome` | An interrupted step's verification command exited with a status other than 0 or 1, or ran past the step's time limit. | A corrected input after diagnosis by Noor. The step runs again on the changed input, so the diagnosis must settle that running it again is safe. |
 | `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |
 | `spending` | The step's authorized spending is more than the remaining budget. | `authorize`. Only this cause carries a `decision` for the operator. |
 
-A blocked run consumes no attempts or spending while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt or charge, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result.
+A blocked run consumes no attempts or spending while its inputs are unchanged. Other runs in the same state directory continue. `supply` keeps a new version of an input when its contents differ. It then walks the run again from the start step: a step whose latest passing result read the same input versions and outputs is reused without another attempt or charge, so only the steps that depend on the change run again. `supply` refuses while a dispatched step awaits its result; submit the result, or end the work with `settle` if no process will submit it.
 
 `next` reserves a step's authorized spending before it dispatches or runs the step. `submit` replaces the reservation with what the agent reports, and a command step is charged its whole reservation. `authorize` adds to the authorized total; recorded spending and outstanding reservations stay as they are.
 
-When `next` finds a command step that was running when its process stopped, it counts the reservation as spent. With `{ mode: rerun }`, it starts another attempt. With `{ mode: verify, command: [...] }`, it runs the command: status 0 means the action took effect and the command's output is checked as the step's output, status 1 means it didn't and the step runs again, and any other status, or running past the step's time limit, blocks the step for diagnosis.
+When `next` finds a command step that was running when its process stopped, it counts the reservation as spent. With `{ mode: rerun }`, it starts another attempt. With `{ mode: verify, command: [...] }`, it runs the command: status 0 means the action took effect and the command's output is checked as the step's output, status 1 means it didn't and the step runs again, and any other status, or running past the step's time limit, blocks the step for diagnosis. An attempt that runs again is recorded as interrupted: it keeps its number and its charge. When it was charged something, it doesn't count toward the step's attempt limit, so a run killed repeatedly doesn't block on attempts; the budget bounds those reruns instead. The budget can't bound an interruption charged nothing, so that one counts toward the limit, and a step that costs nothing blocks on `attempts` once its interruptions and failures reach it.
 
 The record lives at `STATE/runs/RUN/`. Each change writes a new numbered version under `record/` and never rewrites one. The runner writes each version completely under a temporary name, then links it to its final name, which fails if another process wrote that version first. The command then stops without acting, and running it again reads the newer record. A failed write stops the command before any dispatch, so no paid work starts without its recorded reservation. Inputs are kept at `runs/RUN/inputs/NAME/VERSION` and outputs at `runs/RUN/steps/STEP/N`, which is the path a coverage matrix cites as evidence ([specification packs](../schemas/README.md#add-evidence)). `N` follows the step's results across all inputs and the highest number they cite, so it can differ from the attempt number, which restarts at 1 when an input changes; the path in the record is the one to use. Outputs and inputs are both linked to their final name only if that name is free, so a kept file is never replaced. A number that another writer, or a command that stopped early, already holds with different contents is skipped, so a record can cite output 3 of a step, or version 3 of an input, while number 2 holds bytes that no record cites. `status` prints the latest record as JSON.
 
-The runner doesn't dispatch agents through Conductor or expand prompts; it prints the work order for the agent host, which applies the time limit to agent work. Run `cargo test --locked -p factory-runner --test run` to check the record and transitions.
+`next` prints the work order for the agent host, which applies the time limit to agent work.
+
+An agent step's prompt comes from `DIR/factory/prompts/WORKFLOW/STEP.md` when that file exists. The runner replaces each `{input:NAME}` in it with the path of the step's retained input `NAME`, keeps the result at `runs/RUN/dispatch/STEP/N/prompt.md`, and puts that path in the work order's `prompt`. The step's result cites the same file, so the record shows exactly what the agent was asked. Without a template, `prompt` is `null`.
+
+### Run to completion
+
+`run` drives the same record without a person between commands. With `--workflow`, it starts a new run from the `start` flags; with only `--state` and `--run`, it resumes an existing run. It takes steps as `next` does. For each work order, it starts `PROGRAM [ARG]...` in `--workdir` with the path of the work order's file as the last argument. The runner names no agent host. `PROGRAM` passes the work order to an agent host and returns its result. The program:
+
+- reads the work order, a JSON file at `runs/RUN/dispatch/STEP/N/order.json`;
+- writes the work's result to the order's `output` file;
+- may print `{"spent": UNITS}` on a line of standard output; the runner takes the last line that holds `spent`, and without one the whole reservation counts as spent;
+- may print `{"started": false, "reason": "..."}` instead when it couldn't start the work at all, for example because the agent host is missing;
+- exits with status 0 when the work finished.
+
+The runner keeps the program's standard output and error beside the work order, then checks the output with the step's validation command, as `submit` does. A non-zero exit, a missing output, or a program still running at the step's `minutes` limit is a failed result with a repair task whose `actual` gives the exit status and the end of the error output. At the limit the runner stops the program together with every process it started, so an agent host doesn't keep working or spending: on Linux and macOS the program leads its own process group and the runner stops the group with `kill`, and on Windows the runner stops the process tree with `taskkill /T`. If that fails, the repair task says the started processes may still run, and why. If the program can't be started, or it exits after reporting `"started": false` with no spending, the runner releases the reservation, counts no attempt, and exits with an error that gives the reason. A program that reports spending did start work, so its attempt counts whatever else it reports. Because the runner trusts the report, a dispatch program prints only its own report on standard output, never the agent's.
+
+`run` prints progress on standard error. It exits 0 after printing ``run `RUN` is complete``, and 3 after printing `{"blocked": ...}` when the run stops at a block. Exit status 1 is an error, and 2 a usage error.
+
+`--stop-before STEP` holds the run where `STEP` would begin a new attempt, for example while that step's contract is still being written. The runner reserves and dispatches nothing for the step, prints `{"stopped":{"before":"STEP"}}`, and exits 4. The run stays running with `STEP` current, so the next `runner run` continues from it. A step whose earlier passing result is reused doesn't stop the run, because no attempt begins. `STEP` must be a step of the workflow. When the command also starts the run, a step the workflow doesn't define is refused before the run is created, so the run ID stays free for a corrected command.
+
+To continue after `run` stops for any reason, run `runner run --state STATE --run RUN -- PROGRAM [ARG]...` again. Completed steps are reused without another dispatch or charge. Work that was dispatched when the process stopped counts as interrupted, as for a command step, and its `after_interruption` rule decides what happens next. It is charged what its dispatch program reported in the standard output saved beside the work order. When the program said it never started, the work is released as if the runner had watched it not start: nothing is charged, no attempt is counted, and the same attempt is dispatched again. Without a report, such as when the program was stopped before it reported, its whole reservation counts as spent, because the factory can't tell how much a lost attempt cost. `run` treats any dispatched work it finds as abandoned, so don't resume a run while another `run`, or a manual `next` and `submit`, is still working on it. Stopping `run` doesn't stop a dispatch program it started; stop that program yourself, or it keeps working and its result is ignored. On Linux and macOS, Ctrl+C at the terminal doesn't reach the program either, because it runs in its own process group.
+
+`settle` ends that interrupted work the same way, without dispatching anything, so you can `supply` a changed input before you resume. It prints `{"settled":{"step":"STEP","attempt":N,"spent":UNITS}}` with the charge, and fails when nothing is pending. Like `run`, it treats the pending work as abandoned, so use it only when no process can still submit the work's result.
+
+Run `cargo test --locked -p factory-runner --test run --test dispatch` to check the record, the transitions, and `run`. The `dispatch` tests use their own binary as a scripted dispatch program.

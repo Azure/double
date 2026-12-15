@@ -1,0 +1,264 @@
+//! A private run directory and helpers that drive `runner` as a separate process.
+use serde_json::Value;
+use std::{
+    env,
+    fs::{self, File},
+    path::PathBuf,
+    process::{Child, Command, ExitStatus, Output, Stdio},
+    thread,
+    time::Duration,
+};
+
+/// Two agent steps, then a command step that reads the second agent's output.
+pub(crate) const FLOW: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: plan
+steps:
+  - id: plan
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, plan.json, "{output}"]
+    transitions: { success: build, failure: plan }
+    limits: { attempts: 2, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [plan, scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, build.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: record, failure: build }
+    limits: { attempts: 3, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+  - id: record
+    kind: command
+    command: [git, hash-object, "{input:build}"]
+    inputs: [build]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// The outputs that pass each agent step's check.
+pub(crate) const PLAN: &str = "{\"plan\": 1}\n";
+pub(crate) const BUILD: &str = "{\"build\": 1}\n";
+
+/// A run's private directories under the system temporary directory, outside every repository.
+pub(crate) struct Scratch {
+    pub(crate) root: PathBuf,
+    pub(crate) state: PathBuf,
+    pub(crate) work: PathBuf,
+    script: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Scratch {
+    pub(crate) fn new(test: &str) -> Self {
+        let root = env::temp_dir().join(format!("factory-dispatch-{test}-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let (state, work) = (root.join("state"), root.join("work"));
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("result.schema.json"), r#"{"type":"object"}"#).unwrap();
+        fs::write(work.join("plan.json"), PLAN).unwrap();
+        fs::write(work.join("build.json"), BUILD).unwrap();
+        fs::write(work.join("flow.yaml"), FLOW).unwrap();
+        fs::write(work.join("scope.txt"), "widgets\n").unwrap();
+        let script = root.join("script.json");
+        Self {
+            root,
+            state,
+            work,
+            script,
+        }
+    }
+
+    /// Sets the stand-in dispatch program's answers for each step.
+    pub(crate) fn answers(&self, script: &Value) {
+        fs::write(&self.script, script.to_string()).unwrap();
+    }
+
+    /// Writes the prompt template for `step` where the runner looks for it.
+    pub(crate) fn prompt(&self, step: &str, text: &str) {
+        let dir = self.work.join("factory").join("prompts").join("flow");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{step}.md")), text).unwrap();
+    }
+
+    fn command(&self, run: &str, command: &str, rest: &[&str]) -> Command {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_runner"));
+        child
+            .arg(command)
+            .args(["--state", self.state.to_str().unwrap(), "--run", run])
+            .args(rest)
+            .current_dir(&self.work)
+            .stdin(Stdio::null());
+        child
+    }
+
+    /// `runner run` with the stand-in as its dispatch program.
+    fn run_command(&self, run: &str, rest: &[&str]) -> Command {
+        let mut command = self.command(run, "run", rest);
+        let program = env::current_exe().unwrap();
+        command
+            .arg("--")
+            .arg(program)
+            .arg("stand-in")
+            .arg(&self.script);
+        command
+    }
+
+    /// Runs `runner run` with `rest` before the dispatch program, and waits for it to finish.
+    pub(crate) fn launch(&self, run: &str, rest: &[&str]) -> Output {
+        self.run_command(run, rest).output().unwrap()
+    }
+
+    /// Starts `run` with the flow workflow and `scope.txt`, and waits for it to finish.
+    pub(crate) fn start(&self, run: &str, budget: &str) -> Output {
+        self.launch(run, &start_args(budget))
+    }
+
+    /// Starts `run` like `start`, with the runner's output streams in files, and waits only for
+    /// the runner to exit. `output()` would also wait for every process that inherited the
+    /// runner's pipes. Returns the exit status and the error output.
+    pub(crate) fn start_to_files(&self, run: &str, budget: &str) -> (ExitStatus, String) {
+        let stderr = self.root.join(format!("{run}.stderr"));
+        let status = self
+            .run_command(run, &start_args(budget))
+            .stdout(File::create(self.root.join(format!("{run}.stdout"))).unwrap())
+            .stderr(File::create(&stderr).unwrap())
+            .status()
+            .unwrap();
+        (status, fs::read_to_string(stderr).unwrap())
+    }
+    /// Resumes `run` and waits for it to finish.
+    pub(crate) fn resume(&self, run: &str) -> Output {
+        self.run_command(run, &[]).output().unwrap()
+    }
+
+    /// Starts `run` without waiting, for a test that kills it.
+    pub(crate) fn spawn(&self, run: &str, budget: &str) -> Child {
+        self.spawn_with(run, &start_args(budget))
+    }
+
+    /// Resumes `run` without waiting, for a test that kills it.
+    pub(crate) fn spawn_resume(&self, run: &str) -> Child {
+        self.spawn_with(run, &[])
+    }
+
+    fn spawn_with(&self, run: &str, rest: &[&str]) -> Child {
+        self.run_command(run, rest)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Runs another record command and waits for it to finish.
+    pub(crate) fn invoke(&self, run: &str, command: &str, rest: &[&str]) -> Output {
+        self.command(run, command, rest).output().unwrap()
+    }
+
+    /// Runs another record command, checks that it succeeded, and returns its standard output.
+    pub(crate) fn ok(&self, run: &str, command: &str, rest: &[&str]) -> String {
+        let out = self.invoke(run, command, rest);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "runner {command} failed: {stderr}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    pub(crate) fn status(&self, run: &str) -> Value {
+        serde_json::from_str(&self.ok(run, "status", &[])).unwrap()
+    }
+
+    /// The work orders the stand-in received, in order.
+    pub(crate) fn dispatches(&self) -> Vec<Value> {
+        let log = self.script.with_extension("json.log");
+        fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// The steps of the dispatches the stand-in received, in order.
+    pub(crate) fn dispatched_steps(&self) -> Vec<String> {
+        self.dispatches()
+            .iter()
+            .map(|order| order["step"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Waits until the stand-in creates `<script>.<suffix>`.
+    pub(crate) fn wait_for(&self, suffix: &str) {
+        self.wait_beside(suffix, None);
+    }
+
+    /// Waits until the stand-in creates `<script>.<suffix>`, and fails at once if the runner
+    /// process `child` exits first.
+    pub(crate) fn wait_while_running(&self, child: &mut Child, suffix: &str) {
+        self.wait_beside(suffix, Some(child));
+    }
+
+    fn wait_beside(&self, suffix: &str, mut child: Option<&mut Child>) {
+        let marker = self.script.with_extension(format!("json.{suffix}"));
+        // About sixty seconds of polls, counted rather than read from a clock.
+        for _ in 0..1200 {
+            if marker.exists() {
+                return;
+            }
+            if let Some(status) = child.as_mut().and_then(|child| child.try_wait().unwrap()) {
+                let child = child.take().unwrap();
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    std::io::Read::read_to_string(&mut pipe, &mut stderr).unwrap();
+                }
+                panic!("the runner exited with {status} before `{suffix}`: {stderr}");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the stand-in never created `{suffix}`");
+    }
+
+    /// Lets a hanging stand-in finish.
+    pub(crate) fn release(&self) {
+        fs::write(self.script.with_extension("json.release"), "").unwrap();
+    }
+
+    /// Removes the markers a hanging stand-in created or waited for, so the next one hangs too.
+    pub(crate) fn rearm(&self) {
+        for suffix in ["started", "release", "done"] {
+            fs::remove_file(self.script.with_extension(format!("json.{suffix}"))).unwrap();
+        }
+    }
+}
+
+pub(crate) fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim().to_owned()
+}
+
+/// The `start` arguments for the flow workflow with `scope.txt` and `budget`.
+pub(crate) fn start_args(budget: &str) -> [&str; 6] {
+    [
+        "--workflow",
+        "flow.yaml",
+        "--budget",
+        budget,
+        "--input",
+        "scope=scope.txt",
+    ]
+}
