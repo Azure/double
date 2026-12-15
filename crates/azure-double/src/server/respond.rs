@@ -1,7 +1,11 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
 //! portal, the management API, an embedded file, or the status report does, or it gets an error.
+//! A provider that intercepts the request, such as a fault rule, answers it before any route
+//! does.
 
-use azure_double_provider::{Call, Host, Origins};
+use std::sync::Arc;
+
+use azure_double_provider::{Call, Host, Origins, Provider};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
@@ -34,14 +38,21 @@ pub(super) struct Served {
     routes: Routes,
     catalog: Catalog,
     origins: Origins,
+    providers: Vec<Arc<dyn Provider>>,
 }
 
 impl Served {
-    pub(super) fn new(routes: Routes, catalog: Catalog, origins: Origins) -> Self {
+    pub(super) fn new(
+        routes: Routes,
+        catalog: Catalog,
+        origins: Origins,
+        providers: Vec<Arc<dyn Provider>>,
+    ) -> Self {
         Self {
             routes,
             catalog,
             origins,
+            providers,
         }
     }
 
@@ -58,6 +69,19 @@ impl Served {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
             let portal = self.origins.get(Host::Portal).unwrap_or_default();
             return manage::respond(&self.catalog, portal, request).await;
+        }
+        let intercepted = self.providers.iter().find_map(|provider| {
+            provider.intercept(
+                host,
+                request.method(),
+                request.uri().path(),
+                request.headers(),
+            )
+        });
+        if let Some(intercepted) = intercepted {
+            // Reading the body keeps the connection open for the client's retry.
+            discard(request.into_body()).await;
+            return intercepted.map(Full::new);
         }
         let (provider, id, params) =
             match self

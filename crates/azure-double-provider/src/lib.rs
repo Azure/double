@@ -34,6 +34,20 @@ pub trait Provider: Send + Sync {
     /// Answers a request that matched one of this provider's routes.
     fn handle(&self, call: &Call<'_>) -> Response;
 
+    /// Answers a request before the server matches it to any provider's route, such as a fault
+    /// rule that answers before the matching route does. Returns `None` to let routing continue
+    /// normally. The server asks every registered provider, in the order they're listed, and
+    /// uses the first answer. The default never intercepts.
+    fn intercept(
+        &self,
+        _host: Host,
+        _method: &http::Method,
+        _path: &str,
+        _headers: &http::HeaderMap,
+    ) -> Option<Response> {
+        None
+    }
+
     /// The command group this provider adds to the `azure-double` command line, if any.
     fn command_group(&self) -> Option<CommandGroup> {
         None

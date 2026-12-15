@@ -62,7 +62,9 @@ impl From<io::Error> for Failure {
 /// Serves the providers' routes, and the portal and the management operations in `catalog` on
 /// [`Host::Portal`], on one listener for each
 /// `(host, port)` in `listeners`, all on `127.0.0.1`, until a stop request arrives. Port 0 lets
-/// the operating system pick a free port.
+/// the operating system pick a free port. Before any provider's route is tried, each provider's
+/// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
+/// answers with `429 Too Many Requests`.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host, once the stop requests are
@@ -112,6 +114,7 @@ async fn serve(
         Routes::new(providers),
         catalog,
         Origins::new(origins),
+        providers.to_vec(),
     ));
     ready(served.origins())?;
 

@@ -75,7 +75,9 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => return start::run(args, &providers, catalog),
+        Some(command) if command == "start" => {
+            return start::run(args, &providers, catalog);
+        }
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
         Some(group) if group == "management" => {
