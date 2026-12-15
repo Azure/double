@@ -44,5 +44,6 @@ These changes are waiting for the next release.
 - Contributor instructions start in `AGENTS.md`, which links to the instructions for each task. ([#11](https://github.com/Azure/double/pull/11) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask deny` allows four exact older `rand`, `rand_core`, `getrandom`, and `windows-sys` versions, which the [dependency policy](docs/dependency-policy.md#allowed-duplicate-versions) explains, and still rejects any other duplicate version. ([#22](https://github.com/Azure/double/pull/22) by [@nihaue](https://github.com/nihaue))
 - Allow windows-sys 0.52 beside 0.61 for ring. ([#141](https://github.com/Azure/double/pull/141) by [@nihaue](https://github.com/nihaue))
+- Every management command that prints a `Kind::Document` field now shows it as indented JSON after the item's other fields, instead of leaving it out. A list table still omits document fields. ([#69](https://github.com/Azure/double/pull/69) by [@nihaue](https://github.com/nihaue))
 
 [Unreleased]: https://github.com/Azure/double/commits/main

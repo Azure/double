@@ -96,11 +96,11 @@ After you add or change an operation, regenerate the reference with `UPDATE_REFE
 
 ## Tenants
 
-The Microsoft Entra directory, the tenants with their users, groups, applications, and service principals, lives in the `azure-double-directory` crate. [main.rs](../crates/azure-double/src/main.rs) creates one `Directory`, and the management operations hold it. Code that reads it takes one `Arc<Tenant>` per request with `Directory::tenant(id)` or `Directory::tenant_by_domain(name)`, so a request sees one consistent version of the tenant.
+The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) directory, the tenants with their users, groups, applications, and service principals, lives in the `azure-double-directory` crate. [main.rs](../crates/azure-double/src/main.rs) creates one `Directory`, and the management operations hold it. Code that reads it takes one `Arc<Tenant>` per request with `Directory::tenant(id)` or `Directory::tenant_by_domain(name)`, so a request sees one consistent version of the tenant.
 
 `azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`.
 
-A tenant document is a JSON object with up to seven keys. Each holds resources in the shape that Microsoft Graph v1.0 publishes for that resource type, with the IDs you choose:
+A tenant document is a JSON object with up to seven keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 publishes for that resource type, with the IDs you choose:
 
 | Key | Holds |
 |---|---|
@@ -111,6 +111,10 @@ A tenant document is a JSON object with up to seven keys. Each holds resources i
 | `servicePrincipals` | [Service principals](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), each application's identity in the tenant. |
 | `appRoleAssignments` | [App role assignments](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), which give a user, group, or service principal an app role. |
 | `oauth2PermissionGrants` | [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), the consent for a client to call an API for users. |
+
+The Learn pages above aren't version-pinned. The full v1.0 shape for every resource type in the table is pinned at commit [`17df136`](https://github.com/microsoftgraph/msgraph-metadata/blob/17df1363424c607c4cfa6a8bc4936541838aaf26/schemas/v1.0-Prod.csdl) of the `msgraph-metadata` CSDL schema.
+
+The import keeps a property it doesn't otherwise recognize, and doesn't check its JSON type. A document can carry a property Microsoft Graph v1.0 doesn't publish for that resource type, or a value of the wrong shape, and the import stores it as sent; nothing here refuses it.
 
 A document also holds a few values that Microsoft Graph accepts when it creates a resource but never returns:
 
