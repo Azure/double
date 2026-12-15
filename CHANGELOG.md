@@ -40,6 +40,7 @@ These changes are waiting for the next release.
 - `azure-double fault set` makes Microsoft Graph answer the next requests on a path with `429 Too Many Requests`, the `Retry-After` you choose, and Microsoft Graph's throttling error, for every caller or for one. ([#70](https://github.com/Azure/double/pull/70) by [@nihaue](https://github.com/nihaue))
 - `azure-double certificate` prints settings that trust the installation root in one shell, exports it as PEM, and adds it to, removes it from, or replaces it in the Linux system trust store, saying what each change affects and how to undo it. ([#71](https://github.com/Azure/double/pull/71) by [@nihaue](https://github.com/nihaue))
 - `azure-double start` serves HTTPS on each listener given an `https://` origin for `localhost`, a concrete `.localhost` subdomain, or `127.0.0.1`. HTTP stays the default. ([#51](https://github.com/Azure/double/pull/51) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask ci --runtime podman` runs the standard CI suite on the committed `HEAD` in a pinned Azure Linux container with no network and no host mounts. A CI job checks that two of these runs from separate worktrees can overlap without sharing container names, ports, or run records. ([#37](https://github.com/Azure/double/pull/37) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 

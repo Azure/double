@@ -175,3 +175,62 @@ test "$(podman network inspect "double-$b-services")" = "$peer"
 podman volume exists "double-$b-data"
 if podman volume exists "double-$a-data"; then exit 1; else test "$?" -eq 1; fi
 ```
+
+## Isolated workspace checks
+
+Run the standard CI suite inside an isolated acceptance container:
+
+```sh
+cargo xtask ci --runtime podman
+```
+
+The command checks the current `HEAD` commit; commit the desired changes before running it. It provisions the pinned image and dependencies first, then runs the ordinary `cargo xtask ci` check list in a container with no network and no host mounts. Provisioning may need network access to obtain the image, toolchain, crates, and advisory data. A failed check preserves its exit status; a cleanup error also makes an otherwise successful run fail.
+
+To fetch crates from a registry mirror instead of crates.io, set `DOUBLE_CARGO_CONFIG` to the path of a Cargo configuration file on the host. Provisioning copies that file into its container as the `dev` user's Cargo configuration after it installs the system packages and before it installs the Rust toolchain and fetches the crates. After the fetch, provisioning deletes the file and links the fetched registry index, cache, and source directories under the crates.io registry name, so the checks can resolve the locked crates without network access. The acceptance container starts from that provisioned image and doesn't have the file.
+
+The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. When every check passes, the last check line is `all 9 steps passed`. The output below comes from a test that sets `RUSTDOC=/bin/false` in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test` and `lint-fixtures` output:
+
+```console
+Run ID: e985723df5e4c636-1e78cdd763af283f
+...
+Run inspection: 6f7f65354f352eee77dac569fbb228582348f6415254f6cc23f5075ce53e021e double-e985723df5e4c636-1e78cdd763af283f-accept 2026-12-15 10:06:28.963658942 +0000 UTC e985723df5e4c636-1e78cdd763af283f none
+==> fmt: cargo fmt --all -- --check
+ok fmt
+==> build: cargo build --workspace --locked
+ok build
+==> test: cargo test --workspace --locked
+...
+FAILED test: exit status: 1
+==> clippy: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+ok clippy
+==> doc: cargo doc --workspace --no-deps --locked
+FAILED doc: exit status: 101
+==> lint-fixtures: cargo xtask lint-fixtures
+...
+ok lint-fixtures
+==> deny: cargo xtask deny
+advisories ok, bans ok, licenses ok, sources ok
+Advisory database commit: e38d1f9528843c0beafa140dfd9f646e74728dec
+ok deny
+==> portal-assets: cargo xtask portal-assets --check
+ok portal-assets
+==> notices: cargo xtask notices --check
+THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt are current: 29 Rust crates listed.
+ok notices
+2 of 9 steps failed: test, doc
+```
+
+## Concurrent engine-host check
+
+The concurrent test runs two isolated workspace checks against the same commit and verifies that their containers overlap without sharing run-owned names, ports, or manifests. It also checks that sentinel resources and selected host configuration remain unchanged.
+
+Run this test on a Linux engine host with Podman, Bash, Git, `jq`, `ss`, `timeout`, and GNU core utilities. The pinned image from [`xtask/ci/azure-linux-image`](../xtask/ci/azure-linux-image) must be present locally; if it is absent, pull that image before running the test. The host must have at least 8 GB of available memory for both checks and the sentinel; an 8 GB total-memory allocation does not establish that 8 GB is available.
+
+```sh
+export DOUBLE_TEST_RUNTIME=podman
+export DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)"
+podman image exists "$DOUBLE_TEST_IMAGE" || podman pull "$DOUBLE_TEST_IMAGE"
+cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture
+```
+
+The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. On hosts that cannot supply the required available memory, use the CI runtime job instead.

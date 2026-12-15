@@ -77,3 +77,27 @@ jobs:
           podman run --rm --network none --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
             double-ci bash -euo pipefail -c "$SUITE"
+  runtime:
+    runs-on: ubuntu-24.04
+    env:
+      DOUBLE_TEST_RUNTIME: podman
+      # The cleanup-scope lane runs python3 in its containers, and the Azure Linux core image has none.
+      LISTENER_IMAGE: mcr.microsoft.com/azurelinux/base/python:3.12@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
+      CARGO_BUILD_JOBS: 1
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pull the pinned scenario images
+        run: |
+          podman pull "$(cat xtask/ci/azure-linux-image)"
+          podman pull "$LISTENER_IMAGE"
+      - name: Check cleanup scope on the engine host
+        run: DOUBLE_TEST_IMAGE="$LISTENER_IMAGE" cargo test --locked -p xtask --features engine --test hermetic_engine -- --nocapture --test-threads=1
+      - name: Check isolation on the engine host
+        run: DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime --test ci_concurrent -- --nocapture --test-threads=1
+      - name: Run the offline workspace checks
+        run: cargo xtask ci --runtime podman
