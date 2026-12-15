@@ -339,7 +339,7 @@ fn bad_rules_are_refused_with_what_to_do() {
         (
             "storage",
             json!({ "host": "storage", "path": "/subscriptions", "count": 1, "retryAfter": 1 }),
-            "portal, resourceManager, authority, graph, or keyVault",
+            "portal, resourceManager, authority, graph, keyVault, or managedIdentity",
         ),
         (
             "relative",
@@ -597,6 +597,62 @@ fn a_rule_for_one_listener_never_answers_another() {
     assert_eq!(answer.header("retry-after"), None);
     let shown = server.call("GET", "/api/management/faults/vault", None, None);
     assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
+}
+
+/// A rule can name the managed identity listener as `managedIdentity`, the name `start` gives its
+/// endpoint. It answers the IMDS token path there and nowhere else. The body is IMDS's documented
+/// `500` token error, whose `error` is `unknown`:
+/// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>.
+#[test]
+fn a_rule_can_answer_the_managed_identity_listener() {
+    let server = Server::start_with(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "imds",
+        "--host",
+        "managedIdentity",
+        "--path",
+        "/metadata/identity/oauth2/token",
+        "--status",
+        "500",
+        "--body",
+        r#"{"error":"unknown","error_description":"Failed to retrieve token from the Active directory."}"#,
+        "--count",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let shown = server.call("GET", "/api/management/faults/imds", None, None);
+    assert_eq!(shown.json()["host"], "managedIdentity", "{}", shown.text());
+
+    let path = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    for host in [
+        "portal",
+        "resourceManager",
+        "authority",
+        "graph",
+        "keyVault",
+    ] {
+        let answer = server.send(host, "GET", path, &[("Metadata", "true")]);
+        assert_ne!(answer.status, 500, "{host}: {}", answer.text());
+    }
+    let answer = server.send("managedIdentity", "GET", path, &[("Metadata", "true")]);
+    assert_eq!(answer.status, 500, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({ "error": "unknown", "error_description": "Failed to retrieve token from the Active directory." })
+    );
+    // Once the count runs out, the listener gives its usual answer. This build has no managed
+    // identity provider, so that is the unrouted 501 with a JSON error body.
+    let after = server.send("managedIdentity", "GET", path, &[("Metadata", "true")]);
+    assert_eq!(after.status, 501, "{}", after.text());
+    assert_eq!(
+        after.json()["error"]["code"],
+        "NotImplemented",
+        "{}",
+        after.text()
+    );
 }
 
 /// Every answer is JSON unless the rule's headers say otherwise: a `content-type` header replaces
@@ -861,6 +917,11 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    /// Starts with `extra` after the port options, such as an origin for an optional listener.
+    fn start_with(extra: &[&str]) -> Self {
         let mut args = vec!["start"];
         for option in [
             "--portal-port",
@@ -871,6 +932,7 @@ impl Server {
         ] {
             args.extend([option, "0"]);
         }
+        args.extend(extra);
         args.extend(["--output", "json"]);
         let mut child = Command::new(BIN)
             .args(&args)

@@ -1,12 +1,14 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
 //! portal, the management API, an embedded file, or the status report does, or it gets an error.
 //! A provider that intercepts the request, such as a fault rule, answers it before any route
-//! does. Each answered request is recorded in the request log.
+//! does. A managed identity request missing its required header is refused before routing. Each answered request is recorded in the request log.
 
 use std::sync::Arc;
 
 use azure_double_ambient::SystemClock;
-use azure_double_provider::{Call, Host, Origins, Provider};
+use azure_double_provider::{
+    APP_SERVICE_TOKEN_PATH, Call, Host, IMDS_TOKEN_PATH, Origins, Provider,
+};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
@@ -45,6 +47,8 @@ pub(super) struct Served {
     requests: Arc<Requests>,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
+    /// The App Service secret that the managed identity listener checks.
+    identity_header: Option<String>,
 }
 
 impl Served {
@@ -54,6 +58,7 @@ impl Served {
         origins: Origins,
         providers: Vec<Arc<dyn Provider>>,
         requests: Arc<Requests>,
+        identity_header: Option<String>,
     ) -> Self {
         Self {
             routes,
@@ -62,6 +67,7 @@ impl Served {
             providers,
             requests,
             clock: SystemClock::new(),
+            identity_header,
         }
     }
 
@@ -145,6 +151,23 @@ impl Served {
                 .remove::<FaultName>()
                 .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
             return (intercepted.map(Full::new), by);
+        }
+        if host == Host::ManagedIdentity
+            && request.uri().path() == APP_SERVICE_TOKEN_PATH
+            && !carries_secret(request.headers(), self.identity_header.as_deref())
+        {
+            discard(request.into_body()).await;
+            return (identity_header_refused(), Answerer::IdentityHeader);
+        }
+        if host == Host::ManagedIdentity
+            && request.uri().path() == IMDS_TOKEN_PATH
+            && request
+                .headers()
+                .get("metadata")
+                .is_none_or(|value| value.as_bytes() != b"true")
+        {
+            discard(request.into_body()).await;
+            return (metadata_header_missing(), Answerer::MetadataHeader);
         }
         let (provider, id, params) =
             match self
@@ -256,6 +279,22 @@ fn method_not_allowed(methods: &[&Method]) -> Response<Full<Bytes>> {
     response
 }
 
+/// Whether a request's `X-IDENTITY-HEADER` header is exactly `secret`, the App Service secret
+/// that App Service clients read from `IDENTITY_HEADER`. The comparison takes the same time
+/// wherever the values first differ, so the answer's timing doesn't reveal the secret.
+fn carries_secret(headers: &HeaderMap, secret: Option<&str>) -> bool {
+    let (Some(sent), Some(secret)) = (headers.get("x-identity-header"), secret) else {
+        return false;
+    };
+    let (sent, secret) = (sent.as_bytes(), secret.as_bytes());
+    sent.len() == secret.len()
+        && sent
+            .iter()
+            .zip(secret)
+            .fold(0, |difference, (a, b)| difference | (a ^ b))
+            == 0
+}
+
 /// Reports whether the request announces a body over [`BODY_LIMIT`] and waits for
 /// `100 Continue` before it sends it.
 pub(super) fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
@@ -297,6 +336,40 @@ pub(super) async fn discard(mut body: Incoming) {
             Some(Err(_)) | None => return,
         }
     }
+}
+
+/// The `401` for an App Service token request without the secret. App Service documents no error
+/// body, so this is the managed identity token error that Microsoft documents for a malformed
+/// request, `invalid_request` with status `401`
+/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>),
+/// in the OAuth 2.0 error fields `error` and `error_description`
+/// (<https://www.rfc-editor.org/rfc/rfc6749#section-5.2>), which MSAL.NET reads.
+fn identity_header_refused() -> Response<Full<Bytes>> {
+    json_error(
+        StatusCode::UNAUTHORIZED,
+        r#"{"error":"invalid_request","error_description":"The X-IDENTITY-HEADER header doesn't match IDENTITY_HEADER."}"#,
+    )
+}
+
+/// The `400` for an IMDS token request whose `Metadata` header isn't `true` in lowercase: the
+/// error `bad_request_102` with the description `Required metadata header not specified`, which
+/// IMDS documents for that request
+/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>),
+/// in the `error` and `error_description` fields that the same page gives an error body.
+fn metadata_header_missing() -> Response<Full<Bytes>> {
+    json_error(
+        StatusCode::BAD_REQUEST,
+        r#"{"error":"bad_request_102","error_description":"Required metadata header not specified"}"#,
+    )
+}
+
+fn json_error(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {
+    let mut response = Response::new(Full::new(Bytes::from_static(body.as_bytes())));
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
 }
 
 fn too_large() -> Response<Full<Bytes>> {

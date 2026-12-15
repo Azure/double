@@ -203,6 +203,8 @@ The [directory tests](../crates/azure-double/tests/directory.rs) run the check o
 
 Every listener records each request it answers. `azure-double request list` shows the newest 1,000 entries in memory, and `azure-double start --request-log <path>` also appends each entry to a JSON Lines file. See [Request log](management.md#request-log) for the recorded fields and filters.
 
+See [Run the managed identity listener](start-azure-double.md#run-the-managed-identity-listener) for the optional listener.
+
 ## Start the portal
 
 `azure-double portal start` runs only the portal listener, with no other Azure Double service. It binds only to `127.0.0.1`, chooses a free port by default, and prints its URL when the listener is ready. Open that URL in a browser. Press Ctrl+C, or send SIGINT or SIGTERM on Unix, to stop the server; the command then exits with status `0`.
@@ -357,14 +359,14 @@ To see the banner without color, set `NO_COLOR`. In this run, `script` gives the
 
 ```console
 $ NO_COLOR=1 script -qec './target/debug/azure-double --help' /dev/null | sed 's/ *\r*$//'
-        ▄▄█▄
-   ▄▄▄▀▀▀▀██▄
-▄███▀  ██▄▄▀█
- ██    ▀███▄ █    Azure Double
-  █     ▀██▀ ██   Local test doubles for Azure applications
-   █▄    ▀▀▄███▀
-   ▀██▄▄▄▄▀▀▀
-    ▀█▀▀
+        â–„â–„â–ˆâ–„
+   â–„â–„â–„â–€â–€â–€â–€â–ˆâ–ˆâ–„
+â–„â–ˆâ–ˆâ–ˆâ–€  â–ˆâ–ˆâ–„â–„â–€â–ˆ
+ â–ˆâ–ˆ    â–€â–ˆâ–ˆâ–ˆâ–„ â–ˆ    Azure Double
+  â–ˆ     â–€â–ˆâ–ˆâ–€ â–ˆâ–ˆ   Local test doubles for Azure applications
+   â–ˆâ–„    â–€â–€â–„â–ˆâ–ˆâ–ˆâ–€
+   â–€â–ˆâ–ˆâ–„â–„â–„â–„â–€â–€â–€
+    â–€â–ˆâ–€â–€
 
 Azure Double is a test double. It never stands in for Azure in production.
 

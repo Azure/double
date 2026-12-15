@@ -17,7 +17,7 @@ The [example provider](../crates/azure-double-provider-example/src/lib.rs) is a 
 
 ## Hosts
 
-A *host* is one service that `azure-double start` serves on `127.0.0.1`, the loopback address that only programs on the same machine can reach. A client reaches each Azure service at its own endpoint, such as `https://management.azure.com/` for Azure Resource Manager, so Azure Double gives each host its own listener, and a route answers only for its own host. The same path on another host matches nothing there. HTTPS hosts whose origins give the same port share one listener, which sends each request to the host whose name the request targets ([CLI guide](cli.md#share-a-port-among-https-services)). The following table lists the hosts and the listener that `azure-double start` runs for each one. The [listener table](cli.md#start-azure-double) in the CLI guide lists what each listener serves, its default port, and the option that sets the port.
+A *host* is one service that `azure-double start` serves. Every host but the managed identity listener is on `127.0.0.1`, the loopback address that only programs on the same machine can reach; the managed identity listener listens on its origin's address, which can be `169.254.169.254`. A client reaches each Azure service at its own endpoint, such as `https://management.azure.com/` for Azure Resource Manager, so Azure Double gives each host its own listener, and a route answers only for its own host. The same path on another host matches nothing there. HTTPS hosts whose origins give the same port share one listener, which sends each request to the host whose name the request targets ([CLI guide](cli.md#share-a-port-among-https-services)). The following table lists the hosts and the listener that `azure-double start` runs for each one. The [listener table](cli.md#start-azure-double) in the CLI guide lists what each listener serves, its default port, and the option that sets the port.
 
 | Host | Listener |
 |---|---|
@@ -26,8 +26,9 @@ A *host* is one service that `azure-double start` serves on `127.0.0.1`, the loo
 | `Host::Authority` | Sign-in authority |
 | `Host::Graph` | Microsoft Graph |
 | `Host::KeyVault` | Key Vault |
+| `Host::ManagedIdentity` | Managed identity: IMDS's `/metadata/identity/oauth2/token` (`IMDS_TOKEN_PATH`) and App Service's `/MSI/token` (`APP_SERVICE_TOKEN_PATH`) |
 
-`azure-double start` runs every host, and `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https). The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
+`azure-double start` runs every host but `Host::ManagedIdentity`, which it runs only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
 
 `Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
 

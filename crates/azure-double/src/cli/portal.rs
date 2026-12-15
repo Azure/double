@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::net::Ipv4Addr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -84,6 +85,7 @@ fn start(
     }
 
     let listener = Listener {
+        address: Ipv4Addr::LOCALHOST,
         port,
         transport: Transport::Http(Host::Portal),
     };
@@ -92,6 +94,7 @@ fn start(
         providers,
         catalog,
         requests,
+        None,
         |origins, _| {
             let url = origins.get(Host::Portal).unwrap_or_default();
             let line = if json {

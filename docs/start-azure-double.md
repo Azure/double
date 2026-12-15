@@ -64,6 +64,82 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 --portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
 ```
 
+## Run the managed identity listener
+
+A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that serves both endpoints that the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview) use:
+
+| Endpoint | Path | Where a client finds it |
+|---|---|---|
+| The Azure Instance Metadata Service (IMDS) token endpoint of a virtual machine | `/metadata/identity/oauth2/token` | `http://169.254.169.254` ([How to use managed identities on a VM to get a token](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http)), unless `AZURE_POD_IDENTITY_AUTHORITY_HOST` is set, as the [client table](#use-app-service-managed-identity) shows |
+| The App Service and Azure Functions token endpoint | `/MSI/token` | `IDENTITY_ENDPOINT`, with the secret `IDENTITY_HEADER` sent as the `X-IDENTITY-HEADER` request header ([REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference)) |
+
+The listener's host is `managedIdentity`, the name that [fault rules](management.md#fault-rules) and the [request log](management.md#request-log) use. A [provider](providers.md) serves the token paths with routes on `Host::ManagedIdentity`; without one, they get `501 Not Implemented` with a JSON error body, like any path that no route serves on a service listener.
+
+Before a provider sees an IMDS token request, the listener checks its `Metadata` header. A request without `Metadata: true`, in lowercase, gets the `400` that IMDS documents for it, `bad_request_102` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), and the request log records it as answered by `metadata-header`:
+
+```json
+{"error":"bad_request_102","error_description":"Required metadata header not specified"}
+```
+
+The origin is `http://<address>` or `http://<address>:<port>`, with no path. The port defaults to `80`, IMDS's port, and `0` lets the operating system choose one. `<address>` is an IPv4 loopback address, such as `127.0.0.1`, or `169.254.169.254`. Any other origin is a usage error.
+
+#### Serve the IMDS address
+
+Released clients send IMDS requests to `169.254.169.254` port `80`, and none of the IMDS documentation describes a way to send them elsewhere. MSAL.NET and MSAL Python send them to the address in `AZURE_POD_IDENTITY_AUTHORITY_HOST` when it's set, as the [client table](#use-app-service-managed-identity) shows, so leave it unset. To serve those clients unchanged, the listener binds that address, so the address must belong to a network interface where Azure Double runs. Azure Double never adds it: when no interface has it, `start` exits with status `1`:
+
+```text
+The managed identity listener can't listen on 169.254.169.254, because no network interface here has that address. Add the address first, as 'azure-double start --help' describes, or choose a loopback origin with --managed-identity-origin.
+```
+
+In a container, give the address to Azure Double's container on an internal network, and run the clients in containers on the same network. Nothing changes on the host. With Podman:
+
+```console
+$ podman network create --internal --subnet 169.254.169.0/24 imds
+$ podman run -d --name azure-double --network imds --ip 169.254.169.254 <image> azure-double start --managed-identity-origin http://169.254.169.254 --output json
+$ podman run --rm --network imds <client image> <client command>
+```
+
+`--internal` keeps the network off every other network, including the internet. A client container on the network reaches `http://169.254.169.254/metadata/identity/oauth2/token` as it would on a virtual machine. Port `80` is below 1024, so Azure Double's process needs root inside its container, as above, or the `CAP_NET_BIND_SERVICE` capability.
+
+On an Azure Linux 4 host without containers, an administrator adds the address to the loopback interface with `sudo ip address add 169.254.169.254/32 dev lo`, from the `iproute` package (`sudo tdnf install iproute`), and removes it with `sudo ip address del 169.254.169.254/32 dev lo`. This step was checked only in a container: as root, with the `NET_ADMIN` capability, in the Azure Linux 4 core image `mcr.microsoft.com/azurelinux/core:4-2026120601`, where it let the listener start on `169.254.169.254`. Don't add the address on an Azure virtual machine, where it would hide the real IMDS.
+
+#### Use App Service managed identity
+
+The listener checks every request to `/MSI/token` before any provider sees it. A request whose `X-IDENTITY-HEADER` isn't the listener's secret gets `401`, which the request log records as answered by `identity-header`. App Service documents no error body, so the body is the managed identity token error that Microsoft documents for a malformed request, `invalid_request` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), in the OAuth 2.0 error fields ([RFC 6749, section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2)):
+
+```json
+{"error":"invalid_request","error_description":"The X-IDENTITY-HEADER header doesn't match IDENTITY_HEADER."}
+```
+
+The secret is 32 random hexadecimal digits, new each start, unless `--managed-identity-header <secret>` gives one: printable ASCII with no spaces. A test that sets its client's environment before Azure Double starts gives the value it set. The banner prints the two settings after the Azure CLI commands, and `--output json` gives them as `managedIdentity.appService`:
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
+{"endpoints":{"authority":"http://127.0.0.1:37691/","graph":"http://127.0.0.1:40603/","keyVault":"http://127.0.0.1:46585/","managedIdentity":"http://127.0.0.1:36675/","portal":"http://127.0.0.1:38485/","resourceManager":"http://127.0.0.1:41845/"},"hosts":[{"host":"127.0.0.1","port":38485,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":41845,"scheme":"http","service":"resourceManager"},{"host":"127.0.0.1","port":37691,"scheme":"http","service":"authority"},{"host":"127.0.0.1","port":40603,"scheme":"http","service":"graph"},{"host":"127.0.0.1","port":46585,"scheme":"http","service":"keyVault"},{"host":"127.0.0.1","port":36675,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:36675/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true}
+```
+
+Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's environment. Leave `IDENTITY_SERVER_THUMBPRINT`, `MSI_ENDPOINT`, `MSI_SECRET`, and `IMDS_ENDPOINT` unset: with them, the clients choose Service Fabric, Cloud Shell, or Azure Arc instead of App Service. For IMDS, leave all of these unset, and `AZURE_POD_IDENTITY_AUTHORITY_HOST` too: with it, the clients send IMDS requests to its address instead of `169.254.169.254`. The banner says the same. The clients read these variables:
+
+| Client | Managed identity source | Reads |
+|---|---|---|
+| Azure.Identity for .NET, through MSAL.NET 4.93.0 (`Microsoft.Identity.Client`) | [`AppServiceManagedIdentitySource.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/AppServiceManagedIdentitySource.cs), [`ImdsManagedIdentitySource.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
+| azure-identity 1.27.1 for Python | [`_credentials/managed_identity.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/managed_identity.py), [`_credentials/imds.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/imds.py) | The same, through MSAL Python |
+| MSAL Python 1.40.0 (`msal`) | [`managed_identity.py`](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
+
+Azure.Identity 1.21.0 with MSAL.NET 4.93.0 and azure-identity 1.27.1 with MSAL Python 1.40.0 get a token from IMDS at `169.254.169.254` on this network. Azure.Identity also gets one from App Service.
+
+#### What the listener supports
+
+Each behavior of the listener, whether Azure Double supports it, the source it follows, and the released clients that it was run with. A provider route issues the tokens themselves.
+
+| Behavior | Status | Source | Released clients |
+|---|---|---|---|
+| Serves IMDS token requests at `http://169.254.169.254/metadata/identity/oauth2/token` | Implemented and tested | [Get a token using HTTP](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http) | Azure.Identity 1.21.0 with MSAL.NET 4.93.0; azure-identity 1.27.1 with MSAL Python 1.40.0 |
+| Answers an IMDS token request without `Metadata: true` with `400` and `bad_request_102` | Implemented and tested | [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference) | None |
+| Serves App Service token requests at `IDENTITY_ENDPOINT` that carry `IDENTITY_HEADER` as `X-IDENTITY-HEADER` | Implemented and tested | [REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) | Azure.Identity 1.21.0 with MSAL.NET 4.93.0 |
+| The status and body of an App Service token request with a missing or wrong `X-IDENTITY-HEADER` | Unresolved: App Service documents no error response. The listener answers `401` with `invalid_request`, the VM page's [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference) | None for App Service | Azure.Identity 1.21.0 with MSAL.NET 4.93.0, which reads `error` and `error_description` from [`ManagedIdentityErrorResponse.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ManagedIdentityErrorResponse.cs) |
+| IMDS requests sent to the address in `AZURE_POD_IDENTITY_AUTHORITY_HOST` | Unsupported: Microsoft Learn doesn't document the variable | [MSAL.NET 4.93.0](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs), [MSAL Python 1.40.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | None |
+
 ## Serve a listener over HTTPS
 
 Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
@@ -95,7 +171,7 @@ A nonlocal or malformed origin, a port and origin for the same listener, or a lo
 
 ## Share a port among HTTPS services
 
-HTTPS origins with different names and the same nonzero port share a loopback listener. Each listener presents only its servicesâ€™ configured certificates, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Exact names take precedence over a wildcard such as `*.keys.localhost`, which matches one label and needs a certificate listing the same wildcard. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
+HTTPS origins with different names and the same nonzero port share a loopback listener. Each listener presents only its servicesÃ¢â‚¬â„¢ configured certificates, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Exact names take precedence over a wildcard such as `*.keys.localhost`, which matches one label and needs a certificate listing the same wildcard. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
 
 The authority reserves the local `login.localhost` discovery alias on its listener. An explicit certificate for that name is required to use it. This does not redirect released clients that require a public discovery name.
 

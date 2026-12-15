@@ -115,7 +115,7 @@ const ENTRY: &[Field] = &[
         name: "answeredBy",
         kind: Kind::Text,
         required: true,
-        summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request.",
+        summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request.",
     },
 ];
 
@@ -132,6 +132,10 @@ pub(crate) enum Answerer {
     Management,
     /// The portal's own pages and status.
     Portal,
+    /// The managed identity listener's App Service secret check, which refused the request.
+    IdentityHeader,
+    /// The managed identity listener's IMDS `Metadata` header check, which refused the request.
+    MetadataHeader,
     /// Nothing serves the path, or not with the request's method.
     Unrouted,
     /// The listener has no host by the name the request names, or the name differs from the TLS
@@ -147,6 +151,8 @@ impl fmt::Display for Answerer {
             Self::Interceptor => f.write_str("interceptor"),
             Self::Management => f.write_str("management"),
             Self::Portal => f.write_str("portal"),
+            Self::IdentityHeader => f.write_str("identity-header"),
+            Self::MetadataHeader => f.write_str("metadata-header"),
             Self::Unrouted => f.write_str("unrouted"),
             Self::Misdirected => f.write_str("misdirected"),
         }
@@ -587,5 +593,6 @@ mod tests {
         assert_eq!(Answerer::Management.to_string(), "management");
         assert_eq!(Answerer::Portal.to_string(), "portal");
         assert_eq!(Answerer::Unrouted.to_string(), "unrouted");
+        assert_eq!(Answerer::IdentityHeader.to_string(), "identity-header");
     }
 }
