@@ -71,6 +71,7 @@ These changes are waiting for the next release.
 - A service-build run that finished without a service page gets one from a one-step docs run, `service-docs.yaml`, that reads the run's accepted outputs. ([#105](https://github.com/Azure/double/pull/105) by [@nihaue](https://github.com/nihaue))
 - A service-build run in progress takes newer prompts and checks: `runner pin` records the newer check programs, `runner revalidate` checks the passed steps again, and the run keeps its workflow and contract. ([#106](https://github.com/Azure/double/pull/106) by [@nihaue](https://github.com/nihaue))
 - `factory/checks/security` runs authentication, authorization, and tenant-isolation cases against a built package. Each case starts the package, sends its HTTP requests in order, compares each response with the one its cited documentation, API contract, or client source establishes, and confirms each rejected request with a later read. ([#56](https://github.com/Azure/double/pull/56) by [@nihaue](https://github.com/nihaue))
+- `factory/checks/source-similarity` reports each run of at least six lines with a letter or digit, or `--min-lines <n>`, that a source tree shares with a reference tree, exactly or after whitespace is evened out, with the file and line range in both trees. The report has no score or copying verdict; a match starts a maintainer review. ([#57](https://github.com/Azure/double/pull/57) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
