@@ -436,6 +436,26 @@ fn a_non_local_origin_is_refused_before_tls_setup_even_with_a_certificate_option
 }
 
 #[test]
+fn devops_refuses_wildcard_and_nonlocal_https_origins() {
+    for (origin, mapping) in [
+        (
+            "https://*.devops.localhost:0",
+            "*.devops.localhost=missing.pem,missing-key.pem",
+        ),
+        (
+            "https://devops.example.invalid:0",
+            "devops.example.invalid=missing.pem,missing-key.pem",
+        ),
+    ] {
+        let (status, stdout, stderr) =
+            run_start(&["--devops-origin", origin, "--host-certificate", mapping]);
+        assert_eq!(status.code(), Some(2), "{stderr}");
+        assert!(stdout.is_empty(), "nothing is reported ready");
+        assert!(stderr.contains("must use localhost"), "{stderr}");
+    }
+}
+
+#[test]
 fn a_host_certificate_needs_an_https_listener() {
     let (status, stdout, stderr) =
         run_start(&["--host-certificate", "localhost=local.pem,local-key.pem"]);

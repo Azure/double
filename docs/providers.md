@@ -26,9 +26,10 @@ A *host* is one service that `azure-double start` serves. Every host but the man
 | `Host::Authority` | Sign-in authority |
 | `Host::Graph` | Microsoft Graph |
 | `Host::KeyVault` | Key Vault |
+| `Host::DevOps` | [Azure DevOps experiments](azure-devops.md), off unless selected |
 | `Host::ManagedIdentity` | Managed identity: IMDS's `/metadata/identity/oauth2/token` (`IMDS_TOKEN_PATH`) and App Service's `/MSI/token` (`APP_SERVICE_TOKEN_PATH`) |
 
-`azure-double start` runs every host but `Host::ManagedIdentity`, which it runs only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
+`azure-double start` runs `Host::DevOps` only with `--devops-port` or `--devops-origin`. It runs `Host::ManagedIdentity` only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
 
 `Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
 
@@ -138,3 +139,5 @@ Unknown example command or option "nonesuch". Run 'azure-double example --help' 
 A provider whose data a person or an agent changes, such as the users in a tenant, declares each change once as a management `Operation` from `management`, and runs it in `manage`. From that one declaration, Azure Double serves an HTTP request under `/api/management` on the portal listener, an `azure-double <noun> <verb>` command, and the request the portal sends, so the command line, the portal, and scripts make the same change and see the same state. A provider writes no command-line or HTTP code for an operation.
 
 [Manage Azure Double](management.md#declare-management-operations-in-a-provider) lists the fields of an operation, the kinds of input, the checks Azure Double runs on every declaration when it starts, and how to regenerate the [management reference](management-reference.md).
+
+Management handlers receive the advertised origins of running listeners in `Manage::origins`. A handler can use those origins to return a link to a local service or find out that an optional listener is off.

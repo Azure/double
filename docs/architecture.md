@@ -20,6 +20,7 @@ graph LR
         directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
         entra["azure-double-entra<br/>authority provider"]
         keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
+        devops["azure-double-devops<br/>experimental DevOps provider"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -48,6 +49,9 @@ graph LR
     keyvault -- "implements" --> contract
     keyvault -- "keeps secrets and deleted secrets in" --> state
     keyvault -- "reads the service clock from" --> ambient
+    devops -- "implements" --> contract
+    devops -- "keeps projects and Git state in" --> state
+    devops -- "reads the service clock from" --> ambient
     cli -- "shares one directory with providers" --> directory
     cli -- "manages the installation root with" --> tls
     server -- "serves HTTPS with certificates from" --> tls
@@ -77,6 +81,7 @@ graph LR
 | `azure-double-entra` | [crates/azure-double-entra](../crates/azure-double-entra) | The [authority provider](entra-authority.md). Its `DirectoryRead` and `TenantRead` traits read immutable snapshots from the same directory as the management provider. Its own versioned stores retain per-tenant signing keys, codes, refresh grants, and browser sessions. It selects application permissions from resource-specific assignments and checks registered client credentials on each confidential grant. The `aws-lc-rs` dependency generates RSA key material; `ring` signs RS256 tokens, verifies PS256 client assertions, and computes S256 challenges and certificate thumbprints. |
 | `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The [Key Vault secrets provider](key-vault.md), with versioned secret state, local authority discovery and bearer validation. It reads the runtime's shared directory to resolve callers and declares its listener configuration through the management contract. |
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
+| `azure-double-devops` | [crates/azure-double-devops](../crates/azure-double-devops) | The [experimental Azure DevOps project, Git, and local PR-extension workflows](azure-devops.md). It shares SDK-created or imported PR state with the reviewer and thread APIs, and serves the original addressable VSIX assets from the optional DevOps listener. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | [src/root.rs](../crates/azure-double-tls/src/root.rs) manages the installation root, a certificate authority unique to one installation and limited to `localhost` and the loopback addresses. [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks operator-supplied host certificates, and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake. The [certificates design](design/certificates.md) describes these parts, and the [CLI guide](cli.md#manage-the-installation-root) shows the commands that manage the root. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. Its `ServiceClock`, in [src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs), is an instance's one service clock, kept as one entry in an `azure-double-state` store. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
@@ -91,7 +96,7 @@ The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml
 
 ## Service clock
 
-Each executable's `main` creates one `ServiceClock` and passes it to `azure_double::run`, which hands clones of it to the fault rules, which date each throttling error with it, and to the built-in `time` operations, which read and change it. A clone shares the one clock, so a change through `azure-double time` reaches every reader at once. A provider that issues or checks anything with a lifetime takes a clone when `main` creates it: [the example's main](../crates/azure-double-provider-example/src/main.rs) passes one to `Example::with_clock`, and [the program's main](../crates/azure-double/src/main.rs) passes the clock to no provider, because none of its providers reads the time. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so each change gets a new version and a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
+Each executable's `main` creates one `ServiceClock` and passes it to `azure_double::run`. The built-in `time` operations read and change it. [The program's main](../crates/azure-double/src/main.rs) gives clones to the providers that use it, including fault rules, which date throttling errors, and DevOps, which timestamps Git commits and review comments. [The example's main](../crates/azure-double-provider-example/src/main.rs) gives a clone to `Example::with_clock`. A clone shares the one clock, so a change through `azure-double time` reaches every reader. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
 
 ## State engine
 

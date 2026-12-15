@@ -13,6 +13,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
+| Azure DevOps | The [experimental project, Git, and reviewer workflows](azure-devops.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
@@ -46,6 +47,8 @@ For scripts, `--output json` writes one JSON object when every listener is ready
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
 {"endpoints":{"authority":"http://localhost:53630/","graph":"http://localhost:53631/","keyVault":"http://localhost:53632/","portal":"http://127.0.0.1:53628/","resourceManager":"http://localhost:53629/"},"ready":true}
 ```
+
+Selecting the Azure DevOps listener adds `endpoints.devOps`. In default plain-HTTP mode, it advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
 
 ## Fix startup errors
 
