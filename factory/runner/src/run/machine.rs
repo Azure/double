@@ -4,6 +4,7 @@ mod changes;
 mod evidence;
 mod interruption;
 mod process;
+mod repairs;
 mod work;
 
 pub(crate) use interruption::Recovered;
