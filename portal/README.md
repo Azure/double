@@ -58,16 +58,18 @@ podman run --rm --pull=never --network none --user dev "$image"
 
 The last command builds the assets from their sources, then tests them and the AI-Scan check against the real portal, without host mounts or network access. The image's `azure-double` embeds the checked-in `portal/dist`, and a check fails when a file it serves differs from the fresh build, so a stale `portal/dist` fails the run. The browser runs inside the container because the checks use Chromium's accessibility protocol. Each browser test starts `azure-double portal start` and visits each built page beneath a forwarded prefix on an ephemeral loopback port. A request outside that prefix fails the check. Most tests run once per theme, with the browser reading the theme from its operating system switches rather than from emulation. They press Tab through each page, then Enter on **Skip to content**, and fail if any focus outline has less than 3:1 contrast with the color behind it. Another check delays the link script by 300 ms and confirms **About** opens when clicked as soon as it appears. A separate offline check opens `index.html` directly from disk, follows **About**, and checks the heading and test-double notice. The image records its installed RPMs in `/opt/portal-rpms.txt`. To keep the AI-Scan reports, run the container with `--name` instead of `--rm`, then copy them out with `podman cp <name>:/home/dev/portal/ai-scan-report .` and remove the container. Use the same image for other local browser checks, then remove it with `podman rmi "$image"`.
 
+The navigation checks wait for the live runtime response before stopping the portal.
+
 A passing run ends with this summary:
 
 ```console
 ...
-ℹ tests 28
+ℹ tests 31
 ℹ suites 0
-ℹ pass 28
+ℹ pass 31
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 54005.679737
+ℹ duration_ms 86390.170726
 ```

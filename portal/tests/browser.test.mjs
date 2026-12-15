@@ -144,8 +144,10 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     assert.equal(await page.locator("main:focus").count(), 1);
   }
   await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
+  await waitForStatus();
   assert.equal(page.url(), base + "index.html");
   await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
+  await waitForStatus();
   assert.equal(page.url(), base + "about.html");
 });
 
