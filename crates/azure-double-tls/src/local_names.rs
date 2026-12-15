@@ -25,3 +25,32 @@ pub(crate) fn name_constraints() -> NameConstraints {
         excluded_subtrees: Vec::new(),
     }
 }
+
+/// Whether the root's DNS constraint covers a name. An X.509 DNS constraint covers the name
+/// itself and every subdomain.
+pub(crate) fn covers_dns_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == LOCAL_DNS_NAME
+        || name
+            .strip_suffix(LOCAL_DNS_NAME)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers_dns_name;
+
+    #[test]
+    fn the_constraint_covers_localhost_and_its_subdomains() {
+        assert!(covers_dns_name("localhost"));
+        assert!(covers_dns_name("LocalHost"));
+        assert!(covers_dns_name("login.localhost"));
+    }
+
+    #[test]
+    fn the_constraint_does_not_cover_other_names() {
+        assert!(!covers_dns_name("graph.microsoft.com"));
+        assert!(!covers_dns_name("notlocalhost"));
+        assert!(!covers_dns_name("localhost.example.com"));
+    }
+}
