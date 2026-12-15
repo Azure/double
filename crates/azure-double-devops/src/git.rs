@@ -250,24 +250,21 @@ fn read(repository: &Repository, call: &Call<'_>) -> Result<Value, Response> {
                 .get(call.param("pushId").expect("push"))
                 .cloned()
                 .ok_or_else(|| not_found("PushNotFound"))?;
-            if let Some(count) = query(call, "includeCommits") {
-                let count = count
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|count| *count <= 16)
-                    .ok_or_else(|| {
-                        unsupported("includeCommits must be an integer from 0 to 16.")
-                    })?;
-                push["commits"]
-                    .as_array_mut()
-                    .expect("push commits")
-                    .truncate(count);
-            }
+            let count = query(call, "includeCommits")
+                .unwrap_or("0")
+                .parse::<usize>()
+                .ok()
+                .filter(|count| *count <= 16)
+                .ok_or_else(|| unsupported("includeCommits must be an integer from 0 to 16."))?;
+            push["commits"]
+                .as_array_mut()
+                .expect("push commits")
+                .truncate(count);
             match query(call, "includeRefUpdates") {
-                Some("false") => {
+                None | Some("false") => {
                     push.as_object_mut().expect("push").remove("refUpdates");
                 }
-                None | Some("true") => {}
+                Some("true") => {}
                 _ => return Err(unsupported("includeRefUpdates must be a boolean.")),
             }
             Ok(push)
@@ -320,7 +317,7 @@ fn item(repository: &Repository, call: &Call<'_>) -> Result<Value, Response> {
     let mut value = json!({
         "path": path, "objectId": commits::hash("blob", content.as_bytes()), "gitObjectType": "blob",
         "commitId": id, "isFolder": false,
-        "url": format!("{}/items?path={encoded}", repository.metadata["url"].as_str().expect("repository URL")),
+        "url": format!("{}/items?api-version=7.1&path={encoded}&versionDescriptor.versionType=commit&versionDescriptor.version={id}", repository.metadata["url"].as_str().expect("repository URL")),
     });
     match query(call, "includeContent") {
         Some("true") => value["content"] = json!(content.as_ref()),

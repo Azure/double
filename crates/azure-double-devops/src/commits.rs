@@ -113,8 +113,8 @@ pub(crate) fn push(
             "{}/commits/{id}",
             repository.metadata["url"].as_str().expect("repository URL")
         ));
-        commits.push(commit.metadata.clone());
-        repository.commits.insert(id.clone(), commit);
+        let stored = repository.commits.entry(id.clone()).or_insert(commit);
+        commits.push(stored.metadata.clone());
         parent = Some(id);
     }
     let id = parent.expect("a push has at least one commit");

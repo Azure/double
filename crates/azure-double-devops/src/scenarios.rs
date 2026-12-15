@@ -349,10 +349,9 @@ impl Scenarios {
     pub(crate) fn list(&self, call: &Call<'_>) -> Response {
         match crate::protocol::decoded_query(call, "searchCriteria") {
             Ok(None) => {}
-            Ok(Some(criteria)) if criteria == "[object Object]" => {}
             Ok(Some(_criteria)) => {
                 return unsupported(
-                    "Only the released client's empty PR search criteria are supported.",
+                    "Pull request search criteria are outside this scenario. Omit searchCriteria.",
                 );
             }
             Err(response) => return response,

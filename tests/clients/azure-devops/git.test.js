@@ -93,6 +93,52 @@ test("the released Git SDK stores isolated repositories, canonical commits and i
   }
 });
 
+test("push reads omit commits and ref updates by default", { timeout: 30000 }, async (t) => {
+  const { git, id, project } = await setup(t);
+  const { initial } = await history(git, id, project);
+  const defaults = await git.getPush(id, initial.pushId, project);
+  assert.deepEqual(defaults.commits, []);
+  assert.equal(Object.hasOwn(defaults, "refUpdates"), false);
+  const refsOnly = await git.getPush(id, initial.pushId, project, undefined, true);
+  assert.deepEqual(refsOnly.commits, []);
+  assert.equal(refsOnly.refUpdates.length, 1);
+  const commitsOnly = await git.getPush(id, initial.pushId, project, 1);
+  assert.equal(commitsOnly.commits.length, 1);
+  assert.equal(Object.hasOwn(commitsOnly, "refUpdates"), false);
+});
+
+test("item links retain their resolved revision after the default branch moves", { timeout: 30000 }, async (t) => {
+  const { git, id, project } = await setup(t);
+  const path = "/src/caf\u00e9 notes.txt";
+  const initial = await git.createPush(push(main, zero, "Initial link", path, "Before\n"), id, project);
+  const original = await git.getItem(id, path, project);
+  await git.createPush(push(main, initial.commits[0].commitId, "Move branch", path, "After\n", 2), id, project);
+  assert.notEqual((await git.getItem(id, path, project)).objectId, original.objectId);
+  const followed = await git.rest.get(original.url);
+  assert.equal(followed.statusCode, 200);
+  assert.equal(followed.result.commitId, original.commitId);
+  assert.equal(followed.result.objectId, original.objectId);
+  assert.equal(followed.result.path, path);
+});
+
+test("identical commit objects retain their original metadata across branches", { timeout: 30000 }, async (t) => {
+  const { git, id, project, portal } = await setup(t);
+  const initial = await git.createPush(push(main, zero, "Identical commit", "/README.md", "Same\n"), id, project);
+  const commit = initial.commits[0].commitId;
+  const original = await git.getCommit(commit, id, project);
+  const clockUrl = new URL("api/management/time", portal);
+  const clock = await fetch(clockUrl);
+  const updated = await fetch(clockUrl, {
+    method: "PUT", headers: { "content-type": "application/json", "if-match": clock.headers.get("etag") },
+    body: JSON.stringify({ instant: instant.replace("Z", ".500Z") }),
+  });
+  assert.equal(updated.status, 200);
+  const duplicate = await git.createPush(push(feature, zero, "Identical commit", "/README.md", "Same\n"), id, project);
+  assert.equal(duplicate.commits[0].commitId, commit, "Git hashes use the same whole-second timestamp");
+  assert.deepEqual(await git.getCommit(commit, id, project), original);
+  assert.deepEqual(duplicate.commits[0], original, "the push also returns the original commit metadata");
+});
+
 test("Git compare-and-swap and validation reject stale or partial writes without corrupting history", { timeout: 30000 }, async (t) => {
   const { git, id, project } = await setup(t);
   const { commit } = await history(git, id, project);
@@ -147,7 +193,12 @@ test("SDK-created pull requests and reviewer votes share state with the extensio
   assert.deepEqual(pr.reviewers, []);
   await assert.rejects(git.createPullRequest(body, id, project), { statusCode: 409 });
   await assert.rejects(git.createPullRequest({ ...body, targetRefName: feature }, id, project), { statusCode: 400 });
-  assert.deepEqual((await git.getPullRequests(id, {}, project)).map(({ pullRequestId }) => pullRequestId), [pr.pullRequestId]);
+  const listed = await git.rest.get(
+    new URL(`fabrikam/${project}/_apis/git/repositories/${id}/pullRequests?api-version=7.1`, devOps).href,
+  );
+  assert.equal(listed.statusCode, 200);
+  assert.deepEqual(listed.result.value.map(({ pullRequestId }) => pullRequestId), [pr.pullRequestId]);
+  await assert.rejects(git.getPullRequests(id, {}, project), { statusCode: 501 });
 
   const added = await git.createPullRequestReviewer({ ...reviewer, vote: 0 }, id, pr.pullRequestId, reviewer.id, project);
   assert.equal(added.displayName, reviewer.displayName);
