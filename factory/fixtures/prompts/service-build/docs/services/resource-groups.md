@@ -28,6 +28,7 @@ The table lists each scenario the emulator supports, each it doesn't implement y
 | `rg-check-existence-present` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
 | `rg-list-follows-next-link` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
 | `rg-delete` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |
+| bearer-token-after-claims-challenge | Unsupported | This build never sends a claims challenge. Resource Manager sends one when continuous access evaluation revokes the caller's session, and the use case puts no session revocation in scope, so no scenario can make the double send the 401 that starts this form. Sources: https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py#L49-L68 |
 | Deleting a resource group that still holds resources deletes those resources too. | Unsupported | The use case deletes an empty group, and this build adds no resource type that a group could hold, so a cascade would be state with no scenario to check it (P8). The coverage matrix lists the cascade as not supported, so a test that relies on it fails visibly instead of passing on an empty group (P3). A later service whose resources live in resource groups adds the cascade with scenarios of its own. Sources: https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2021-04-01 (retrieved 2026-12-12): "When you delete a resource group, all of its resources are also deleted."; docs/design/principles.md#p3-support-only-proven-behavior |
 <!-- coverage-matrix:end -->
 
@@ -57,3 +58,4 @@ $ curl -s -X GET "$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/r
 
 - Deleting a resource group that still holds resources deletes those resources too. The emulator has no resource types a group could hold, so it deletes only the group.
 - `rg-created-vs-existing`: no source shows which status Azure returns when a test creates a group that already exists, so the emulator doesn't implement that case yet.
+- `bearer-token-after-claims-challenge`: the emulator never sends a claims challenge, so a client that resends a request after one has no challenge to answer.

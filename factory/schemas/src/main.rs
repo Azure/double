@@ -1,9 +1,6 @@
 //! Validate a specification pack from standard input before emitting any matrix rows.
-mod matrix;
-mod pack;
-
 use std::error::Error;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -22,8 +19,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     if !matches!(mode.as_deref(), Some("validate" | "table")) || args.next().is_some() {
         return Err("usage: factory-schemas <validate|table> (read pack JSON from stdin)".into());
     }
-    let pack = serde_json::from_reader(io::stdin().lock())?;
-    let matrix = matrix::checked(&pack)?;
+    let mut pack = String::new();
+    io::stdin().lock().read_to_string(&mut pack)?;
+    let matrix = factory_schemas::check(&pack)?;
     let mut out = io::stdout().lock();
     if mode.as_deref() == Some("table") {
         writeln!(
@@ -34,9 +32,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             writeln!(
                 out,
                 "| {} | {} | {} |",
-                row.scenario,
-                row.level,
-                row.investigation.unwrap_or("—")
+                row["scenario"].as_str().unwrap_or_default(),
+                row["level"].as_str().unwrap_or_default(),
+                row["investigation"].as_str().unwrap_or("—")
             )?;
         }
     } else {

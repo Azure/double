@@ -273,7 +273,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"4\"", "")
+        .replace(", --contract, \"5\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");

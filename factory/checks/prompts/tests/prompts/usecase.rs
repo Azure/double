@@ -271,7 +271,7 @@ pub(crate) fn scenarios_cover_every_use_case_item() {
     let top = list_top(&complete);
     let list = complete["scenarios"].as_array_mut().unwrap();
     list.extend([added[0].clone(), added[1].clone(), ids, top]);
-    complete["unsupported"] = json!([{
+    complete["unsupported"].as_array_mut().unwrap().push(json!({
         "item": "unsupported-api-version",
         "reason": "The specification defines api-version as a required string with no error of its own, and ResourceGroups_List answers every error with the generic CloudError, so it publishes no body for an unsupported api-version.",
         "sources": [
@@ -279,7 +279,7 @@ pub(crate) fn scenarios_cover_every_use_case_item() {
             format!("{SPEC}#L2123-L2131"),
             format!("{SPEC}#L868-L873")
         ]
-    }]);
+    }));
     check(&complete).passes("write-and-validate-scenarios");
 
     let mut ignored = complete.clone();

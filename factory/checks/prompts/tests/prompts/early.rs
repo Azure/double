@@ -174,21 +174,26 @@ pub(crate) fn scenario_client_was_analyzed() {
         .names("write-and-validate-scenarios: client-unanalyzed: rg-delete");
 
     let mut documented = fixture("write-and-validate-scenarios");
-    let case = &mut scenario(&mut documented, "rg-create-or-update")["case"];
-    case["client"] = json!({"name": "curl", "version": "8.5.0"});
-    case["source"]["location"] = json!(
+    let mut raw = scenario(&mut documented, "rg-create-or-update").clone();
+    raw["case"]["id"] = json!("rg-create-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
         "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
     );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    documented["scenarios"].as_array_mut().unwrap().push(raw);
     tree.check("write-and-validate-scenarios", &documented)
         .passes("write-and-validate-scenarios");
 
-    scenario(&mut documented, "rg-create-or-update")["case"]["client"] =
+    scenario(&mut documented, "rg-create-raw")["case"]["client"] =
         json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
     tree.check("write-and-validate-scenarios", &documented)
-        .names("write-and-validate-scenarios: client-unanalyzed: rg-create-or-update");
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-create-raw");
 
-    scenario(&mut documented, "rg-create-or-update")["case"]["client"] =
+    scenario(&mut documented, "rg-create-raw")["case"]["client"] =
         json!({"name": "azure-mgmt-resource", "version": "23.1.1"});
+    scenario(&mut documented, "rg-create-raw")["credential_form"] =
+        scenario(&mut documented, "rg-create-or-update")["credential_form"].clone();
     tree.check("write-and-validate-scenarios", &documented)
         .passes("write-and-validate-scenarios");
 }
@@ -214,6 +219,21 @@ pub(crate) fn locked_scenario_names_its_client() {
     let mut open = fixture("write-and-validate-scenarios");
     scenario(&mut open, "rg-created-vs-existing")["case"]["client"] = json!(null);
     tree.check("write-and-validate-scenarios", &open)
+        .passes("write-and-validate-scenarios");
+
+    // A raw-protocol case names the tool that sends the request, at its exact version. The
+    // tool sends no form a pinned client library builds, so the case names none, and the
+    // library's own case still covers the operation's forms.
+    let mut curl = fixture("write-and-validate-scenarios");
+    let mut raw = scenario(&mut curl, "rg-delete").clone();
+    raw["case"]["id"] = json!("rg-delete-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    curl["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check("write-and-validate-scenarios", &curl)
         .passes("write-and-validate-scenarios");
 }
 

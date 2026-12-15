@@ -8,7 +8,7 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 4` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 5` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -18,6 +18,11 @@
 //!   change. A path is a repository-relative file, or a directory followed by `/**`. Contract 4
 //!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
 //!   discover-behavior to list each client's documentation pages in `documentation`.
+//!
+//!   From contract 5, discover-behavior records each credential form the pinned clients send in
+//!   `credential_forms`, and the scenarios send each form or list it as unsupported. From
+//!   contract 5 the scenarios also pass the pack validator acceptance runs. A run that started
+//!   under contract 4 or earlier is not asked for either.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON.
@@ -38,6 +43,7 @@ mod coverage;
 mod digest;
 mod docs;
 mod external;
+mod forms;
 mod late;
 mod markdown;
 mod proof;
@@ -84,7 +90,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 4;
+const CURRENT: u8 = 5;
 
 /// What the command line asks for.
 enum Mode {
@@ -238,6 +244,9 @@ fn check_step(
             let registry = Registry::load(workflow)?;
             let scope = input("select-scope");
             defects.extend(scope::discover(&output, scope, &conditions, &registry));
+            if contract >= 5 {
+                defects.extend(forms::discovered(&output, scope, &registry));
+            }
         }
         "write-and-validate-scenarios" => {
             defects.extend(scenarios::check(
@@ -245,6 +254,10 @@ fn check_step(
                 input("references"),
                 input("discover-behavior"),
             ));
+            if contract >= 5 {
+                defects.extend(scenarios::pack(&output));
+                defects.extend(forms::covered(&output, input("discover-behavior")));
+            }
             if let Some(scope) = input("select-scope") {
                 if current {
                     defects.extend(coverage::check(
