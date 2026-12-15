@@ -31,6 +31,7 @@ These changes are waiting for the next release.
 - `azure-double directory check <file>` checks tenant configurations using the published Microsoft Graph v1.0 organization, user, group, and application resource field names and shapes. It reports counts or field errors as JSON without echoing file values. ([#30](https://github.com/Azure/double/pull/30) by [@nihaue](https://github.com/nihaue))
 - `azure-double portal start` serves the portal from the executable on `127.0.0.1` and reports live status at `/api/status`; Ctrl+C stops it on Windows and Unix. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask portal-assets --check` fails naming any file that building the portal sources now produces differently from the committed `portal/dist`, byte-for-byte, and runs as the `portal-assets` step of `cargo xtask ci`. It needs Node.js and `portal/node_modules` (`npm ci --prefix portal`), and fails naming whichever is missing instead of skipping. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
+- The `azure-double-tls` crate creates a certificate authority for each installation that can certify only `localhost` and loopback addresses, stores it in the installation's state directory, and issues the server certificate for `localhost`. ([#142](https://github.com/Azure/double/pull/142) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 
