@@ -10,10 +10,10 @@ You are Sage. You write scenarios and identify missing reference evidence. This 
 
 ## Write the cases
 
-Write positive, negative, and state-transition cases for the selected operations. Each `case` uses the specification pack format in `factory/schemas/pack.schema.json`: an ID, kind, initial state, action, expected result, source, comparison rules, API version, conditions, and client. Give generated identifiers, times, and other variable fields explicit comparison rules. Mark each case `required` when the use case depends on it. A locked or required case's `client` gives the name and version of the pinned released client that acceptance runs it with. A locked or required case without a client fails the step. Only an open case, which acceptance doesn't run, sets `client` to `null`. The client is the real, published client that produces the observation:
+Write positive, negative, and state-transition cases for the selected operations. Each `case` uses the specification pack format in `factory/schemas/pack.schema.json`: an ID, kind, initial state, action, expected result, source, comparison rules, API version, conditions, and client. Give generated identifiers, times, and other variable fields explicit comparison rules. Mark each case `required` when the use case depends on it. A locked or required case's `client` gives the name and version of the pinned released client that sends its request. A locked or required case without a client fails the step, including a required case that isn't locked, which acceptance doesn't run. Only a case that is neither locked nor required sets `client` to `null`. The client is the real, published client that produces the observation:
 
 - Every other case names a client that `{input:discover-behavior}` analyzed, at the analyzed version.
-- A raw-protocol case names the tool and its exact version, such as `{"name": "curl", "version": "8.5.0"}`. Only a case whose source is a Learn page that shows the raw HTTP request can name a tool that discovery didn't analyze.
+- A raw-protocol case names the tool and its exact version, such as `{"name": "curl", "version": "8.5.0"}`. Only a case whose source is a Learn page that shows the raw HTTP request can name curl when discovery didn't analyze it.
 - A server-side validation case checks how the service handles what a client sends, such as rejecting a token with a bad signature. It names the client that sends the request.
 - A case that asserts the behavior of several clients becomes one case per client.
 
