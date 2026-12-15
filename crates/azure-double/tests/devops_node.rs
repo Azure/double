@@ -12,7 +12,7 @@ fn released_node_client_project_scenarios() {
         .join("clients")
         .join("azure-devops");
     let status = Command::new("node")
-        .args(["--test", "projects.test.js"])
+        .args(["--test", "projects.test.js", "git.test.js"])
         .current_dir(scenarios)
         .env("AZURE_DOUBLE_BIN", env!("CARGO_BIN_EXE_azure-double"))
         .status()
