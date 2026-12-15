@@ -3,7 +3,8 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_devops::DevOps;
 use azure_double_directory::{Directory, Management};
 use azure_double_provider::Provider;
 
@@ -15,7 +16,10 @@ use azure_double_provider::Provider;
 /// yet; the built-in fault rules and `azure-double time` already share it.
 fn providers(_clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
-    vec![Box::new(Management::new(directory))]
+    vec![
+        Box::new(Management::new(directory)),
+        Box::new(DevOps::new(Randomness::new())),
+    ]
 }
 
 fn main() -> ExitCode {

@@ -82,10 +82,15 @@ pub(super) fn help() -> String {
         .flat_map(|service| {
             let port = (
                 format!("{} <port>", service.option),
-                format!(
-                    "The {} listener's plain-HTTP port. Default: {}.",
-                    service.listener, service.port
-                ),
+                if service.host == Host::DevOps {
+                    "Run the Azure DevOps listener on this plain-HTTP port. Off by default."
+                        .to_owned()
+                } else {
+                    format!(
+                        "The {} listener's plain-HTTP port. Default: {}.",
+                        service.listener, service.port
+                    )
+                },
             );
             let origin = service.origin.map(|origin| {
                 (
@@ -220,22 +225,25 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// `{"appService":{"IDENTITY_ENDPOINT":"<origin>MSI/token","IDENTITY_HEADER":"<secret>"}}`.
 pub(super) fn ready_json(
     origins: &Origins,
-    reach: &[Reach],
+    reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
 ) -> String {
     let mut endpoints: Map<String, Value> = SERVICES
         .iter()
-        .map(|service| {
-            (
-                service.host.name().to_owned(),
-                Value::from(endpoint(origins, service.host)),
-            )
+        .filter_map(|service| {
+            origins
+                .get(service.host)
+                .map(|origin| (service.host.name().to_owned(), Value::from(origin)))
         })
         .collect();
     let mut hosts: Vec<Value> = SERVICES
         .iter()
         .zip(reach)
-        .map(|(service, reach)| host_entry(service.host.name(), reach))
+        .filter_map(|(service, reach)| {
+            reach
+                .as_ref()
+                .map(|reach| host_entry(service.host.name(), reach))
+        })
         .collect();
     let mut ready = json!({ "ready": true });
     if let Some(managed_identity) = managed_identity {
@@ -287,7 +295,11 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 pub(super) fn banner(origins: &Origins, managed_identity: Option<&ManagedIdentity<'_>>) -> String {
     let mut rows: Vec<(&str, &str)> = SERVICES
         .iter()
-        .map(|service| (service.label, endpoint(origins, service.host)))
+        .filter_map(|service| {
+            origins
+                .get(service.host)
+                .map(|origin| (service.label, origin))
+        })
         .collect();
     if managed_identity.is_some() {
         rows.push((

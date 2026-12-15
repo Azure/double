@@ -80,7 +80,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or managedIdentity. Without it, graph.",
+    summary: "The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph.",
 };
 
 const METHOD: Field = Field {
@@ -493,7 +493,7 @@ fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
 }
 
 /// The hosts' names, as the error for an unknown host lists them: `portal, resourceManager,
-/// authority, graph, keyVault, or managedIdentity`.
+/// authority, graph, keyVault, devOps, or managedIdentity`.
 pub(crate) fn host_names() -> String {
     let names: Vec<&str> = Host::ALL.iter().map(|host| host.name()).collect();
     match names.split_last() {
@@ -836,7 +836,7 @@ mod tests {
         }
         assert_eq!(
             names,
-            "portal, resourceManager, authority, graph, keyVault, or managedIdentity"
+            "portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity"
         );
     }
 
