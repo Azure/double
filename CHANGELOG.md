@@ -61,4 +61,8 @@ These changes are waiting for the next release.
 - Every management command that prints a `Kind::Document` field now shows it as indented JSON after the item's other fields, instead of leaving it out. A list table still omits document fields. ([#69](https://github.com/Azure/double/pull/69) by [@nihaue](https://github.com/nihaue))
 - `azure-double directory check <file>` checks a tenant document, the file `azure-double tenant import` reads, with the same check the import makes, instead of a separate directory configuration format. It reports the path to the field to fix, the import's message, and the Microsoft Graph reference page for the field. A message can name an ID or sign-in name from the document, as the import's does, but never a password or secret. ([#54](https://github.com/Azure/double/pull/54) by [@nihaue](https://github.com/nihaue))
 
+### Fixed
+
+- The runner's repair test passes on a machine whose git converts line endings: it checks the failed validator's status line instead of the whole repair text, and prints the whole text when it fails. ([#93](https://github.com/Azure/double/pull/93) by [@nihaue](https://github.com/nihaue))
+
 [Unreleased]: https://github.com/Azure/double/commits/main
