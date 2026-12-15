@@ -1,11 +1,13 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
 
+mod artifact_check;
 mod ci;
 mod deny;
 mod dev_container;
 mod lint_fixtures;
 mod lint_map;
 mod notices;
+mod package;
 mod portal_assets;
 mod release;
 mod run;
@@ -22,6 +24,9 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
+  artifact-check Install the release in a clean Azure Linux 4 container with
+                 Podman and check the CLI and each listener.
+                 --dir <directory>
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -40,6 +45,8 @@ Tasks:
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
+  package        Build the release installer, archive, and SHA256SUMS in
+                 target/package, or in --out-dir <directory>
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -49,6 +56,7 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
     let result = match task.as_ref().and_then(|task| task.to_str()) {
+        Some("artifact-check") => artifact_check::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }
@@ -63,6 +71,7 @@ fn main() -> ExitCode {
             (_, Some(_)) => Err(USAGE.into()),
         },
         Some("notices") => notices::run(args),
+        Some("package") => package::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),
