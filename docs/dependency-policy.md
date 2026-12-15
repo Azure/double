@@ -17,14 +17,15 @@ The advisory check reads the database already on disk and never downloads it. Th
 
 Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside a newer version of the same crate. Each entry names one crate at one version, so any other version of that crate, and a second version of any other crate, still fails the check. This section is the one place that explains each entry.
 
-Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires the four older versions below, while the rest of the graph uses newer ones. The list lets shuttle be a development dependency of `azure-double-state`, whose [linearizability tests](design/state-store.md#tests) use it. Development dependencies never reach the emulator itself.
+Two crates require older versions than the rest of the graph uses. Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires the first four versions below. shuttle is a development dependency of `azure-double-state`, whose [linearizability tests](design/state-store.md#tests) use it, and development dependencies never reach the emulator itself. Version 0.17 of [ring](https://docs.rs/ring), a cryptography library, requires the last one. ring declares `windows-sys` ^0.52 as a dependency only for 64-bit Arm Windows targets, and the bans check looks at the dependencies for every target, so a graph that includes ring has both 0.52 and 0.61.
 
-| Allowed version | Why shuttle 0.9 needs it | Newer version beside it |
+| Allowed version | Required by | Newer version beside it |
 |---|---|---|
 | `rand` 0.8.8 | shuttle requires `rand` ^0.8.6. | `rand` 0.10 |
 | `rand_core` 0.6.4 | shuttle requires `rand_core` ^0.6.4. | `rand_core` 0.10 |
 | `getrandom` 0.2.17 | `rand_core` 0.6 requires `getrandom` ^0.2. | `getrandom` 0.4 |
 | `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
+| `windows-sys` 0.52.0 | ring requires `windows-sys` ^0.52 on 64-bit Arm Windows. | `windows-sys` 0.61 |
 
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
