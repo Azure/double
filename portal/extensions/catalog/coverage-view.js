@@ -8,6 +8,7 @@
 
 import { CONCEPTS, ICONS, LEVELS, describeRole, domainsOf, isOwnerAnchor, rowView, sdkChoices, selectRows } from "./coverage-v2.js";
 import { skippedSentence } from "./model.js";
+import { chooser, dataTable } from "./controls.js";
 
 const API_HINT = "Choose the API release to see what it contains for this part of the service. Rows that do not depend on a release stay in view, and rows whose release is not recorded are listed under their own choice, never mixed into a release.";
 const SDK_HINT = "Choose a released client to see only the rows it names for the chosen API release and the evidence recorded for that exact pair. Evidence for one client or API version is never shown as evidence for another.";
@@ -30,12 +31,13 @@ const CONCEPT_HINTS = new Map([
 ]);
 const SDK_ANY = { key: "any", label: "Any SDK" };
 
-export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) {
+export function coveragePanel(ui, entry, record, panelProps) {
+  const { h, uniqueId } = ui;
   const domains = domainsOf(record);
   const state = new Map(domains.map((domain) => [domain.key, { api: domain.defaultApi, sdk: SDK_ANY }]));
   const root = h("div", { class: "cat-service cat2", "data-title": entry.title, "data-format": "2", ...panelProps });
   const body = h("div", { class: "cat2-body" });
-  const sdkSelects = new Map();
+  const sdkChoosers = new Map();
 
   const apiLabel = (domain) => {
     const api = state.get(domain.key).api;
@@ -62,7 +64,7 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
     if (view.target.independent) parts.push(h("p", {}, row.kind === "role" ? view.target.independent : `Not tied to an API release: ${view.target.independent}`));
     if (row.role) parts.push(h("p", {}, `Needs enforcement on: ${row.role.planes.length > 0 ? row.role.planes.map((plane) => `${plane} plane`).join(" and ") : "no plane the definition names"}. Assignable at ${row.role.scopes.join(", ")}.`));
     if (view.target.source) parts.push(h("p", {}, external(view.target.source, "Source", { "aria-label": `Source for ${row.name}` })));
-    return h("td", { class: "cat2-target", "data-label": "Target" }, parts);
+    return h("div", { class: "cat2-cell" }, parts);
   }
 
   function builtCell(row, view, domain) {
@@ -79,11 +81,11 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
       parts.push(h("p", { class: "cat2-scope cat2-gap-note" }, `Known gap: ${view.gap.reason ?? "the exact gap is not named"}. `,
         view.gap.issue ? external(view.gap.issue, "Tracked issue", { "aria-label": `Tracked issue for the gap in ${row.name}` }) : "No issue link yet."));
     }
-    return h("td", { class: "cat2-built", "data-label": "Built" }, parts);
+    return h("div", { class: "cat2-cell" }, parts);
   }
 
   function verifiedCell(row, view, domain) {
-    return h("td", { class: "cat2-verified", "data-label": "Verified" }, h("ul", { class: "cat2-lines" }, view.verified.map((line) => h("li", {},
+    return h("div", { class: "cat2-cell" }, h("ul", { class: "cat2-lines" }, view.verified.map((line) => h("li", {},
       line.sdk ? h("span", { class: "cat2-sdk-name" }, line.sdk.label) : null,
       line.kind === "product-interface" ? h("span", { class: "cat2-note" }, "Product interface evidence, not a released client") : null,
       line.kind === null ? h("span", { class: "cat2-note" }, "Evidence kind unknown") : null,
@@ -136,15 +138,24 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
       ? h("p", { class: "cat-none cat-surface-note" }, hidden > 0
         ? "Nothing in this group matches the chosen API versions and SDKs. Other choices list rows here."
         : "Nothing is recorded in this group for this service.")
-      : h("table", { class: "cat-table cat2-table" },
-        h("caption", {}, `${title} of ${entry.title}`),
-        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Operation or behavior"),
-          ...["target", "built", "verified"].map((column) => h("th", { scope: "col", title: COLUMN_HINTS[column] }, column[0].toUpperCase() + column.slice(1))))),
-        h("tbody", {}, items.map(({ item, view, domain }) => h("tr", { "data-id": item.key },
-          h("th", { scope: "row" }, item.name,
+      : dataTable(ui, {
+        caption: `${title} of ${entry.title}`,
+        columns: [
+          { key: "name", label: "Operation or behavior", rowHeader: true },
+          { key: "target", label: "Target", className: "cat2-target" },
+          { key: "built", label: "Built", className: "cat2-built" },
+          { key: "verified", label: "Verified", className: "cat2-verified" },
+        ],
+        rows: items.map(({ item, view, domain }) => ({
+          name: h("span", {}, item.name,
             item.request ? h("code", { class: "cat-request" }, item.request) : null,
             h("span", { class: "cat2-tag" }, item.surface && item.surface !== domain.title ? `${domain.title} · ${item.surface}` : domain.title)),
-          targetCell(item, view), builtCell(item, view, domain), verifiedCell(item, view, domain)))));
+          target: targetCell(item, view),
+          built: builtCell(item, view, domain),
+          verified: verifiedCell(item, view, domain),
+          data: { id: item.key },
+        })),
+      });
     return h("section", { class: "cat-surface", "data-concept": concept, "aria-labelledby": headingId },
       h("h4", { id: headingId }, title), h("p", { class: "cat-surface-hint" }, CONCEPT_HINTS.get(concept)), content);
   }
@@ -152,7 +163,7 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
   function report() {
     const notes = [...record.skipped.map((item) => `${item.label}: ${item.reason}`), ...record.problems];
     if (notes.length === 0) return null;
-    return h("div", { class: "cat-skipped", role: "status" },
+    return h("fluent-message-bar", { class: "cat-skipped", intent: "warning", role: "status" },
       record.skipped.length > 0 ? `${skippedSentence(record.skipped.length)} The rest of this service is shown as a preview.` : "This record has notes. Everything it holds is shown as a preview.",
       " This record did not pass validation, so it is not accepted and the earlier catalog source stays in use.",
       h("ul", {}, notes.map((text) => h("li", {}, text))));
@@ -185,39 +196,38 @@ export function coveragePanel({ h, uniqueId, hint }, entry, record, panelProps) 
   }
 
   function fillSdks(domain) {
-    const select = sdkSelects.get(domain.key);
-    if (!select) return;
+    const sdk = sdkChoosers.get(domain.key);
+    if (!sdk) return;
     const choice = state.get(domain.key);
     const choices = sdkChoices(domain, choice.api);
-    select.replaceChildren(...choices.map((item) => h("option", { value: item.key }, item.label)));
     if (!choices.some((item) => item.key === choice.sdk.key)) choice.sdk = choices[0];
-    select.value = choice.sdk.key;
+    sdk.setOptions(choices, choice.sdk.key);
   }
 
   const filters = domains.filter((domain) => domain.apis.length > 0).map((domain) => {
-    const apiHint = hint(`About the API version for ${domain.title}`, API_HINT);
-    const sdkHint = hint(`About the SDK for ${domain.title}`, SDK_HINT);
-    const apiOptions = domain.apis.map((choice) => h("option", { value: choice.key }, choice.label));
-    if (domain.defaultApi === null) apiOptions.unshift(h("option", { value: "none" }, "Choose an API version"));
-    const apiSelect = h("select", { class: "cat2-api", "data-domain": domain.key, "aria-label": `API version for ${domain.title}`, "aria-describedby": apiHint.textId }, apiOptions);
-    const sdkSelect = h("select", { class: "cat2-sdk", "data-domain": domain.key, "aria-label": `SDK for ${domain.title}`, "aria-describedby": sdkHint.textId });
-    sdkSelects.set(domain.key, sdkSelect);
-    apiSelect.value = state.get(domain.key).api?.key ?? "none";
+    const apiOptions = domain.apis.map((choice) => ({ key: choice.key, label: choice.label }));
+    if (domain.defaultApi === null) apiOptions.unshift({ key: "none", label: "Choose an API version" });
+    const api = chooser(ui, {
+      label: "API version", ariaLabel: `API version for ${domain.title}`, description: API_HINT, options: apiOptions, value: state.get(domain.key).api?.key ?? "none",
+      className: "cat2-api", data: { "data-domain": domain.key },
+      onChange: (key) => {
+        state.get(domain.key).api = domain.apis.find((choice) => choice.key === key) ?? null;
+        fillSdks(domain);
+        draw();
+      },
+    });
+    const sdk = chooser(ui, {
+      label: "SDK", ariaLabel: `SDK for ${domain.title}`, description: SDK_HINT, options: [], value: null, className: "cat2-sdk", data: { "data-domain": domain.key },
+      onChange: (key) => {
+        const choice = state.get(domain.key);
+        choice.sdk = sdkChoices(domain, choice.api).find((item) => item.key === key) ?? choice.sdk;
+        draw();
+      },
+    });
+    sdkChoosers.set(domain.key, sdk);
     fillSdks(domain);
-    apiSelect.addEventListener("change", () => {
-      state.get(domain.key).api = domain.apis.find((choice) => choice.key === apiSelect.value) ?? null;
-      fillSdks(domain);
-      draw();
-    });
-    sdkSelect.addEventListener("change", () => {
-      const choice = state.get(domain.key);
-      choice.sdk = sdkChoices(domain, choice.api).find((item) => item.key === sdkSelect.value) ?? choice.sdk;
-      draw();
-    });
     return h("div", { class: "cat-controls cat2-filter", role: "group", "aria-label": `Versions for ${domain.title}` },
-      h("span", { class: "cat-label cat2-plane" }, domain.title),
-      h("span", { class: "cat-label" }, "API version"), apiHint.toggle, apiSelect,
-      h("span", { class: "cat-label cat2-gap" }, "SDK"), sdkHint.toggle, sdkSelect, apiHint.note, sdkHint.note,
+      h("span", { class: "cat-label cat2-plane" }, domain.title), api.element, sdk.element,
       domain.mixedSchemes ? h("p", { class: "cat-none" }, "This part of the service uses more than one version scheme, so no release is chosen for you and nothing is compared across them.") : null);
   });
 

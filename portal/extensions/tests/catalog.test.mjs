@@ -10,6 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { SCHEMES, WAIT, axeViolations, contrastOf, launch, openPortal } from "./harness.mjs";
 import { DESCRIPTOR, GAMMA, catalogRoutes } from "./catalog-samples.mjs";
 import { installed } from "./samples.mjs";
+import { pick, selectedText } from "./dropdown.mjs";
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -27,10 +28,7 @@ async function openCatalog(t, extra = {}) {
 
 const drawer = (page) => page.locator("fluent-drawer[data-surface=catalog]");
 const rowIds = (page) => page.locator(".cat-service:not([hidden]) tr[data-id]").evaluateAll((rows) => rows.map((row) => row.dataset.id));
-const chooseVersion = async (page, text) => {
-  const label = await page.locator(".cat-version option", { hasText: text }).first().textContent();
-  await page.locator(".cat-version").selectOption({ label });
-};
+const chooseVersion = (page, text) => pick(page.locator(".cat-version"), text);
 const openService = async (page, title) => {
   await page.locator("fluent-tab", { hasText: title }).click();
   await page.locator(`.cat-service[data-title='${title}']`).waitFor();
@@ -42,7 +40,7 @@ describe("opening the catalog", () => {
     assert.equal(await page.locator("header [data-extension-slot='catalog/catalog'] fluent-button").innerText(), "Service catalog");
     assert.equal(await drawer(page).locator("h2").innerText(), "Service catalog");
     assert.equal(await drawer(page).locator("p.cat-lede").count(), 1);
-    assert.match(await drawer(page).locator("p.cat-lede").innerText(), /Fully emulated.*Discovered, not yet covered/s);
+    assert.match(await drawer(page).locator("p.cat-lede").innerText(), /Fully emulated.*Served, no client result recorded.*Discovered, not yet covered/s);
     assert.match(await drawer(page).locator(".cat-note").innerText(), /Experimental.*not for production/is);
     assert.match(await page.locator("body").innerText(), /For development and testing only/);
     assert.deepEqual(errors, []);
@@ -51,7 +49,8 @@ describe("opening the catalog", () => {
   test("the version drop-down defaults to the latest API version", async (t) => {
     const { page } = await openCatalog(t);
     assert.equal(await page.locator(".cat-version").evaluate((element) => element.value), "api:2025-06");
-    assert.match(await page.locator(".cat-version").getAttribute("aria-label"), /version/i);
+    assert.equal(await selectedText(page.locator(".cat-version")), "API version 2025-06 (latest)");
+    assert.equal(await page.getByRole("combobox", { name: "API or SDK version" }).count(), 1);
   });
 
   test("the services are listed, each with its name, and one with no record says so", async (t) => {
@@ -96,7 +95,8 @@ describe("counts", () => {
     const { page } = await openCatalog(t);
     await chooseVersion(page, "API version 2024-01");
     const service = page.locator(".cat-service[data-title='Alpha Store']");
-    assert.equal(await service.locator(".cat-count[data-state='emulated']").innerText(), "Fully emulated: 3");
+    assert.equal(await service.locator(".cat-count[data-state='emulated']").innerText(), "Fully emulated: 2");
+    assert.equal(await service.locator(".cat-count[data-state='served']").innerText(), "Served, no client result recorded: 1");
     assert.equal(await service.locator(".cat-count[data-state='discovered']").innerText(), "Discovered, not yet covered: 2");
     const acceptance = await service.locator(".cat-acceptance").innerText();
     assert.match(acceptance, /Released-client acceptance/);
@@ -114,6 +114,7 @@ describe("counts", () => {
     assert.match(await row.innerText(), /Needs a fake mail system/);
     const emulated = page.locator("tr[data-id='list-widgets']");
     assert.match(await emulated.innerText(), /Fully emulated/);
+    assert.equal(await emulated.locator(".cat-state").getAttribute("data-state"), "emulated");
     assert.equal(await emulated.locator("a").getAttribute("href"), "https://example.test/docs/list-widgets");
     assert.equal(await emulated.locator("a").getAttribute("rel"), "noopener noreferrer");
   });
@@ -199,10 +200,8 @@ describe("rows with no recorded API version, and scenario-only results", () => {
   });
 
   test("when no row names an API version, the only choice is not-recorded and it is not called the latest", async (t) => {
-    const index = { schema: 1, services: [{ id: "gamma", title: "Gamma Queue", file: "gamma.json" }] };
-    const { page } = await openCatalog(t, { files: { "all.json": { schema: 1, index, records: { gamma: { ...GAMMA, entries: GAMMA.entries.map((entry) => ({ ...entry, apiVersion: null })) } } } } });
-    const label = await page.locator(".cat-version option:checked").innerText();
-    assert.equal(label, "API version not recorded");
+    const { page } = await openCatalog(t, { files: { "all.json": { schema: 1, services: [{ id: "gamma", title: "Gamma Queue" }], records: { gamma: { ...GAMMA, entries: GAMMA.entries.map((entry) => ({ ...entry, apiVersion: null })) } } } } });
+    assert.equal(await selectedText(page.locator(".cat-version")), "API version not recorded");
   });
 
   test("a scenario pass with no recorded API version and client is said to be uncounted, and is not added to the passes", async (t) => {
@@ -227,37 +226,47 @@ describe("explaining what is shown", () => {
 });
 
 describe("controls", () => {
-  test("every control has a name, and a help button explains the version drop-down from the keyboard", async (t) => {
+  test("the version drop-down has a name and a description that a screen reader reaches, and says it is closed", async (t) => {
     const { page } = await openCatalog(t);
-    const hint = drawer(page).locator("button.cat-hint").first();
-    assert.match(await hint.getAttribute("aria-label"), /About .*version/i);
-    assert.equal(await hint.getAttribute("aria-expanded"), "false");
-    await hint.focus();
-    await page.keyboard.press("Enter");
-    assert.equal(await hint.getAttribute("aria-expanded"), "true");
-    const text = await page.locator(`#${await hint.getAttribute("aria-controls")}`).innerText();
-    assert.match(text, /API version|SDK version/);
-    assert.ok((await page.locator(".cat-version").getAttribute("aria-describedby")).length > 0);
-    await page.keyboard.press("Enter");
-    assert.equal(await hint.getAttribute("aria-expanded"), "false");
+    const version = page.getByRole("combobox", { name: "API or SDK version" });
+    assert.equal(await version.count(), 1);
+    await page.waitForFunction(() => document.querySelector(".cat-version")?.control?.hasAttribute("aria-describedby"), undefined, { timeout: WAIT });
+    const described = await page.locator(".cat-version").evaluate((element) => document.getElementById(element.control.getAttribute("aria-describedby"))?.textContent ?? "");
+    assert.match(described, /API version|SDK version/);
+    assert.equal(await page.locator(".cat-version").evaluate((element) => element.control.getAttribute("aria-expanded")), "false");
+  });
+  test("the services hint is plain text on the page, with no help button", async (t) => {
+    const { page } = await openCatalog(t);
+    assert.match(await drawer(page).locator(".cat-services-hint").innerText(), /Each tab is one emulated service/);
+    assert.equal(await drawer(page).locator("button.cat-hint").count(), 0);
   });
 
-  test("focus moves through the close button, the help, the version, the services, then the table links, and Escape returns it to the header", async (t) => {
+  test("the version can be chosen with the keyboard alone", async (t) => {
+    const { page } = await openCatalog(t);
+    await page.getByRole("combobox", { name: "API or SDK version" }).focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.equal(await selectedText(page.locator(".cat-version")), "API version 2024-01");
+    assert.ok((await rowIds(page)).includes("list-widgets"));
+  });
+
+  test("focus moves through the close button, the version, the services, then the table links, and Escape returns it to the header", async (t) => {
     const { page } = await openCatalog(t);
     const trail = [];
     for (let step = 0; step < 6; step += 1) {
       trail.push(await page.evaluate(() => {
         let active = document.activeElement;
         while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-        const host = document.activeElement;
+        const host = document.activeElement?.closest?.("fluent-dropdown") ?? document.activeElement;
         return `${host?.tagName.toLowerCase()}:${host?.getAttribute("aria-label") ?? host?.className ?? host?.textContent?.trim().slice(0, 20)}`;
       }));
       await page.keyboard.press("Tab");
     }
     const joined = trail.join(" | ");
     assert.ok(joined.indexOf("close") >= 0 || joined.indexOf("Close") >= 0, joined);
-    assert.ok(joined.indexOf("About the API") >= 0 && joined.indexOf("select:") >= 0, joined);
-    assert.ok(joined.indexOf("About the API") < joined.indexOf("select:"), joined);
+    assert.ok(joined.indexOf("fluent-dropdown") >= 0, joined);
+    assert.ok(joined.indexOf("fluent-dropdown") < joined.indexOf("fluent-tab:"), joined);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog?.open !== true);
     assert.match(await page.evaluate(() => document.activeElement?.closest("[data-extension-slot]")?.dataset.extensionSlot ?? ""), /catalog\/catalog/);
@@ -278,7 +287,7 @@ describe("accessibility", () => {
     test(`state text and body text contrast at least 4.5 to 1 in the ${scheme} theme`, async (t) => {
       const { page } = await openCatalog(t, { open: { scheme } });
       await chooseVersion(page, "API version 2024-01");
-      for (const selector of [".cat-lede", ".cat-note", "tr[data-id='list-widgets'] .cat-state", "tr[data-id='widget-mail'] .cat-state", ".cat-count[data-state='emulated']", ".cat-acceptance"]) {
+      for (const selector of [".cat-lede", ".cat-note", "tr[data-id='list-widgets'] .cat-state fluent-badge", "tr[data-id='widget-mail'] .cat-state fluent-badge", ".cat-count[data-state='emulated']", ".cat-count[data-state='served']", ".cat-acceptance"]) {
         const ratio = await contrastOf(page.locator(selector).first());
         assert.ok(ratio >= 4.5, `${selector} measures ${ratio.toFixed(2)}`);
       }

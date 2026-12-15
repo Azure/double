@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { SCHEMES, WAIT, accessibleNodes, axeViolations, contrastOf, focusRingOf, launch, openPortal } from "./harness.mjs";
 import { ALPHA, DESCRIPTOR, catalogRoutes } from "./catalog-samples.mjs";
+import { optionTexts, pick, selectedText } from "./dropdown.mjs";
 import { installed } from "./samples.mjs";
 
 let browser;
@@ -19,7 +20,7 @@ after(async () => { await browser?.close(); });
 const fixture = () => JSON.parse(readFileSync(new URL("./fixtures/provider-record-v2.json", import.meta.url), "utf8"));
 const bundleOf = (record, extra = []) => ({
   schema: 1,
-  index: { schema: 1, services: [...extra.map((item) => item.entry), { id: "example-secrets", title: "Example Secrets (illustrative)", file: "example-secrets.json" }] },
+  services: [...extra.map((item) => ({ id: item.entry.id, title: item.entry.title })), { id: "example-secrets", title: "Example Secrets (illustrative)" }],
   records: { ...Object.fromEntries(extra.map((item) => [item.entry.id, item.record])), "example-secrets": record },
 });
 
@@ -160,7 +161,7 @@ describe("icons and details", () => {
 
   test("a version with no recorded evidence is partial with the reason shown, and still links to details", async (t) => {
     const { page } = await openCoverage(t);
-    await api(page, "data").selectOption({ label: "7.5" });
+    await pick(api(page, "data"), "7.5");
     const set = row(page, "SetSecret");
     assert.match(await set.locator("td.cat2-built").innerText(), /Nothing is recorded for this API version/);
     assert.match(await set.locator("td.cat2-verified").innerText(), /No evidence is recorded for this SDK on this API version/);
@@ -180,22 +181,22 @@ describe("the API and SDK filters, one pair per plane", () => {
 
   test("a plane lists only its own versions, newest first, and defaults to its newest", async (t) => {
     const { page } = await openCoverage(t);
-    assert.deepEqual(await api(page, "data").locator("option").allInnerTexts(), ["7.6", "7.5"]);
-    assert.equal(await api(page, "data").evaluate((element) => element.selectedOptions[0].textContent), "7.6");
-    assert.deepEqual(await api(page, "control").locator("option").allInnerTexts(), ["2024-11-01"]);
-    assert.deepEqual(await api(page, "capability").locator("option").allInnerTexts(), ["API version not recorded"]);
+    assert.deepEqual(await optionTexts(api(page, "data")), ["7.6", "7.5"]);
+    assert.equal(await selectedText(api(page, "data")), "7.6");
+    assert.deepEqual(await optionTexts(api(page, "control")), ["2024-11-01"]);
+    assert.deepEqual(await optionTexts(api(page, "capability")), ["API version not recorded"]);
   });
 
   test("choosing another API version for one plane changes only that plane's rows", async (t) => {
     const { page } = await openCoverage(t);
-    await api(page, "data").selectOption({ label: "7.5" });
+    await pick(api(page, "data"), "7.5");
     assert.deepEqual(await ids(page), ["SetSecret", "Vaults_CreateOrUpdate", "soft-delete-retention", "private-endpoint-resolution", "00000000-0000-0000-0000-00000000a001"]);
   });
 
   test("choosing an SDK keeps only rows that name that exact pair and only that pair's evidence", async (t) => {
     const { page } = await openCoverage(t);
-    assert.deepEqual(await sdk(page, "data").locator("option").allInnerTexts(), ["Any SDK", "Azure.Security.KeyVault.Secrets 4.12.0 (dotnet)", PYTHON]);
-    await sdk(page, "data").selectOption({ label: PYTHON });
+    assert.deepEqual(await optionTexts(sdk(page, "data")), ["Any SDK", "Azure.Security.KeyVault.Secrets 4.12.0 (dotnet)", PYTHON]);
+    await pick(sdk(page, "data"), PYTHON);
     assert.deepEqual(await ids(page), ["SetSecret", "Vaults_CreateOrUpdate", "soft-delete-retention", "private-endpoint-resolution", "00000000-0000-0000-0000-00000000a001"]);
     assert.equal(await row(page, "SetSecret").locator("td.cat2-verified .cat2-icon").count(), 1);
     assert.match(await row(page, "SetSecret").locator("td.cat2-verified").innerText(), /Undetermined/);
@@ -203,18 +204,18 @@ describe("the API and SDK filters, one pair per plane", () => {
 
   test("changing the API version resets an SDK that version does not list", async (t) => {
     const { page } = await openCoverage(t);
-    await sdk(page, "data").selectOption({ label: PYTHON });
-    await api(page, "data").selectOption({ label: "7.5" });
-    assert.equal(await sdk(page, "data").evaluate((element) => element.selectedOptions[0].textContent), "Any SDK");
+    await pick(sdk(page, "data"), PYTHON);
+    await pick(api(page, "data"), "7.5");
+    assert.equal(await selectedText(sdk(page, "data")), "Any SDK");
   });
 
-  test("every filter has a name and a description a screen reader reads", async (t) => {
+  test("every filter has a name, and a tooltip that describes it", async (t) => {
     const { page } = await openCoverage(t);
     for (const selector of [".cat2-api", ".cat2-sdk"]) {
       for (const element of await page.locator(selector).all()) {
         assert.match(await element.getAttribute("aria-label"), /version|SDK/i);
-        const describedby = await element.getAttribute("aria-describedby");
-        assert.ok(describedby && (await page.locator(`#${describedby}`).count()) === 1, selector);
+        const id = await element.getAttribute("id");
+        assert.equal(await page.locator(`fluent-tooltip[anchor='${id}']`).count(), 1, selector);
       }
     }
   });
@@ -225,7 +226,7 @@ describe("the API and SDK filters, one pair per plane", () => {
     record.rows[2].target.tuples = [];
     record.rows[2].cells = [];
     const { page } = await openCoverage(t, { record });
-    assert.equal(await api(page, "data").evaluate((element) => element.selectedOptions[0].textContent), "Choose an API version");
+    assert.equal(await selectedText(api(page, "data")), "Choose an API version");
     assert.match(await page.locator(".cat-service").innerText(), /more than one version scheme, so no release is chosen for you/);
     assert.equal(await row(page, "SetSecret").count(), 0);
   });
@@ -292,7 +293,8 @@ describe("keyboard and accessibility", () => {
     for (let step = 0; step < 30; step += 1) {
       await page.keyboard.press("Tab");
       trail.push(await page.evaluate(() => {
-        const element = document.activeElement;
+        const active = document.activeElement;
+        const element = active?.closest?.("fluent-dropdown") ?? active;
         const where = element?.dataset?.domain?.split("/")[1] ?? "";
         return element?.classList?.contains("cat2-api") ? `api:${where}` : element?.classList?.contains("cat2-sdk") ? `sdk:${where}` : element?.classList?.contains("cat2-icon") ? "icon" : element?.getAttribute?.("aria-label") ?? element?.tagName ?? "";
       }));
@@ -308,7 +310,7 @@ describe("keyboard and accessibility", () => {
       assert.deepEqual(await axeViolations(page), []);
       await page.locator("details.cat2-detail summary").first().click();
       assert.deepEqual(await axeViolations(page), []);
-      await api(page, "data").selectOption({ label: "7.5" });
+      await pick(api(page, "data"), "7.5");
       assert.deepEqual(await axeViolations(page), []);
     });
 
@@ -398,7 +400,7 @@ describe("keyboard order, the accessibility tree and forced colors", () => {
       const stop = await page.evaluate(() => {
         const element = document.activeElement;
         const root = document.querySelector(".cat-service");
-        const order = [...root.querySelectorAll("a[href], select, summary, button, [tabindex]")].filter((item) => item.getAttribute("tabindex") !== "-1" && item.getClientRects().length > 0 && !item.closest("details:not([open]) > :not(summary)"));
+        const order = [...root.querySelectorAll("a[href], summary, button, [tabindex]")].filter((item) => item.getAttribute("tabindex") !== "-1" && item.getClientRects().length > 0 && !item.closest("details:not([open]) > :not(summary)"));
         const index = order.indexOf(element);
         return {
           inside: index >= 0, index, tag: element.tagName.toLowerCase(), positive: Number(element.getAttribute("tabindex") ?? 0) > 0,
@@ -493,7 +495,7 @@ describe("keyboard order, the accessibility tree and forced colors", () => {
     for (const select of await page.locator(".cat2-api, .cat2-sdk").all()) {
       const box = await select.boundingBox();
       assert.ok(box && box.width > 40 && box.height > 16);
-      assert.notEqual(await select.evaluate((element) => getComputedStyle(element).borderTopStyle), "none");
+      assert.notEqual(await select.evaluate((element) => getComputedStyle(element.control ?? element).borderTopStyle), "none");
     }
     assert.deepEqual(await axeViolations(page), []);
   });

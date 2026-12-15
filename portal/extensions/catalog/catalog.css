@@ -1,5 +1,7 @@
-/* Styles for the service catalog. Every color, size, and shadow is a Fluent 2 theme token the shell
-   defines for the light and dark themes, so the catalog follows the theme with no rule of its own. */
+/* Styles for the service catalog. The controls (drop-downs, tabs, badges, message bars, tables and
+   tooltips) are the host's Fluent components and helpers, which draw themselves from the theme.
+   This file holds only layout and the catalog's own marks, and every color, size and space in it is
+   a Fluent 2 theme token the shell defines for the light and dark themes. */
 
 fluent-drawer[data-surface="catalog"] { --drawer-width: 880px; }
 .cat-root { display: grid; gap: var(--spacingVerticalL); align-content: start; }
@@ -16,63 +18,16 @@ fluent-drawer[data-surface="catalog"] { --drawer-width: 880px; }
 }
 .cat-note strong { font-weight: var(--fontWeightSemibold); }
 
-.cat-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacingHorizontalS); }
+.cat-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--spacingHorizontalL); }
+.cat-controls .ext-field { min-inline-size: 16rem; flex: 0 1 22rem; }
 .cat-label { font-weight: var(--fontWeightSemibold); color: var(--colorNeutralForeground1); }
-.cat-version {
-  min-inline-size: 16rem; padding: 6px 10px;
-  font: inherit; color: var(--colorNeutralForeground1);
-  background: var(--colorNeutralBackground1);
-  border: 1px solid var(--colorNeutralStroke1); border-radius: var(--borderRadiusMedium);
-}
-.cat-version:focus-visible { outline: 2px solid var(--colorStrokeFocus2); outline-offset: 1px; }
-.cat-hint-text {
-  margin: 0;
-  flex-basis: 100%;
-  max-inline-size: 70ch;
-  padding: var(--spacingVerticalS) var(--spacingHorizontalM);
-  border-radius: var(--borderRadiusMedium);
-  background: var(--colorNeutralBackground3);
-  color: var(--colorNeutralForeground1);
-  font-size: var(--fontSizeBase200);
-}
-.cat-hint-text[hidden] { display: none; }
-button.cat-hint {
-  display: inline-grid;
-  place-items: center;
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
-  padding: 0;
-  border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
-  border-radius: var(--borderRadiusCircular);
-  background: var(--colorNeutralBackground1);
-  color: var(--colorNeutralForeground2);
-  font: inherit;
-  font-size: var(--fontSizeBase200);
-  font-weight: var(--fontWeightSemibold);
-  cursor: pointer;
-}
-button.cat-hint:hover { background: var(--colorNeutralBackground1Hover); color: var(--colorNeutralForeground1); }
-button.cat-hint[aria-expanded="true"] { background: var(--colorBrandBackground2); color: var(--colorBrandForeground2); border-color: var(--colorBrandStroke1); }
-button.cat-hint:focus-visible { outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2); outline-offset: 1px; }
+.cat-scope, .cat-services-hint { margin: 0; max-inline-size: 70ch; color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); }
 
 .cat-service { display: grid; gap: var(--spacingVerticalL); align-content: start; padding-block-start: var(--spacingVerticalM); }
 .cat-service h3 { margin: 0; font-size: var(--fontSizeBase400); line-height: var(--lineHeightBase400); font-weight: var(--fontWeightSemibold); }
 .cat-counts { display: flex; flex-wrap: wrap; gap: var(--spacingHorizontalS); }
-.cat-count {
-  padding: var(--spacingVerticalXS) var(--spacingHorizontalM);
-  border-radius: var(--borderRadiusMedium);
-  font-weight: var(--fontWeightSemibold);
-}
-.cat-count[data-state="emulated"] { background: var(--colorStatusSuccessBackground1); color: var(--colorStatusSuccessForeground1); }
-.cat-count[data-state="discovered"] { background: var(--colorNeutralBackground3); color: var(--colorNeutralForeground1); border: var(--strokeWidthThin) dashed var(--colorNeutralStroke1); }
-.cat-acceptance {
-  margin: 0;
-  max-inline-size: 70ch;
-  color: var(--colorNeutralForeground2);
-  font-size: var(--fontSizeBase200);
-}
+.cat-acceptance { margin: 0; max-inline-size: 70ch; color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); }
 .cat-acceptance strong { color: var(--colorNeutralForeground1); }
-.cat-scope { margin: 0; color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); }
 
 .cat-surface { display: grid; gap: var(--spacingVerticalS); }
 .cat-surface h4 { margin: 0; font-size: var(--fontSizeBase300); font-weight: var(--fontWeightSemibold); }
@@ -80,57 +35,36 @@ button.cat-hint:focus-visible { outline: var(--strokeWidthThick) solid var(--col
 .cat-none { margin: 0; color: var(--colorNeutralForeground2); font-style: italic; }
 .cat-classified { margin: 0; max-inline-size: 70ch; color: var(--colorNeutralForeground2); }
 .cat-classified strong { color: var(--colorNeutralForeground1); font-weight: var(--fontWeightSemibold); }
-.cat-table { inline-size: 100%; border-collapse: collapse; font-size: var(--fontSizeBase200); }
-.cat-table caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.cat-table th, .cat-table td { padding: var(--spacingVerticalS) var(--spacingHorizontalS); text-align: start; vertical-align: top; border-block-end: var(--strokeWidthThin) solid var(--colorNeutralStroke2); }
-.cat-table thead th { color: var(--colorNeutralForeground2); font-weight: var(--fontWeightRegular); }
-.cat-table thead th:last-child { min-inline-size: 5rem; }
-.cat-table tbody th { font-weight: var(--fontWeightSemibold); color: var(--colorNeutralForeground1); overflow-wrap: anywhere; }
+.cat-loading { display: flex; align-items: center; gap: var(--spacingHorizontalS); margin: 0; color: var(--colorNeutralForeground2); }
+
+/* The host's table shows its caption; the section heading above already names the group, so the
+   caption stays for assistive technology only. */
+.cat-table-wrap caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cat-table-wrap td, .cat-table-wrap th { vertical-align: top; }
 .cat-request { display: block; margin-block-start: var(--spacingVerticalXXS); font-family: var(--fontFamilyMonospace); font-weight: var(--fontWeightRegular); color: var(--colorNeutralForeground2); overflow-wrap: anywhere; }
-.cat-state { white-space: nowrap; font-weight: var(--fontWeightSemibold); }
-.cat-state[data-state="emulated"] { color: var(--colorStatusSuccessForeground1); }
-.cat-state[data-state="discovered"] { color: var(--colorNeutralForeground1); }
-.cat-mark { display: inline-block; inline-size: 1.25rem; margin-inline-end: var(--spacingHorizontalXS); text-align: center; }
+.cat-state { white-space: nowrap; }
 .cat-details { color: var(--colorNeutralForeground2); }
 .cat-details p { margin: 0 0 var(--spacingVerticalXXS); }
-.cat-details a { color: var(--colorBrandForeground1); }
-
-.cat-skipped, .cat-norecord, .cat-empty {
-  margin: 0;
-  padding: var(--spacingVerticalM) var(--spacingHorizontalL);
-  border-radius: var(--borderRadiusLarge);
-  background: var(--colorNeutralBackground2);
-  color: var(--colorNeutralForeground1);
-}
-.cat-skipped ul { margin: var(--spacingVerticalXS) 0 0; padding-inline-start: var(--spacingHorizontalXL); color: var(--colorNeutralForeground2); }
-.cat-norecord strong, .cat-empty strong { display: block; font-size: var(--fontSizeBase300); margin-block-end: var(--spacingVerticalXS); }
-.cat-loading { display: flex; align-items: center; gap: var(--spacingHorizontalS); margin: 0; color: var(--colorNeutralForeground2); }
+.cat-skipped ul { margin: var(--spacingVerticalXS) 0 0; padding-inline-start: var(--spacingHorizontalXL); }
 
 /* The three-column coverage view: target, built and verified. */
 .cat2-legend { max-inline-size: 70ch; }
 .cat2-body { display: grid; gap: var(--spacingVerticalL); align-content: start; }
-.cat2-gap { margin-inline-start: var(--spacingHorizontalL); }
-.cat2-table th:first-child { inline-size: 24%; }
-.cat2-table th:nth-child(2), .cat2-table td.cat2-target { min-inline-size: 5.5rem; }
-.cat2-table th:nth-child(3), .cat2-table td.cat2-built { min-inline-size: 10rem; }
-.cat2-table th:nth-child(4), .cat2-table td.cat2-verified { min-inline-size: 12rem; }
-.cat2-table td.cat2-target a { white-space: nowrap; }
 .cat2-summary { color: var(--colorNeutralForeground1); }
-.cat2-select-row, .cat2-api, .cat2-sdk {
-  min-inline-size: 10rem; inline-size: auto; flex: 0 1 15rem; padding: 6px 10px;
-  font: inherit; color: var(--colorNeutralForeground1);
-  background: var(--colorNeutralBackground1);
-  border: 1px solid var(--colorNeutralStroke1); border-radius: var(--borderRadiusMedium);
-}
-.cat2-api:focus-visible, .cat2-sdk:focus-visible { outline: 2px solid var(--colorStrokeFocus2); outline-offset: 1px; }
-.cat2-table td p { margin: 0 0 var(--spacingVerticalXXS); }
+.cat2-plane { align-self: center; }
+.cat2-target, .cat2-built, .cat2-verified { color: var(--colorNeutralForeground2); min-inline-size: 9rem; }
+.cat2-target a { white-space: nowrap; }
+.cat2-cell p { margin: 0 0 var(--spacingVerticalXXS); }
 .cat2-known strong { color: var(--colorNeutralForeground1); font-weight: var(--fontWeightSemibold); }
-.cat2-target, .cat2-built, .cat2-verified { color: var(--colorNeutralForeground2); }
 .cat2-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--spacingVerticalS); }
 .cat2-lines li { display: grid; gap: var(--spacingVerticalXXS); }
 .cat2-sdk-name { color: var(--colorNeutralForeground1); overflow-wrap: anywhere; }
 .cat2-note, .cat2-scope { display: block; color: var(--colorNeutralForeground2); }
+.cat2-tag { display: block; color: var(--colorNeutralForeground2); font-weight: var(--fontWeightRegular); }
 .cat2-level { margin-inline-start: var(--spacingHorizontalS); color: var(--colorNeutralForeground2); }
+
+/* The full, none and partial marks. Each carries its word beside the mark, so color is never the
+   only signal. */
 .cat2-icon {
   display: inline-flex; align-items: center; gap: var(--spacingHorizontalXS);
   font-weight: var(--fontWeightSemibold); text-decoration: none; border-radius: var(--borderRadiusMedium);
@@ -142,6 +76,8 @@ a.cat2-icon:focus-visible { outline: var(--strokeWidthThick) solid var(--colorSt
 .cat2-icon[data-icon="full"] .cat2-icon-mark { background: var(--colorStatusSuccessBackground1); color: var(--colorStatusSuccessForeground1); }
 .cat2-icon[data-icon="none"] .cat2-icon-mark { background: var(--colorNeutralBackground3); color: var(--colorNeutralForeground1); border: var(--strokeWidthThin) solid var(--colorNeutralStroke1); }
 .cat2-icon[data-icon="partial"] .cat2-icon-mark { background: var(--colorStatusWarningBackground1); color: var(--colorStatusWarningForeground1); }
+
+/* The evidence behind each icon: one disclosure per row. */
 .cat2-detail { border-block-end: var(--strokeWidthThin) solid var(--colorNeutralStroke2); padding-block: var(--spacingVerticalS); font-size: var(--fontSizeBase200); }
 .cat2-detail summary { cursor: pointer; font-weight: var(--fontWeightSemibold); color: var(--colorNeutralForeground1); }
 .cat2-detail summary:focus-visible { outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2); outline-offset: 2px; }
@@ -152,22 +88,9 @@ a.cat2-icon:focus-visible { outline: var(--strokeWidthThick) solid var(--colorSt
 .cat2-evidence h5 { margin: 0; font-size: var(--fontSizeBase200); color: var(--colorNeutralForeground1); }
 
 @media (forced-colors: active) {
+  .cat-note { border: var(--strokeWidthThin) solid CanvasText; }
   .cat2-icon-mark { border: var(--strokeWidthThin) solid CanvasText; }
-}
-@media (max-width: 38rem) {
-  .cat2-table td[data-label]::before { content: attr(data-label); display: block; color: var(--colorNeutralForeground1); font-weight: var(--fontWeightSemibold); }
-}
-
-@media (forced-colors: active) {
-  .cat-note, .cat-count, .cat-skipped, .cat-norecord, .cat-empty { border: var(--strokeWidthThin) solid CanvasText; }
-  button.cat-hint { border-color: ButtonText; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cat-service, .cat-root * { animation: none !important; transition: none !important; }
-}
-@media (max-width: 38rem) {
-  .cat-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
-  .cat-table, .cat-table tbody, .cat-table tr, .cat-table th, .cat-table td { display: block; }
-  .cat-table tr { padding-block: var(--spacingVerticalS); border-block-end: var(--strokeWidthThin) solid var(--colorNeutralStroke2); }
-  .cat-table th, .cat-table td { border: 0; padding-block: var(--spacingVerticalXXS); }
 }

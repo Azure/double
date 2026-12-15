@@ -1,0 +1,1717 @@
+{
+  "schema": 1,
+  "services": [
+    {
+      "id": "entra",
+      "title": "Microsoft Entra ID authority"
+    },
+    {
+      "id": "graph",
+      "title": "Microsoft Graph"
+    },
+    {
+      "id": "key-vault",
+      "title": "Azure Key Vault"
+    },
+    {
+      "id": "mail",
+      "title": "Mail"
+    },
+    {
+      "id": "monitor",
+      "title": "Monitor"
+    }
+  ],
+  "records": {
+    "graph": {
+      "schema": 1,
+      "service": "graph",
+      "title": "Microsoft Graph",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/graph.md",
+        "tests/acceptance/graph/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 22,
+        "passedRecorded": 17,
+        "clients": [
+          "Microsoft.Graph 5.99.0",
+          "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+        ]
+      },
+      "entries": [
+        {
+          "service": "graph",
+          "id": "users.user.ListUser",
+          "name": "users.user.ListUser",
+          "request": "GET /v1.0/users",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.user.GetUser",
+          "name": "users.user.GetUser",
+          "request": "GET /v1.0/users/{user-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.ListGroup",
+          "name": "groups.group.ListGroup",
+          "request": "GET /v1.0/groups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.GetGroup",
+          "name": "groups.group.GetGroup",
+          "request": "GET /v1.0/groups/{group-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "me.user.GetUser",
+          "name": "me.user.GetUser",
+          "request": "GET /v1.0/me",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "directoryObjects.directoryObject.GetDirectoryObject",
+          "name": "directoryObjects.directoryObject.GetDirectoryObject",
+          "request": "GET /v1.0/directoryObjects/{directoryObject-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.ListMemberOf",
+          "name": "users.ListMemberOf",
+          "request": "GET /v1.0/users/{user-id}/memberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.ListTransitiveMemberOf",
+          "name": "users.ListTransitiveMemberOf",
+          "request": "GET /v1.0/users/{user-id}/transitiveMemberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-transitivememberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.ListMemberOf",
+          "name": "groups.ListMemberOf",
+          "request": "GET /v1.0/groups/{group-id}/memberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.ListTransitiveMemberOf",
+          "name": "groups.ListTransitiveMemberOf",
+          "request": "GET /v1.0/groups/{group-id}/transitiveMemberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/group-list-transitivememberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.user.checkMemberGroups",
+          "name": "users.user.checkMemberGroups",
+          "request": "POST /v1.0/users/{user-id}/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "directoryObjects.directoryObject.checkMemberGroups",
+          "name": "directoryObjects.directoryObject.checkMemberGroups",
+          "request": "POST /v1.0/directoryObjects/{directoryObject-id}/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.checkMemberGroups",
+          "name": "groups.group.checkMemberGroups",
+          "request": "POST /v1.0/groups/{group-id}/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "users.user.getMemberGroups",
+          "name": "users.user.getMemberGroups",
+          "request": "POST /v1.0/users/{user-id}/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "directoryObjects.directoryObject.getMemberGroups",
+          "name": "directoryObjects.directoryObject.getMemberGroups",
+          "request": "POST /v1.0/directoryObjects/{directoryObject-id}/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "groups.group.getMemberGroups",
+          "name": "groups.group.getMemberGroups",
+          "request": "POST /v1.0/groups/{group-id}/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OpenID Connect discovery",
+          "name": "OpenID Connect discovery",
+          "request": "GET /{tenant}/v2.0/.well-known/openid-configuration",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "Fetch signing keys from the discovery document's jwks_uri",
+          "name": "Fetch signing keys from the discovery document's jwks_uri",
+          "request": "GET /{tenant}/discovery/v2.0/keys",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OAuth authorization request",
+          "name": "OAuth authorization request",
+          "request": "GET /{tenant}/oauth2/v2.0/authorize",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OAuth token request: client_credentials and authorization_code",
+          "name": "OAuth token request: client_credentials and authorization_code",
+          "request": "POST /{tenant}/oauth2/v2.0/token",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "OpenID Connect sign-out",
+          "name": "OpenID Connect sign-out",
+          "request": "GET /{tenant}/oauth2/v2.0/logout",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "MSAL instance discovery",
+          "name": "MSAL instance discovery",
+          "request": "GET /common/discovery/instance",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Not served: a sign-in authority request",
+          "source": "https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-directory-resources",
+          "name": "Read directory resources",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-groups",
+          "name": "Lookup groups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-absent-group",
+          "name": "Lookup absent group",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-member-and-guest-users",
+          "name": "Lookup member and guest users",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-direct-and-transitive-memberships",
+          "name": "Read direct and transitive memberships",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-transitive-group-subset",
+          "name": "Check transitive group subset",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-no-matching-memberships",
+          "name": "Check no matching memberships",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "get-transitive-group-ids",
+          "name": "Get transitive group ids",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "follow-collection-continuations",
+          "name": "Follow collection continuations",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-own-profile-over-trusted-https",
+          "name": "Read own profile over trusted https",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reject-invalid-authentication",
+          "name": "Reject invalid authentication",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-missing-user-error",
+          "name": "Read missing user error",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reject-app-only-own-profile",
+          "name": "Reject app only own profile",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "injected-throttling-envelope",
+          "name": "Injected throttling envelope",
+          "apiVersion": "v1.0",
+          "surface": "external-trigger",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "retry-throttling-and-recover",
+          "name": "Retry throttling and recover",
+          "apiVersion": "v1.0",
+          "surface": "external-trigger",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "exhaust-throttling-retries",
+          "name": "Exhaust throttling retries",
+          "apiVersion": "v1.0",
+          "surface": "external-trigger",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reflect-shared-tenant-edits",
+          "name": "Reflect shared tenant edits",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Microsoft.Graph 5.99.0",
+              "Microsoft.Kiota.Http.HttpClientLibrary 1.17.1"
+            ]
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-more-than-twenty-groups",
+          "name": "Check more than twenty groups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The checkMemberGroups documentation permits up to 20 group IDs but does not define the response above 20. No Azure reference run is authorized.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "get-member-groups-over-result-limit",
+          "name": "Get member groups over result limit",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Learn page and pinned OpenAPI description disagree on the result-limit error code, and no Azure reference run is authorized.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "continue-membership-post-results",
+          "name": "Continue membership post results",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The pinned OpenAPI description marks these operations pageable, but the operation documentation does not define continuation method, body or token rules.",
+          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "app-only-own-profile-exact-error",
+          "name": "App only own profile exact error",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "membership-target-missing-exact-error",
+          "name": "Membership target missing exact error",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The documented error guidance does not establish the exact error code for a missing membership action target.",
+          "source": "https://learn.microsoft.com/en-us/graph/errors",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "check-duplicate-and-invalid-group-ids",
+          "name": "Check duplicate and invalid group ids",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The checkMemberGroups documentation warns that invalid IDs can fail the request but does not establish duplicate handling or exact malformed-ID responses.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "principal-filter-collation-and-malformation",
+          "name": "Principal filter collation and malformation",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The user and advanced-query documentation describes filtering forms but does not determine property collation or the exact malformed-filter error.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "supplied-seed-route-permissions",
+          "name": "Supplied seed route permissions",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The supplied seed lacks permissions required by some routes, and the locked validation does not establish full enforcement or exact wire errors.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "conditional-access-challenge-selection",
+          "name": "Conditional access challenge selection",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Microsoft documentation describes both 401 claims challenges and 403 insufficient_claims responses but does not establish the selection conditions for this scenario.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "scenarios-need-directory-roles-wids-federatedidentitycredent",
+          "name": "Scenarios need directory roles, wids, federatedIdentityCredentials or signInSessionsValidFromDateTime.",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The supplied shared tenant store does not model these fields or resource types. Scenarios requiring them cannot receive fabricated values or memberships.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "the-application-signs-in-obtains-tokens-reads-signing-keys-a",
+          "name": "The application signs in, obtains tokens, reads signing keys and signs out.",
+          "apiVersion": "v1.0",
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Fake only what tests need: retain these dependencies in discovery without implementing another identity provider in Graph. Azure Monitor tokens and workload federation also belong to the identity build.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "key-vault": {
+      "schema": 1,
+      "service": "key-vault",
+      "title": "Azure Key Vault",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/providers/key-vault/README.md",
+        "tests/acceptance/key-vault/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 19,
+        "passedRecorded": 19,
+        "clients": [
+          "Azure.Core 1.64.0",
+          "Azure.Identity 1.21.0",
+          "Azure.Security.KeyVault.Secrets 4.12.0",
+          "azure-core 1.41.0",
+          "azure-identity 1.27.1",
+          "azure-keyvault-secrets 4.12.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "key-vault",
+          "id": "SetSecret",
+          "name": "SetSecret",
+          "request": "PUT /secrets/{secret-name}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py#L43",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecret",
+          "name": "GetSecret",
+          "request": "GET /secrets/{secret-name}/{secret-version}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/KeyVaultSecretsClient.RestClient.cs#L86",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecrets",
+          "name": "GetSecrets",
+          "request": "GET /secrets",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py#L147",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecretVersions",
+          "name": "GetSecretVersions",
+          "request": "GET /secrets/{secret-name}/versions",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "UpdateSecret",
+          "name": "UpdateSecret",
+          "request": "PATCH /secrets/{secret-name}/{secret-version}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "DeleteSecret",
+          "name": "DeleteSecret",
+          "request": "DELETE /secrets/{secret-name}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedSecrets",
+          "name": "GetDeletedSecrets",
+          "request": "GET /deletedsecrets",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedSecret",
+          "name": "GetDeletedSecret",
+          "request": "GET /deletedsecrets/{secret-name}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RecoverDeletedSecret",
+          "name": "RecoverDeletedSecret",
+          "request": "POST /deletedsecrets/{secret-name}/recover",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "PurgeDeletedSecret",
+          "name": "PurgeDeletedSecret",
+          "request": "DELETE /deletedsecrets/{secret-name}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "BackupSecret",
+          "name": "BackupSecret",
+          "request": "POST /secrets/{secret-name}/backup",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RestoreSecret",
+          "name": "RestoreSecret",
+          "request": "POST /secrets/restore",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_CreateOrUpdate",
+          "name": "Vaults_CreateOrUpdate",
+          "request": "PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_Get",
+          "name": "Vaults_Get",
+          "request": "GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-sdk-for-net/blob/1dca6e97df8ba41b7e5397ad835838a91198ee85/sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/RestOperations/VaultsRestOperations.cs#L47",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_ListByResourceGroup",
+          "name": "Vaults_ListByResourceGroup",
+          "request": "GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_ListBySubscription",
+          "name": "Vaults_ListBySubscription",
+          "request": "GET /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/vaults",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_Delete",
+          "name": "Vaults_Delete",
+          "request": "DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_GetDeleted",
+          "name": "Vaults_GetDeleted",
+          "request": "GET /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/locations/{location}/deletedVaults/{vaultName}",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_PurgeDeleted",
+          "name": "Vaults_PurgeDeleted",
+          "request": "POST /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/locations/{location}/deletedVaults/{vaultName}/purge",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "Vaults_UpdateAccessPolicy",
+          "name": "Vaults_UpdateAccessPolicy",
+          "request": "PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}/accessPolicies/{operationKind}",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "POST {0}",
+          "name": "POST {discovered-token-endpoint}",
+          "request": "POST {discovered-token-endpoint}",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The emulator does not serve this operation and answers 501.",
+          "source": "https://github.com/Azure/azure-sdk-for-net/blob/254a1b693af968afee40958e77d0762b44a1b13c/sdk/core/Azure.Core/src/Identity/MsalConfidentialClient.cs",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "secret-version-lifecycle",
+          "name": "Secret version lifecycle",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-latest-property-update",
+          "name": "Python latest property update",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "enumerate-secret-pages",
+          "name": "Enumerate secret pages",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-enumerate-secret-pages",
+          "name": "Python enumerate secret pages",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "delete-recover-purge",
+          "name": "Delete recover purge",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "backup-restore-versions",
+          "name": "Backup restore versions",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "disabled-secret-transition",
+          "name": "Disabled secret transition",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "read-outside-validity-window",
+          "name": "Read outside validity window",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "permission-isolation",
+          "name": "Permission isolation",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "https-bearer-challenge",
+          "name": "Https bearer challenge",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "v1-v2-token-validation",
+          "name": "V1 v2 token validation",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "key-vault-audience-alias",
+          "name": "Key vault audience alias",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "missing-secret-error-and-request-id",
+          "name": "Missing secret error and request id",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "malformed-backup-error",
+          "name": "Malformed backup error",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "retry-read-without-mutation",
+          "name": "Retry read without mutation",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-retry-read-without-mutation",
+          "name": "Python retry read without mutation",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "dotnet-refuses-http-authentication",
+          "name": "Dotnet refuses http authentication",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-https-and-http-authentication",
+          "name": "Python https and http authentication",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "purge-protection-preserves-recovery",
+          "name": "Purge protection preserves recovery",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Core 1.64.0",
+              "Azure.Identity 1.21.0",
+              "Azure.Security.KeyVault.Secrets 4.12.0",
+              "azure-core 1.41.0",
+              "azure-identity 1.27.1",
+              "azure-keyvault-secrets 4.12.0"
+            ]
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "advanced-authorization-evidence",
+          "name": "Advanced authorization evidence",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Discovery 18 leaves nested groups, group overage, inherited role-based access control and propagation unsettled. The shared-directory API does not establish Key Vault behavior. No reference run is authorized.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "api-version-rejection-details",
+          "name": "Api version rejection details",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Discovery 18 leaves omitted and unsupported API-version responses unsettled. No supported public-client invocation for these requests was established.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "authority-key-selection-and-audience-alias",
+          "name": "Authority key selection and audience alias",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "General Microsoft token-validation guidance does not establish Azure Key Vault metadata selection for v1 tokens. Audience aliases are settled separately.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-createorupdate",
+          "name": "Vaults_CreateOrUpdate",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-get",
+          "name": "Vaults_Get",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-listbyresourcegroup",
+          "name": "Vaults_ListByResourceGroup",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-listbysubscription",
+          "name": "Vaults_ListBySubscription",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-delete",
+          "name": "Vaults_Delete",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-getdeleted",
+          "name": "Vaults_GetDeleted",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-purgedeleted",
+          "name": "Vaults_PurgeDeleted",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Vault management belongs to the separate vaults unit. This data-plane unit serves no ARM routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-updateaccesspolicy",
+          "name": "Vaults_UpdateAccessPolicy",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "ARM access-policy management belongs to the separate vaults unit. This unit tests permissions supplied as fixtures, not ARM mutations.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "create-get-list-and-delete-vaults-inspect-or-purge-deleted-v",
+          "name": "Create, get, list and delete vaults; inspect or purge deleted vaults; update access policies; use the returned vaultUri.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scope defers this integrated management experience to the separate vaults unit. The published paths are management-plane paths, not secrets routes.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "register-an-azure-cli-cloud-sign-in-create-a-resource-group-",
+          "name": "Register an Azure CLI cloud, sign in, create a resource group and manage vaults and secrets with az commands.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scope defers Azure CLI acceptance to the vaults, identity and ARM units. This unit adds no cloud-registration, identity or resource-group endpoints.",
+          "source": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "sign-in-through-the-identity-emulator-and-look-up-group-memb",
+          "name": "Sign in through the identity emulator and look up group membership through Microsoft Graph.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by the identity and Microsoft Graph runs. Don't repeat yourself (DRY): this unit creates neither a second directory nor another token issuer. The use case does not pin a Graph client or identify a Graph membership request.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "inspect-the-same-vault-and-secret-state-through-the-portal-c",
+          "name": "Inspect the same vault and secret state through the portal, CLI and API.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Deferred as an integrated experience to unit key-vault-vaults. Ergonomic for agents, clear to people: the surfaces must expose the same state when delivered. No email, notification or other review-surface side effect is requested.",
+          "source": "https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "manage-cryptographic-keys-or-certificates",
+          "name": "Manage cryptographic keys or certificates.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Explicitly excluded by the requester. Fake only what tests need: no selected scenario requires these endpoints.",
+          "source": "https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    }
+  }
+}
