@@ -15,12 +15,19 @@ ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 time = { version = "0.3.55", default-features = false, features = ["std"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "process", "std"] }
+
 [features]
 # Enables the test targets that need tools outside the Rust toolchain.
 engine = []
 
 [[test]]
 name = "name_constraint_openssl"
+required-features = ["engine"]
+
+[[test]]
+name = "published_certificate_openssl"
 required-features = ["engine"]
 
 [lints]

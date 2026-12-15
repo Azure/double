@@ -10,7 +10,7 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 ## Build and check the Rust workspace
 
-Run `cargo xtask ci` from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
+Run `cargo xtask ci` from the repository root on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 using the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
 
 The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `PATH` and the portal's locked packages installed: run `npm ci --prefix portal` first, as the [portal README](portal/README.md#build-and-open-the-portal) describes. Without them, `cargo xtask ci` and `cargo test -p xtask` fail naming the missing prerequisite instead of skipping the check.
 
@@ -51,6 +51,28 @@ cargo test --locked -p azure-double-tls --features engine --test name_constraint
 ```
 
 With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certificates design](docs/design/certificates.md#tests) explains what the tests check.
+
+The tests in the following table check the [certificate commands](docs/cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. A test fails, rather than being skipped, when a program it needs is missing.
+
+| Test target | Feature | Needs | What it shows |
+|---|---|---|---|
+| [`certificate_env_curl`](crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
+| [`certificate_env_dotnet`](crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
+| [`trust_store`](crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
+
+Run the first two from the repository root:
+
+```shell
+cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet
+```
+
+The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time:
+
+```shell
+cargo test --locked -p azure-double --features trust-store --test trust_store -- --test-threads=1
+```
+
+Each target prints its test totals. Check that the run reports no failed or ignored tests.
 
 See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
 

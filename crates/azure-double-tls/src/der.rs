@@ -39,6 +39,32 @@ pub(crate) fn sequence(input: &[u8]) -> Option<Vec<Element<'_>>> {
     }
 }
 
+/// Encodes one element with `tag` and `contents`, using the shortest definite length.
+#[cfg(any(unix, test))]
+pub(crate) fn encode(tag: u8, contents: &[u8]) -> Vec<u8> {
+    let length = contents.len().to_be_bytes();
+    let first = length
+        .iter()
+        .position(|&byte| byte != 0)
+        .unwrap_or(length.len() - 1);
+    let significant = &length[first..];
+    let mut encoded = vec![tag];
+    match significant {
+        [short] if *short < 0x80 => encoded.push(*short),
+        _ => {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a length has at most eight bytes"
+            )]
+            let count = significant.len() as u8;
+            encoded.push(0x80 | count);
+            encoded.extend_from_slice(significant);
+        }
+    }
+    encoded.extend_from_slice(contents);
+    encoded
+}
+
 /// Reads the first element of `input` and returns it with the bytes that follow it.
 fn element(input: &[u8]) -> Option<(Element<'_>, &[u8])> {
     let (&tag, rest) = input.split_first()?;
@@ -83,7 +109,23 @@ fn element(input: &[u8]) -> Option<(Element<'_>, &[u8])> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SEQUENCE, elements, sequence};
+    use super::{SEQUENCE, elements, encode, sequence};
+
+    #[test]
+    fn encodes_short_and_long_lengths_that_split_back() {
+        assert_eq!(encode(0x04, &[]), [0x04, 0x00]);
+        assert_eq!(encode(0x04, &[0xAB; 0x7F])[..2], [0x04, 0x7F]);
+        assert_eq!(encode(0x04, &[0xAB; 0x80])[..3], [0x04, 0x81, 0x80]);
+        assert_eq!(encode(0x04, &[0xAB; 0x100])[..4], [0x04, 0x82, 0x01, 0x00]);
+        for length in [0, 1, 0x7F, 0x80, 0xFF, 0x100, 0x1_0000] {
+            let contents = vec![0x5A; length];
+            let encoded = encode(0x30, &contents);
+            let found = elements(&encoded).unwrap();
+            assert_eq!(found.len(), 1, "{length}");
+            assert_eq!(found[0].tag, 0x30, "{length}");
+            assert_eq!(found[0].contents, contents.as_slice(), "{length}");
+        }
+    }
 
     #[test]
     fn splits_short_and_long_lengths() {
