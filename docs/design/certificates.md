@@ -1,6 +1,6 @@
 # Certificates
 
-The `azure-double-tls` crate creates the installation root and authority certificate for HTTPS. Some clients, such as the .NET identity libraries, accept only HTTPS for metadata, keys, tokens, and Microsoft Graph. [Clients that refuse HTTP](values.md#clients-that-refuse-http) explains how Azure Double serves them. The crate creates a certificate authority for each installation and issues the server certificate for `localhost` as a [rustls](https://github.com/rustls/rustls) certified key. [rcgen](https://github.com/rustls/rcgen) builds the certificates, and [ring](https://github.com/briansmith/ring) provides the cryptography. The crate changes no trust store.
+The `azure-double-tls` crate creates the certificates that Azure Double uses for HTTPS and selects one for each TLS handshake. Some clients, such as the .NET identity libraries, accept only HTTPS for metadata, keys, tokens, and Microsoft Graph. [Clients that refuse HTTP](values.md#clients-that-refuse-http) explains how Azure Double serves them. The crate creates a certificate authority for each installation, issues the server certificate for `localhost`, loads certificates that an operator supplies for other host names, and builds the [rustls](https://github.com/rustls/rustls) server configuration that selects among them. [rcgen](https://github.com/rustls/rcgen) builds the certificates, and [ring](https://github.com/briansmith/ring) provides the cryptography. The crate changes no trust store.
 
 ## Installation root
 
@@ -82,13 +82,51 @@ A command that trusts or serves the root needs owner and mode checks on Unix, ow
 
 397 days is under the 825-day limit that [Apple platforms set](https://support.apple.com/en-us/103769) for every TLS server certificate, including certificates from roots that a person adds. The leaf's chain holds only the leaf, because the client must already have the root.
 
+## Host certificates
+
+Some clients call a fixed Microsoft host name, such as `graph.microsoft.com`, and accept no other name. Azure Double never creates a certificate for a name outside the root's constraints. An operator supplies the certificate and key, and `HostCertificate::load` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) checks them. The checks run in the following order, and the first failure returns its error.
+
+| Check | Error |
+|---|---|
+| The name is a DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NotADnsName` |
+| The root's constraints don't cover the name. Only the installation root certifies those names, and today it issues only the authority leaf. | `LocalName` |
+| The certificate file can be read and holds valid PEM. | `Unreadable` |
+| The certificate file holds at least one certificate. | `NoCertificate` |
+| The key file can be read and holds valid PEM. | `Unreadable` |
+| The key file holds a private key. | `NoKey` |
+| The key is an RSA, ECDSA, or Ed25519 key that rustls supports. | `UnsupportedKey` |
+| The first certificate parses. | `InvalidCertificate` |
+| The key belongs to the first certificate. | `KeyMismatch` |
+| The certificate's subject alternative names cover the name. | `NameNotCovered` |
+
+Names are compared in lowercase, without a trailing dot. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
+
+## Certificate selection
+
+`HostResolver` in [src/resolver.rs](../../crates/azure-double-tls/src/resolver.rs) selects the certificate for each TLS handshake from the server name indication (SNI) that the client sends. Two host certificates with the same name return the `Duplicate` error. The following diagram shows the selection.
+
+```mermaid
+flowchart TD
+    A["Client hello"] --> B{"Does the SNI equal a host certificate's name, ignoring case?"}
+    B -->|"Yes"| C["That host's certificate"]
+    B -->|"No, or no SNI"| D["Authority leaf"]
+```
+
+A handshake for `localhost`, for an IP address, or without a server name gets the authority leaf. A handshake for any other name also gets the authority leaf. The client then rejects it, because the leaf doesn't certify that name.
+
+`server_config` builds the rustls server configuration around the resolver. It uses the ring cryptography provider, the TLS 1.2 and 1.3 protocol versions that rustls enables by default, and no client certificates. The caller sets the ALPN protocols.
+
 ## Cryptography provider
 
-The crate uses [ring](https://github.com/briansmith/ring) for all of its cryptography. [src/key.rs](../../crates/azure-double-tls/src/key.rs) and [src/root.rs](../../crates/azure-double-tls/src/root.rs) call ring directly to generate keys, hash public keys, and check the stored root's signature. rcgen is built without its default features, so it signs through the crate's ring key and brings no second library.
+The crate uses [ring](https://github.com/briansmith/ring) for all of its cryptography. [src/key.rs](../../crates/azure-double-tls/src/key.rs) and [src/root.rs](../../crates/azure-double-tls/src/root.rs) call ring directly to generate keys, hash public keys, and check the stored root's signature, and rustls's ring provider runs the handshakes. rcgen is built without its default features, so it signs through the crate's ring key and brings no second library.
+
+rustls 0.23.48 marks its ring provider deprecated, with the note `no support for post-quantum algorithms`. A post-quantum key exchange protects recorded traffic from a future quantum computer. Azure Double's HTTPS traffic stays on the machine, between a local client and a loopback listener, so it doesn't need one. [src/resolver.rs](../../crates/azure-double-tls/src/resolver.rs) records this reason where it uses the provider.
+
+rustls's default provider is [aws-lc-rs](https://github.com/aws/aws-lc-rs). It aims to keep the ring API, and with rustls 0.23.48 its licenses pass the [dependency policy](../dependency-policy.md) once this crate's ISC and BSD-3-Clause allowances are in place. The crate moves to aws-lc-rs when a rustls release removes the ring provider, or when ring stops receiving security fixes. That change replaces the `ring::` calls in `key.rs` and `root.rs` with their aws-lc-rs equivalents, switches the provider in `resolver.rs`, and removes the `windows-sys` 0.52 entry that only ring needs from the [allowed duplicate versions](../dependency-policy.md#allowed-duplicate-versions).
 
 ## Tests
 
-`cargo test --workspace --locked` runs the crate's unit tests and [`tests/root_storage.rs`](../../crates/azure-double-tls/tests/root_storage.rs). They control the clock and every file they read ([Tests control every input](principles.md#p7-tests-control-every-input)). They cover root uniqueness, the key identifier, the authority leaf's names, storage and its file format, directory permissions on Unix, malformed and mismatched root files, root files whose certificate isn't the installation root, and a creator that loses the race to link the file. No test checks the directory flush, because a test can't observe it without a crash.
+`cargo test --workspace --locked` runs the crate's unit tests and [`tests/root_storage.rs`](../../crates/azure-double-tls/tests/root_storage.rs). They control the clock and every file they read ([Tests control every input](principles.md#p7-tests-control-every-input)). They cover root uniqueness, the key identifier, the authority leaf's names, every host-certificate check, the selection rules in real handshakes, storage and its file format, directory permissions on Unix, malformed and mismatched root files, root files whose certificate isn't the installation root, and a creator that loses the race to link the file. No test checks the directory flush, because a test can't observe it without a crash.
 
 Two tests check the name constraints in real verifiers. They sign a certificate for `graph.microsoft.com` with the root's key, bypassing the crate's own checks, and confirm that the verifier rejects it:
 

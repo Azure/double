@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-tls"
 version = "0.1.0"
-description = "Installation root and authority certificates for Azure Double's HTTPS listener"
+description = "Certificates and TLS configuration for Azure Double's HTTPS listener"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
