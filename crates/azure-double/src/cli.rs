@@ -9,6 +9,7 @@ use azure_double_provider::{CommandGroup, Provider, usage_error};
 use crate::banner;
 use crate::management::Catalog;
 
+mod certificate;
 mod directory;
 mod management;
 mod portal;
@@ -16,7 +17,11 @@ mod start;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
-const BUILT_IN_GROUPS: [(&str, &str); 3] = [
+const BUILT_IN_GROUPS: [(&str, &str); 4] = [
+    (
+        "certificate",
+        "Manage the installation root for HTTPS certificates.",
+    ),
     ("directory", "Check a tenant document."),
     (
         "management",
@@ -78,6 +83,7 @@ pub(crate) fn run(providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
         Some(command) if command == "start" => {
             return start::run(args, &providers, catalog);
         }
+        Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => return portal::run(args, &providers, catalog),
         Some(group) if group == "management" => {
