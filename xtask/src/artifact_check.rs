@@ -27,13 +27,13 @@ const ENGINE: &str = "podman";
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/core@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5";
 const LABEL: &str = "org.azure.double.run";
 const HOME: &str = "/home/dev";
-/// The documented default ports of `azure-double start`, in the order it reports them.
-const ENDPOINTS: [(&str, u16); 5] = [
-    ("portal", 7400),
-    ("resourceManager", 7401),
-    ("authority", 7402),
-    ("graph", 7403),
-    ("keyVault", 7404),
+/// The readiness keys, advertised hosts, and default ports of `azure-double start`.
+const ENDPOINTS: [(&str, &str, u16); 5] = [
+    ("portal", "127.0.0.1", 7400),
+    ("resourceManager", "localhost", 7401),
+    ("authority", "localhost", 7402),
+    ("graph", "localhost", 7403),
+    ("keyVault", "localhost", 7404),
 ];
 const CHECKS: usize = 12;
 /// A path that no Azure service API uses, so no provider route serves it.
@@ -756,8 +756,8 @@ impl Target<'_> {
                 return Err(format!("readiness line {ready} lacks ready: true"));
             }
             let mut ports = Vec::new();
-            for (key, port) in ENDPOINTS {
-                let expected = format!("http://127.0.0.1:{port}/");
+            for (key, host, port) in ENDPOINTS {
+                let expected = format!("http://{host}:{port}/");
                 if ready["endpoints"][key] != expected.as_str() {
                     return Err(format!(
                         "readiness line {ready} does not report {key} at {expected}"
@@ -765,7 +765,8 @@ impl Target<'_> {
                 }
                 ports.push(port);
             }
-            let portal = format!("http://127.0.0.1:{}/", ENDPOINTS[0].1);
+            let (_, host, port) = ENDPOINTS[0];
+            let portal = format!("http://{host}:{port}/");
             self.shell_page(&portal)?;
             let status = self.get(&format!("{portal}api/status"))?;
             let report: Value = serde_json::from_str(&status.body)
@@ -796,8 +797,8 @@ impl Target<'_> {
             )?;
             // Every service listener answers a path that no provider route serves with the `501`
             // that docs/providers.md documents, naming the method and the path without its query.
-            for (key, port) in &ENDPOINTS[1..] {
-                let url = format!("http://127.0.0.1:{port}/{UNROUTED}?probe=1");
+            for (key, host, port) in &ENDPOINTS[1..] {
+                let url = format!("http://{host}:{port}/{UNROUTED}?probe=1");
                 let response = self.get(&url)?;
                 let expected = json!({ "error": {
                     "code": "NotImplemented",
