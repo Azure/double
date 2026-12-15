@@ -37,6 +37,20 @@ pub(crate) fn organization_url(call: &Call<'_>) -> String {
     )
 }
 
+pub(crate) fn origin(call: &Call<'_>, host: Host) -> String {
+    let uri: azure_double_provider::http::Uri = call
+        .origins
+        .get(host)
+        .expect("the listener is running")
+        .parse()
+        .expect("origins are validated URLs");
+    format!(
+        "{}://{}",
+        uri.scheme_str().expect("an origin has a scheme"),
+        uri.authority().expect("an origin has an authority")
+    )
+}
+
 pub(crate) fn query<'a>(call: &'a Call<'_>, name: &str) -> Option<&'a str> {
     call.request.uri().query()?.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
@@ -117,5 +131,36 @@ pub(crate) fn locations(core: bool) -> Response {
                 "maxVersion": "7.1", "releasedVersion": "7.1",
             }],
         }),
+    )
+}
+
+pub(crate) fn git_locations() -> Response {
+    let resources = [
+        (
+            "9946fd70-0d40-406e-b686-b4744cbbcc37",
+            "pullRequests",
+            "{project}/_apis/git/repositories/{repositoryId}/{resource}/{pullRequestId}",
+            2,
+        ),
+        (
+            "4b6702c7-aa35-4b89-9c96-b9abf6d3e540",
+            "reviewers",
+            "{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/{resource}/{reviewerId}",
+            1,
+        ),
+        (
+            "ab6e2e5d-a0b7-4153-b64a-a4efe0d49449",
+            "threads",
+            "{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/{resource}/{threadId}",
+            1,
+        ),
+    ];
+    let values: Vec<_> = resources.into_iter().map(|(id, name, template, version)| json!({
+        "id": id, "area": "git", "resourceName": name, "routeTemplate": template,
+        "resourceVersion": version, "minVersion": "7.1", "maxVersion": "7.1", "releasedVersion": "7.1",
+    })).collect();
+    json_response(
+        StatusCode::OK,
+        &json!({ "count": values.len(), "value": values }),
     )
 }

@@ -175,6 +175,13 @@ dl.facts dd, .result dd { margin: 0; overflow-wrap: anywhere; }
   border-radius: var(--borderRadiusLarge);
 }
 .panel.editing { border-color: var(--colorNeutralStrokeAccessible); }
+.devops-pr h2 { margin-block: .5rem; }
+.devops-tab-content { min-block-size: 15rem; }
+.devops-extension { display: block; inline-size: 100%; block-size: 22rem; border: 0; }
+.devops-pr [role=tab][aria-selected=true] {
+  color: var(--colorBrandForegroundLink);
+  border-block-end: var(--strokeWidthThick) solid var(--colorBrandStroke1);
+}
 /* A card's padding is the space above its content, so a heading's own top margin doesn't add to it. */
 .operation > :first-child, .panel > :first-child { margin-block-start: 0; }
 [hidden] { display: none !important; }

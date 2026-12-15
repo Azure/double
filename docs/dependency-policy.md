@@ -6,7 +6,7 @@ Every crate that Azure Double builds on becomes part of what its users run. The 
 
 | Check | A crate fails when |
 |---|---|
-| Licenses | Its license expression can't be satisfied by MIT, Apache-2.0, ISC, or BSD-3-Clause. MIT is the workspace's own license. ISC and BSD-3-Clause cover crates that `azure-double-tls` uses for HTTPS: ring, untrusted, and rustls-webpki use ISC, and subtle uses BSD-3-Clause. |
+| Licenses | Its license expression can't be satisfied by MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0, or Zlib. MIT is the workspace's own license. ISC and BSD-3-Clause cover crates that `azure-double-tls` uses for HTTPS: ring, untrusted, and rustls-webpki use ISC, and subtle uses BSD-3-Clause. Unicode-3.0 covers unicode-ident's Unicode data, used by serde's fixture-schema derive macros. Zlib covers zlib-rs, the memory-safe DEFLATE backend used to read local VSIX archives. |
 | Bans | Two versions of one crate appear anywhere in the graph, including development and build dependencies, unless the policy lists the extra version as an [allowed duplicate](#allowed-duplicate-versions). A dependency also fails when it uses the version requirement `*`. Path dependencies between unpublished crates are exempt from the wildcard rule. |
 | Sources | It comes from a registry other than crates.io, or from a Git repository. A published crates.io version never changes. |
 | Advisories | The [RustSec advisory database](https://github.com/rustsec/advisory-db) lists a vulnerability for it, marks it unmaintained or unsound, or its version is yanked. |
@@ -23,9 +23,13 @@ Two dependencies require older versions than the rest of the graph uses. Version
 |---|---|---|
 | `rand` 0.8.8 | shuttle requires `rand` ^0.8.6. | `rand` 0.10 |
 | `rand_core` 0.6.4 | shuttle requires `rand_core` ^0.6.4. | `rand_core` 0.10 |
-| `getrandom` 0.2.17 | `rand_core` 0.6 requires `getrandom` ^0.2. | `getrandom` 0.4 |
+| `getrandom` 0.2.17 | `rand_core` 0.6 and ring 0.17 require `getrandom` ^0.2. | `getrandom` 0.4, required by zip 9.9 at runtime. |
 | `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
 | `windows-sys` 0.52.0 | ring requires `windows-sys` ^0.52 on 64-bit Arm Windows. | `windows-sys` 0.61 |
+
+Clippy's duplicate-crate check allows `getrandom` by name because ring and zip require incompatible versions. cargo-deny remains the version-specific guard: only the exact older version above is skipped, and an additional unlisted pair still fails.
+
+The fixture-schema and ZIP dependencies share Syn 2 for their derive macros. The lockfile keeps serde at 1.0.228 and the WebAssembly bindings at wasm-bindgen 0.2.114/js-sys 0.3.91 so all targets use that major, rather than adding another duplicate-version exception.
 
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
@@ -152,7 +156,7 @@ exit 0
 
 ## Release notices
 
-A release carries the license and notice texts of the third-party code it ships in [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt). MIT, BSD, ISC, and Apache-2.0 all ask that copies of the code keep the copyright and license text, and Apache-2.0 also asks that copies keep the crate's NOTICE file. `cargo xtask notices` writes the file, and `cargo xtask ci` checks that it is current.
+A release carries the license and notice texts of the third-party code it ships in [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt). MIT, BSD, ISC, Apache-2.0, Unicode-3.0, and Zlib require preserving their copyright and license notices, and Apache-2.0 also asks that copies keep the crate's NOTICE file. `cargo xtask notices` writes the file, and `cargo xtask ci` checks that it is current.
 
 The file lists the crates linked into the release executables. Those are the third-party crates that a package in `PACKAGES` in [xtask/src/release.rs](../xtask/src/release.rs) reaches through normal dependencies when built for a target in `TARGETS` there, as `cargo tree --edges normal,no-proc-macro` reports them. Build dependencies and procedural macros run only while compiling, and development dependencies never reach a release, so the file leaves them out, along with the crates only they use. Those two lists define what a release ships, so every task that builds or describes a release reads them. Each entry names the crate, its version, the SPDX license expression it declares, and its repository, then copies each `LICENSE*`, `LICENCE*`, `COPYING*`, `COPYRIGHT*`, `NOTICE*`, and `UNLICENSE*` file from the crate's published source, and its `license-file`. The task changes a copied text only by converting line endings to LF and dropping trailing whitespace and blank lines at its start and end, so the file is the same on every platform and passes `git diff --check`.
 

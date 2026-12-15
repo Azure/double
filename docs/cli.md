@@ -282,7 +282,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | Azure Key Vault, which stores secrets, keys, and certificates. A client reaches each vault at its own host name, as [Register with the Azure CLI](#register-with-the-azure-cli) describes | 7404 | `--key-vault-port <port>` |
-| Azure DevOps | The [experimental project metadata lifecycle](azure-devops.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
+| Azure DevOps | The [experimental project metadata and local PR-extension workflows](azure-devops.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
