@@ -23,7 +23,7 @@ use support::{
 #[path = "support/ports.rs"]
 mod ports;
 
-use ports::{start_on_free_ports, strings};
+use ports::{free_ports, start_on_free_ports, strings};
 
 const GRAPH: &str = "graph.localhost";
 const VAULT: &str = "vault.localhost";

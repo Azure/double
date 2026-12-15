@@ -7,6 +7,7 @@ use azure_double::Faults;
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Directory, Management};
 use azure_double_entra::Entra;
+use azure_double_keyvault::KeyVault;
 use azure_double_provider::Provider;
 
 mod graph;
@@ -24,7 +25,11 @@ fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     vec![
         Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
         Box::new(Management::new(Arc::clone(&directory))),
-        Box::new(graph::Graph::with_clock(directory, clock.clone())),
+        Box::new(graph::Graph::with_clock(
+            Arc::clone(&directory),
+            clock.clone(),
+        )),
+        Box::new(KeyVault::with_clock(directory, clock.clone())),
         Box::new(faults),
     ]
 }

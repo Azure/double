@@ -19,6 +19,7 @@ graph LR
         example["azure-double-provider-example<br/>contract test provider"]
         directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
         entra["azure-double-entra<br/>authority provider"]
+        keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -43,6 +44,10 @@ graph LR
     entra -- "reads tenant snapshots from" --> directory
     entra -- "implements" --> contract
     entra -- "keeps signing keys and grants in" --> state
+    keyvault -- "reads tenant snapshots from" --> directory
+    keyvault -- "implements" --> contract
+    keyvault -- "keeps secrets and deleted secrets in" --> state
+    keyvault -- "reads the service clock from" --> ambient
     cli -- "shares one directory with providers" --> directory
     cli -- "manages the installation root with" --> tls
     server -- "serves HTTPS with certificates from" --> tls
@@ -70,6 +75,7 @@ graph LR
 | `azure-double-provider` | [crates/azure-double-provider](../crates/azure-double-provider) | The contract between the server and the providers that emulate Azure services: the `Provider` trait, routes, hosts, command groups, and management operations. [Providers](providers.md) describes it. |
 | `azure-double-directory` | [crates/azure-double-directory](../crates/azure-double-directory) | The Microsoft Entra tenant store that every provider which reads the directory shares: tenants made of Microsoft Graph resources and their Azure Resource Manager subscriptions, imported as one document and changed through the `tenant` management commands. [Manage Azure Double](management.md#tenants) describes it. |
 | `azure-double-entra` | [crates/azure-double-entra](../crates/azure-double-entra) | The [authority provider](entra-authority.md). Its `DirectoryRead` and `TenantRead` traits read immutable snapshots from the same directory as the management provider. Its own versioned stores retain per-tenant signing keys, codes, refresh grants, and browser sessions. It selects application permissions from resource-specific assignments and checks registered client credentials on each confidential grant. The `aws-lc-rs` dependency generates RSA key material; `ring` signs RS256 tokens, verifies PS256 client assertions, and computes S256 challenges and certificate thumbprints. |
+| `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The [Key Vault secrets provider](key-vault.md), with versioned secret state, local authority discovery and bearer validation. It reads the runtime's shared directory to resolve callers and declares its listener configuration through the management contract. |
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | [src/root.rs](../crates/azure-double-tls/src/root.rs) manages the installation root, a certificate authority unique to one installation and limited to `localhost` and the loopback addresses. [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks operator-supplied host certificates, and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake. The [certificates design](design/certificates.md) describes these parts, and the [CLI guide](cli.md#manage-the-installation-root) shows the commands that manage the root. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. Its `ServiceClock`, in [src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs), is an instance's one service clock, kept as one entry in an `azure-double-state` store. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |

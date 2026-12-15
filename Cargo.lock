@@ -108,6 +108,7 @@ dependencies = [
  "azure-double-ambient",
  "azure-double-directory",
  "azure-double-entra",
+ "azure-double-keyvault",
  "azure-double-provider",
  "azure-double-state",
  "azure-double-tls",
@@ -157,6 +158,20 @@ dependencies = [
  "ring",
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "azure-double-keyvault"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-directory",
+ "azure-double-provider",
+ "azure-double-state",
+ "base64",
+ "ring",
+ "rustls",
+ "serde_json",
 ]
 
 [[package]]

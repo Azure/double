@@ -367,7 +367,7 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
    [..]  graph  POST    /v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups         200     [..]  route:user-check
    ```
 
-Azure Double doesn't store [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) secrets yet. They're coming in a later version.
+Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) secrets locally on its Key Vault listener, as [Azure Key Vault](key-vault.md) describes. This guide doesn't use that provider.
 
 ## Clean up
 

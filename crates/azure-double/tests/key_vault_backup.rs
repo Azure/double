@@ -1,0 +1,1321 @@
+//! Public HTTP tests for the Key Vault provider's secret state and its local backup codec. Tokens
+//! come from the product's own authority.
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::{Value, json};
+
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
+const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
+const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+
+struct Server {
+    _child: Running,
+    address: String,
+    portal: String,
+    authority: String,
+    secret: String,
+    token: String,
+}
+
+static SERVER_NUMBER: AtomicUsize = AtomicUsize::new(0);
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self
+            .0
+            .try_wait()
+            .expect("inspect this test's child")
+            .is_none()
+        {
+            self.0.kill().expect("stop this test's child");
+        }
+        self.0.wait().expect("reap this test's child");
+    }
+}
+
+impl Server {
+    fn start() -> Self {
+        Self::start_with(false)
+    }
+
+    fn start_with(purge_protection: bool) -> Self {
+        let mut child = Running(
+            Command::new(env!("CARGO_BIN_EXE_azure-double"))
+                .args([
+                    "start",
+                    "--portal-port",
+                    "0",
+                    "--resource-manager-port",
+                    "0",
+                    "--authority-port",
+                    "0",
+                    "--graph-port",
+                    "0",
+                    "--key-vault-port",
+                    "0",
+                    "--output",
+                    "json",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("the product starts"),
+        );
+        let mut line = String::new();
+        BufReader::new(child.0.stdout.take().expect("server stdout"))
+            .read_line(&mut line)
+            .expect("server readiness");
+        let ready: Value = serde_json::from_str(&line).expect("JSON readiness");
+        let origin = ready["endpoints"]["keyVault"]
+            .as_str()
+            .expect("Key Vault endpoint");
+        let authority = ready["endpoints"]["authority"]
+            .as_str()
+            .expect("authority origin");
+        let portal = ready["endpoints"]["portal"]
+            .as_str()
+            .expect("portal origin")
+            .strip_prefix("http://")
+            .expect("HTTP portal")
+            .trim_end_matches('/');
+        let secret = format!(
+            "synthetic-{}-{}",
+            std::process::id(),
+            SERVER_NUMBER.fetch_add(1, Ordering::Relaxed)
+        );
+        configure(portal, authority, &secret, purge_protection);
+        Self {
+            _child: child,
+            address: origin
+                .strip_prefix("http://")
+                .expect("HTTP test endpoint")
+                .trim_end_matches('/')
+                .to_owned(),
+            portal: portal.to_owned(),
+            authority: authority.to_owned(),
+            secret: secret.clone(),
+            token: token(authority, &secret),
+        }
+    }
+
+    fn request(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        request_at(
+            &self.address,
+            method,
+            &format!("{path}?api-version=7.5"),
+            body,
+            Some(&self.token),
+        )
+    }
+
+    /// Like [`Server::request`], but takes extra query parameters to append after
+    /// `api-version`, for requests that need them (for example `maxresults`).
+    fn request_with_query(
+        &self,
+        method: &str,
+        path: &str,
+        extra_query: &str,
+        body: &Value,
+    ) -> (u16, Value) {
+        request_at(
+            &self.address,
+            method,
+            &format!("{path}?api-version=7.5&{extra_query}"),
+            body,
+            Some(&self.token),
+        )
+    }
+
+    /// Like [`Server::request`], but also returns the response headers, lowercased, one per
+    /// line, for assertions that need a header (for example `x-ms-request-id` or
+    /// `WWW-Authenticate`) rather than only the status and body.
+    fn request_with_headers(&self, method: &str, path: &str, body: &Value) -> (u16, String, Value) {
+        request_at_with_headers(
+            &self.address,
+            method,
+            &format!("{path}?api-version=7.5"),
+            body,
+            Some(&self.token),
+        )
+    }
+
+    /// Issues a request with no bearer token, returning the response headers alongside the
+    /// status and body, for assertions about the unauthenticated challenge.
+    fn unauthenticated_request(&self, method: &str, path: &str) -> (u16, String, Value) {
+        request_at_with_headers(
+            &self.address,
+            method,
+            &format!("{path}?api-version=7.5"),
+            &json!({}),
+            None,
+        )
+    }
+
+    /// Pins the instance's one shared service clock to `instant`, written `YYYY-MM-DDTHH:MM:SSZ`,
+    /// the only way to control what the Key Vault provider's timestamps read: it has no clock of
+    /// its own. The authority shares the same clock the vault checks a token's `exp`/`nbf` claims
+    /// against, so this also mints a fresh token dated after the pin, rather than leaving the one
+    /// from `start_with` (whose claims predate the pin) looking expired.
+    fn pin_clock(&mut self, instant: &str) {
+        assert_eq!(
+            self.portal_request("POST", "/api/management/time/stop", &json!({}))
+                .0,
+            200
+        );
+        let (status, body) = self.portal_request(
+            "PUT",
+            "/api/management/time",
+            &json!({ "instant": instant }),
+        );
+        assert_eq!(status, 200, "{body}");
+        self.token = token(&self.authority, &self.secret);
+    }
+
+    fn portal_request(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        request_at(&self.portal, method, path, body, None)
+    }
+}
+
+/// Imports a tenant whose application holds a client secret and whose Key Vault service principal
+/// carries the public Key Vault application identifier, then points the vault at the product's own
+/// authority.
+fn configure(portal: &str, authority: &str, secret: &str, purge_protection: bool) {
+    assert_eq!(
+        request_at(
+            portal,
+            "POST",
+            "/api/management/tenants",
+            &json!({
+                "document": {
+                    "organization": {"id": TENANT, "displayName": "Synthetic Tenant"},
+                    "applications": [{"id": "44444444-4444-4444-8444-444444444444", "appId": CLIENT,
+                        "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                            "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                            "endDateTime": "2099-01-01T00:00:00Z"}]}],
+                    "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
+                        {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION}]
+                }
+            }),
+            None
+        )
+        .0,
+        200
+    );
+    assert_eq!(request_at(portal, "PUT", "/api/management/key-vault/configuration", &json!({
+            "document": {
+                "tenant": TENANT, "authority": authority, "purgeProtection": purge_protection,
+                "grants": {PRINCIPAL: ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]}
+            }
+        }), None).0, 200);
+}
+
+/// Redeems the application's client secret at the product's authority for a Key Vault token. The
+/// scope names the Key Vault application by its identifier, which the vault accepts as an audience.
+fn token(authority: &str, secret: &str) -> String {
+    let address = authority
+        .strip_prefix("http://")
+        .expect("HTTP authority")
+        .trim_end_matches('/');
+    let body = format!(
+        "grant_type=client_credentials&client_id={CLIENT}&client_secret={secret}&scope={VAULT_APPLICATION}%2F.default"
+    );
+    let mut stream = TcpStream::connect(address).expect("connect to the authority");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("bounded response read");
+    write!(
+        stream,
+        "POST /{TENANT}/oauth2/v2.0/token HTTP/1.1\r\nHost: {address}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("send token request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("read token response");
+    let (headers, body) = response
+        .split_once("\r\n\r\n")
+        .expect("HTTP token response");
+    assert!(headers.starts_with("HTTP/1.1 200"), "{headers}\n{body}");
+    let response: Value = serde_json::from_str(body).expect("token JSON");
+    response["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned()
+}
+
+fn request_at(
+    address: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+    token: Option<&str>,
+) -> (u16, Value) {
+    let (status, _headers, body) = request_at_with_headers(address, method, path, body, token);
+    (status, body)
+}
+
+/// Like [`request_at`], but keeps the raw response headers (one per line, as the server sent
+/// them) so a caller can assert on a specific header such as `x-ms-request-id` or
+/// `WWW-Authenticate`.
+fn request_at_with_headers(
+    address: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+    token: Option<&str>,
+) -> (u16, String, Value) {
+    let body = body.to_string();
+    let mut stream = TcpStream::connect(address).expect("connect to the product");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("bounded response read");
+    write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n\
+             {}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            token.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n")),
+            body.len()
+        )
+        .expect("send HTTP request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("read HTTP response");
+    let (headers, body) = response.split_once("\r\n\r\n").expect("HTTP response");
+    let status = headers
+        .split_whitespace()
+        .nth(1)
+        .expect("HTTP status")
+        .parse()
+        .expect("numeric HTTP status");
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(body).unwrap_or_else(|error| {
+            panic!("JSON response body: {error}\nheaders: {headers}\nbody: {body:?}")
+        })
+    };
+    (status, headers.to_owned(), body)
+}
+
+#[test]
+fn backup_restores_each_version_and_its_optional_properties() {
+    let mut server = Server::start();
+    for (name, values) in [
+        ("sample-secret", ["synthetic-first", "synthetic-second"]),
+        ("other-secret", ["synthetic-third", "synthetic-fourth"]),
+    ] {
+        server.pin_clock("2026-01-01T00:00:00Z");
+        let mut originals = Vec::new();
+        for (index, value) in values.iter().enumerate() {
+            let input = if index == 0 {
+                json!({"value": value})
+            } else {
+                json!({
+                    "value": value,
+                    "contentType": "text/plain",
+                    "tags": {"purpose": "roundtrip", "name": name},
+                    "attributes": {"enabled": false, "nbf": 1_700_000_000, "exp": 1_800_000_000}
+                })
+            };
+            let (status, original) = server.request("PUT", &format!("/secrets/{name}"), &input);
+            assert_eq!(status, 200);
+            originals.push(original);
+        }
+        let (status, backup) =
+            server.request("POST", &format!("/secrets/{name}/backup"), &json!({}));
+        assert_eq!(status, 200);
+        let decoded = URL_SAFE_NO_PAD
+            .decode(backup["value"].as_str().expect("base64url backup"))
+            .expect("valid base64url");
+        assert_ne!(decoded.len(), 0);
+        assert_eq!(
+            server
+                .request("DELETE", &format!("/secrets/{name}"), &json!({}))
+                .0,
+            200
+        );
+        assert_eq!(
+            server
+                .request("DELETE", &format!("/deletedsecrets/{name}"), &json!({}))
+                .0,
+            204
+        );
+        assert_eq!(
+            server
+                .request("GET", &format!("/secrets/{name}"), &json!({}))
+                .0,
+            404
+        );
+        server.pin_clock("2026-01-01T00:00:01Z");
+        let (status, restored_item) = server.request("POST", "/secrets/restore", &backup);
+        assert_eq!(status, 200, "{restored_item}");
+        // RestoreSecret-example.json in the pinned 2026-04-01 contract returns metadata,
+        // not the saved secret value.
+        assert!(restored_item.get("value").is_none(), "{restored_item}");
+        let (status, restored_backup) =
+            server.request("POST", &format!("/secrets/{name}/backup"), &json!({}));
+        assert_eq!(status, 200);
+        assert_eq!(
+            restored_backup, backup,
+            "restore preserves every saved version and property across the clock boundary"
+        );
+        for mut original in originals {
+            let path = original["id"]
+                .as_str()
+                .expect("version identifier")
+                .strip_prefix(&format!("http://{}", server.address))
+                .expect("local identifier")
+                .to_owned();
+            if original["attributes"]["enabled"] == false {
+                assert_eq!(server.request("GET", &path, &json!({})).0, 403);
+                server.pin_clock("2026-01-01T00:00:02Z");
+                let (status, patched) =
+                    server.request("PATCH", &path, &json!({"attributes":{"enabled":true}}));
+                assert_eq!(status, 200);
+                let mut expected = original["attributes"].clone();
+                expected["enabled"] = json!(true);
+                expected["updated"] = json!(1_767_225_602_i64);
+                assert_eq!(
+                    patched["attributes"], expected,
+                    "enabling changes only enabled and updated, not the restored optional properties"
+                );
+                original["attributes"] = patched["attributes"].clone();
+            }
+            let (status, restored) = server.request("GET", &path, &json!({}));
+            assert_eq!(status, 200);
+            assert_eq!(restored, original);
+        }
+    }
+}
+
+#[test]
+fn malformed_backup_does_not_create_a_secret() {
+    let server = Server::start();
+    for document in [
+        json!({"name": "sample-secret", "versions": [{"version": "1", "value": "synthetic"}]}),
+        json!({"name": "sample-secret", "versions": [{
+            "version": "1", "value": "synthetic", "content_type": null, "enabled": true,
+            "not_before": null, "expires": null, "tags": {"purpose": 42}
+        }]}),
+    ] {
+        let encoded = URL_SAFE_NO_PAD.encode(document.to_string());
+        let (status, error) =
+            server.request("POST", "/secrets/restore", &json!({"value": encoded}));
+        assert_eq!(status, 400);
+        // Item 8: the real service's malformed-backup error code is "Malformed backup blob" (with
+        // spaces, not a conventional PascalCase code), confirmed by a recorded live-service
+        // response in the Azure SDK's own test assets:
+        // https://github.com/Azure/azure-sdk-assets/blob/6828ad1b463f21f2da8509c00d0ec19a05eea9f9/net/sdk/keyvault/Azure.Security.KeyVault.Secrets/tests/SessionRecords/SecretClientLiveTests/RestoreMalformedBackup.json
+        assert_eq!(error["error"]["code"], "Malformed backup blob");
+        let (status, collection) = server.request("GET", "/secrets", &json!({}));
+        assert_eq!(status, 200);
+        assert_eq!(collection["value"], json!([]));
+    }
+}
+
+fn version_of(item: &Value) -> String {
+    item["id"]
+        .as_str()
+        .expect("version identifier")
+        .rsplit('/')
+        .next()
+        .expect("version segment")
+        .to_owned()
+}
+
+#[test]
+fn version_identifiers_are_32_lowercase_hex_digits() {
+    let server = Server::start();
+    let (status, first) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic-first"}),
+    );
+    assert_eq!(status, 200, "{first}");
+    let (status, second) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic-second"}),
+    );
+    assert_eq!(status, 200, "{second}");
+    let (first, second) = (version_of(&first), version_of(&second));
+    for id in [&first, &second] {
+        assert_eq!(id.len(), 32, "{id}");
+        assert!(
+            id.bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "{id}"
+        );
+    }
+    assert_ne!(first, second);
+}
+
+#[test]
+fn set_conflicts_with_a_recoverable_deleted_secret() {
+    let server = Server::start();
+    assert_eq!(
+        server
+            .request(
+                "PUT",
+                "/secrets/sample-secret",
+                &json!({"value": "synthetic-first"})
+            )
+            .0,
+        200
+    );
+    assert_eq!(
+        server
+            .request("DELETE", "/secrets/sample-secret", &json!({}))
+            .0,
+        200
+    );
+
+    let (status, error) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic-second"}),
+    );
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(error["error"]["code"], "Conflict");
+    assert_eq!(
+        error["error"]["innererror"]["code"],
+        "ObjectIsDeletedButRecoverable"
+    );
+    assert_eq!(
+        server
+            .request("GET", "/deletedsecrets/sample-secret", &json!({}))
+            .0,
+        200
+    );
+    assert_eq!(
+        server
+            .request("GET", "/secrets/sample-secret", &json!({}))
+            .0,
+        404
+    );
+}
+
+#[test]
+fn restore_conflicts_with_a_recoverable_deleted_secret() {
+    let server = Server::start();
+    assert_eq!(
+        server
+            .request(
+                "PUT",
+                "/secrets/sample-secret",
+                &json!({"value": "synthetic-first"})
+            )
+            .0,
+        200
+    );
+    let (status, backup) = server.request("POST", "/secrets/sample-secret/backup", &json!({}));
+    assert_eq!(status, 200, "{backup}");
+    assert_eq!(
+        server
+            .request("DELETE", "/secrets/sample-secret", &json!({}))
+            .0,
+        200
+    );
+
+    let (status, error) = server.request("POST", "/secrets/restore", &backup);
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(error["error"]["code"], "Conflict");
+    assert_eq!(
+        error["error"]["innererror"]["code"],
+        "ObjectIsDeletedButRecoverable"
+    );
+    assert_eq!(
+        server
+            .request("GET", "/deletedsecrets/sample-secret", &json!({}))
+            .0,
+        200
+    );
+}
+
+#[test]
+fn recovery_level_and_recoverable_days_follow_purge_protection() {
+    for (purge_protection, level) in [(false, "Recoverable+Purgeable"), (true, "Recoverable")] {
+        let server = Server::start_with(purge_protection);
+        let (status, set) = server.request(
+            "PUT",
+            "/secrets/sample-secret",
+            &json!({"value": "synthetic"}),
+        );
+        assert_eq!(status, 200, "{set}");
+        assert_eq!(set["attributes"]["recoveryLevel"], level);
+        assert_eq!(set["attributes"]["recoverableDays"], 90);
+
+        assert_eq!(
+            server
+                .request("DELETE", "/secrets/sample-secret", &json!({}))
+                .0,
+            200
+        );
+        let (status, deleted) = server.request("GET", "/deletedsecrets/sample-secret", &json!({}));
+        assert_eq!(status, 200, "{deleted}");
+        assert_eq!(deleted["attributes"]["recoveryLevel"], level);
+        assert_eq!(deleted["attributes"]["recoverableDays"], 90);
+    }
+}
+
+#[test]
+fn configuration_rejects_a_per_vault_time_override() {
+    let server = Server::start();
+    let (status, error) = server.portal_request(
+        "PUT",
+        "/api/management/key-vault/configuration",
+        &json!({
+            "document": {
+                "tenant": TENANT, "authority": "http://127.0.0.1/", "time": 1_700_000_000,
+                "grants": {}
+            }
+        }),
+    );
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["error"]["code"], "InvalidInput");
+}
+
+#[test]
+fn secret_timestamps_follow_the_shared_service_clock_only() {
+    let mut server = Server::start();
+    server.pin_clock("2030-01-02T03:04:05Z");
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["attributes"]["created"], 1_893_553_445_i64);
+    assert_eq!(set["attributes"]["updated"], 1_893_553_445_i64);
+
+    assert_eq!(
+        server
+            .request("DELETE", "/secrets/sample-secret", &json!({}))
+            .0,
+        200
+    );
+    let (status, deleted) = server.request("GET", "/deletedsecrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(deleted["deletedDate"], 1_893_553_445_i64);
+    assert_eq!(
+        deleted["scheduledPurgeDate"],
+        1_893_553_445_i64 + 90 * 86_400
+    );
+}
+
+/// Item 1: list responses use the REST spec's example shapes. `GetSecrets` returns unversioned
+/// `id`s (no version segment), `GetSecretVersions` returns versioned `id`s, matching
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/GetSecrets-example.json>
+/// (an unversioned `id`) and
+/// .../examples/GetSecretVersions-example.json (versioned `id`s).
+#[test]
+fn list_secrets_is_unversioned_and_list_versions_is_versioned() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    let versioned_id = set["id"].as_str().expect("versioned id").to_owned();
+    assert!(
+        versioned_id.rsplit('/').next().expect("segment").len() == 32,
+        "SetSecret's id should carry the new version: {versioned_id}"
+    );
+
+    let (status, list) = server.request("GET", "/secrets", &json!({}));
+    assert_eq!(status, 200, "{list}");
+    let items = list["value"].as_array().expect("list of secrets");
+    assert_eq!(items.len(), 1);
+    let listed_id = items[0]["id"].as_str().expect("listed id");
+    assert_eq!(
+        listed_id.rsplit('/').next().expect("segment"),
+        "sample-secret",
+        "GetSecrets must return an unversioned id, not {listed_id}"
+    );
+
+    let (status, versions) = server.request("GET", "/secrets/sample-secret/versions", &json!({}));
+    assert_eq!(status, 200, "{versions}");
+    let items = versions["value"].as_array().expect("list of versions");
+    assert_eq!(items.len(), 1);
+    let version_listed_id = items[0]["id"].as_str().expect("version-listed id");
+    assert_eq!(
+        version_listed_id, versioned_id,
+        "GetSecretVersions must return a versioned id"
+    );
+}
+
+/// Item 2: omitted properties are absent from the response body, not emitted as explicit
+/// `null`s, matching the published `GetSecret` example at
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/GetSecret-example.json>
+/// which has no `contentType`, `tags`, `attributes.nbf` or `attributes.exp` key at all.
+#[test]
+fn unset_fields_are_omitted_rather_than_null() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    let object = set.as_object().expect("response object");
+    assert!(
+        !object.contains_key("contentType"),
+        "contentType should be omitted, not null: {set}"
+    );
+    assert!(
+        !object.contains_key("tags"),
+        "tags should be omitted when empty, not null: {set}"
+    );
+    let attributes = set["attributes"].as_object().expect("attributes object");
+    assert!(
+        !attributes.contains_key("nbf"),
+        "attributes.nbf should be omitted, not null: {set}"
+    );
+    assert!(
+        !attributes.contains_key("exp"),
+        "attributes.exp should be omitted, not null: {set}"
+    );
+}
+
+/// Item 3: the published secret-name pattern is `^[0-9a-zA-Z-]+$`, and the real service rejects
+/// a name outside it with `BadParameter`, as the generic Key Vault error-code family documents
+/// (see the `BadParameter` family cited in this crate's `lib.rs`); no exact message for this
+/// specific case is independently sourced, so only `code` is asserted.
+#[test]
+fn set_secret_rejects_a_name_outside_the_published_pattern() {
+    let server = Server::start();
+    let (status, error) = server.request(
+        "PUT",
+        "/secrets/not_a_valid_name",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["error"]["code"], "BadParameter");
+}
+
+/// Item 5: Delete and Recover responses omit `value`, since the published spec examples for
+/// those operations never include it:
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/DeleteSecret-example.json>
+/// and .../examples/RecoverDeletedSecret-example.json both omit `value`.
+#[test]
+fn delete_and_recover_responses_omit_value() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    let (status, deleted) = server.request("DELETE", "/secrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    assert!(
+        !deleted.as_object().expect("object").contains_key("value"),
+        "DeleteSecret must omit value: {deleted}"
+    );
+
+    let (status, recovered) =
+        server.request("POST", "/deletedsecrets/sample-secret/recover", &json!({}));
+    assert_eq!(status, 200, "{recovered}");
+    assert!(
+        !recovered.as_object().expect("object").contains_key("value"),
+        "RecoverDeletedSecret must omit value: {recovered}"
+    );
+}
+
+/// Item 6: `x-ms-request-id` is a real GUID, not the previous `local-N` counter format, seeded
+/// deterministically like the rest of this codebase's identifier generation.
+#[test]
+fn request_id_header_is_a_guid() {
+    let server = Server::start();
+    let (status, headers, body) = server.request_with_headers(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{body}");
+    let header_line = headers
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("x-ms-request-id:"))
+        .unwrap_or_else(|| panic!("missing x-ms-request-id header: {headers}"));
+    let value = header_line.split_once(':').expect("header value").1.trim();
+    let segments: Vec<&str> = value.split('-').collect();
+    assert_eq!(
+        segments.iter().map(|s| s.len()).collect::<Vec<_>>(),
+        vec![8, 4, 4, 4, 12],
+        "x-ms-request-id should be a GUID, got {value}"
+    );
+    assert!(
+        value.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
+        "x-ms-request-id should be lowercase hex and hyphens, got {value}"
+    );
+    assert_eq!(value, value.to_ascii_lowercase());
+}
+
+/// Update Secret omits `value`, since the published spec example never includes it:
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/UpdateSecret-example.json>
+/// (the `200` body there has `id`, `contentType`, `attributes` and `tags`, but no `value`).
+#[test]
+fn update_secret_response_omits_value() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    let version = version_of(&set);
+
+    let (status, updated) = server.request(
+        "PATCH",
+        &format!("/secrets/sample-secret/{version}"),
+        &json!({"contentType": "text/plain"}),
+    );
+    assert_eq!(status, 200, "{updated}");
+    assert!(
+        !updated.as_object().expect("object").contains_key("value"),
+        "UpdateSecret must omit value: {updated}"
+    );
+}
+
+/// Item 8: the disabled-secret error carries the real, sourced Key Vault service text (`Code:
+/// Forbidden`, `Message: "Operation get is not allowed on a disabled secret."`), confirmed via
+/// production reports of the real service's behavior, not an invented message.
+#[test]
+fn disabled_secret_get_returns_the_sourced_forbidden_error() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    let version = version_of(&set);
+    let (status, patched) = server.request(
+        "PATCH",
+        &format!("/secrets/sample-secret/{version}"),
+        &json!({"attributes": {"enabled": false}}),
+    );
+    assert_eq!(status, 200, "{patched}");
+
+    let (status, error) = server.request("GET", "/secrets/sample-secret", &json!({}));
+    assert_eq!(status, 403, "{error}");
+    assert_eq!(error["error"]["code"], "Forbidden");
+    assert_eq!(
+        error["error"]["message"],
+        "Operation get is not allowed on a disabled secret."
+    );
+}
+
+/// The maxresults standing decision: the real service rejects an out-of-range `maxresults`
+/// rather than silently clamping it (confirmed via azure-sdk-for-net#19802, a customer report
+/// that the service itself throws for values outside 1-25), so this provider does the same.
+#[test]
+fn maxresults_outside_one_to_twenty_five_is_rejected() {
+    let server = Server::start();
+    for out_of_range in [0, 26, 1000] {
+        let (status, error) = server.request_with_query(
+            "GET",
+            "/secrets",
+            &format!("maxresults={out_of_range}"),
+            &json!({}),
+        );
+        assert_eq!(status, 400, "maxresults={out_of_range}: {error}");
+        assert_eq!(error["error"]["code"], "BadParameter");
+    }
+    for in_range in [1, 25] {
+        let (status, list) = server.request_with_query(
+            "GET",
+            "/secrets",
+            &format!("maxresults={in_range}"),
+            &json!({}),
+        );
+        assert_eq!(status, 200, "maxresults={in_range}: {list}");
+    }
+}
+
+/// Item 12: the vault's 401 bearer challenge carries a `resource` and `scope` whose host equals
+/// the request's own host, derived from the request rather than hardcoded, so released clients
+/// with default challenge-resource verification accept it.
+#[test]
+fn bearer_challenge_resource_matches_the_requests_own_host() {
+    let server = Server::start();
+    let (status, headers, body) = server.unauthenticated_request("GET", "/secrets/sample-secret");
+    assert_eq!(status, 401, "{body}");
+    let challenge = headers
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("www-authenticate:"))
+        .unwrap_or_else(|| panic!("missing WWW-Authenticate header: {headers}"));
+    let host = server.address.split(':').next().expect("host without port");
+    let expected_resource = format!("resource=\"http://{host}\"");
+    let expected_scope = format!("scope=\"http://{host}/.default\"");
+    assert!(
+        challenge.contains(&expected_resource),
+        "challenge should carry a host-derived resource: {challenge}"
+    );
+    assert!(
+        challenge.contains(&expected_scope),
+        "challenge should carry a host-derived scope: {challenge}"
+    );
+}
+
+/// `GetDeletedSecret` (singular) returns a versioned `id`, matching the published example
+/// (`.../secrets/GetDeletedSecretTest/b595353d9c39413d80626575b3b5d865`), while `GetDeletedSecrets`
+/// (the list) returns an unversioned `id` (`.../secrets/listdeletedsecrettest0`):
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/GetDeletedSecret-example.json>
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/GetDeletedSecrets-example.json>
+#[test]
+fn deleted_list_id_is_unversioned_and_deleted_get_is_versioned() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(
+        server
+            .request("DELETE", "/secrets/sample-secret", &json!({}))
+            .0,
+        200
+    );
+
+    let (status, got) = server.request("GET", "/deletedsecrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{got}");
+    assert!(got.get("value").is_none(), "{got}");
+    let got_id = got["id"].as_str().expect("a deleted-get id");
+    assert_eq!(
+        got_id.rsplit('/').next().expect("segment").len(),
+        32,
+        "GetDeletedSecret must return a versioned id: {got_id}"
+    );
+
+    let (status, list) = server.request("GET", "/deletedsecrets", &json!({}));
+    assert_eq!(status, 200, "{list}");
+    let items = list["value"].as_array().expect("list of deleted secrets");
+    assert_eq!(items.len(), 1);
+    let listed_id = items[0]["id"].as_str().expect("a deleted-list id");
+    assert_eq!(
+        listed_id.rsplit('/').next().expect("segment"),
+        "sample-secret",
+        "GetDeletedSecrets must return an unversioned id, not {listed_id}"
+    );
+}
+
+/// Every operation uses the pinned secrets contract's KeyVaultError/Error envelope.
+/// Error.message is descriptive text, not a prescribed Azure sentence:
+/// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json>
+#[test]
+fn operation_errors_include_actionable_context() {
+    let server = Server::start();
+    for (method, path, status, code, context) in [
+        (
+            "PUT",
+            "/secrets/missing-value",
+            400,
+            "InvalidRequest",
+            "value",
+        ),
+        ("POST", "/secrets/restore", 400, "InvalidRequest", "backup"),
+        ("GET", "/secrets/absent", 404, "SecretNotFound", "secret"),
+        (
+            "PATCH",
+            "/secrets/absent/version",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        ("DELETE", "/secrets/absent", 404, "SecretNotFound", "absent"),
+        (
+            "GET",
+            "/deletedsecrets/absent",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        (
+            "POST",
+            "/deletedsecrets/absent/recover",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        (
+            "DELETE",
+            "/deletedsecrets/absent",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+        (
+            "POST",
+            "/secrets/absent/backup",
+            404,
+            "SecretNotFound",
+            "absent",
+        ),
+    ] {
+        let (actual, error) = server.request(method, path, &json!({}));
+        assert_eq!(actual, status, "{method} {path}: {error}");
+        assert_eq!(error["error"]["code"], code, "{error}");
+        let message = error["error"]["message"].as_str().expect("error message");
+        assert!(message.contains(context), "{method} {path}: {error}");
+    }
+    let (status, _) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic-do-not-echo"}),
+    );
+    assert_eq!(status, 200);
+    for deleted in [false, true] {
+        if deleted {
+            assert_eq!(
+                server
+                    .request("DELETE", "/secrets/sample-secret", &json!({}))
+                    .0,
+                200
+            );
+        }
+        let (status, error) = server.request(
+            "PATCH",
+            "/secrets/sample-secret/unknown-version",
+            &json!({}),
+        );
+        assert_eq!(status, 404, "{error}");
+        assert_eq!(error["error"]["code"], "SecretNotFound");
+        let message = error["error"]["message"].as_str().expect("error message");
+        assert!(message.contains("sample-secret"), "{error}");
+        assert!(!message.contains("synthetic-do-not-echo"), "{error}");
+    }
+}
+
+#[test]
+fn malformed_json_error_explains_the_input_without_echoing_it() {
+    let server = Server::start();
+    let mut stream = TcpStream::connect(&server.address).expect("connect to vault");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("bounded response read");
+    let body = r#"{"value":"synthetic-do-not-echo""#;
+    write!(
+        stream,
+        "PUT /secrets/sample-secret?api-version=7.5 HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        server.address, server.token, body.len()
+    )
+    .expect("send malformed JSON");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read error");
+    let (headers, body) = response.split_once("\r\n\r\n").expect("HTTP response");
+    assert!(headers.starts_with("HTTP/1.1 400"), "{headers}");
+    let error: Value = serde_json::from_str(body).expect("JSON error");
+    assert_eq!(error["error"]["code"], "InvalidRequest");
+    let message = error["error"]["message"].as_str().expect("error message");
+    assert!(message.contains("JSON"), "{error}");
+    assert!(!message.contains("synthetic-do-not-echo"), "{error}");
+}
+
+/// Item 4: Restore refuses to overwrite an existing live secret of the same name instead of
+/// silently replacing it, matching `Restore-AzKeyVaultSecret`'s documented behavior ("If the key
+/// vault already has a secret by the same name, this cmdlet fails instead of overwriting the
+/// original secret"):
+/// <https://learn.microsoft.com/en-us/powershell/module/az.keyvault/restore-azkeyvaultsecret>
+///
+/// This is the only reachable live-secret collision: `set()` and `restore()` both already refuse
+/// to create a live record while a deleted record of the same name exists, so a secret can never
+/// be both live and deleted at once, and `recover()` (which requires a deleted record) can never
+/// observe a pre-existing live one - see the doc comment on `recover()` in `store.rs`. The
+/// reachable case instead is a backup of a secret that is never deleted at all: the backup names
+/// an arbitrary secret, so restoring it later collides with whatever is live under that name now.
+#[test]
+fn restore_refuses_to_overwrite_an_existing_live_secret() {
+    let server = Server::start();
+    assert_eq!(
+        server
+            .request(
+                "PUT",
+                "/secrets/sample-secret",
+                &json!({"value": "synthetic-first"})
+            )
+            .0,
+        200
+    );
+    let (status, backup) = server.request("POST", "/secrets/sample-secret/backup", &json!({}));
+    assert_eq!(status, 200, "{backup}");
+    // The live secret is never deleted; it is simply updated, exactly as a real operator would
+    // continue using a secret after taking a backup of it.
+    assert_eq!(
+        server
+            .request(
+                "PUT",
+                "/secrets/sample-secret",
+                &json!({"value": "synthetic-second"})
+            )
+            .0,
+        200
+    );
+
+    let (status, error) = server.request("POST", "/secrets/restore", &backup);
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(error["error"]["code"], "Conflict");
+    let recovery = "/deletedsecrets/sample-secret/recover";
+    let (status, error) = server.request("POST", recovery, &json!({}));
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(error["error"]["code"], "Conflict");
+    let (status, live) = server.request("GET", "/secrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{live}");
+    assert_eq!(
+        live["value"], "synthetic-second",
+        "a failed restore must not overwrite the live secret"
+    );
+}
+
+/// Item 5 (concurrency): two Set calls that race against the same secret name must not lose
+/// either one's version. The handler reads the current entry and writes it back whole, so an
+/// unconditional write (the prior `Precondition::None` behavior) lets the second writer's whole
+/// snapshot silently discard the first writer's just-appended version. With the optimistic
+/// concurrency fix, a losing writer retries against the newer state instead of overwriting it,
+/// so every concurrent version survives.
+#[test]
+fn concurrent_set_calls_lose_no_version() {
+    let server = Server::start();
+    assert_eq!(
+        server
+            .request(
+                "PUT",
+                "/secrets/sample-secret",
+                &json!({"value": "synthetic-base"})
+            )
+            .0,
+        200
+    );
+    let address = server.address.clone();
+    let token = server.token.clone();
+    let threads = 16;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(threads));
+    let workers: Vec<_> = (0..threads)
+        .map(|thread_index| {
+            let address = address.clone();
+            let token = token.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            thread::spawn(move || {
+                // Line every thread up on the barrier so all `threads` PUTs fire as close to
+                // simultaneously as possible, maximizing the odds of hitting the read-then-write
+                // race window rather than merely hoping thread scheduling happens to collide.
+                barrier.wait();
+                let (status, body) = request_at(
+                    &address,
+                    "PUT",
+                    "/secrets/sample-secret?api-version=7.5",
+                    &json!({"value": format!("synthetic-concurrent-{thread_index}")}),
+                    Some(&token),
+                );
+                assert_eq!(status, 200, "{body}");
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("a worker finishes");
+    }
+
+    let (status, versions) = server.request("GET", "/secrets/sample-secret/versions", &json!({}));
+    assert_eq!(status, 200, "{versions}");
+    let items = versions["value"].as_array().expect("list of versions");
+    assert_eq!(
+        items.len(),
+        1 + threads,
+        "every concurrent Set must keep its own version, not overwrite another's: {versions}"
+    );
+}
+
+#[test]
+fn concurrent_lifecycle_transitions_preserve_every_successful_set() {
+    let server = Server::start();
+    for round in 0..12 {
+        let name = format!("race-{round}");
+        let path = format!("/secrets/{name}");
+        assert_eq!(
+            server.request("PUT", &path, &json!({"value":"base"})).0,
+            200
+        );
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(10));
+        let workers: Vec<_> = (0..10)
+            .map(|index| {
+                let address = server.address.clone();
+                let token = server.token.clone();
+                let path = path.clone();
+                let name = name.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    let (method, target) = match index {
+                        8 => ("DELETE", path),
+                        9 => ("POST", format!("/deletedsecrets/{name}/recover")),
+                        _ => ("PUT", path),
+                    };
+                    let (status, body) = request_at(
+                        &address,
+                        method,
+                        &format!("{target}?api-version=7.5"),
+                        &json!({"value":format!("writer-{index}")}),
+                        Some(&token),
+                    );
+                    assert!([200, 404, 409].contains(&status), "{status}: {body}");
+                    (index < 8 && status == 200).then(|| version_of(&body))
+                })
+            })
+            .collect();
+        let successful: Vec<_> = workers
+            .into_iter()
+            .filter_map(|worker| worker.join().expect("lifecycle worker finishes"))
+            .collect();
+        if server.request("GET", &path, &json!({})).0 == 404 {
+            assert_eq!(
+                server
+                    .request(
+                        "POST",
+                        &format!("/deletedsecrets/{name}/recover"),
+                        &json!({})
+                    )
+                    .0,
+                200
+            );
+        }
+        let (status, listed) = server.request("GET", &format!("{path}/versions"), &json!({}));
+        assert_eq!(status, 200, "{listed}");
+        let items = listed["value"].as_array().expect("version list");
+        assert_eq!(items.len(), successful.len() + 1, "{listed}");
+        for version in successful {
+            let (status, read) = server.request("GET", &format!("{path}/{version}"), &json!({}));
+            assert_eq!(
+                status, 200,
+                "acknowledged version {version} was lost: {read}"
+            );
+        }
+    }
+}
+
+#[test]
+fn concurrent_restores_have_one_winner_without_overwriting_or_panicking() {
+    let server = Server::start();
+    assert_eq!(
+        server
+            .request("PUT", "/secrets/restore-race", &json!({"value":"original"}))
+            .0,
+        200
+    );
+    let (status, backup) = server.request("POST", "/secrets/restore-race/backup", &json!({}));
+    assert_eq!(status, 200);
+    assert_eq!(
+        server
+            .request("DELETE", "/secrets/restore-race", &json!({}))
+            .0,
+        200
+    );
+    assert_eq!(
+        server
+            .request("DELETE", "/deletedsecrets/restore-race", &json!({}))
+            .0,
+        204
+    );
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let address = server.address.clone();
+            let token = server.token.clone();
+            let backup = backup.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            thread::spawn(move || {
+                barrier.wait();
+                request_at(
+                    &address,
+                    "POST",
+                    "/secrets/restore?api-version=7.5",
+                    &backup,
+                    Some(&token),
+                )
+                .0
+            })
+        })
+        .collect();
+    let results: Vec<_> = workers
+        .into_iter()
+        .map(|worker| worker.join().expect("restore finishes"))
+        .collect();
+    assert_eq!(
+        results.iter().filter(|&&status| status == 200).count(),
+        1,
+        "{results:?}"
+    );
+    assert!(
+        results.iter().all(|status| [200, 409].contains(status)),
+        "{results:?}"
+    );
+    assert_eq!(
+        server.request("GET", "/secrets/restore-race", &json!({})).1["value"],
+        "original"
+    );
+}
+
+#[test]
+fn concurrent_updates_preserve_other_versions_properties() {
+    let server = Server::start();
+    let versions: Vec<_> = (0..8)
+        .map(|index| {
+            let (status, secret) = server.request(
+                "PUT",
+                "/secrets/update-race",
+                &json!({"value":format!("value-{index}")}),
+            );
+            assert_eq!(status, 200);
+            version_of(&secret)
+        })
+        .collect();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(versions.len()));
+    let workers: Vec<_> = versions
+        .iter()
+        .enumerate()
+        .map(|(index, version)| {
+            let address = server.address.clone();
+            let token = server.token.clone();
+            let version = version.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            thread::spawn(move || {
+                barrier.wait();
+                let (status, body) = request_at(
+                    &address,
+                    "PATCH",
+                    &format!("/secrets/update-race/{version}?api-version=7.5"),
+                    &json!({"tags":{"writer":index.to_string()}}),
+                    Some(&token),
+                );
+                assert_eq!(status, 200, "{body}");
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("update worker finishes");
+    }
+    for (index, version) in versions.iter().enumerate() {
+        let (status, read) = server.request(
+            "GET",
+            &format!("/secrets/update-race/{version}"),
+            &json!({}),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(read["tags"]["writer"], index.to_string());
+        assert_eq!(read["value"], format!("value-{index}"));
+    }
+}

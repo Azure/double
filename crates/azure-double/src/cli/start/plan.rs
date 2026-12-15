@@ -220,7 +220,7 @@ fn origin_problem(
         .find(|files| !is_local_dns_name(&files.name))
     {
         return Some(format!(
-            "--host-certificate name {} must use localhost or a .localhost subdomain.",
+            "--host-certificate name {} must use localhost or a concrete .localhost subdomain.",
             files.name
         ));
     }
@@ -256,8 +256,8 @@ fn overlap(binds: &[IpAddr]) -> Option<String> {
 }
 
 /// Whether Azure Double has a certificate for an origin's host. The installation root's leaf
-/// covers `localhost` and `127.0.0.1`. Any other host needs a host certificate whose name is the
-/// host or, for a host that isn't a wildcard, a wildcard that covers it.
+/// covers `localhost`, `127.0.0.1`, and concrete vault names under `vault.localhost`. Other
+/// names need an explicit certificate mapping for that exact host.
 fn certified(host: &str, host_certificates: &[HostCertificateFiles]) -> bool {
     authority_leaf_covers(host)
         || host_certificates

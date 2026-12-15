@@ -2,6 +2,8 @@
 
 Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who use Azure Double, people who contribute to it, and coding agents. It says what each part is and links to the pages that describe it.
 
+[Supported functionality](supported-functionality.md) lists each emulated service and its status.
+
 The [README](../README.md) states the project's purpose, scope, and tech stack, and the warning that Azure Double is for development and testing only.
 
 ## The emulators
@@ -17,6 +19,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | [Manage Azure Double](management.md) | The management API and the commands it generates: how a person, a script, or an agent reads and changes tenants, fault rules, and the service time and reads the request log, how a provider declares its operations, and who may call them |
 | [Management reference](management-reference.md) | Every management command with its HTTP request, options, and output, generated from the declarations |
 | [Microsoft Graph](graph.md) | Directory reads, membership actions, local token validation, released-client coverage and unresolved cases |
+| [Azure Key Vault](key-vault.md) | Local HTTPS secrets, shared-directory authorization, secret versions, deletion, recovery and backup |
 | [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, each action paired with its matching command |
 | [Emulator architecture](architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [State store design](design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
@@ -28,7 +31,10 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 Each emulated service has a page for test authors. It lists the operations the emulator serves, the released client setup, the acceptance scenarios, and the differences from Azure.
 
-- [Microsoft Graph](services/graph.md)
+| Page | What it covers |
+|---|---|
+| [Microsoft Graph](services/graph.md) | Operation coverage, released-client coverage, and differences from Azure for Microsoft Graph |
+| [Azure Key Vault](providers/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 
 ## The factory
 
