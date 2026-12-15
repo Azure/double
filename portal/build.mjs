@@ -25,7 +25,7 @@ const pages = [
     `<p>Rules that answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, so you can test how your app retries.</p>
       ${status}`, "faults"],
   ["devops.html", "Azure DevOps",
-    `<p>Local PR fixtures and real packaged extensions. This is Azure Double's extension host, not the Azure DevOps website or Marketplace.</p>
+    `<p>Local pull requests and real packaged extensions. This is Azure Double's extension host, not the Azure DevOps website or Marketplace.</p>
       <div id="devops-app"></div>`, "devops"],
   ["about.html", "About", "<p>Azure Double provides local test doubles for Azure applications.</p>"],
 ];

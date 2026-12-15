@@ -1,7 +1,7 @@
-//! Experimental Azure DevOps project metadata and local PR-extension workflows.
+//! Experimental Azure DevOps project, Git and local PR-extension workflows.
 //!
 //! The provider serves only the operations in `docs/azure-devops.md`. It does not establish
-//! compatibility with the live service, create Git history, or implement real authorization.
+//! compatibility with the live service, implement Git transport, or implement real authorization.
 
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
@@ -10,9 +10,12 @@ use azure_double_provider::{
 };
 use serde_json::json;
 
+mod commits;
 mod extensions;
+mod git;
 mod projects;
 mod protocol;
+mod pull_requests;
 mod scenarios;
 
 use projects::Projects;
@@ -24,6 +27,7 @@ pub struct DevOps {
     projects: Projects,
     scenarios: scenarios::Scenarios,
     extensions: extensions::Extensions,
+    git: git::Git,
 }
 
 impl DevOps {
@@ -37,6 +41,7 @@ impl DevOps {
     #[must_use]
     pub fn with_clock(randomness: Randomness, clock: ServiceClock) -> Self {
         Self {
+            git: git::Git::new(&randomness, clock.clone()),
             projects: Projects::new(randomness),
             scenarios: scenarios::Scenarios::new(clock),
             extensions: extensions::Extensions::new(),
@@ -80,6 +85,22 @@ impl Provider for DevOps {
             ),
             ("devops.pullRequest.get", Method::GET,
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
+            ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
+            ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
+            ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),
+            ("devops.refs.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
+            ("devops.refs.update", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
+            ("devops.pushes.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes"),
+            ("devops.pushes.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"),
+            ("devops.commits.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}"),
+            ("devops.items.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items"),
+            ("devops.pullRequests.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
+            ("devops.pullRequests.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
+            ("devops.reviewers.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewers.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewer.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.reviewer.put", Method::PUT, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.reviewer.delete", Method::DELETE, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
             ("devops.threads.get", Method::GET,
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
             ("devops.threads.create", Method::POST,
@@ -120,7 +141,7 @@ impl Provider for DevOps {
                     None => error(
                         StatusCode::NOT_FOUND,
                         "LocalScenarioNotFound",
-                        "Import a local PR fixture in this project with 'azure-double devops scenario import'.",
+                        "Create a local PR through the Git API, or import a fixture with 'azure-double devops scenario import'.",
                     ),
                 };
             }
@@ -167,11 +188,33 @@ impl Provider for DevOps {
             "devops.projects.create" => self.projects.create(call),
             "devops.projects.get" => self.projects.get(call),
             "devops.operations.get" => self.projects.operation(call),
+            "devops.repositories.create"
+            | "devops.repositories.list"
+            | "devops.repositories.get"
+            | "devops.refs.list"
+            | "devops.refs.update"
+            | "devops.pushes.create"
+            | "devops.pushes.get"
+            | "devops.commits.get"
+            | "devops.items.get" => self.git.handle(&self.projects, call),
+            "devops.pullRequests.create" => match self.git.repository(call) {
+                Ok(repository) => self.scenarios.create(&repository, call),
+                Err(response) => response,
+            },
+            "devops.pullRequests.list" => match self.git.repository(call) {
+                Ok(_repository) => self.scenarios.list(call),
+                Err(response) => response,
+            },
             "devops.pullRequest.get"
             | "devops.threads.get"
             | "devops.threads.create"
             | "devops.reviewers.reset"
-            | "devops.reviewer.flag" => self.scenarios.handle(call),
+            | "devops.reviewer.flag"
+            | "devops.reviewers.list"
+            | "devops.reviewers.create"
+            | "devops.reviewer.get"
+            | "devops.reviewer.put"
+            | "devops.reviewer.delete" => self.scenarios.handle(call),
             _ => error(
                 StatusCode::NOT_IMPLEMENTED,
                 "UnsupportedOperation",

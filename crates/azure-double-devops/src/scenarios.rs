@@ -1,17 +1,20 @@
-//! Explicitly imported local PR fixtures and the reviewer's five REST operations.
+//! Local PR state, explicit fixture imports and reviewer/thread operations.
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
 };
-use azure_double_state::{Precondition, Store};
+use azure_double_state::{Precondition, PutRefused, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+use crate::git::Repository as GitRepository;
 use crate::projects::Projects;
-use crate::protocol::{error, json_response, organization_url, unsupported};
+use crate::protocol::{
+    error, identifier, json_response, organization_url, service_time, unsupported,
+};
+use crate::pull_requests::{self, reviewer_index};
 
 const ORGANIZATION: Field = Field {
     name: "organization",
@@ -94,6 +97,7 @@ pub(crate) struct Scenarios {
 
 #[derive(Clone, Debug)]
 struct Scenario {
+    organization: String,
     project: Value,
     actor: Value,
     pull_request: Value,
@@ -206,6 +210,7 @@ impl Scenarios {
             })
             .collect();
         let scenario = Scenario {
+            organization: organization.to_owned(),
             project: project.clone(),
             actor: actor.clone(),
             pull_request: json!({
@@ -274,6 +279,98 @@ impl Scenarios {
         }))
     }
 
+    pub(crate) fn create(&self, repository: &GitRepository, call: &Call<'_>) -> Response {
+        let value = match pull_requests::create(repository, &self.clock, call) {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+        loop {
+            let snapshot = self.store.snapshot();
+            let maximum = snapshot
+                .iter()
+                .filter(|(_key, item)| in_scope(&item.value, call))
+                .filter_map(|(_key, item)| item.value.pull_request["pullRequestId"].as_u64())
+                .max()
+                .unwrap_or(0);
+            let Some(number) = maximum
+                .checked_add(1)
+                .filter(|number| u32::try_from(*number).is_ok())
+            else {
+                return unsupported("The local PR number range is exhausted.");
+            };
+            let mut pull_request = value.clone();
+            pull_request["pullRequestId"] = json!(number);
+            pull_request["url"] = json!(format!(
+                "{}/pullRequests/{number}",
+                repository.metadata["url"].as_str().expect("repository URL")
+            ));
+            let scenario = Scenario {
+                organization: call.param("organization").expect("organization").to_owned(),
+                project: repository.metadata["project"].clone(),
+                actor: pull_request["createdBy"].clone(),
+                pull_request: pull_request.clone(),
+                threads: Vec::new(),
+                notifications: Vec::new(),
+            };
+            let key = key(
+                &scenario.organization,
+                call.param("projectId").expect("project"),
+                call.param("repositoryId").expect("repository"),
+                &number.to_string(),
+            );
+            let result = self
+                .store
+                .put_checked(&key, scenario, Precondition::Absent, |current| {
+                    if current.iter().any(|(_key, item)| {
+                        in_scope(&item.value, call)
+                            && item.value.pull_request["status"] == "active"
+                            && item.value.pull_request["sourceRefName"] == value["sourceRefName"]
+                            && item.value.pull_request["targetRefName"] == value["targetRefName"]
+                    }) {
+                        Err(())
+                    } else {
+                        Ok(())
+                    }
+                });
+            match result {
+                Ok(_version) => return json_response(StatusCode::CREATED, &pull_request),
+                Err(PutRefused::Check(())) => {
+                    return error(
+                        StatusCode::CONFLICT,
+                        "PullRequestAlreadyExists",
+                        "An active PR already exists for this source and target branch.",
+                    );
+                }
+                Err(PutRefused::Precondition(_failed)) => {}
+            }
+        }
+    }
+
+    pub(crate) fn list(&self, call: &Call<'_>) -> Response {
+        match crate::protocol::decoded_query(call, "searchCriteria") {
+            Ok(None) => {}
+            Ok(Some(criteria)) if criteria == "[object Object]" => {}
+            Ok(Some(_criteria)) => {
+                return unsupported(
+                    "Only the released client's empty PR search criteria are supported.",
+                );
+            }
+            Err(response) => return response,
+        }
+        let snapshot = self.store.snapshot();
+        let values: Vec<_> = snapshot
+            .iter()
+            .filter(|(_key, item)| {
+                in_scope(&item.value, call) && item.value.pull_request["status"] == "active"
+            })
+            .map(|(_key, item)| item.value.pull_request.clone())
+            .collect();
+        json_response(
+            StatusCode::OK,
+            &json!({ "count": values.len(), "value": values }),
+        )
+    }
+
     pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
@@ -293,6 +390,22 @@ impl Scenarios {
                     &json!({ "count": current.value.threads.len(), "value": current.value.threads }),
                 );
             }
+            let reviewers = current.value.pull_request["reviewers"]
+                .as_array()
+                .expect("stored reviewers");
+            if call.route == "devops.reviewers.list" {
+                return json_response(
+                    StatusCode::OK,
+                    &json!({ "count": reviewers.len(), "value": reviewers }),
+                );
+            }
+            if call.route == "devops.reviewer.get" {
+                return match reviewer_index(reviewers, call.param("reviewerId").expect("reviewer"))
+                {
+                    Ok(index) => json_response(StatusCode::OK, &reviewers[index]),
+                    Err(response) => response,
+                };
+            }
             if current.value.pull_request["status"] != "active" {
                 return error(
                     StatusCode::CONFLICT,
@@ -310,7 +423,10 @@ impl Scenarios {
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                if call.route == "devops.reviewers.reset" {
+                if matches!(
+                    call.route,
+                    "devops.reviewers.reset" | "devops.reviewer.delete"
+                ) {
                     return Response::new(azure_double_provider::Bytes::new());
                 }
                 return json_response(StatusCode::OK, &result);
@@ -319,6 +435,14 @@ impl Scenarios {
     }
 
     fn change(&self, scenario: &mut Scenario, call: &Call<'_>) -> Result<Value, Response> {
+        if call.route == "devops.reviewer.delete" {
+            let reviewers = scenario.pull_request["reviewers"]
+                .as_array_mut()
+                .expect("stored reviewers");
+            let index = reviewer_index(reviewers, call.param("reviewerId").expect("reviewer"))?;
+            reviewers.remove(index);
+            return Ok(Value::Null);
+        }
         let input: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
             error(
                 StatusCode::BAD_REQUEST,
@@ -332,6 +456,12 @@ impl Scenarios {
         let reviewers = scenario.pull_request["reviewers"]
             .as_array_mut()
             .expect("reviewers are imported as an array");
+        if matches!(
+            call.route,
+            "devops.reviewers.create" | "devops.reviewer.put"
+        ) {
+            return pull_requests::assign(reviewers, call, &input);
+        }
         if call.route == "devops.reviewers.reset" {
             let Some(ids) = input.as_array().filter(|items| {
                 !items.is_empty()
@@ -390,15 +520,7 @@ impl Scenarios {
                 "Thread creation supports one text comment with parentCommentId 0 in a closed thread.",
             ));
         }
-        let now = OffsetDateTime::from(self.clock.now())
-            .format(&Rfc3339)
-            .map_err(|_invalid| {
-                error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "InvalidServiceTime",
-                    "The configured service clock cannot be formatted as RFC3339.",
-                )
-            })?;
+        let (now, _seconds) = service_time(&self.clock)?;
         let thread = json!({
             "id": scenario.threads.len() + 1, "status": "closed", "isDeleted": false,
             "publishedDate": now, "lastUpdatedDate": now,
@@ -436,17 +558,10 @@ impl Scenarios {
     }
 }
 
-fn reviewer_index(reviewers: &[Value], id: &str) -> Result<usize, Response> {
-    reviewers
-        .iter()
-        .position(|reviewer| reviewer["id"] == id)
-        .ok_or_else(|| {
-            error(
-                StatusCode::NOT_FOUND,
-                "ReviewerNotFound",
-                "This identity is not a reviewer of this pull request.",
-            )
-        })
+fn in_scope(scenario: &Scenario, call: &Call<'_>) -> bool {
+    Some(scenario.organization.as_str()) == call.param("organization")
+        && scenario.project["id"].as_str() == call.param("projectId")
+        && scenario.pull_request["repository"]["id"].as_str() == call.param("repositoryId")
 }
 
 fn key(organization: &str, project: &str, repository: &str, pull_request: &str) -> String {
@@ -492,11 +607,4 @@ fn check_input(input: &Input) -> Result<(), ManagementError> {
     }
 
     Ok(())
-}
-
-fn identifier(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
