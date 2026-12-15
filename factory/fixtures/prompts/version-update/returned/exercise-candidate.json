@@ -12,31 +12,36 @@
       "source": { "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L578", "license": "MIT", "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd" },
       "api_version": "2024-11-01",
       "client": { "name": "azure-mgmt-resource", "version": "23.3.0" },
-      "level": "inventoried"
+      "level": "inventoried",
+      "expected_result": "Status 200 or 201 with a ResourceGroup body, and the client returns the resource group."
     },
     "rg-check-existence-absent": {
       "source": { "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L534", "license": "MIT", "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd" },
       "api_version": "2024-11-01",
       "client": { "name": "azure-mgmt-resource", "version": "23.3.0" },
-      "level": "inventoried"
+      "level": "inventoried",
+      "expected_result": "Status 404, and check_existence returns False."
     },
     "rg-check-existence-present": {
       "source": { "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L534", "license": "MIT", "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd" },
       "api_version": "2024-11-01",
       "client": { "name": "azure-mgmt-resource", "version": "23.3.0" },
-      "level": "inventoried"
+      "level": "inventoried",
+      "expected_result": "Status 204, and check_existence returns True."
     },
     "rg-list-follows-next-link": {
       "source": { "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L845", "license": "MIT", "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd" },
       "api_version": "2024-11-01",
       "client": { "name": "azure-mgmt-resource", "version": "23.3.0" },
-      "level": "inventoried"
+      "level": "inventoried",
+      "expected_result": "The client follows nextLink and returns every resource group from both pages."
     },
     "rg-delete": {
       "source": { "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2024-11-01/resources.json#L632", "license": "MIT", "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd" },
       "api_version": "2024-11-01",
       "client": { "name": "azure-mgmt-resource", "version": "23.3.0" },
-      "level": "inventoried"
+      "level": "inventoried",
+      "expected_result": "Status 200 or 202, and the client's delete poller completes."
     }
   },
   "required": 5,

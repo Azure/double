@@ -199,6 +199,27 @@ pub(crate) fn read_json(path: &Path) -> Result<Result<Value, String>, String> {
     Ok(serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
 }
 
+/// Reads each named input; an input that isn't JSON becomes a defect. The use case is text.
+fn read_inputs(
+    inputs: &[(String, PathBuf)],
+    defects: &mut Vec<Defect>,
+) -> Result<Vec<(String, Value)>, String> {
+    let mut read = Vec::new();
+    for (name, path) in inputs {
+        if name == "use-case" {
+            let text = fs::read_to_string(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            read.push((name.clone(), Value::String(text)));
+            continue;
+        }
+        match read_json(path)? {
+            Ok(value) => read.push((name.clone(), value)),
+            Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
+        }
+    }
+    Ok(read)
+}
+
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
 fn check_step(
     workflow: &Path,
@@ -215,19 +236,7 @@ fn check_step(
         Ok(value) => value,
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
     };
-    let mut read = Vec::new();
-    for (name, path) in inputs {
-        if name == "use-case" {
-            let text = fs::read_to_string(path)
-                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-            read.push((name.clone(), Value::String(text)));
-            continue;
-        }
-        match read_json(path)? {
-            Ok(value) => read.push((name.clone(), value)),
-            Err(error) => defects.push(defect("input-not-json", format!("{name}: {error}"))),
-        }
-    }
+    let read = read_inputs(inputs, &mut defects)?;
     defects.extend(schema::validate(&schema, &output, contract)?);
     let current = contract >= 2;
     let input = |name: &str| {
