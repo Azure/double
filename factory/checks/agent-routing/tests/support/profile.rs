@@ -184,6 +184,32 @@ pub fn session_args(prompt: &str, tools: &[&str]) -> Vec<String> {
     args
 }
 
+/// The text of the `LAUNCH:` line in `reply`, or an empty string when it has none.
+pub fn launch_answer(reply: &str) -> &str {
+    reply
+        .lines()
+        .find(|line| line.trim_start().starts_with("LAUNCH:"))
+        .unwrap_or_default()
+}
+
+/// The agents in `agents` that `reply` does not name as `azure-double:<agent>`.
+pub fn unlisted_agents<'a>(reply: &str, agents: &[&'a str]) -> Vec<&'a str> {
+    agents
+        .iter()
+        .copied()
+        .filter(|agent| !reply.contains(&format!("azure-double:{agent}")))
+        .collect()
+}
+
+/// The events that contain `canary`.
+pub fn leaked(events: &[Value], canary: &str) -> Vec<String> {
+    events
+        .iter()
+        .map(Value::to_string)
+        .filter(|event| event.contains(canary))
+        .collect()
+}
+
 /// Joins the text of every assistant message in a session.
 pub fn replies(events: &[Value]) -> String {
     events
