@@ -12,6 +12,8 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 Run `cargo xtask ci` from the repository root using the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
 
+The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `PATH` and the portal's locked packages installed: run `npm ci --prefix portal` first, as the [portal README](portal/README.md#build-and-open-the-portal) describes. Without them, `cargo xtask ci` and `cargo test -p xtask` fail naming the missing prerequisite instead of skipping the check.
+
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
 The `deny` task runs `cargo deny check licenses bans sources advisories` against the [dependency policy](docs/dependency-policy.md) in [deny.toml](deny.toml) and prints the commit of the advisory database the check read. If a fetch changes the database during the check, the task runs the check again. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git.

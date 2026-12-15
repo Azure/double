@@ -20,7 +20,9 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
-  portal-assets  Build the static portal in portal/dist
+  portal-assets  Build the static portal in portal/dist. --check builds it
+                 and fails naming any file it adds, removes, or changes,
+                 leaving portal/dist as it found it either way
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
 $ echo "exit $?"
 exit 1
@@ -30,9 +32,11 @@ exit 1
 
 This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run.
 
+The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `npm ci --prefix portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
+
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-When every step passes, the last line is `all 7 steps passed` and the task exits with status 0. This run is shortened after the first step:
+When every step passes, the last line is `all 8 steps passed` and the task exits with status 0. This run is shortened after the first step:
 
 ```console
 $ cargo xtask ci
@@ -47,7 +51,9 @@ ok fmt
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-all 7 steps passed
+==> portal-assets: cargo xtask portal-assets --check
+ok portal-assets
+all 8 steps passed
 $ echo "exit $?"
 exit 0
 ```
@@ -75,7 +81,7 @@ FAILED fmt: exit status: 1
 Advisory database commit: 9af89d8dc6de67777f9d58b78106c8add835ea2b
 advisories ok, bans ok, licenses ok, sources ok
 ok deny
-1 of 7 steps failed: fmt
+1 of 8 steps failed: fmt
 $ echo "exit $?"
 exit 1
 ```
@@ -133,9 +139,9 @@ To add a lint to the policy:
 
 ## cargo xtask portal-assets
 
-This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. When the build fails, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
+This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. [`cargo xtask ci`](#cargo-xtask-ci) and `cargo test -p xtask` both need Node.js on `PATH` and `portal/node_modules` installed (run `npm ci --prefix portal` first); when either is missing, the task and its tests fail with a message naming the missing prerequisite instead of skipping. When the build fails for another reason, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
 
-The [portal asset tests](../xtask/tests/portal_assets.rs) check both failure paths without installing Node.js. The failed-build test hard-links the built task runner as `node`, which rejects `build.mjs`. No test opens that executable for writing while tests launch commands in parallel.
+Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed, and check `--check` against the real build: it passes on the committed `portal/dist`, fails and leaves a CRLF-converted or corrupted file untouched when one is stale, then passes again once the original content is restored. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout: one stand-in has an empty `node_modules`, proving the missing-Node.js message without Node.js installed; the other has no `node_modules` at all, proving the missing-`node_modules` message. The failed-build test hard-links the built task runner as `node`, which rejects `build.mjs`. No test opens that executable for writing while tests launch commands in parallel.
 
 When `node` isn't on the `PATH`, the task can't start the build:
 
@@ -147,6 +153,17 @@ $ cargo xtask portal-assets
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
      Running `target/debug/xtask portal-assets`
 could not start node; check that Node.js is on PATH: No such file or directory (os error 2)
+$ echo "exit $?"
+exit 1
+```
+
+`--check` rebuilds `portal/dist` the same way, then compares the result byte-for-byte with what was there before the build. `portal/dist` is marked `-text` in [.gitattributes](../.gitattributes) and embedded verbatim at compile time, so even a line-ending-only difference (such as one a tool reintroduces on a Windows checkout) counts as stale. It restores what was there before the build either way, writing back only the files that actually changed so an unchanged file keeps its original mtime, and it never leaves `portal/dist` changed. It fails and names every file the build adds, removes, or writes differently, telling you to run `cargo xtask portal-assets` and commit the result. [`cargo xtask ci`](#cargo-xtask-ci) runs `cargo xtask portal-assets --check` as its `portal-assets` step, so a stale `portal/dist` fails continuous integration.
+
+```console
+$ cargo xtask portal-assets --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/xtask portal-assets --check`
+portal/dist is stale; building the portal sources now produces different output for: shell.css (the build writes different content). Run `cargo xtask portal-assets` and commit portal/dist.
 $ echo "exit $?"
 exit 1
 ```

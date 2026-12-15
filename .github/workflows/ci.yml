@@ -33,7 +33,7 @@ jobs:
         run: |
           podman run --detach --name prepare "$IMAGE" sleep infinity
           podman exec prepare bash -euo pipefail -c '
-            tdnf install -y ca-certificates curl gcc git glibc-devel shadow-utils util-linux-script
+            tdnf install -y ca-certificates curl gcc git glibc-devel nodejs24 nodejs24-npm shadow-utils util-linux-script
             tdnf clean all
             useradd --create-home --uid 1000 --shell /bin/bash dev
             install -d -o dev -g dev /home/dev/double'
@@ -55,7 +55,8 @@ jobs:
             cargo fmt --version
             cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
             cargo deny fetch db
-            cargo fetch --locked'
+            cargo fetch --locked
+            npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier'
           podman commit prepare double-ci
           podman rm --force prepare
 

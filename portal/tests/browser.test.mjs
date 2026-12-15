@@ -11,6 +11,15 @@ const types = { html: "text/html", css: "text/css", js: "text/javascript" };
 // Opens the built portal behind a forwarded prefix. A file named by `slowAsset` arrives 300 ms late.
 async function openPortal(t, slowAsset) {
   const server = createServer(async (req, res) => {
+    if (req.url === `${prefix}api/status`) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({
+        status: "ready",
+        version: "0.1.0",
+        portal: { status: "running", address: `http://127.0.0.1:${server.address().port}/` },
+        capabilities: ["directory check"],
+      }));
+    }
     const name = req.url.slice(prefix.length) || "index.html";
     if (req.url.startsWith(prefix) && /^[\w.-]+$/.test(name)) {
       try {
@@ -39,20 +48,28 @@ async function openPortal(t, slowAsset) {
   });
   const page = await context.newPage();
   page.on("pageerror", (e) => failures.push(e.message));
-  page.on("requestfailed", (req) => failures.push(req.url()));
-  page.on("response", (res) => { if (!res.ok()) failures.push(res.url()); });
+  page.on("requestfailed", (req) => {
+    if (req.failure()?.errorText !== "net::ERR_ABORTED") failures.push(req.url());
+  });
+  page.on("response", (res) => { if (!res.ok()) failures.push(`${res.status()} ${res.url()}`); });
   page.setDefaultTimeout(5000);
+  const waitForStatus = async () => {
+    await page.waitForFunction(() =>
+      document.querySelector("#runtime-summary")?.textContent.startsWith("Ready"));
+    await page.waitForLoadState("networkidle");
+  };
   const pages = (await readdir(dist)).filter((file) => file.endsWith(".html")).sort();
   assert.ok(pages.includes("index.html"));
   t.after(() => assert.deepEqual(failures, []));
-  return { page, base, pages };
+  return { page, base, pages, waitForStatus };
 }
 
 test("notice_visible_on_every_page", async (t) => {
-  const { page, base, pages } = await openPortal(t);
+  const { page, base, pages, waitForStatus } = await openPortal(t);
   const accessibility = await page.context().newCDPSession(page);
   for (const file of pages) {
     await page.goto(base + file);
+    await waitForStatus();
     const notice = page.getByRole("note", { name: "Test double" });
     assert.equal(await notice.count(), 1, file);
     assert.ok(await notice.isVisible(), file);
@@ -63,10 +80,20 @@ test("notice_visible_on_every_page", async (t) => {
   }
 });
 
+test("live_runtime_status_is_visible", async (t) => {
+  const { page, base, waitForStatus } = await openPortal(t);
+  await page.goto(base + "index.html");
+  await waitForStatus();
+  assert.match(await page.locator("#runtime-summary").innerText(), /^Ready · Azure Double \d/);
+  assert.match(await page.locator("#runtime-address").innerText(), /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.equal(await page.locator("#runtime-capabilities").innerText(), "directory check");
+});
+
 test("keyboard_reaches_every_control", async (t) => {
-  const { page, base, pages } = await openPortal(t);
+  const { page, base, pages, waitForStatus } = await openPortal(t);
   for (const file of pages) {
     await page.goto(base + file);
+    await waitForStatus();
     const name = await page.getByRole("heading", { level: 1 }).innerText();
     const current = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name, exact: true });
     assert.equal(await current.getAttribute("aria-current"), "page");
@@ -93,15 +120,17 @@ test("keyboard_reaches_every_control", async (t) => {
   assert.equal(page.url(), base + "index.html");
   await Promise.all([page.waitForEvent("load"), page.getByRole("link", { name: "About", exact: true }).click()]);
   assert.equal(page.url(), base + "about.html");
+  await waitForStatus();
 });
 
 test("workspace_link_works_as_soon_as_it_appears", async (t) => {
-  const { page, base } = await openPortal(t, "navigation.js");
+  const { page, base, waitForStatus } = await openPortal(t, "navigation.js");
   await page.goto(base + "index.html", { waitUntil: "commit" });
   await Promise.all([
     page.waitForURL(base + "about.html"),
     page.getByRole("link", { name: "About", exact: true }).click(),
   ]);
+  await waitForStatus();
   assert.ok(await page.getByRole("heading", { name: "About", level: 1 }).isVisible());
 });
 
@@ -141,9 +170,10 @@ function readRing() {
 }
 
 test("focus_ring_contrasts_with_its_background", async (t) => {
-  const { page, base, pages } = await openPortal(t);
+  const { page, base, pages, waitForStatus } = await openPortal(t);
   for (const file of pages) {
     await page.goto(base + file);
+    await waitForStatus();
     const reached = [];
     const check = (ring) => {
       assert.notEqual(ring.outline, "none", `${file} ${ring.label}`);

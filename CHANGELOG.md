@@ -29,6 +29,8 @@ These changes are waiting for the next release.
 - Dependabot checks weekly for new versions of the CI workflow's actions and of the crates the workspace depends on, and proposes a version update only after that version has been public for 7 days. ([#28](https://github.com/Azure/double/pull/28) by [@nihaue](https://github.com/nihaue))
 - The `azure-double-ambient` crate supplies test-controlled sources for an environment's time, location, Azure region, and caller network address, and identifiers that a recorded seed reproduces. ([#27](https://github.com/Azure/double/pull/27) by [@nihaue](https://github.com/nihaue))
 - `azure-double directory check <file>` checks tenant configurations using the published Microsoft Graph v1.0 organization, user, group, and application resource field names and shapes. It reports counts or field errors as JSON without echoing file values. ([#30](https://github.com/Azure/double/pull/30) by [@nihaue](https://github.com/nihaue))
+- `azure-double portal start` serves the portal from the executable on `127.0.0.1` and reports live status at `/api/status`; Ctrl+C stops it on Windows and Unix. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask portal-assets --check` fails naming any file that building the portal sources now produces differently from the committed `portal/dist`, byte-for-byte, and runs as the `portal-assets` step of `cargo xtask ci`. It needs Node.js and `portal/node_modules` (`npm ci --prefix portal`), and fails naming whichever is missing instead of skipping. ([#35](https://github.com/Azure/double/pull/35) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 

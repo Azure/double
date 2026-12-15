@@ -25,7 +25,9 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
-  portal-assets  Build the static portal in portal/dist
+  portal-assets  Build the static portal in portal/dist. --check builds it
+                 and fails naming any file it adds, removes, or changes,
+                 leaving portal/dist as it found it either way
   run            Manage one worktree's hermetic run (cargo xtask run for usage)";
 
 fn main() -> ExitCode {
@@ -35,7 +37,11 @@ fn main() -> ExitCode {
         Some("ci") => ci::run(),
         Some("deny") => deny::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
-        Some("portal-assets") => portal_assets::run(),
+        Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
+            None => portal_assets::run(),
+            Some("--check") => portal_assets::check(),
+            Some(other) => Err(format!("unknown portal-assets option: {other}").into()),
+        },
         Some("run") => args
             .map(OsString::into_string)
             .collect::<Result<Vec<_>, _>>()

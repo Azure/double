@@ -6,6 +6,7 @@
   <title>{{title}} · Azure Double</title>
   <link rel="stylesheet" href="./shell.css">
   <script src="./navigation.js"></script>
+  <script src="./portal.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -24,6 +25,16 @@
       </aside>
       <h1>{{title}}</h1>
       <p>{{description}}</p>
+      <section aria-labelledby="runtime-heading">
+        <h2 id="runtime-heading">Local runtime</h2>
+        <p id="runtime-summary" role="status" aria-live="polite">Checking the local runtime…</p>
+        <dl>
+          <dt>Portal</dt>
+          <dd id="runtime-address">Waiting for the local server</dd>
+          <dt>Capabilities</dt>
+          <dd id="runtime-capabilities">Loading</dd>
+        </dl>
+      </section>
     </main>
   </div>
 </body>
