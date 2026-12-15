@@ -1,4 +1,4 @@
-use factory_schemas::{Date, Source, Text};
+use crate::{Date, Source, Text};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
