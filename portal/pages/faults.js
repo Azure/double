@@ -12,19 +12,12 @@ const SHOW = "azure-double fault show";
 const DELETE = "azure-double fault delete";
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-// The listeners a rule can answer, by the names azure-double start gives their endpoints. The server
-// lists them nowhere a page can read, so a listener added to Host::ALL in
-// crates/azure-double-provider/src/lib.rs is added here too. The test service_offers_every_listener
-// fails until it is.
-const HOSTS = [
-  ["graph", "Microsoft Graph"], ["resourceManager", "Azure Resource Manager"], ["authority", "Microsoft Entra sign-in"],
-  ["keyVault", "Azure Key Vault"], ["managedIdentity", "Managed identity"], ["devOps", "Azure DevOps"], ["portal", "Azure Double portal"],
-];
 // How the form shows each input the set operation declares. An input not named here gets a text
 // box, or a JSON box for an object, labelled with its name, so a new input still appears.
 const FIELDS = {
   name: ["Name", () => text(), "Letters, digits, and hyphens, such as graph-users."],
-  host: ["Service", () => h("select", {}, HOSTS.map(([value, label]) => h("option", { value }, label))),
+  host: ["Service", ({ choices }) => h("select", {},
+    choices.map(({ value, label }) => h("option", { value, selected: value === "graph" ? true : undefined }, label))),
     "The service whose requests the rule answers."],
   method: ["Method", () => h("select", {}, h("option", { value: "" }, "Any"), METHODS.map((method) => h("option", {}, method))),
     "Answer only requests with this method."],
@@ -57,7 +50,7 @@ function ruleForm(operation, reload) {
     h("h2", { id: "rule-heading" }, "Set a rule"));
   for (const input of operation.input) {
     const [label, make, hint] = FIELDS[input.name] ?? [input.name, () => (input.kind === "object" ? json() : text()), input.summary];
-    const control = make();
+    const control = make(input);
     control.name = input.name;
     if (input.required) control.setAttribute("aria-required", "true");
     form.append(field(label, control, hint));

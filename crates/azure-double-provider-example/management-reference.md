@@ -194,7 +194,7 @@ List the requests the listeners answered, oldest first, with what answered each.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or devOps. |
+| `--host <text>` | `host` | query | string | no | Only requests to this listener, using its endpoint name from azure-double start. |
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
 | `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |

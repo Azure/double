@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use azure_double_provider::{Host, Provider, usage_error};
 use azure_double_tls::{
-    HostCertificate, HostResolver, InstallationRoot, load_trust_roots, server_config,
+    HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, load_trust_roots,
+    server_config,
 };
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
@@ -574,7 +575,7 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
             let (addresses, ipv6_loopback) = if plan.binds.is_empty() || portal {
                 let local = match &transport {
                     Transport::Https { hosts, .. } => {
-                        hosts.iter().any(|(_, name)| is_local_name(name))
+                        hosts.iter().any(|(_, name)| is_local_dns_name(name))
                     }
                     Transport::Http(_) => false,
                 };
@@ -609,12 +610,6 @@ fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
         hosts.push((host, origin.host.clone()));
     }
     hosts
-}
-
-/// Whether `name` is `localhost` or a name under it, which clients resolve to a loopback address
-/// (RFC 6761, section 6.3). `name` can be a wildcard, such as `*.vault.localhost`.
-fn is_local_name(name: &str) -> bool {
-    name == "localhost" || name.ends_with(".localhost")
 }
 
 /// A resolver, the DER of each root to trust, and each operator's name and certificate DER.
@@ -669,21 +664,4 @@ fn load_resolver(
 /// The message that explains why HTTPS can't start.
 fn https_problem(error: impl Display) -> String {
     format!("Azure Double can't serve HTTPS: {error}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_local_name;
-
-    #[test]
-    fn localhost_and_the_names_under_it_are_local() {
-        assert!(is_local_name("localhost"));
-        assert!(is_local_name("contoso.vault.localhost"));
-        assert!(is_local_name("*.vault.localhost"));
-
-        assert!(!is_local_name("127.0.0.1"));
-        assert!(!is_local_name("graph.microsoft.com"));
-        assert!(!is_local_name("notlocalhost"));
-        assert!(!is_local_name("localhost.example"));
-    }
 }

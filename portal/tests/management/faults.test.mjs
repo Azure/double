@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PREFIX, cli, documentFiles, getJson, recordingProxy, requestShape, runShown, startInstance } from "./harness.mjs";
-import { openPage, press, readTable } from "./pages.mjs";
+import { browserIn, openPage, press, readTable } from "./pages.mjs";
 
 const RULE = "graph-users";
 const CALLER = "95e7707b-531a-48ac-a141-60a70f92a794";
@@ -124,6 +124,32 @@ test("service_offers_every_listener", async (t) => {
   const service = page.locator('form[data-command="azure-double fault set"]').getByLabel("Service", { exact: true });
   const offered = await service.locator("option").evaluateAll((options) => options.map((option) => option.value));
   assert.deepEqual(offered.toSorted(), Object.keys(instance.endpoints).toSorted());
+});
+
+test("service_labels_come_from_discovery_and_optional_listeners_can_be_saved", async (t) => {
+  const instance = await startInstance(t);
+  const context = await browserIn(t);
+  await context.route(`**${PREFIX}`, async (route) => {
+    const response = await route.fetch();
+    const listing = await response.json();
+    const operation = listing.operations.find(({ command }) => command === "azure-double fault set");
+    const host = operation.input.find(({ name }) => name === "host");
+    const devOps = host.choices?.find(({ value }) => value === "devOps");
+    if (devOps) devOps.label = "DevOps from discovery";
+    await route.fulfill({ response, json: listing });
+  });
+  const { page } = await openPage(t, instance.portal, "faults.html", context);
+  const form = page.locator('form[data-command="azure-double fault set"]');
+  for (const [host, label] of [["devOps", "DevOps from discovery"], ["managedIdentity", "Managed identity"]]) {
+    await form.getByLabel("Service", { exact: true }).selectOption({ label }, { timeout: 3000 });
+    await form.getByLabel("Name", { exact: true }).fill(`busy-${host.toLowerCase()}`);
+    await form.getByLabel("Path", { exact: true }).fill("/busy");
+    await form.getByLabel("Answer body (JSON)", { exact: true }).fill('{"error":"busy"}');
+    await form.getByLabel("Requests to refuse", { exact: true }).fill("1");
+    await press(page, form.getByRole("button", { name: "Save rule" }));
+    const { body } = await getJson(instance.portal, `${PREFIX}/faults/busy-${host.toLowerCase()}`);
+    assert.equal(body.host, host);
+  }
 });
 
 test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {

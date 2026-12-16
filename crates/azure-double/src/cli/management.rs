@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use azure_double_provider::{CommandGroup, Field, Kind, MANAGEMENT_PREFIX, Operation, usage_error};
 use serde_json::{Map, Value, json};
 
-use crate::management::{Catalog, usage};
+use crate::management::{Catalog, host_names, is_listener_input, usage};
 
 mod client;
 mod show;
@@ -435,7 +435,13 @@ fn command_help(operation: &Operation) -> String {
             Kind::Text | Kind::Integer | Kind::Boolean => "",
         };
         usage_line.push(shown);
-        options.push((option, format!("{prefix}{}{suffix}", field.summary)));
+        let mut description = format!("{prefix}{}{suffix}", field.summary);
+        if is_listener_input(operation, field) {
+            description.push_str(" Choose ");
+            description.push_str(&host_names());
+            description.push('.');
+        }
+        options.push((option, description));
     }
     if operation.changes_state() {
         usage_line.push("[--if-match <etag>]".to_owned());

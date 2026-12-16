@@ -42,7 +42,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_PAD_INDIFFERENT;
 use serde_json::{Map, Value, json};
 
-use crate::utc;
+use crate::{management::host_names, utc};
 
 const LIST: &str = "fault-list";
 const SHOW: &str = "fault-show";
@@ -82,7 +82,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph.",
+    summary: "The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph.",
 };
 
 const METHOD: Field = Field {
@@ -554,17 +554,6 @@ fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
     })
 }
 
-/// The hosts' names, as the error for an unknown host lists them: `portal, resourceManager,
-/// authority, graph, keyVault, devOps, or managedIdentity`.
-pub(crate) fn host_names() -> String {
-    let names: Vec<&str> = Host::ALL.iter().map(|host| host.name()).collect();
-    match names.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
-        None => String::new(),
-    }
-}
-
 /// The status for `code` when it's an error status, from 400 to 599.
 fn error_status(code: i64) -> Option<StatusCode> {
     u16::try_from(code)
@@ -934,19 +923,6 @@ mod tests {
             answered,
             ["one"],
             "one request gets the answer, with the rule's name"
-        );
-    }
-
-    #[test]
-    fn the_host_help_and_errors_name_every_host() {
-        let names = host_names();
-        for host in Host::ALL {
-            assert!(HOST.summary.contains(host.name()), "{}", host.name());
-            assert!(names.contains(host.name()), "{}", host.name());
-        }
-        assert_eq!(
-            names,
-            "portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity"
         );
     }
 

@@ -242,7 +242,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
+| `host` | string | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
 | `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -269,7 +269,7 @@ Returns one JSON object with these fields, and its `etag`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
+| `host` | string | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
 | `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -290,7 +290,7 @@ Answer the next requests on a path with an error, or change such a rule at the v
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `--host <text>` | `host` | body | string | no | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
+| `--host <text>` | `host` | body | string | no | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
 | `--method <text>` | `method` | body | string | no | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `--path <text>` | `path` | body | string | yes | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `--principal <text>` | `principal` | body | string | no | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -305,7 +305,7 @@ Returns one JSON object with these fields, and its `etag`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity. Without it, graph. |
+| `host` | string | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
 | `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
 | `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
 | `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
@@ -506,7 +506,7 @@ List the requests the listeners answered, oldest first, with what answered each.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or devOps. |
+| `--host <text>` | `host` | query | string | no | Only requests to this listener, using its endpoint name from azure-double start. |
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
 | `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |

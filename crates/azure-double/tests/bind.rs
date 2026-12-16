@@ -9,9 +9,7 @@
 //! can check the other outcome when it doesn't, so a run in a container without IPv6 covers it.
 
 use std::io::{BufRead, BufReader, Read};
-#[cfg(target_os = "linux")]
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
-#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -54,7 +52,6 @@ impl Server {
 
     /// [`Server::start`], with an empty state directory named for `test`, for HTTPS listeners
     /// whose certificate comes from the installation root.
-    #[cfg(target_os = "linux")]
     fn start_https(test: &str, args: &[&str]) -> Self {
         let mut command = start_command(args);
         command.env("XDG_STATE_HOME", state_home(test));
@@ -166,17 +163,19 @@ fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
 }
 
 /// An empty state home for one test, openable only by its owner.
-#[cfg(target_os = "linux")]
 fn state_home(test: &str) -> PathBuf {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     let state_home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bind-{test}"));
     if state_home.exists() {
         fs::remove_dir_all(&state_home).expect("the old state is removable");
     }
     fs::create_dir_all(&state_home).expect("the state home is created");
-    fs::set_permissions(&state_home, fs::Permissions::from_mode(0o700)).expect("mode 0700");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&state_home, fs::Permissions::from_mode(0o700)).expect("mode 0700");
+    }
     state_home
 }
 
@@ -188,13 +187,11 @@ fn port(entry: &Value) -> u16 {
 }
 
 /// Whether a connection to `address` on the entry's port succeeds.
-#[cfg(target_os = "linux")]
 fn accepts(address: &str, entry: &Value) -> bool {
     TcpStream::connect((address, port(entry))).is_ok()
 }
 
 /// Whether this machine has the IPv6 loopback address `::1`.
-#[cfg(target_os = "linux")]
 fn has_ipv6_loopback() -> bool {
     TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
 }
@@ -336,7 +333,6 @@ fn every_ipv4_and_every_ipv6_address_share_a_port() {
 
 /// A client can resolve `localhost` to `::1` before `127.0.0.1`, as Debian's `/etc/hosts` does,
 /// so a listener whose origin names `localhost` listens on both when this machine has `::1`.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_localhost_origin_also_listens_on_ipv6_loopback() {
     let ipv6 = has_ipv6_loopback();
@@ -357,21 +353,46 @@ fn a_localhost_origin_also_listens_on_ipv6_loopback() {
 }
 
 /// `--bind` names every address a listener it moves listens on, so `::1` isn't added.
-#[cfg(target_os = "linux")]
 #[test]
 fn bind_replaces_the_ipv6_loopback_of_a_localhost_origin() {
+    let address = if cfg!(target_os = "linux") {
+        "127.0.0.2"
+    } else {
+        "127.0.0.1"
+    };
     let server = Server::start_https(
         "localhost-bind",
-        &[
-            "--graph-origin",
-            "https://localhost:0",
-            "--bind",
-            "127.0.0.2",
-        ],
+        &["--graph-origin", "https://localhost:0", "--bind", address],
     );
     let graph = server.hosts()[3];
-    assert_eq!(graph["bind"], json!(["127.0.0.2"]), "{graph}");
-    assert!(accepts("127.0.0.2", graph), "{graph}");
+    assert_eq!(graph["bind"], json!([address]), "{graph}");
+    assert!(accepts(address, graph), "{graph}");
+    assert!(!accepts("::1", graph), "{graph}");
+}
+
+#[test]
+fn concrete_local_dns_origins_but_not_numeric_origins_add_ipv6_loopback() {
+    let server = Server::start_https(
+        "concrete-local-name",
+        &[
+            "--key-vault-origin",
+            "https://Contoso.Vault.LocalHost:0",
+            "--graph-origin",
+            "https://127.0.0.1:0",
+        ],
+    );
+    let hosts = server.hosts();
+    let (graph, vault) = (hosts[3], hosts[4]);
+    assert_eq!(vault["host"], "contoso.vault.localhost");
+    let ipv6 = has_ipv6_loopback();
+    let vault_bind = if ipv6 {
+        json!(["127.0.0.1", "::1"])
+    } else {
+        json!(["127.0.0.1"])
+    };
+    assert_eq!(vault["bind"], vault_bind, "{vault}");
+    assert_eq!(accepts("::1", vault), ipv6, "{vault}");
+    assert_eq!(graph["bind"], json!(["127.0.0.1"]), "{graph}");
     assert!(!accepts("::1", graph), "{graph}");
 }
 

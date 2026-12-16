@@ -37,6 +37,68 @@ const FIELDS: [&str; 8] = [
     "answeredBy",
 ];
 
+#[test]
+fn host_help_and_management_choices_match_the_listeners_and_optional_filters_work() {
+    let server = Server::start(&[
+        "--devops-port",
+        "0",
+        "--managed-identity-origin",
+        "http://127.0.0.1:0",
+    ]);
+    let names: BTreeSet<_> = server
+        .endpoints
+        .as_object()
+        .expect("endpoints")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(names.contains("devOps") && names.contains("managedIdentity"));
+    let listing = server.send("portal", "GET", "/api/management", &[]).json();
+    for args in [["request", "list"], ["fault", "set"]] {
+        let output = server.run(&[args[0], args[1], "--help"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let help = String::from_utf8_lossy(&output.stdout);
+        for name in &names {
+            assert!(help.contains(name), "{name} missing from {help}");
+        }
+        let command = format!("azure-double {} {}", args[0], args[1]);
+        let operation = listing["operations"]
+            .as_array()
+            .expect("operations")
+            .iter()
+            .find(|operation| operation["command"] == command)
+            .expect("operation");
+        let choices = operation["input"]
+            .as_array()
+            .expect("inputs")
+            .iter()
+            .find(|input| input["name"] == "host")
+            .expect("host input")["choices"]
+            .as_array()
+            .expect("listener choices");
+        assert_eq!(choices.len(), names.len());
+        assert_eq!(
+            choices
+                .iter()
+                .map(|choice| choice["value"].as_str().expect("listener name"))
+                .collect::<BTreeSet<_>>(),
+            names
+        );
+    }
+
+    for host in ["devOps", "managedIdentity"] {
+        server.send(host, "GET", UNROUTED, &[]);
+    }
+    for host in ["devOps", "managedIdentity"] {
+        let output = server.run(&["request", "list", "--host", host, "--output", "json"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let entries: Vec<Value> = serde_json::from_slice(&output.stdout).expect("entries");
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0]["host"], host);
+        assert_eq!(entries[0]["path"], UNROUTED);
+    }
+}
+
 /// A request to a path no provider serves gets the `501`, and its entry says nothing answered it,
 /// with the listener's name as `start --output json` reports it.
 #[test]

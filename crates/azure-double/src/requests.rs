@@ -28,7 +28,7 @@ use azure_double_provider::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::faults::host_names;
+use crate::management::host_names;
 use crate::utc;
 
 /// How many entries the ring keeps by default. A new entry replaces the oldest once the ring is
@@ -44,7 +44,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, keyVault, or devOps.",
+    summary: "Only requests to this listener, using its endpoint name from azure-double start.",
 };
 
 const STATUS: Field = Field {

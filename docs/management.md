@@ -212,11 +212,15 @@ Azure Double fills no other property.
 
 Each subscription reads back with the same `resource` and `document`. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
 
+## Listener names
+
+`azure-double request list --help` and `azure-double fault set --help` list every accepted `--host` name, including listeners that start only when requested. These names match the endpoint keys in `azure-double start --output json` when those listeners are running. The `host` inputs in `GET /api/management` publish the same inventory as `choices` with a `value` and a display `label` for each listener. The portal's Faults page uses those choices.
+
 ## Fault rules
 
 A *fault rule* makes Azure Double answer chosen requests with an error before the request reaches a provider route, so a test can check how a client copes. `azure-double` registers `Faults` alongside `Management`; an executable that doesn't register `Faults` doesn't get fault rules. A rule names:
 
-- the listener whose requests it answers, with `--host`: `portal`, `resourceManager`, `authority`, `graph`, or `keyVault`, the names `azure-double start` prints for its endpoints. Without `--host`, the rule answers Microsoft Graph.
+- the [listener](#listener-names) whose requests it answers, with `--host`. Without `--host`, the rule answers Microsoft Graph.
 - the requests it answers, with `--path`, and optionally `--method` and `--principal`;
 - the answer, with `--status`, `--body`, `--header`, and `--retry-after`;
 - how many matching requests it answers, with `--count`.
@@ -376,7 +380,7 @@ Each entry has these fields:
 | Field | What it holds |
 |---|---|
 | `time` | When the request arrived, in UTC to the millisecond, read from the host's clock. |
-| `host` | The listener that answered, named as `azure-double start --output json` names its endpoint: `portal`, `resourceManager`, `authority`, `graph`, or `keyVault`. |
+| `host` | The [listener](#listener-names) that answered. |
 | `method` and `path` | The request's method and path, without the query string. |
 | `query` | The query string with only the value of `api-version` kept. Every other value reads `REDACTED`, because a query can carry a code, a secret, or a token. A parameter that isn't a plain name, `=`, and a value, such as a bare token, a name with no value, or a percent-encoded name, reads `REDACTED` whole, and so does an `api-version` whose value doesn't look like a version. An empty string when the request had no query. |
 | `status` | The HTTP status code of the answer. |
@@ -391,7 +395,7 @@ A request appears when its answer is ready, so the list is in the order requests
 
 Every option narrows the list, and they combine:
 
-- `--host <listener>` keeps the requests to one listener.
+- `--host <listener>` keeps the requests to one [listener](#listener-names).
 - `--status <code>` keeps the requests answered with one status, such as `501`.
 - `--since <time>` keeps the requests that arrived at or after a UTC time, such as `2026-01-31T09:30:00Z` or an entry's `time`.
 - `--limit <n>` keeps the newest `n` entries that match.
