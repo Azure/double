@@ -136,7 +136,7 @@ fn read(stream: &TcpStream, head: bool) -> std::io::Result<Response> {
             .ok_or_else(|| invalid(format!("malformed header `{header}`")))?;
         let value = value.trim();
         if name.eq_ignore_ascii_case("content-length") {
-            length = Some(value.parse::<usize>().map_err(invalid)?);
+            length = Some(value.parse::<u64>().map_err(invalid)?);
         } else if name.eq_ignore_ascii_case("transfer-encoding") {
             chunked = value.to_ascii_lowercase().ends_with("chunked");
         }
@@ -148,19 +148,16 @@ fn read(stream: &TcpStream, head: bool) -> std::io::Result<Response> {
         loop {
             let size_line = line(&mut reader)?;
             let size = size_line.split(';').next().unwrap_or_default().trim();
-            let size = usize::from_str_radix(size, 16).map_err(invalid)?;
+            let size = u64::from_str_radix(size, 16).map_err(invalid)?;
             if size == 0 {
                 while !line(&mut reader)?.is_empty() {}
                 break;
             }
-            let start = body.len();
-            body.resize(start + size, 0);
-            reader.read_exact(&mut body[start..])?;
+            exact(&mut reader, size, &mut body)?;
             line(&mut reader)?;
         }
     } else if let Some(length) = length {
-        body.resize(length, 0);
-        reader.read_exact(&mut body)?;
+        exact(&mut reader, length, &mut body)?;
     } else {
         reader.read_to_end(&mut body)?;
     }
@@ -168,6 +165,17 @@ fn read(stream: &TcpStream, head: bool) -> std::io::Result<Response> {
         status,
         body: String::from_utf8_lossy(&body).into_owned(),
     })
+}
+
+/// Appends the next `size` bytes to `body`. The package states the size, so the body grows only
+/// as bytes arrive, and a stream that ends early is an error.
+fn exact(reader: &mut impl Read, size: u64, body: &mut Vec<u8>) -> std::io::Result<()> {
+    let read = reader.by_ref().take(size).read_to_end(body)?;
+    if u64::try_from(read).is_ok_and(|read| read == size) {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::UnexpectedEof.into())
+    }
 }
 
 /// Reads one line without its line ending. The end of the stream is an error.
@@ -181,4 +189,51 @@ fn line(reader: &mut impl BufRead) -> std::io::Result<String> {
 
 fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read;
+    use std::{
+        io::{ErrorKind, Write},
+        net::{TcpListener, TcpStream},
+        thread,
+    };
+
+    /// Reads a response that a local listener sends before it closes the connection.
+    fn answer(response: &'static str) -> std::io::Result<super::Response> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let stream = TcpStream::connect(address).unwrap();
+        server.join().unwrap();
+        read(&stream, false)
+    }
+
+    #[test]
+    fn a_body_of_the_stated_length_is_read() {
+        let response = answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nfirst").unwrap();
+        assert_eq!((response.status, response.body.as_str()), (200, "first"));
+        let response = answer(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nfir\r\n2\r\nst\r\n0\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(response.body, "first");
+    }
+
+    #[test]
+    fn a_length_the_package_never_sends_is_an_error() {
+        for response in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\nfirst",
+            "HTTP/1.1 200 OK\r\nContent-Length: 900000000000000\r\n\r\nfirst",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nfirst",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\nffffffffffffffff\r\nb",
+        ] {
+            let error = answer(response).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::UnexpectedEof, "{response}");
+        }
+    }
 }
