@@ -208,6 +208,8 @@ See [Run the managed identity listener](start-azure-double.md#run-the-managed-id
 
 For process-scoped provider trust, `--trust-root <file>` adds PEM roots for this run and requires at least one HTTPS listener. See [Provider HTTPS trust](providers.md#call-another-host).
 
+By default every service starts. Repeat `--service <name>` to start selected services, their dependencies, and the platform services. `azure-double service show` lists what runs and why. See [Services](registry.md) for startup errors and responses for services that do not run.
+
 ### Serve a listener over HTTPS
 
 See [Serve listeners over HTTPS](start-azure-double.md#serve-a-listener-over-https) for local origins and process-scoped CA setup.

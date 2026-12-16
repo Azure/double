@@ -4,6 +4,8 @@
 !Cargo.lock
 !rust-toolchain.toml
 !crates
+!factory
+!factory/**
 !xtask
 !THIRD-PARTY-NOTICES.txt
 !docs

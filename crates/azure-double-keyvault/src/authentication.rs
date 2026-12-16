@@ -130,12 +130,7 @@ struct Caller {
     principals: BTreeSet<String>,
 }
 
-fn validate(
-    vault: &KeyVault,
-    call: &Call<'_>,
-    configuration: &Value,
-    now: i64,
-) -> Option<Caller> {
+fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) -> Option<Caller> {
     let token = call.request.headers().get("authorization")?.to_str().ok()?;
     let (scheme, token) = token.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("Bearer") {

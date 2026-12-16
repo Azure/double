@@ -38,6 +38,7 @@ use std::process::ExitCode;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
     ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
@@ -97,6 +98,29 @@ pub struct Example {
 }
 
 impl Example {
+    /// Registers the example's routes and management operations with the shared service clock.
+    #[must_use]
+    pub fn declaration() -> Declaration {
+        Declaration::new(
+            "example",
+            "The provider that tests the provider contract.",
+            |handles| {
+                let clock = handles.require(&CLOCK)?;
+                Ok(Built::new().provider(Box::new(Self::with_clock(clock))))
+            },
+        )
+        .needs(&CLOCK)
+        .hosts(&[
+            Host::Portal,
+            Host::ResourceManager,
+            Host::ManagedIdentity,
+            Host::KeyVault,
+            Host::Authority,
+            Host::Graph,
+        ])
+        .management(&["example"])
+    }
+
     /// Creates the provider with the instance's service clock, so the tokens it issues and the
     /// lifetimes it checks follow `azure-double time`.
     #[must_use]

@@ -21,7 +21,7 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
-                          [--trust-root <certificate>]... [--request-log <path>]
+                          [--trust-root <certificate>]... [--request-log <path>] [--service <name>]...
                           [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
                           [--output json]
 
@@ -39,6 +39,11 @@ Options:
 
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
+
+Without --service, every service starts. --service starts only the services it names, the services
+those need, and the platform's own, and a request for a service that isn't running gets an error
+that names the option to start it. A name that isn't a service, a need that nothing offers, and
+services that conflict fail before any listener binds. 'azure-double service show' lists what runs.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1.
@@ -147,6 +152,10 @@ pub(super) fn help() -> String {
             (
                 "--bind <address>".to_owned(),
                 "Listen on this IP address. Repeatable.".to_owned(),
+            ),
+            (
+                "--service <name>".to_owned(),
+                "Start only this service and what it needs. Repeatable.".to_owned(),
             ),
             (
                 "--request-log <path>".to_owned(),

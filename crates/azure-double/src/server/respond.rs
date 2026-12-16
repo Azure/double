@@ -202,7 +202,10 @@ impl Served {
                     return (answer_unread(request, response).await, by);
                 }
                 Found::Nothing => {
-                    let response = not_implemented(request.method(), request.uri().path());
+                    let response = match self.catalog.roster().not_started_on(host) {
+                        Some(service) => service_not_started(&service.message()),
+                        None => not_implemented(request.method(), request.uri().path()),
+                    };
                     let response = answer_unread(request, response).await;
                     return (response, Answerer::Unrouted);
                 }
@@ -259,7 +262,10 @@ impl Served {
             return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            let response = status(self.origins.get(Host::Portal).unwrap_or_default());
+            let response = status(
+                self.origins.get(Host::Portal).unwrap_or_default(),
+                &self.catalog.roster().report(),
+            );
             return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
@@ -273,9 +279,9 @@ impl Served {
     }
 }
 
-fn status(portal: &str) -> Response<Full<Bytes>> {
+fn status(portal: &str, providers: &serde_json::Value) -> Response<Full<Bytes>> {
     let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{}}}\n",
+        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}}}\n",
         env!("CARGO_PKG_VERSION"),
         serde_json::Value::from(cli::CAPABILITIES),
     );
@@ -417,6 +423,20 @@ fn not_implemented(method: &Method, path: &str) -> Response<Full<Bytes>> {
     });
     let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
     *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+/// Answers 503 for a request to the listener of a service that isn't running, naming the service
+/// and the option that starts it.
+fn service_not_started(message: &str) -> Response<Full<Bytes>> {
+    let body = serde_json::json!({
+        "error": { "code": "ServiceNotStarted", "message": message }
+    });
+    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
+    *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 mod alias;
 mod application;
 mod assertions;
+mod declaration;
 mod directory;
 mod guests;
 mod instance;
@@ -30,6 +31,7 @@ mod tenancy;
 #[cfg(test)]
 mod tests;
 mod versions;
+pub use declaration::declaration;
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};

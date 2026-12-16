@@ -11,6 +11,7 @@ use azure_double_provider::{
 use serde_json::json;
 
 mod commits;
+mod declaration;
 mod extensions;
 mod git;
 mod projects;
@@ -18,6 +19,7 @@ mod protocol;
 mod pull_requests;
 mod scenarios;
 
+pub use declaration::declaration;
 use projects::Projects;
 use protocol::{error, json_response, organization_url};
 

@@ -76,14 +76,16 @@ The suite runs one test file at a time and takes about ten minutes.
 
 ## Check the built pages
 
-Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed and `CARGO_REGISTRY` to the sparse index URL of your approved crate mirror, starting with `sparse+`, before provisioning. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example` with the pinned Rust toolchain from the checked-in `portal/dist`, verifies the browser package's signature and checksum, then installs the locked npm packages. Only provisioning needs network access.
+Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed. If you use a crate mirror, set `CARGO_REGISTRY_MIRROR` to its `sparse+` URL. The [test image recipe](Containerfile.test) builds both executables from the checked-in `portal/dist` in the [Azure Linux development image](../.devcontainer/Containerfile), verifies the browser package's signature and checksum, and installs the locked npm packages. Only provisioning needs network access.
 
 ```shell
-rust=mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca
-base=mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+toolchain="localhost/double-portal-toolchain:$$"
 image="localhost/portal-check:$(git rev-parse --short HEAD)-$$"
-podman pull "$rust" "$base"
-podman build --pull=never --ignorefile portal/test.containerignore -f portal/Containerfile.test --build-arg "NPM_REGISTRY=$(npm config get registry)" --build-arg "CARGO_REGISTRY=$CARGO_REGISTRY" -t "$image" .
+podman pull "$(cat xtask/ci/azure-linux-image)"
+podman build --pull=never -f .devcontainer/Containerfile \
+  --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" -t "$toolchain" .devcontainer
+podman build --pull=never --ignorefile portal/test.containerignore -f portal/Containerfile.test \
+  --build-arg "RUST_IMAGE=$toolchain" --build-arg "NPM_REGISTRY=$(npm config get registry)" -t "$image" .
 podman run --rm --pull=never --network none --user dev "$image"
 ```
 

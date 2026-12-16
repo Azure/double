@@ -16,5 +16,9 @@ time = { version = "0.3.55", features = ["parsing"] }
 [dev-dependencies]
 arc-swap = "1.9.5"
 
+[package.metadata.azure-double]
+# This crate declares a provider with `declaration()`. The azure-double build calls it.
+provider = true
+
 [lints]
 workspace = true

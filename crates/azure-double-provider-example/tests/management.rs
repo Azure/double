@@ -43,7 +43,7 @@ struct Step {
 }
 
 /// Uses every management operation the plain example binary declares and leaves one item behind.
-const STEPS: [Step; 14] = [
+const STEPS: [Step; 15] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -170,6 +170,13 @@ const STEPS: [Step; 14] = [
         path: "/api/management/time/synchronize",
         if_match: None,
         body: Some("{}"),
+    },
+    Step {
+        args: &["service", "show"],
+        method: "GET",
+        path: "/api/management/service",
+        if_match: None,
+        body: None,
     },
 ];
 
@@ -1086,9 +1093,9 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The example and the service clock each declare five operations; the request log and
-    // monitor each declare one.
-    assert_eq!(operations(&server).len(), 12);
+    // The example and service clock declare five operations each; the request log, Activity
+    // Log, and service report each declare one.
+    assert_eq!(operations(&server).len(), 13);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

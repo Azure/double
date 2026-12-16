@@ -1,0 +1,107 @@
+//! Generates the list of declarations this build serves, so that no source file keeps it.
+//!
+//! A provider crate declares itself in its own manifest:
+//!
+//! ```toml
+//! [package.metadata.azure-double]
+//! provider = true
+//! ```
+//!
+//! This script reads the path dependencies of `azure-double`, and for each one that has that
+//! key, adds a call to `<crate>::declaration()`. A crate without the key is a library and is
+//! never started. The script fails, naming the crate, when a path dependency with the key is
+//! `optional`, because an optional dependency may not be linked, and when a workspace crate has
+//! the key and `azure-double` doesn't depend on it, because that provider would silently never
+//! run. The generated `declarations()` function is included by `main.rs`.
+
+use std::collections::BTreeSet;
+use std::env;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=build.rs");
+    let manifest = read(&manifest_dir.join("Cargo.toml"));
+
+    let mut calls = Vec::new();
+    let mut depended = BTreeSet::new();
+    if let Some(dependencies) = manifest.get("dependencies").and_then(toml::Value::as_table) {
+        for (name, dependency) in dependencies {
+            let Some(path) = dependency.get("path").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let dependency_manifest = manifest_dir.join(path).join("Cargo.toml");
+            println!("cargo:rerun-if-changed={}", dependency_manifest.display());
+            depended.insert(name.clone());
+            if !is_provider(&read(&dependency_manifest)) {
+                continue;
+            }
+            let optional = dependency
+                .get("optional")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
+            assert!(
+                !optional,
+                "The crate '{name}' declares a provider, so azure-double can't depend on it with \
+                 `optional = true`: an optional dependency may not be linked."
+            );
+            calls.push(format!("{}::declaration()", name.replace('-', "_")));
+        }
+    }
+
+    // A workspace crate that declares a provider must be a dependency, or it would never run.
+    if let Some(crates) = manifest_dir.parent() {
+        for entry in fs::read_dir(crates)
+            .expect("the crates directory is readable")
+            .flatten()
+        {
+            let candidate = entry.path().join("Cargo.toml");
+            if !candidate.is_file() {
+                continue;
+            }
+            println!("cargo:rerun-if-changed={}", candidate.display());
+            let found = read(&candidate);
+            let name = found
+                .get("package")
+                .and_then(|package| package.get("name"))
+                .and_then(toml::Value::as_str)
+                .unwrap_or_default();
+            assert!(
+                !is_provider(&found) || depended.contains(name),
+                "The crate '{name}' declares a provider, but azure-double doesn't depend on it, so \
+                 the provider would never start. Add a path dependency on it to azure-double's \
+                 Cargo.toml."
+            );
+        }
+    }
+
+    let mut source = String::from(
+        "/// Every declaration of a provider crate this build serves, generated from the manifests.\n\
+         fn declarations() -> Vec<Declaration> {\n    vec![\n",
+    );
+    for call in &calls {
+        writeln!(source, "        {call},").expect("a string accepts text");
+    }
+    source.push_str("    ]\n}\n");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets it")).join("declarations.rs");
+    fs::write(out, source).expect("the output directory is writable");
+}
+
+/// Whether a manifest says its crate declares a provider.
+fn is_provider(manifest: &toml::Value) -> bool {
+    manifest
+        .get("package")
+        .and_then(|package| package.get("metadata"))
+        .and_then(|metadata| metadata.get("azure-double"))
+        .and_then(|table| table.get("provider"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn read(path: &Path) -> toml::Value {
+    let text = fs::read_to_string(path).expect("a manifest the build names is readable");
+    toml::from_str(&text).expect("a manifest is valid TOML")
+}

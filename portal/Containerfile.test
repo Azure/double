@@ -1,18 +1,16 @@
-FROM mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca AS portal
+ARG RUST_IMAGE=localhost/double-portal-toolchain
+FROM ${RUST_IMAGE} AS portal
 
-WORKDIR /src
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY .cargo .cargo
-COPY crates crates
-COPY xtask xtask
-COPY portal/dist portal/dist
-ARG CARGO_REGISTRY
-# The default index needs no mirror entry: cargo refuses a mirror that names the index it replaces.
-RUN test -n "$CARGO_REGISTRY" && \
-    if [ "$CARGO_REGISTRY" != "sparse+https://index.crates.io/" ]; then \
-        printf '[source.mirror]\nregistry = "%s"\n[source.crates-io]\nreplace-with = "mirror"\n' "$CARGO_REGISTRY" > "$CARGO_HOME/config.toml"; \
-    fi && \
-    cargo build --locked --release -p azure-double -p azure-double-provider-example
+WORKDIR /workspaces/double
+COPY --chown=dev:dev Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY --chown=dev:dev .cargo .cargo
+COPY --chown=dev:dev crates crates
+COPY --chown=dev:dev factory factory
+COPY --chown=dev:dev xtask xtask
+COPY --chown=dev:dev portal/dist portal/dist
+RUN . /etc/os-release && test "$ID" = azurelinux && test "$VERSION_ID" = 4.0 && \
+    cargo fetch --locked && \
+    cargo build --offline --locked --release -p azure-double -p azure-double-provider-example
 
 FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
 
@@ -29,7 +27,7 @@ RUN rpm -qa | sort > /opt/base-rpms.txt && \
     useradd --create-home dev && mkdir -p /home/dev/portal && chown dev:dev /home/dev/portal
 
 ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double AZURE_DOUBLE_EXAMPLE=/usr/local/bin/azure-double-example
-COPY --from=portal /src/target/release/azure-double /src/target/release/azure-double-example /usr/local/bin/
+COPY --from=portal /workspaces/double/target/release/azure-double /workspaces/double/target/release/azure-double-example /usr/local/bin/
 USER dev
 WORKDIR /home/dev/portal
 COPY --chown=dev:dev portal/package*.json ./

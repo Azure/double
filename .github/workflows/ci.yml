@@ -107,7 +107,6 @@ jobs:
     name: Check the built portal pages
     runs-on: ubuntu-24.04
     env:
-      RUST_IMAGE: mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca
       BASE_IMAGE: mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
     defaults:
       run:
@@ -120,13 +119,14 @@ jobs:
 
       - name: Build the portal check image
         run: |
-          podman pull "$RUST_IMAGE" "$BASE_IMAGE"
+          podman pull "$BASE_IMAGE"
+          podman build --pull=never -f .devcontainer/Containerfile \
+            -t localhost/double-portal-toolchain .devcontainer
           image="localhost/portal-check:$(git rev-parse --short HEAD)"
           echo "PORTAL_CHECK_IMAGE=$image" >> "$GITHUB_ENV"
           podman build --pull=never --ignorefile portal/test.containerignore \
             -f portal/Containerfile.test \
             --build-arg "NPM_REGISTRY=https://registry.npmjs.org/" \
-            --build-arg "CARGO_REGISTRY=sparse+https://index.crates.io/" \
             -t "$image" .
 
       - name: Check the built portal pages and management browser tests

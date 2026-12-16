@@ -23,6 +23,7 @@
 
 mod build;
 mod certificate;
+mod declaration;
 mod federated;
 mod manage;
 mod subscription;
@@ -37,6 +38,7 @@ use azure_double_state::{Precondition, PreconditionFailed, PutRefused, Snapshot,
 use serde_json::{Map, Value};
 
 pub use certificate::KeyCredential;
+pub use declaration::{DIRECTORY, declaration};
 pub use manage::Management;
 pub use tenant::{Resource, Tenant};
 

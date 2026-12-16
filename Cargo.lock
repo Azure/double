@@ -110,6 +110,7 @@ dependencies = [
  "azure-double-directory",
  "azure-double-entra",
  "azure-double-keyvault",
+ "azure-double-mail",
  "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
@@ -126,6 +127,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "toml",
 ]
 
 [[package]]
@@ -225,6 +227,7 @@ dependencies = [
 name = "azure-double-provider"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
  "azure-double-tls",
  "bytes",
  "http",
@@ -241,6 +244,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double",
  "azure-double-ambient",
+ "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
  "base64 0.23.1",

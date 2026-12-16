@@ -2,9 +2,11 @@
 //!
 //! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes,
 //! optionally one command group for the `azure-double` command line, and the management
-//! operations that let a person or an agent manage its configuration and data. The executable
-//! lists its providers in one place and passes them to the command line and the server, which
-//! serve every provider the same way. Adding a provider changes neither of them.
+//! operations that let a person or an agent manage its configuration and data. A provider crate
+//! also declares itself in the [`registry`], with what it needs, integrates with, and offers, and
+//! the executable starts the providers the registry resolves and passes them to the command line
+//! and the server, which serve every provider the same way. Adding a provider changes neither of
+//! them.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -19,6 +21,7 @@ pub use serde_json;
 mod authorization;
 mod fetch;
 mod management;
+pub mod registry;
 mod trust;
 
 pub use authorization::{
