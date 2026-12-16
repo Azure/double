@@ -1,0 +1,9 @@
+# Azure DevOps
+
+The opt-in [Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops) provider runs local project and Git REST workflows and hosts the unmodified [Request Review extension](https://github.com/dblock/ado-request-review). It uses fictional data and process-local state. The [operation coverage](operations.md) distinguishes local client checks from unresolved Azure DevOps service behavior.
+
+- [Start the listener and create a project](projects.md) with the released Node client.
+- [Create a repository and pull request](git.md) with the Git REST client.
+- [Import or export a pull request fixture](fixtures.md) to set up a review without creating Git history.
+- [Install and run Request Review](extensions.md) in the portal.
+- [Verify client and browser workflows](evidence.md) and see what those checks establish.

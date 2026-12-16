@@ -13,7 +13,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
-| Azure DevOps | The [experimental project, Git, and reviewer workflows](azure-devops.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
+| Azure DevOps | The [project, Git, and reviewer workflows](providers/azure-devops/README.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
@@ -41,11 +41,11 @@ $ echo "exit $?"
 exit 0
 ```
 
-For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner:
+For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. Port `0` chooses a different port on each run.
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
-{"endpoints":{"authority":"http://localhost:53630/","graph":"http://localhost:53631/","keyVault":"http://localhost:53632/","portal":"http://127.0.0.1:53628/","resourceManager":"http://localhost:53629/"},"ready":true}
+{"endpoints":{"authority":"http://localhost:62785/","graph":"http://localhost:62786/","keyVault":"http://localhost:62787/","portal":"http://127.0.0.1:62783/","resourceManager":"http://localhost:62784/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62783,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62784,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62785,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62786,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62787,"scheme":"http","service":"keyVault"}],"ready":true}
 ```
 
 Selecting the Azure DevOps listener adds `endpoints.devOps`. In default plain-HTTP mode, it advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
@@ -134,7 +134,7 @@ The secret is 32 random hexadecimal digits, new each start, unless `--managed-id
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
-{"endpoints":{"authority":"http://127.0.0.1:37691/","graph":"http://127.0.0.1:40603/","keyVault":"http://127.0.0.1:46585/","managedIdentity":"http://127.0.0.1:36675/","portal":"http://127.0.0.1:38485/","resourceManager":"http://127.0.0.1:41845/"},"hosts":[{"host":"127.0.0.1","port":38485,"scheme":"http","service":"portal"},{"host":"127.0.0.1","port":41845,"scheme":"http","service":"resourceManager"},{"host":"127.0.0.1","port":37691,"scheme":"http","service":"authority"},{"host":"127.0.0.1","port":40603,"scheme":"http","service":"graph"},{"host":"127.0.0.1","port":46585,"scheme":"http","service":"keyVault"},{"host":"127.0.0.1","port":36675,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:36675/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true}
+{"endpoints":{"authority":"http://localhost:62790/","graph":"http://localhost:62791/","keyVault":"http://localhost:62792/","managedIdentity":"http://127.0.0.1:62793/","portal":"http://127.0.0.1:62788/","resourceManager":"http://localhost:62789/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62788,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62789,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62790,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62791,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62792,"scheme":"http","service":"keyVault"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62793,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:62793/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true}
 ```
 
 Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's environment. Leave `IDENTITY_SERVER_THUMBPRINT`, `MSI_ENDPOINT`, `MSI_SECRET`, and `IMDS_ENDPOINT` unset: with them, the clients choose Service Fabric, Cloud Shell, or Azure Arc instead of App Service. For IMDS, leave all six variables unset. Set `AZURE_POD_IDENTITY_AUTHORITY_HOST` only when [using a loopback IMDS endpoint](#use-a-loopback-imds-endpoint). The clients read these variables:
@@ -190,7 +190,7 @@ A nonlocal or malformed origin, a port and origin for the same listener, or a lo
 
 ## Share a port among HTTPS services
 
-HTTPS origins with different concrete local names and the same nonzero port share a listener. Each listener presents only the configured certificates for its services, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. `--output json` includes a `hosts` array with the service, scheme, host, and bound port for each endpoint.
+HTTPS origins with different concrete local names and the same nonzero port share a listener. Each listener presents only the configured certificates for its services, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. The [startup JSON](#read-startup-output) lists each service separately even when they share a socket.
 
 Use `localhost`, `127.0.0.1`, or a concrete `.localhost` name with a certificate for that name. Public DNS names, wildcard overrides, and automatic alternate host names are not accepted. No hosts-file or machine trust change is needed for a client that can supply the local URL and a process-scoped CA file.
 
@@ -202,29 +202,28 @@ The portal's listener binds `127.0.0.1` whatever `--bind` names, because it serv
 
 The [managed identity listener](#run-the-managed-identity-listener), when it runs, binds the address its origin names, such as `169.254.169.254` or a loopback address, whatever `--bind` names. A client must use that address, either as its fixed endpoint or through a supported client setting.
 
-The emulated services have no authentication either. A machine that reaches an address that `--bind` names beyond loopback can call them, so the command warns about each such address on standard error. In this run, every service but the portal accepts connections on every IPv4 and IPv6 address of the machine:
+The command warns on standard error for each `--bind` address beyond loopback. Keep the listeners on loopback unless another machine or container needs to reach them. In this run, an explicit loopback bind also changes the advertised plain-HTTP service host from `localhost` to `127.0.0.1`:
 
 ```console
-$ ./target/debug/azure-double start --bind 0.0.0.0 --bind :: --output json
-Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
-Warning: --bind :: lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
-{"endpoints":{"authority":"http://127.0.0.1:7402/","graph":"http://127.0.0.1:7403/","keyVault":"http://127.0.0.1:7404/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7402,"scheme":"http","service":"authority"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7403,"scheme":"http","service":"graph"},{"bind":["0.0.0.0","::"],"host":"127.0.0.1","port":7404,"scheme":"http","service":"keyVault"}],"ready":true}
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --bind 127.0.0.1 --output json
+{"endpoints":{"authority":"http://127.0.0.1:62797/","graph":"http://127.0.0.1:62798/","keyVault":"http://127.0.0.1:62799/","portal":"http://127.0.0.1:62795/","resourceManager":"http://127.0.0.1:62796/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62795,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62796,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62797,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62798,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62799,"scheme":"http","service":"keyVault"}],"ready":true}
 ```
 
-Each plain-HTTP endpoint names an address that clients on the same machine reach, and `bind` lists every address that the listener binds. A client on another machine uses an address of this machine in its place.
+If you bind beyond loopback, a client on another machine uses a reachable address of the machine running Azure Double instead of the advertised loopback URL.
 
-In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. Then curl, trusting the installation root in `root.pem` that `azure-double certificate export` wrote, reaches it over IPv6 and over IPv4. This build has no Microsoft Graph provider, so the listener answers `501`:
+In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. The other services still advertise `localhost` over plain HTTP.
 
 ```console
-$ ./target/debug/azure-double start --graph-origin https://localhost:18443 --output json
-{"endpoints":{"authority":"http://127.0.0.1:7402/","graph":"https://localhost:18443/","keyVault":"http://127.0.0.1:7404/","portal":"http://127.0.0.1:7400/","resourceManager":"http://127.0.0.1:7401/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7400,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7401,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7402,"scheme":"http","service":"authority"},{"bind":["127.0.0.1","::1"],"host":"localhost","port":18443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":7404,"scheme":"http","service":"keyVault"}],"ready":true}
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-origin https://localhost:18443 --key-vault-port 0 --output json
+{"endpoints":{"authority":"http://localhost:49392/","graph":"https://localhost:18443/","keyVault":"http://localhost:49394/","portal":"http://127.0.0.1:49390/","resourceManager":"http://localhost:49391/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":49390,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":49391,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":49392,"scheme":"http","service":"authority"},{"bind":["127.0.0.1","::1"],"host":"localhost","port":18443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":49394,"scheme":"http","service":"keyVault"}],"ready":true}
 ```
 
-```console
-$ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -6 https://localhost:18443/v1.0/me
-501
-$ curl -sS -o /dev/null -w "%{http_code}\n" --cacert root.pem -4 https://localhost:18443/v1.0/me
-501
+From a second shell, export the installation root and test the Graph endpoint over IPv6 and IPv4. With no bearer token, the Graph provider returns `401` on both connections.
+
+```bash
+./target/debug/azure-double certificate export > root.pem
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem -6 https://localhost:18443/v1.0/me
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem -4 https://localhost:18443/v1.0/me
 ```
 
 These problems are usage errors, which exit with status `2`:

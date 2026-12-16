@@ -6,6 +6,7 @@ Each row names an emulated service, its status, the listener that receives its r
 
 | Service | Status | Listener | Operations |
 |---|---|---|---|
+| Azure DevOps | Local client compatibility only; not reference-validated | Opt-in DevOps listener (`--devops-port` or `--devops-origin`) | [Operation coverage](providers/azure-devops/operations.md) |
 | Azure Key Vault (vault data plane) | Partially implemented: the secrets data plane only | Key Vault listener, at the loopback vault address Azure Double reports (for example `https://localhost:7404/`; the port is an example, not a fixed value) | [Operation coverage](providers/key-vault/README.md#operation-coverage) |
 | Microsoft Entra ID authority (sign-in, tokens, discovery and sign-out) | Partially implemented: the flows that the authority page describes | Authority listener, port 7402 | [Microsoft Entra ID authority](entra-authority.md) |
 | Microsoft Graph (v1.0 directory reads and membership checks) | Partially implemented: the directory reads that the Graph page describes | Microsoft Graph listener, port 7403 | [Microsoft Graph](services/graph.md) |

@@ -203,7 +203,7 @@ The [directory tests](../crates/azure-double/tests/directory.rs) run the check o
 
 Every listener records each request it answers. `azure-double request list` shows the newest 1,000 entries in memory, and `azure-double start --request-log <path>` also appends each entry to a JSON Lines file. See [Request log](management.md#request-log) for the recorded fields and filters.
 
-See [Run the managed identity listener](start-azure-double.md#run-the-managed-identity-listener) and [Azure DevOps experiments](azure-devops.md) for listeners that run only when selected.
+See [Run the managed identity listener](start-azure-double.md#run-the-managed-identity-listener) and [Start Azure DevOps and create a project](providers/azure-devops/projects.md) for listeners that run only when selected.
 
 For process-scoped provider trust, `--trust-root <file>` adds PEM roots for this run and requires at least one HTTPS listener. See [Provider HTTPS trust](providers.md#call-another-host).
 

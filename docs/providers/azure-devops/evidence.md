@@ -1,0 +1,40 @@
+# Verify Azure DevOps workflows
+
+The exact npm release and its transitive dependencies are pinned in the [client project](../../../tests/clients/azure-devops/package.json) and [lockfile](../../../tests/clients/azure-devops/package-lock.json). The published package's `WebApi.js`, `LocationsApi.js`, `VsoClient.js`, `CoreApi.js`, and `ClientApiBases.js` establish the discovery sequence, location IDs, API-version negotiation, headers, and response deserialization. These files establish client behavior, not service fidelity.
+
+Microsoft documents [project retrieval](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/get?view=azure-devops-rest-7.1) and [operation retrieval](https://learn.microsoft.com/en-us/rest/api/azure/devops/operations/operations/get?view=azure-devops-rest-7.1). The project-create documentation lists `200` in its response table and `202` in its example. The provider uses the `202` example. A client accepting that response does not resolve the documentation discrepancy or establish which responses the live service returns.
+
+The [project scenarios](../../../tests/clients/azure-devops/projects.test.js) start the built executable, allocate every port dynamically, create differently named projects, check operation and project URLs, retrieve earlier state, check organization and process isolation, overlap independent creates, and verify rejection without mutation. They use fictional input and no Azure credentials or account. They are product tests, not mock-server tests.
+
+The pinned `typed-rest-client` 3.1.3 resolves a `404` to a null result rather than throwing. The isolation assertions check both the generated client's null result and the REST client's exposed HTTP status.
+
+## Run the client tests
+
+To run the project and Git suites, first restore packages with `npm ci --ignore-scripts --no-audit --no-fund` from `tests/clients/azure-devops`. Then run this command from the repository root:
+
+```bash
+cargo test --locked -p azure-double --features engine --test devops_node
+```
+
+The test starts and stops only its own child processes. Node.js is required, and `AZURE_DOUBLE_BIN` can select an executable when running `npm test` directly from the client project. The ordinary `cargo xtask ci` command does not run this feature-gated suite. For acceptance evidence, restore dependencies during networked preparation, then explicitly enable `engine` to run the test in its own [acceptance container](../../design/factory.md#acceptance-environment) with external networking disabled. A native test run alone does not establish isolation, and local `202` verification does not resolve the live-service response-code question.
+
+These local tests don't establish project-name validation, duplicate-name error semantics, real authentication or authorization, provisioning side effects, timing, failed operations, Git transport, pipelines, Marketplace installation, or delivery of review notifications.
+
+## Verify the browser workflow
+
+The [browser scenario](../../../tests/clients/azure-devops/extension.test.js) uses the released Node client to create its project, repository, initial commit, feature branch, changed feature commit, PR and three assigned reviewers with different votes. Its [setup helper](../../../tests/clients/azure-devops/scenario-client.js) reuses the sample document only for fictional names, branch names and votes; it never imports that document. The test verifies that the repository exists through the SDK and that the source commit's parent is the target commit. It then installs the genuine VSIX through the UI and clicks the unchanged extension.
+
+Assertions cover vote resets, one closed mention comment from the SDK-created PR's local author, concurrent flag writes, persistence after reload, SDK readback of extension changes, invalid archives, and cross-origin installation refusal. A separate legacy fixture scenario retains organization/project/repository/PR isolation and all-or-nothing batch validation coverage. Both stop the clock at `2030-01-02T03:04:05Z`. Browser requests outside this instance's two origins are aborted and fail the test; no supported API responses are intercepted or fabricated.
+
+Build the executable and restore the client project's pinned dependencies first. Set `ADO_EXTENSION_VSIX` to the archive's absolute path and optionally `PORTAL_BROWSER` to an installed Chromium-based browser. From `tests/clients/azure-devops`, run `npm run test:extension`. `AZURE_DOUBLE_BIN` optionally selects the executable. Set `ADO_DEMO_VIDEO_DIR` to an artifact directory to record a short `.webm` and three verification screenshots of the actual install, initial reviewers, and saved request. Recordings are local test artifacts; don't commit or share private captures. Recording requires Playwright's matching FFmpeg binary; restore it during networked preparation if absent.
+
+The test starts and stops its own server and browser. Its browser-level outbound-request check is not a container network boundary. A native browser recording establishes this local workflow only, not live Azure DevOps behavior or isolated-container acceptance.
+
+## What the dependencies do
+
+| Dependency | Use in the provider or portal |
+|---|---|
+| `zip` | Reads compressed VSIX entries without extracting files to disk. |
+| `roxmltree` | Parses the VSIX XML manifest rather than matching XML as text. |
+| `percent-encoding` | Decodes SDK query values as UTF-8 and encodes item paths in generated URLs. |
+| `azure-devops-extension-sdk` 5.0.0 | Supplies the portal's cross-document messaging module for the released extension SDK's handshake, request correlation, and function proxies. |
