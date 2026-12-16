@@ -32,7 +32,7 @@ class Product:
     env = dict(os.environ, XDG_STATE_HOME=self.state.name)
     self.process = subprocess.Popen([
       "/usr/local/bin/azure-double", "start", "--portal-port", "0",
-      "--resource-manager-port", "0", "--authority-port", "0", "--graph-port", "0",
+      "--resource-manager-port", "0", "--authority-origin", "https://localhost:0", "--graph-port", "0",
       "--key-vault-origin", "https://localhost:18444", "--output", "json"
     ], env=env, stdout=subprocess.PIPE, text=True)
     line = self.process.stdout.readline()

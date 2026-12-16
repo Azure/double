@@ -228,9 +228,11 @@ static partial class Tests
       if ((int)response.StatusCode is 401 or 403)
       {
         var document = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        // An OAuth token error sets `error` to a string; a Key Vault error sets it to an object.
         ErrorResponses.Add(((int)response.StatusCode,
-            document?["error"]?["code"] is JsonValue code && code.TryGetValue<string>(out _)
-            && document?["error"]?["message"] is JsonValue message && message.TryGetValue<string>(out _)));
+            document?["error"] is JsonObject error
+            && error["code"] is JsonValue code && code.TryGetValue<string>(out _)
+            && error["message"] is JsonValue message && message.TryGetValue<string>(out _)));
       }
       if ((int)response.StatusCode is 429 or 503)
       {
@@ -390,7 +392,7 @@ sealed class Product : IDisposable
   {
     var start = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var arg in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
-            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
+            "--authority-origin", "https://localhost:0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
             "--host-certificate", authority.ExportHostCertificate(state),
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;

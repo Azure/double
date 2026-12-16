@@ -114,7 +114,7 @@ class Cases(unittest.TestCase):
         env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
         self.product = subprocess.Popen([
             binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
-            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
+            "--authority-origin", "https://localhost:0", "--graph-port", "0", "--key-vault-origin",
             "https://vault.azure-double.localhost:0", "--host-certificate",
             authority["hostCertificate"], "--output", "json"
         ], env=env, stdout=subprocess.PIPE, text=True)
