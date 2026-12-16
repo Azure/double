@@ -18,7 +18,7 @@ The rule has these parts:
 - **Shared controls.** The CLI and portal use the same condition names and actions to set, override, and rejoin a value. Both update the same environment state, and service handlers read that value when producing responses. For example, setting an environment's location in the CLI changes the location shown in the portal and used in service responses.
 - **Save and restore.** A snapshot records each condition's setting and value with service state and pending work. For example, a clock set to follow the host resumes from the host's current time after restore. A stopped, overridden clock returns to its saved instant, and an overridden location returns to its saved location. An environment saved with no injected faults restores with none applied. Restore reports these settings before a scenario starts.
 - **Repeatable scenarios.** A scenario that needs repeatable results sets each condition it depends on. A scenario that uses system-synchronized defaults records the system values from its run.
-- **Isolation.** Environments are isolated from each other and from parallel test runs, and [testing is hermetic](factory.md#acceptance-environment).
+- **Isolation.** Environments are isolated from each other and from parallel test runs, and [testing is hermetic](../factory/README.md#acceptance-environment).
 - **Evidence.** The factory adds a condition for a service only when evidence shows that it changes a claim, an error, a response field, or other output a client sees. Inputs that change nothing a client sees stay out.
 
 ### Which value applies
@@ -214,7 +214,7 @@ A scenario that uses the environment's own seed records the reported seed from i
 
 A snapshot stores the seed and the position in its sequence. A restored environment continues from that position, so it never repeats an identifier that its saved state holds.
 
-The seeds that the factory's generated tests record are separate, as [reference models and generated tests](factory.md#reference-models-and-generated-tests) describes.
+The seeds that the factory's generated tests record are separate, as [reference models and generated tests](../factory/README.md#reference-models-and-generated-tests) describes.
 
 **Checks.** Tests cover these cases:
 
@@ -333,7 +333,7 @@ An **injected signal** is a timestamped sample, such as a metric value, that a s
 
 A service evaluates samples at each [scheduled evaluation](#scheduled-evaluations), using service time. Samples are service state, so they save and restore with the environment.
 
-The [monitoring example](factory.md#state-ambient-conditions-and-asynchronous-behavior) shows an [Azure Monitor metric alert rule](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/alerts-overview) that evaluates supplied samples.
+The [monitoring example](../factory/README.md#state-ambient-conditions-and-asynchronous-behavior) shows an [Azure Monitor metric alert rule](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/alerts-overview) that evaluates supplied samples.
 
 **Checks.** The monitoring example's scenarios, including suppression and stateful recovery, are the checks for injected signals. Samples also round-trip with save and restore.
 

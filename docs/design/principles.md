@@ -84,7 +84,7 @@ A test controls every input that can change its outcome: its requests, the servi
 
 ## P8: Fake only what tests need
 
-The scope comes from real test scenarios, starting with the customers who use Azure Double. When Microsoft provides an emulator or local runtime, Azure Double integrates it through its documented controls. For example, it uses Azurite for Storage and the [local runtimes for workflows and functions](workflows/official-integration.md) rather than reimplementing them. A feature request that conflicts with these principles gets a thank-you, the principle it conflicts with, and an invitation to fork.
+The scope comes from real test scenarios, starting with the customers who use Azure Double. When Microsoft provides an emulator or local runtime, Azure Double integrates it through its documented controls. For example, it uses Azurite for Storage and the [local runtimes for workflows and functions](../factory/workflows/official-integration.md) rather than reimplementing them. A feature request that conflicts with these principles gets a thank-you, the principle it conflicts with, and an invitation to fork.
 
 **Why:** Azure is enormous. Trying to copy all of it produces a large, slow, partly accurate clone, and saying no consistently keeps the project coherent.
 
@@ -178,7 +178,7 @@ Azure Double resists [bikeshedding](https://en.wikipedia.org/wiki/Law_of_trivial
 
 ## P17: The repository is sacred
 
-The repository contains only the product and its documentation. It never contains loose temporary files, task lists, scratch notes, or agent output. Work state lives outside the repository, such as the factory's [run record](factory.md#components) and GitHub issues for committed code.
+The repository contains only the product and its documentation. It never contains loose temporary files, task lists, scratch notes, or agent output. Work state lives outside the repository, such as the factory's [run record](../factory/README.md#components) and GitHub issues for committed code.
 
 **Why:** A reader, reviewer, or agent treats every file in the repository as part of the product. A stray task list or agent transcript looks like documentation, goes stale, and costs every later reader attention.
 

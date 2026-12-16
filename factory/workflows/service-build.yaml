@@ -1,4 +1,4 @@
-# Builds one service: docs/design/workflows/service-build.md.
+# Builds one service: docs/factory/workflows/service-build.md.
 # The runner resolves programs on PATH from the service worktree root. `prompts` is the
 # factory/checks/prompts binary and `acceptance` is the factory/checks/acceptance binary.
 # Each agent step's prompt is factory/prompts/service-build/<step id>.md.

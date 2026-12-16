@@ -5,6 +5,6 @@
 | Step | Check and next action |
 |---|---|
 | Choose the version | Compare public interfaces and saved-data compatibility separately. Use [Semantic Versioning](https://semver.org/); an incompatible change to either requires the appropriate major version. |
-| Build and exercise the candidate | Build the distributable package and run [acceptance](../factory.md#acceptance-environment) against that package. A failed required scenario returns the candidate for repair. |
+| Build and exercise the candidate | Build the distributable package and run [acceptance](../README.md#acceptance-environment) against that package. A failed required scenario returns the candidate for repair. |
 | Prove the upgrade paths | Invoke [saved-state upgrade](state-upgrade.md) on disposable copies from each supported source format, including required intermediate releases. Test restoration after interruption. List only tested downgrade paths. |
 | Prepare the release record | Pair the exact artifact with its coverage and upgrade guidance. Return the candidate and results for review. Publishing a release requires release authority separate from permission to open a service pull request. |

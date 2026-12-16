@@ -4,7 +4,7 @@ The [service-build workflow](../../../factory/workflows/service-build.yaml) runs
 
 **Start:** The plugin receives a bounded single-service build request, a [plan](planning.md) dispatches a service, or a [version check](version-update.md) identifies behavior that needs changing. The input names the service, client use case, target base, and required versions.
 
-**Location:** Research and authoring run in the service's Git worktree. Acceptance runs the packaged product and released clients together [without external network access](../factory.md#acceptance-environment).
+**Location:** Research and authoring run in the service's Git worktree. Acceptance runs the packaged product and released clients together [without external network access](../README.md#acceptance-environment).
 
 | Step | Checked result and next step |
 |---|---|
@@ -17,7 +17,7 @@ The [service-build workflow](../../../factory/workflows/service-build.yaml) runs
 | Write service docs | Write the service's root page `docs/services/<short>/README.md`, in the folder named by its entry in the service registry `docs/services/services.yaml`, link it from the overview, and paste in the coverage matrix that `prompts --coverage-matrix` generates from the scope, discovery, scenarios, build, and acceptance results. Show a command that writes data and one that reads it back, with the output each printed. Capture each Portal page the scope lists in `portal_pages` in the light and dark themes from the built product, headless and offline, or record that the scope lists none. A page whose matrix, screenshots, commands, or links don't match the record returns to this step. When the check passes, publish results. |
 | Publish results | Record the tested commit, versions, required count, outcomes, and gaps, and include the service's page and screenshots in the change. Hand the result to the caller for [delivery](README.md#from-a-request-to-a-stack). |
 
-**Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../factory.md#building-a-service) shows the same sequence.
+**Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../README.md#building-a-service) shows the same sequence.
 
 ## Document a finished run
 
