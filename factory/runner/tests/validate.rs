@@ -615,6 +615,16 @@ const CASES: &[(&str, &str, Edit)] = &[
         },
     ),
     (
+        "placeholder for an input the step doesn't list",
+        "step `build-the-fake`: `{input:scenarios}` names no input of the step",
+        |w| {
+            push(
+                &mut step(w, "build-the-fake")["validation"],
+                "{input:scenarios}",
+            );
+        },
+    ),
+    (
         "no output schema",
         "step `build-the-fake`: no output schema",
         |w| {
@@ -892,6 +902,7 @@ const CHECKER_ONLY: &[&str] = &[
     "required check that no step passes",
     "unknown input",
     "step that lists itself as an input",
+    "placeholder for an input the step doesn't list",
     "absent output schema file",
     "undeclared check",
     "unknown success target",

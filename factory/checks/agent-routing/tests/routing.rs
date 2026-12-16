@@ -137,6 +137,18 @@ fn routing_detects_add_remove_rename() {
 }
 
 #[test]
+fn routing_detects_an_agent_listed_twice() {
+    let repeated = fixture("repeated");
+    let table = repeated.join("com.github.copilot/hooks/routing.md");
+    let mut text = fs::read_to_string(&table).expect("cannot read the routing table");
+    text.push_str("| `azure-double:avery` | Reviews something else. |\n");
+    fs::write(&table, text).expect("cannot repeat a row");
+    let report = check(&repeated);
+    assert!(!report.success, "a repeated row passed: {}", report.json);
+    assert_eq!(report.subjects("repeated"), ["azure-double:avery"]);
+}
+
+#[test]
 fn hooks_emit_table() {
     let report = check(&plugin());
     assert_eq!(
