@@ -393,6 +393,12 @@ describe("the field shapes the format owner named", () => {
 
 describe("keyboard order, the accessibility tree and forced colors", () => {
   const stopsOf = async (page) => {
+    // The drawer can receive focus before its opening transition brings the controls into view.
+    await page.waitForFunction(() => {
+      const dialog = document.querySelector("fluent-drawer[data-surface=catalog]")?.dialog;
+      return dialog?.open && dialog.getAnimations().every((animation) => animation.playState === "finished");
+    }, undefined, { timeout: WAIT });
+
     const stops = [];
     let inside = false;
     for (let step = 0; step < 150; step += 1) {
