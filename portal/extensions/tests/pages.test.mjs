@@ -21,13 +21,14 @@ const askedFor = (fixture, prefix) => fixture.requests.filter((request) => reque
 const rail = (page) => page.getByRole("navigation", { name: "Portal" });
 const railLink = (page, name) => rail(page).getByRole("link", { name });
 const section = (page) => page.locator("main [data-extension-page]");
+const boardTable = (page) => page.locator("[data-board='list'] table");
 const hash = (page) => page.evaluate(() => location.hash);
 const waitUntil = (page, expression, argument) => page.waitForFunction(expression, argument, { timeout: WAIT });
 const control = (page, name) => page.locator(`[data-control='${name}']`);
 
 async function openBoard(browserPage, t, options = {}) {
   const opened = await openPortal(browserPage, t, { descriptor: installed(SAMPLE), path: `index.html${BOARD}`, ...options });
-  await opened.page.locator("[data-board='list'] table").waitFor();
+  await boardTable(opened.page).waitFor();
   return opened;
 }
 
@@ -63,7 +64,7 @@ describe("opening a page", () => {
     const { page } = await openPortal(browser, t, { descriptor: installed(SAMPLE) });
     const overview = await page.locator("main h1").first().innerText();
     await railLink(page, "Board").click();
-    await section(page).waitFor();
+    await boardTable(page).waitFor();
     assert.equal(await page.locator("main h1:visible").count(), 1, "one visible heading");
     assert.equal((await page.locator("main h1:visible").innerText()).trim(), "Board");
     assert.notEqual(overview.trim(), "Board");
@@ -81,7 +82,7 @@ describe("opening a page", () => {
     const title = await page.title();
     const overview = (await page.locator("main h1").first().innerText()).trim();
     await railLink(page, "Board").click();
-    await section(page).waitFor();
+    await boardTable(page).waitFor();
     await page.goBack();
     await section(page).waitFor({ state: "detached" });
     assert.equal((await page.locator("main h1:visible").innerText()).trim(), overview);
@@ -97,7 +98,7 @@ describe("opening a page", () => {
     await page.keyboard.press("Enter");
     await waitUntil(page, () => location.hash === "#content");
     assert.equal((await page.locator("main h1:visible").innerText()).trim(), "Board", "the page is still the one on screen");
-    assert.equal(await page.locator("[data-board='list'] table").isVisible(), true);
+    assert.equal(await boardTable(page).isVisible(), true);
     assert.equal(await railLink(page, "Board").getAttribute("aria-current"), "page");
     await page.goBack();
     await waitUntil(page, () => location.hash.startsWith("#page"));
