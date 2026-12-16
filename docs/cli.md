@@ -8,6 +8,15 @@ For scripts, use `azure-double --version`. It writes one line to standard output
 
 An unknown command, unknown option, or extra argument exits with status `2`. The CLI names the unexpected argument on standard error and leaves standard output empty. Run `azure-double --help` to check the spelling and syntax.
 
+## Choose a task
+
+- [Install the CLI](#install-the-cli) or [build it from source](#build-the-cli).
+- [Start Azure Double](start-azure-double.md), [fix a startup error](start-azure-double.md#fix-startup-errors), or [run just the portal](#start-the-portal).
+- [Serve a listener over HTTPS](start-azure-double.md#serve-a-listener-over-https) and [configure certificate trust for one shell](#trust-the-root-in-one-shell).
+- [Check a tenant document](#check-a-tenant-document) before [importing it](management.md#tenants).
+- [Manage a running instance](management.md) or look up a command in the [management reference](management-reference.md).
+- [Troubleshoot a failing client](management.md#troubleshoot-a-failing-client) or check the CLI's [exit status](#exit-status).
+
 ## Install the CLI
 
 A release of Azure Double for Linux on x86-64 has three files, which [cargo xtask package](xtask.md#cargo-xtask-package) builds:
