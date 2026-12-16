@@ -108,6 +108,10 @@ fn vault(
 #[test]
 fn a_request_without_a_valid_token_gets_the_documented_401_and_challenge() {
     let (server, token) = start(&json!({PRINCIPAL: ["set", "get"]}));
+    let expected = format!(
+        r#"Bearer authorization="{}/{TENANT}", resource="http://localhost", scope="http://localhost/.default""#,
+        server.endpoint("authority").trim_end_matches('/')
+    );
 
     for presented in [None, Some("not.a.token"), Some("a.b.c")] {
         let answer = vault(
@@ -119,11 +123,7 @@ fn a_request_without_a_valid_token_gets_the_documented_401_and_challenge() {
         );
         assert_eq!(answer.status, 401, "{presented:?}: {}", answer.text());
         let challenge = answer.header("www-authenticate").expect("a challenge");
-        assert!(
-            challenge.starts_with("Bearer authorization=\"")
-                && challenge.ends_with(r#"resource="https://vault.azure.net""#),
-            "{challenge}"
-        );
+        assert_eq!(challenge, expected);
         assert_eq!(answer.json()["error"]["code"], "Unauthorized");
     }
 
