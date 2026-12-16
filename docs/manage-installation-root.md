@@ -34,7 +34,7 @@ $env:SSL_CERT_DIR = 'C:\ad-docs\Local\azure-double\certificates'
 $env:NODE_EXTRA_CA_CERTS = 'C:\ad-docs\Local\azure-double\installation-root-certificate.pem'
 ```
 
-To apply the settings to the current shell, run `eval "$(./target/debug/azure-double certificate env)"`, or `.\target\debug\azure-double.exe certificate env | Invoke-Expression` in PowerShell. Programs that the shell starts afterward trust the root, and the settings end with the shell. When `SSL_CERT_DIR` already names directories, the printed line keeps them after the Azure Double directory:
+To apply the settings in Bash, run `eval "$(azure-double certificate env)"`. In PowerShell, run `azure-double certificate env | Invoke-Expression`. Use `./target/debug/azure-double` in Bash or `.\target\debug\azure-double.exe` in PowerShell in place of `azure-double` when running a debug build from the repository root. Programs that the shell starts afterward trust the root, and the settings end with the shell. When `SSL_CERT_DIR` already names directories, the printed line keeps them after the Azure Double directory:
 
 ```console
 $ SSL_CERT_DIR=/etc/ssl/certs ./target/debug/azure-double certificate env

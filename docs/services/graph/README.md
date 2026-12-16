@@ -37,8 +37,6 @@ For the signed-in user's memberships, see [Routes and queries](routes.md#routes-
 
 Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [Getting Started group-membership walkthrough](../../getting-started.md#try-it-check-a-group-membership) gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
 
-A tenant document can include `federatedIdentityCredentials` on an application. The Graph listener does not expose that relationship, and the authority does not accept federated client assertions.
-
 To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 
 1. Start Azure Double with a Graph HTTPS listener at `localhost`, as [Serve a listener over HTTPS](../../cli.md#serve-a-listener-over-https) describes.
@@ -64,6 +62,8 @@ To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 Use a separate fixture issuer when the test needs to control token claims and signatures rather than exercise Entra sign-in. The [Graph acceptance suite](routes.md#coverage) signs its own tokens, serves discovery and signing keys over HTTPS, and points Graph at that issuer with `AZURE_DOUBLE_GRAPH_AUTHORITY`. The suite gives Azure Double the fixture issuer's root with `--trust-root <issuer-root.pem>`. The client still trusts the Azure Double installation root for Graph HTTPS; in external suite mode, `GRAPH_PRODUCT_ROOT` points to that exported root file.
 
 ## Coverage
+
+The matrix describes the supplied Graph test cases. [Differences from Azure](#differences-from-azure) explains how tenant import differs from the Graph API surface.
 
 <!-- coverage-matrix:start -->
 Each required row cites the contract and the executable assertion in the Microsoft.Graph 5.99.0 acceptance suite. The suite's [required list](../../../tests/acceptance/graph/suite.toml) and [locked expectations](../../../tests/acceptance/graph/pack.json) define the cases. The citations identify tests, not run results. No revision-specific run result is verified here, and no scenario has been compared against a live Azure tenant.
@@ -198,5 +198,5 @@ A change made through the management API, such as `azure-double tenant resource 
 - `checkMemberGroups` and `getMemberGroups` return no continuation link.
 - A missing user returns `404` with a Graph error. The exact error code for a missing membership action target isn't established.
 - Route-specific permission checks and conditional access challenges aren't emulated.
-- Directory roles, `wids`, `federatedIdentityCredentials`, and `signInSessionsValidFromDateTime` aren't modeled, so memberships never include directory roles.
+- Membership responses never include directory roles, and the Graph listener does not expose `wids`, `signInSessionsValidFromDateTime`, or `federatedIdentityCredentials`. Tenant import accepts `federatedIdentityCredentials` on an application, but the authority does not accept federated client assertions.
 - The Portal has no Microsoft Graph page.
