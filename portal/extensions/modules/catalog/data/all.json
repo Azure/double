@@ -41,7 +41,7 @@
       "title": "Microsoft Graph",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/graph.md",
+        "docs/services/graph/README.md",
         "tests/acceptance/graph/suite.toml"
       ],
       "acceptance": {
@@ -795,7 +795,7 @@
       "title": "Azure Key Vault",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/providers/key-vault/README.md",
+        "docs/services/key-vault/README.md",
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {

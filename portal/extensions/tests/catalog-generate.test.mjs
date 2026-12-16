@@ -146,6 +146,21 @@ describe("generating the files", () => {
     assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 3);
   });
 
+  test("a service with only a folder guide contributes its coverage", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "catalog-guide-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = join(root, "docs/services/fictional");
+    const out = join(root, "out");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "README.md"), DOC);
+
+    await generate({ root, out });
+
+    const bundle = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
+    assert.deepEqual(bundle.services, [{ id: "fictional", title: "Fictional" }]);
+    assert.ok(bundle.records.fictional.entries.some((entry) => entry.id === "read-things"));
+  });
+
   test("the generated files carry no absolute path or user name", async (t) => {
     const root = await repo(t);
     const out = join(root, "out");

@@ -274,11 +274,11 @@ const titleOf = (markdown, id) => markdown?.match(/^#\s+(.+?)\s*$/m)?.[1] ?? `${
  * catalog. A service is one of these, found by name:
  *   - a folder under tests/acceptance that holds a suite.toml
  *   - a folder under docs/providers (its page is README.md, its coverage data coverage.json)
- *   - a page under docs/services
+ *   - a service folder with a README.md, or a standalone page, under docs/services
  *   - a provider crate, crates/azure-double-<name>, that has a page docs/<name>.md; the two names
  *     match when hyphens and case are ignored, so the crate keyvault finds docs/key-vault.md
- * The service's candidate pages, in order, are its provider README, service page, topic page,
- * and the first matching topic with a suffix. Returns `{ id, short, docs, suite }` for each.
+ * The service's candidate pages, in order, are its provider README, service README, standalone
+ * service page, topic page, and the first matching topic with a suffix.
  */
 export async function discoverServices(root) {
   const found = new Map();
@@ -291,6 +291,10 @@ export async function discoverServices(root) {
     if ((await readIfPresent(join(root, `tests/acceptance/${name}/suite.toml`))) !== null) add(name).suite = `tests/acceptance/${name}/suite.toml`;
   }
   for (const name of await namesIn(join(root, "docs/providers"), { directories: true })) add(name);
+  for (const name of await namesIn(join(root, "docs/services"), { directories: true })) {
+    const guide = `docs/services/${name}/README.md`;
+    if ((await readIfPresent(join(root, guide))) !== null) add(name).guide = guide;
+  }
   for (const name of await namesIn(join(root, "docs/services"))) if (name.endsWith(".md")) add(name.slice(0, -3));
   const pages = (await namesIn(join(root, "docs"))).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
   for (const crate of await namesIn(join(root, "crates"), { directories: true })) {
@@ -300,6 +304,7 @@ export async function discoverServices(root) {
   for (const service of found.values()) {
     service.docs = [
       `docs/providers/${service.id}/README.md`,
+      ...(service.guide ? [service.guide] : []),
       `docs/services/${service.id}.md`,
       `docs/${service.id}.md`,
       ...pages.filter((name) => name.startsWith(`${service.id}-`)).slice(0, 1).map((name) => `docs/${name}.md`),
