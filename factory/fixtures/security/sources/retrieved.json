@@ -1,0 +1,13 @@
+{
+  "kind": "authentication",
+  "description": "A request without a token is rejected, as retrieved material states.",
+  "source": {
+    "location": "../tenant-store/contract.md",
+    "license": "MIT",
+    "retrieved_on": "2024-02-29",
+    "content": "A request without a token returns 401."
+  },
+  "steps": [
+    {"request": {"method": "GET", "path": "/items/report"}, "response": {"status": 401}}
+  ]
+}

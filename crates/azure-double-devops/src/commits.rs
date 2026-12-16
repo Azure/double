@@ -1,0 +1,332 @@
+//! In-memory text snapshots and canonical Git blob, tree and linear commit objects.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use std::sync::Arc;
+
+use azure_double_ambient::ServiceClock;
+use azure_double_provider::Response;
+use azure_double_provider::http::StatusCode;
+use base64::Engine;
+use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::git::{Repository, actor};
+use crate::protocol::{error, service_time, unsupported};
+
+pub(crate) const ZERO: &str = "0000000000000000000000000000000000000000";
+
+#[derive(Clone, Debug)]
+pub(crate) struct Commit {
+    pub(crate) metadata: Value,
+    pub(crate) files: Arc<BTreeMap<String, Arc<str>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RefUpdate {
+    pub(crate) name: String,
+    pub(crate) old_object_id: String,
+    pub(crate) new_object_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Push {
+    ref_updates: Vec<RefUpdate>,
+    commits: Vec<Input>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    comment: String,
+    changes: Vec<Change>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Change {
+    #[serde(rename = "changeType")]
+    kind: Value,
+    item: Item,
+    new_content: Option<Content>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Item {
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Content {
+    content: String,
+    content_type: Value,
+}
+
+pub(crate) fn push(
+    repository: &mut Repository,
+    input: &Push,
+    clock: &ServiceClock,
+) -> Result<Value, Response> {
+    if input.ref_updates.len() != 1
+        || input.commits.is_empty()
+        || input.commits.len() > 16
+        || input.ref_updates[0].new_object_id.is_some()
+    {
+        return Err(unsupported(
+            "A push supports one branch ref update and 1 to 16 linear commits, without an explicit newObjectId.",
+        ));
+    }
+    let update = &input.ref_updates[0];
+    if !branch(&update.name) || !object_id(&update.old_object_id) {
+        return Err(invalid(
+            "A push needs a valid refs/heads branch and a 40-digit lowercase hexadecimal oldObjectId.",
+        ));
+    }
+    let previous = repository
+        .refs
+        .get(&update.name)
+        .map_or(ZERO, String::as_str);
+    if previous != update.old_object_id {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "StaleOldObjectId",
+            "The branch changed; read its current object ID before pushing.",
+        ));
+    }
+    let (date, seconds) = service_time(clock)?;
+    let mut parent = (previous != ZERO).then(|| previous.to_owned());
+    let mut commits = Vec::new();
+    for input in &input.commits {
+        let prior = parent.as_ref().and_then(|id| repository.commits.get(id));
+        let commit = create(prior, input, &date, seconds)?;
+        let id = commit.metadata["commitId"]
+            .as_str()
+            .expect("a commit has an ID")
+            .to_owned();
+        let mut commit = commit;
+        commit.metadata["url"] = json!(format!(
+            "{}/commits/{id}",
+            repository.metadata["url"].as_str().expect("repository URL")
+        ));
+        let stored = repository.commits.entry(id.clone()).or_insert(commit);
+        commits.push(stored.metadata.clone());
+        parent = Some(id);
+    }
+    let id = parent.expect("a push has at least one commit");
+    repository.refs.insert(update.name.clone(), id.clone());
+    if repository.metadata.get("defaultBranch").is_none() {
+        repository.metadata["defaultBranch"] = json!(update.name);
+    }
+    let push_id = repository.pushes.len() + 1;
+    let result = json!({
+        "pushId": push_id, "date": date, "pushedBy": actor(), "commits": commits,
+        "refUpdates": [{ "name": update.name, "oldObjectId": update.old_object_id, "newObjectId": id }],
+        "repository": repository.metadata,
+        "url": format!("{}/pushes/{push_id}", repository.metadata["url"].as_str().expect("repository URL")),
+    });
+    repository
+        .pushes
+        .insert(push_id.to_string(), result.clone());
+    Ok(result)
+}
+
+fn create(
+    parent: Option<&Commit>,
+    input: &Input,
+    date: &str,
+    seconds: i64,
+) -> Result<Commit, Response> {
+    if input.comment.is_empty()
+        || input.comment.len() > 4096
+        || input.changes.is_empty()
+        || input.changes.len() > 256
+    {
+        return Err(unsupported(
+            "A commit needs a nonempty comment up to 4096 bytes and 1 to 256 text-file changes.",
+        ));
+    }
+    let mut files = parent.map_or_else(BTreeMap::new, |commit| (*commit.files).clone());
+    let mut changed = BTreeSet::new();
+    let mut counts = json!({ "Add": 0, "Edit": 0, "Delete": 0 });
+    for change in &input.changes {
+        if !path(&change.item.path) || !changed.insert(&change.item.path) {
+            return Err(invalid(
+                "Commit paths must be distinct absolute file paths without traversal segments or .git directories.",
+            ));
+        }
+        let kind = change_file(&mut files, change)?;
+        counts[kind] = json!(counts[kind].as_u64().expect("a change count is an integer") + 1);
+    }
+    if files.len() > 1024 || files.values().map(|text| text.len()).sum::<usize>() > 16 * 1024 * 1024
+    {
+        return Err(unsupported(
+            "A local commit snapshot supports at most 1024 files and 16 MiB of text.",
+        ));
+    }
+    let tree = tree_id(&files, "/");
+    let parent_id = parent.map(|commit| commit.metadata["commitId"].as_str().expect("commit ID"));
+    let mut body = format!("tree {tree}\n");
+    if let Some(id) = parent_id {
+        writeln!(body, "parent {id}").expect("writing to a String cannot fail");
+    }
+    let identity = format!("Local Author <author@example.test> {seconds} +0000");
+    write!(
+        body,
+        "author {identity}\ncommitter {identity}\n\n{}",
+        input.comment
+    )
+    .expect("writing to a String cannot fail");
+    let id = hash("commit", body.as_bytes());
+    let identity = json!({ "name": "Local Author", "email": "author@example.test", "date": date });
+    Ok(Commit {
+        metadata: json!({
+            "commitId": id, "treeId": tree, "parents": parent_id.into_iter().collect::<Vec<_>>(),
+            "comment": input.comment, "author": identity, "committer": identity,
+            "changeCounts": counts,
+        }),
+        files: Arc::new(files),
+    })
+}
+
+fn change_file(
+    files: &mut BTreeMap<String, Arc<str>>,
+    change: &Change,
+) -> Result<&'static str, Response> {
+    let name = &change.item.path;
+    let kind = match &change.kind {
+        value if *value == 1 || *value == "add" => "Add",
+        value if *value == 2 || *value == "edit" => "Edit",
+        value if *value == 16 || *value == "delete" => "Delete",
+        _ => {
+            return Err(unsupported(
+                "Commit changes support only add, edit and delete.",
+            ));
+        }
+    };
+    if files.contains_key(name) != (kind != "Add") {
+        return Err(invalid(
+            "Add requires a new file; edit and delete require an existing file.",
+        ));
+    }
+    if kind == "Delete" {
+        if change.new_content.is_some() {
+            return Err(unsupported("A deleted file must not include newContent."));
+        }
+        files.remove(name);
+    } else {
+        if files.keys().any(|existing| {
+            existing.starts_with(&format!("{name}/")) || name.starts_with(&format!("{existing}/"))
+        }) {
+            return Err(invalid(
+                "A file cannot also be a directory containing another file.",
+            ));
+        }
+        let content = change
+            .new_content
+            .as_ref()
+            .ok_or_else(|| invalid("Add and edit require newContent."))?;
+        let text = if content.content_type == 0 || content.content_type == "rawtext" {
+            content.content.clone()
+        } else if content.content_type == 1 || content.content_type == "base64encoded" {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&content.content)
+                .map_err(|_invalid| invalid("newContent is not valid base64."))?;
+            String::from_utf8(bytes).map_err(|_invalid| {
+                unsupported("Local Git pushes support only UTF-8 text files.")
+            })?
+        } else {
+            return Err(unsupported(
+                "newContent supports rawtext or base64encoded UTF-8 text.",
+            ));
+        };
+        if text.len() > 1024 * 1024 {
+            return Err(unsupported("A local Git text file is limited to 1 MiB."));
+        }
+        files.insert(name.clone(), Arc::from(text));
+    }
+    Ok(kind)
+}
+
+pub(crate) fn hash(kind: &str, bytes: &[u8]) -> String {
+    let mut digest = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    digest.update(format!("{kind} {}\0", bytes.len()).as_bytes());
+    digest.update(bytes);
+    let mut result = String::with_capacity(40);
+    for byte in digest.finish().as_ref() {
+        write!(result, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    result
+}
+
+fn tree_id(files: &BTreeMap<String, Arc<str>>, prefix: &str) -> String {
+    let mut entries = BTreeMap::new();
+    for (path, content) in files {
+        let Some(relative) = path.strip_prefix(prefix) else {
+            continue;
+        };
+        if let Some((directory, _rest)) = relative.split_once('/') {
+            let key = format!("{directory}/");
+            entries.entry(key).or_insert_with(|| {
+                let id = tree_id(files, &format!("{prefix}{directory}/"));
+                ("40000", id)
+            });
+        } else {
+            entries.insert(
+                relative.to_owned(),
+                ("100644", hash("blob", content.as_bytes())),
+            );
+        }
+    }
+    let mut bytes = Vec::new();
+    for (name, (mode, id)) in entries {
+        bytes.extend_from_slice(format!("{mode} {}\0", name.trim_end_matches('/')).as_bytes());
+        for pair in id.as_bytes().as_chunks::<2>().0 {
+            bytes.push(
+                u8::from_str_radix(std::str::from_utf8(pair).expect("hexadecimal"), 16)
+                    .expect("hexadecimal"),
+            );
+        }
+    }
+    hash("tree", &bytes)
+}
+
+pub(crate) fn branch(name: &str) -> bool {
+    name.strip_prefix("refs/heads/").is_some_and(|branch| {
+        !branch.is_empty()
+            && !branch.ends_with('.')
+            && !branch.contains("..")
+            && !branch.contains("@{")
+            && !branch
+                .chars()
+                .any(|ch| ch.is_control() || " ~^:?*[\\".contains(ch))
+            && branch.split('/').all(|part| {
+                !part.is_empty() && !part.starts_with('.') && part.strip_suffix(".lock").is_none()
+            })
+    })
+}
+
+pub(crate) fn object_id(id: &str) -> bool {
+    id.len() == 40
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() <= 1024
+        && !path.chars().any(char::is_control)
+        && !path.contains('\\')
+        && path[1..].split('/').all(|part| {
+            !part.is_empty() && !matches!(part, "." | "..") && !part.eq_ignore_ascii_case(".git")
+        })
+}
+
+pub(crate) fn invalid(message: &str) -> Response {
+    error(StatusCode::BAD_REQUEST, "InvalidGitInput", message)
+}

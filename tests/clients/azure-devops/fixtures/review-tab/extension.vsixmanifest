@@ -1,0 +1,10 @@
+<PackageManifest>
+  <Metadata>
+    <Identity Publisher="fixture" Id="synthetic-review" Version="1.0.0"/>
+    <DisplayName>Synthetic Review</DisplayName>
+  </Metadata>
+  <Assets>
+    <Asset Addressable="true" Path="assets/tab.html"/>
+    <Asset Addressable="true" Path="assets/tab.js"/>
+  </Assets>
+</PackageManifest>

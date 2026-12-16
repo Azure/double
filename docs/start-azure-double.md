@@ -1,0 +1,275 @@
+# Start Azure Double
+
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+
+## Default ports
+
+The following table lists the listeners. Each one uses a fixed port by default, so a cloud registered with the Azure CLI keeps working each time Azure Double starts. Set a port to `0` to let the operating system choose a free one.
+
+| Listener | Serves | Default port | Option |
+|---|---|---|---|
+| Portal | The [portal](portal.md) pages and `/api/status` | 7400 | `--portal-port <port>` |
+| Resource Manager | Azure Resource Manager, the control plane that creates and manages resources | 7401 | `--resource-manager-port <port>` |
+| Sign-in authority | The Microsoft Entra sign-in authority, which signs users and applications in and issues their tokens | 7402 | `--authority-port <port>` |
+| Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
+| Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
+| Azure DevOps | The [project, Git, and reviewer workflows](providers/azure-devops/README.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
+
+Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
+
+## Read startup output
+
+In this run, `timeout` sends SIGINT after two seconds, as Ctrl+C does:
+
+```console
+$ timeout --preserve-status -s INT 2 ./target/debug/azure-double start
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://localhost:7401/
+  Sign-in authority  http://localhost:7402/
+  Microsoft Graph    http://localhost:7403/
+  Key Vault          http://localhost:7404/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name AzureDouble --endpoint-resource-manager http://localhost:7401/ --endpoint-active-directory http://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id http://localhost:7403/ --skip-endpoint-discovery
+  az cloud set --name AzureDouble
+
+Press Ctrl+C to stop.
+$ echo "exit $?"
+exit 0
+```
+
+For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. Port `0` chooses a different port on each run.
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
+{"endpoints":{"authority":"http://localhost:62785/","graph":"http://localhost:62786/","keyVault":"http://localhost:62787/","portal":"http://127.0.0.1:62783/","resourceManager":"http://localhost:62784/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62783,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62784,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62785,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62786,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62787,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+Selecting the Azure DevOps listener adds `endpoints.devOps`. In default plain-HTTP mode, it advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
+
+## Fix startup errors
+
+The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the option that moves that listener to standard error, and exits with status `1`. In this run, another `azure-double start` already uses the default ports:
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --authority-port 0 --graph-port 0
+Port 7401 is already in use, so the Resource Manager listener can't start. Stop the program that uses it, or choose another port with --resource-manager-port.
+$ echo "exit $?"
+exit 1
+```
+
+An unknown option, a missing value, an invalid port, two listeners given the same port other than `0`, or an output format other than `json` exits with status `2`, as other [usage errors](cli.md#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
+
+```text
+--portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
+```
+
+## Run the managed identity listener
+
+A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that checks request headers on both token paths used by the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
+
+The installed `azure-double` executable includes no provider for either path. A token request that passes the listener's header check returns `501 Not Implemented` with a JSON error body. The setup below configures the listener, not a token issuer.
+
+| Endpoint | Path | Where a client finds it |
+|---|---|---|
+| The Azure Instance Metadata Service (IMDS) token endpoint of a virtual machine | `/metadata/identity/oauth2/token` | `http://169.254.169.254` ([How to use managed identities on a VM to get a token](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http)), unless `AZURE_POD_IDENTITY_AUTHORITY_HOST` is set, as the [client table](#use-app-service-managed-identity) shows |
+| The App Service and Azure Functions token endpoint | `/MSI/token` | `IDENTITY_ENDPOINT`, with the secret `IDENTITY_HEADER` sent as the `X-IDENTITY-HEADER` request header ([REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference)) |
+
+The listener's host is `managedIdentity`, the name that [fault rules](management.md#fault-rules) and the [request log](management.md#request-log) use. A [provider](providers.md) issues tokens through routes on `Host::ManagedIdentity`.
+
+The [example provider's start tests](../crates/azure-double-provider-example/tests/start.rs) verify synthetic token responses for IMDS (`api-version=2018-02-01`) and App Service (`api-version=2019-08-01`) by sending HTTP requests to `azure-double-example` on loopback. Run them from the repository root with `cargo test --locked -p azure-double-provider-example --test start`. The managed identity tests in that suite launch the example executable with these arguments:
+
+```sh
+azure-double-example start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
+```
+
+These are example-only HTTP tests. The separate [client endpoint probes](client-endpoints.md#run-the-probes) use a stand-in, not either executable, and their IMDS cases use an endpoint override rather than the fixed IMDS address.
+
+Before a provider sees an IMDS token request, the listener checks its `Metadata` header. A request without `Metadata: true`, in lowercase, gets the `400` that IMDS documents for it, `bad_request_102` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), and the request log records it as answered by `metadata-header`:
+
+```json
+{"error":"bad_request_102","error_description":"Required metadata header not specified"}
+```
+
+The origin is `http://<address>` or `http://<address>:<port>`, with no path. The port defaults to `80`, IMDS's port, and `0` lets the operating system choose one. `<address>` is an IPv4 loopback address, such as `127.0.0.1`, or `169.254.169.254`. Any other origin is a usage error.
+
+#### Serve the IMDS address
+
+Clients that use the fixed IMDS address send requests to `169.254.169.254` port `80`. The listener can bind that address only if a local interface already has it. Azure Double never adds the address, and the shipped executable has no token provider: a valid token request returns `501 Not Implemented`. Keep `AZURE_POD_IDENTITY_AUTHORITY_HOST` unset when testing the fixed address. When no interface has that address, `start` exits with status `1`:
+
+```text
+The managed identity listener can't listen on 169.254.169.254, because no network interface here has that address. Add the address first, as 'azure-double start --help' describes, or choose a loopback origin with --managed-identity-origin.
+```
+
+In a container, give the address to Azure Double's container on an internal network, and run the clients in containers on the same network. Nothing changes on the host. With Podman:
+
+```console
+$ podman network create --internal --subnet 169.254.169.0/24 imds
+$ podman run -d --name azure-double --network imds --ip 169.254.169.254 <image> azure-double start --managed-identity-origin http://169.254.169.254 --output json
+$ podman run --rm --network imds <client image> <client command>
+```
+
+`--internal` keeps the network off every other network, including the internet. A client container on the network reaches `http://169.254.169.254/metadata/identity/oauth2/token` as it would on a virtual machine. Port `80` is below 1024, so Azure Double's process needs root inside its container, as above, or the `CAP_NET_BIND_SERVICE` capability.
+
+On an Azure Linux 4 host without containers, an administrator adds the address to the loopback interface with `sudo ip address add 169.254.169.254/32 dev lo`, from the `iproute` package (`sudo tdnf install iproute`), and removes it with `sudo ip address del 169.254.169.254/32 dev lo`. This step was checked only in a container: as root, with the `NET_ADMIN` capability, in the Azure Linux 4 core image `mcr.microsoft.com/azurelinux/core:4-2026120601`, where it let the listener start on `169.254.169.254`. Don't add the address on an Azure virtual machine, where it would hide the real IMDS.
+
+#### Use a loopback IMDS endpoint
+
+For a client that reads `AZURE_POD_IDENTITY_AUTHORITY_HOST`, start Azure Double with `--managed-identity-origin http://127.0.0.1:0 --output json` and set that variable in the client to the `endpoints.managedIdentity` origin from the output, without the trailing slash. Leave the App Service and other managed identity settings below unset so the client selects IMDS. This configures the listener without changing an interface. The shipped executable returns `501 Not Implemented` for a valid token request.
+
+The [client endpoint probes](client-endpoints.md) obtained tokens from a stand-in using this loopback override with MSAL.NET 4.93.0, Azure.Identity 1.21.0 for .NET, MSAL Python 1.40.0, and azure-identity 1.27.1 for Python. The probes use the managed identity clients directly, not a default credential chain. They show that those versions read the override and accept a token response over loopback HTTP. They don't establish support for other clients or configurations.
+
+#### Use App Service managed identity
+
+The listener checks every request to `/MSI/token` before any provider sees it. A request whose `X-IDENTITY-HEADER` isn't the listener's secret gets `401`, which the request log records as answered by `identity-header`. App Service documents no error body, so the body is the managed identity token error that Microsoft documents for a malformed request, `invalid_request` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), in the OAuth 2.0 error fields ([RFC 6749, section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2)):
+
+```json
+{"error":"invalid_request","error_description":"The X-IDENTITY-HEADER header doesn't match IDENTITY_HEADER."}
+```
+
+The secret is 32 random hexadecimal digits, new each start, unless `--managed-identity-header <secret>` gives one: printable ASCII with no spaces. A test that sets its client's environment before Azure Double starts gives the value it set. The banner prints the two settings after the Azure CLI commands, and `--output json` gives them as `managedIdentity.appService`:
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
+{"endpoints":{"authority":"http://localhost:62790/","graph":"http://localhost:62791/","keyVault":"http://localhost:62792/","managedIdentity":"http://127.0.0.1:62793/","portal":"http://127.0.0.1:62788/","resourceManager":"http://localhost:62789/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62788,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62789,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62790,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62791,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62792,"scheme":"http","service":"keyVault"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62793,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:62793/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true}
+```
+
+Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's environment. Leave `IDENTITY_SERVER_THUMBPRINT`, `MSI_ENDPOINT`, `MSI_SECRET`, and `IMDS_ENDPOINT` unset: with them, the clients choose Service Fabric, Cloud Shell, or Azure Arc instead of App Service. For IMDS, leave all six variables unset. Set `AZURE_POD_IDENTITY_AUTHORITY_HOST` only when [using a loopback IMDS endpoint](#use-a-loopback-imds-endpoint). The clients read these variables:
+
+| Client | Managed identity source | Reads |
+|---|---|---|
+| Azure.Identity for .NET, through MSAL.NET 4.93.0 (`Microsoft.Identity.Client`) | [`AppServiceManagedIdentitySource.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/AppServiceManagedIdentitySource.cs), [`ImdsManagedIdentitySource.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
+| azure-identity 1.27.1 for Python | [`_credentials/managed_identity.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/managed_identity.py), [`_credentials/imds.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/imds.py) | The same, through MSAL Python |
+| MSAL Python 1.40.0 (`msal`) | [`managed_identity.py`](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
+
+The [client endpoint probes](client-endpoints.md) obtained tokens from stand-ins using the IMDS endpoint override and the App Service settings. The shipped executable checks the request headers, then returns `501 Not Implemented` for a valid token request.
+
+#### What the listener supports
+
+The listener validates requests. Token issuance requires a provider route, which the shipped executable does not include.
+
+| Behavior | Status | Source | Released clients |
+|---|---|---|---|
+| Accepts IMDS token requests at `http://169.254.169.254/metadata/identity/oauth2/token` | Valid requests return `501 Not Implemented` without a provider | [Get a token using HTTP](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http) | Azure.Identity 1.21.0 with MSAL.NET 4.93.0 and azure-identity 1.27.1 with MSAL Python 1.40.0 in the [stand-in probes](client-endpoints.md) |
+| Answers an IMDS token request without `Metadata: true` with `400` and `bad_request_102` | Implemented and tested | [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference) | None |
+| Accepts App Service token requests at `IDENTITY_ENDPOINT` that carry `IDENTITY_HEADER` as `X-IDENTITY-HEADER` | Valid requests return `501 Not Implemented` without a provider | [REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) | Azure.Identity 1.21.0 with MSAL.NET 4.93.0 in the [stand-in probes](client-endpoints.md) |
+| The status and body of an App Service token request with a missing or wrong `X-IDENTITY-HEADER` | Unresolved: App Service documents no error response. The listener answers `401` with `invalid_request`, the VM page's [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference) | None for App Service | Azure.Identity 1.21.0 with MSAL.NET 4.93.0, which reads `error` and `error_description` from [`ManagedIdentityErrorResponse.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ManagedIdentityErrorResponse.cs) |
+| IMDS requests sent to the address in `AZURE_POD_IDENTITY_AUTHORITY_HOST` | Loopback listener implemented; the [client probes](client-endpoints.md) tested the override against a stand-in. Microsoft Learn doesn't document the variable. | [MSAL.NET 4.93.0](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs), [MSAL Python 1.40.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | MSAL.NET 4.93.0, Azure.Identity 1.21.0, MSAL Python 1.40.0, and azure-identity 1.27.1 in the stand-in probes |
+
+## Serve a listener over HTTPS
+
+Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
+
+Give a service one of the following options in place of its port option. The [management commands](cli.md#manage-a-running-azure-double) reach the portal only over plain HTTP, so the portal has no origin option.
+
+| Listener | Option |
+|---|---|
+| Resource Manager | `--resource-manager-origin <origin>` |
+| Sign-in authority | `--authority-origin <origin>` |
+| Microsoft Graph | `--graph-origin <origin>` |
+| Key Vault | `--key-vault-origin <origin>` |
+
+An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, a concrete name under `.localhost`, or `127.0.0.1`, where the listener binds. Azure Double refuses public names even if they resolve locally. It does not look up the name or read or change the hosts file. The port defaults to 443, which may require privileges. Port `0` lets the operating system choose a free port; the banner and `--output json` report that port and the HTTPS origin.
+
+During the TLS handshake, the listener presents the operator's certificate for the requested local DNS name, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys, including an explicit certificate for `localhost`. Each HTTPS listener selects only certificates for the services it serves. See the [host certificate checks](design/certificates.md#host-certificates).
+
+Otherwise, the listener presents a fresh leaf from the installation root for `localhost`, one label below `vault.localhost`, and `127.0.0.1`. Other `.localhost` names need an explicit certificate from an issuer the client trusts. HTTPS startup creates the installation root if needed; HTTP-only startup does not. Trust the root for the client process with [`certificate env` or `certificate export`](cli.md#manage-the-installation-root).
+
+This curl example validates the certificate with the exported installation root, without changing the system trust store. Run the commands in the same network namespace as Azure Double, and run curl from another shell while `start` is running. A successful handshake still gets HTTP `501` for an unrouted path.
+
+```console
+$ azure-double start --key-vault-origin https://contoso.vault.localhost:18444
+$ curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --resolve contoso.vault.localhost:18444:127.0.0.1 https://contoso.vault.localhost:18444/
+501
+```
+
+A nonlocal or malformed origin, a port and origin for the same listener, or a local name without a suitable certificate is a usage error (exit `2`). IPv6 origins are not supported by this IPv4 listener. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
+
+## Share a port among HTTPS services
+
+HTTPS origins with different concrete local names and the same nonzero port share a listener. Each listener presents only the configured certificates for its services, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. The [startup JSON](#read-startup-output) lists each service separately even when they share a socket.
+
+Use `localhost`, `127.0.0.1`, or a concrete `.localhost` name with a certificate for that name. Public DNS names, wildcard overrides, and automatic alternate host names are not accepted. No hosts-file or machine trust change is needed for a client that can supply the local URL and a process-scoped CA file.
+
+## Choose the addresses that listeners bind
+
+By default, every listener binds `127.0.0.1`. An HTTPS listener also binds `::1` when available if any of its origins uses `localhost` or a valid, concrete DNS name under `.localhost`. An origin that names `127.0.0.1` alone does not add `::1`. Only programs on the same machine can reach these default bindings. `--bind <address>` makes every listener except the portal's and the managed identity listener bind the IP address it names, in place of the defaults. Repeat it to bind more than one address. `0.0.0.0` stands for every IPv4 address on the machine, and `::` for every IPv6 address. A listener binds the same port on each address, and its IPv6 sockets accept only IPv6 connections, so `0.0.0.0` and `::` can share a port. To keep loopback as well, name it too, as in `--bind 127.0.0.1 --bind <address>`.
+
+The portal's listener binds `127.0.0.1` whatever `--bind` names, because it serves the [management API](management.md), which has no authentication. Any program that reaches the management API can change the tenant data and the fault rules of the running Azure Double ([CWE-306: Missing Authentication for Critical Functionality](https://cwe.mitre.org/data/definitions/306.html)).
+
+The [managed identity listener](#run-the-managed-identity-listener), when it runs, binds the address its origin names, such as `169.254.169.254` or a loopback address, whatever `--bind` names. A client must use that address, either as its fixed endpoint or through a supported client setting.
+
+The command warns on standard error for each `--bind` address beyond loopback. Keep the listeners on loopback unless another machine or container needs to reach them. In this run, an explicit loopback bind also changes the advertised plain-HTTP service host from `localhost` to `127.0.0.1`:
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --bind 127.0.0.1 --output json
+{"endpoints":{"authority":"http://127.0.0.1:62797/","graph":"http://127.0.0.1:62798/","keyVault":"http://127.0.0.1:62799/","portal":"http://127.0.0.1:62795/","resourceManager":"http://127.0.0.1:62796/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62795,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62796,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62797,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62798,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62799,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+If you bind beyond loopback, a client on another machine uses a reachable address of the machine running Azure Double instead of the advertised loopback URL.
+
+In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. The other services still advertise `localhost` over plain HTTP.
+
+```console
+$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-origin https://localhost:18443 --key-vault-port 0 --output json
+{"endpoints":{"authority":"http://localhost:49392/","graph":"https://localhost:18443/","keyVault":"http://localhost:49394/","portal":"http://127.0.0.1:49390/","resourceManager":"http://localhost:49391/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":49390,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":49391,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":49392,"scheme":"http","service":"authority"},{"bind":["127.0.0.1","::1"],"host":"localhost","port":18443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":49394,"scheme":"http","service":"keyVault"}],"ready":true}
+```
+
+From a second shell, export the installation root and test the Graph endpoint over IPv6 and IPv4. With no bearer token, the Graph provider returns `401` on both connections.
+
+```bash
+./target/debug/azure-double certificate export > root.pem
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem -6 https://localhost:18443/v1.0/me
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem -4 https://localhost:18443/v1.0/me
+```
+
+These problems are usage errors, which exit with status `2`:
+
+- A `--bind` value that isn't an IPv4 or IPv6 address, such as a host name.
+- An IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`. Give its IPv4 form, `127.0.0.1`, instead.
+- The same address twice, or `0.0.0.0` or `::` together with another address of the same family, which it already covers.
+
+```text
+Invalid bind address "localhost". Run 'azure-double start --help' for usage.
+--bind 0.0.0.0 covers --bind 127.0.0.2, since 0.0.0.0 is every IPv4 address on this machine. Give only one of them. Run 'azure-double start --help' for usage.
+```
+
+An address that this machine doesn't have can't be bound, so the command exits with status `1`:
+
+```console
+$ ./target/debug/azure-double start --bind 192.0.2.1
+The Resource Manager listener can't listen on 192.0.2.1: Cannot assign requested address (os error 99). Choose an address this machine has with --bind.
+$ echo "exit $?"
+exit 1
+```
+
+## Register with the Azure CLI
+
+`az cloud register` records the endpoints of a cloud in the Azure CLI's configuration, and `az cloud set` selects the cloud that later commands use. `az cloud set --name AzureCloud` switches back to public Azure. The command that `azure-double start` prints gives a value only for each endpoint that the Azure CLI uses with a service Azure Double emulates. The following table lists those options and what the Azure CLI uses each one for, as [Azure CLI 2.94.1](https://github.com/Azure/azure-cli/tree/4e50574c20036bc712cf918e63d211c2a35eb32a) defines them in [`cloud/__init__.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/__init__.py#L46-L61) and [`core/cloud.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py).
+
+| Option | Value | What the Azure CLI uses it for |
+|---|---|---|
+| `--endpoint-resource-manager` | The Resource Manager listener | Every request to Azure Resource Manager |
+| `--endpoint-active-directory` | The sign-in authority listener, without a trailing slash, as the Azure CLI writes the public cloud's authority | `az login` and every token request |
+| `--endpoint-active-directory-resource-id` | `https://management.core.windows.net/`, the public cloud's value, which Resource Manager accepts as a token audience | The audience of the tokens that the Azure CLI [requests](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py#L141) for Resource Manager |
+| `--endpoint-microsoft-graph-resource-id` | The Microsoft Graph listener | Both the address and the token audience of the requests that [`az ad` and `az role`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L36-L44) send to Microsoft Graph |
+
+`az cloud register` [requires](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/custom.py#L96-L105) only the first three options. When a cloud leaves its `management` endpoint unset, the Azure CLI [fills it in](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L685-L688) from the Resource Manager endpoint. `--skip-endpoint-discovery` keeps the Azure CLI from asking Resource Manager for the other endpoints. The command leaves other endpoints and suffixes unset. Most commands that read an unset endpoint or suffix stop there with the Azure CLI's own [error](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L140-L147) that it "is not set but is used". Two kinds of command reach an address anyway, and neither reaches a service that Azure Double emulates:
+
+- A Managed HSM data-plane command, such as `az keyvault key list --hsm-name contoso`, builds an address from `--hsm-name` and the Managed HSM suffix (through [`hsm_url_type`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_params.py#L85-L86) or [`data_plane_hsm_name_type`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_params.py#L93-L97)), and [leaves the suffix out](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_validators.py#L540-L548) when the cloud doesn't set one. With this cloud selected, it reaches `https://contoso`, wherever the system's resolver sends that name. The [commands that create, show, and delete](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_params.py#L151-L153) a Managed HSM take `--hsm-name` as a [plain name](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_params.py#L88-L91) and send it to Resource Manager. `az cloud register` has no option for the Managed HSM suffix, but `az cloud update` can add it to the registered cloud from a configuration file. A suffix under `.invalid`, which [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.4) reserves so that it never resolves, makes the data-plane commands fail without leaving the machine:
+
+  ```text
+  az cloud update --name AzureDouble --skip-endpoint-discovery --cloud-config "@mhsm.json"
+  ```
+
+  Here `mhsm.json` contains `{"suffixes": {"mhsmDns": ".managedhsm.invalid"}}`.
+- When the cloud names no extension mirror, the Azure CLI reads extension information from its public defaults, as it does with public Azure. A command that installs or updates an extension, such as `az extension add` or the first run of `az interactive`, reads the [extension index](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/extension/_index.py#L11-L36). A command that the Azure CLI doesn't recognize, such as a misspelled one, reads the [extension command list](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/extension/dynamic_install.py#L17-L33) to find an extension that provides it, downloading the list again when its cached copy is missing or more than ten days old.
+
+The printed registration leaves out `--suffix-keyvault-dns`. A Key Vault HTTPS listener can serve names like `contoso.vault.localhost` when clients use the configured listener port and trust the installation root; the registration by itself does not configure Key Vault data-plane commands. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
+
+`az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` doesn't sign in against the plain-HTTP sign-in authority listener. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach Azure Double over TLS.
+
+A managed identity isn't part of a cloud's configuration, so the printed command doesn't register one. `az login --identity` gets its token through the managed identity client of MSAL for Python. In [version 1.39.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L427-L472), that client first looks for the settings of Service Fabric (`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, and `IDENTITY_SERVER_THUMBPRINT`), App Service (`IDENTITY_ENDPOINT` and `IDENTITY_HEADER`), Azure Machine Learning (`MSI_ENDPOINT` and `MSI_SECRET`), and [Azure Arc](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L385-L395) (`IDENTITY_ENDPOINT` and `IMDS_ENDPOINT`, or an installed Arc agent), and asks the endpoint the first one it finds names. Only when none is present does it [ask the Azure Instance Metadata Service](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L482-L493) at `http://169.254.169.254`, or the origin that the `AZURE_POD_IDENTITY_AUTHORITY_HOST` environment variable names.

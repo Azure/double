@@ -1,0 +1,21 @@
+# Builds the image that runs the .NET client probes.
+#
+# NUGET_SOURCE names one NuGet v3 package source. When it's set, restore uses
+# only that source through a configuration file that exists only during the
+# restore step. Restore runs in locked mode against packages.lock.json.
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG NUGET_SOURCE=
+WORKDIR /src
+COPY ClientProbes.csproj packages.lock.json ./
+RUN if [ -n "$NUGET_SOURCE" ]; then \
+      printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <clear />\n    <add key="source" value="%s" />\n  </packageSources>\n</configuration>\n' "$NUGET_SOURCE" > nuget.config; \
+    fi \
+ && dotnet restore --locked-mode \
+ && rm -f nuget.config
+COPY Program.cs ./
+RUN dotnet publish --no-restore --configuration Release --output /probes
+
+FROM mcr.microsoft.com/dotnet/runtime:10.0
+COPY --from=build /probes /probes
+ENTRYPOINT ["dotnet", "/probes/ClientProbes.dll"]

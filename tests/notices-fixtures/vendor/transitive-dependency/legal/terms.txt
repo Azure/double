@@ -1,0 +1,1 @@
+Terms for the transitive-dependency fixture, read from its declared license-file.

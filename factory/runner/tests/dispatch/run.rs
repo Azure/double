@@ -1,0 +1,257 @@
+//! `runner run` behavior through the CLI, with the stand-in as the dispatch program.
+use crate::support::{BUILD, PLAN, Scratch, start_args, text};
+use serde_json::{Value, json};
+use std::fs;
+
+fn read(path: &Value) -> String {
+    fs::read_to_string(path.as_str().unwrap()).unwrap()
+}
+
+fn results<'a>(status: &'a Value, step: &str) -> Vec<&'a Value> {
+    status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == step)
+        .collect()
+}
+
+/// The prompt is the step's template with each input replaced by its retained file, and the
+/// record cites the expanded prompt the agent received.
+pub(crate) fn dispatch_uses_runner_work_order() {
+    let scratch = Scratch::new("order");
+    scratch.prompt("plan", "Plan for `{input:scope}`.\n");
+    scratch.prompt("build", "Build `{input:plan}` for `{input:scope}`.\n");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let out = scratch.start("order", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let orders = scratch.dispatches();
+    let (plan, build) = (&orders[0], &orders[1]);
+    assert_eq!(read(&plan["inputs"]["scope"]), "widgets\n");
+    assert_eq!(read(&build["inputs"]["plan"]), PLAN);
+    let scope = plan["inputs"]["scope"].as_str().unwrap();
+    assert_eq!(read(&plan["prompt"]), format!("Plan for `{scope}`.\n"));
+    let planned = build["inputs"]["plan"].as_str().unwrap();
+    let expected = format!("Build `{planned}` for `{scope}`.\n");
+    assert_eq!(read(&build["prompt"]), expected);
+    assert_eq!(
+        (&plan["agent"], &plan["attempt"], &plan["reserved"]),
+        (&json!("Sage"), &json!(1), &json!(3))
+    );
+
+    let status = scratch.status("order");
+    let cited = results(&status, "build")[0]["prompt"].as_str().unwrap();
+    let recorded = fs::read_to_string(scratch.state.join(cited)).unwrap();
+    assert_eq!(
+        recorded, expected,
+        "the record cites the prompt the agent got"
+    );
+}
+
+/// A run takes every step to completion, records each check, and settles reported spending.
+pub(crate) fn run_completes_a_workflow() {
+    let scratch = Scratch::new("complete");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": "{\"build\": 0}\n", "spent": 1 }, { "output": BUILD, "spent": 4 }],
+    }));
+    let out = scratch.start("done", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.ends_with("run `done` is complete"), "{stdout}");
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build", "build"]);
+
+    let status = scratch.status("done");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 20, "spent": 7, "reserved": 0 })
+    );
+    let build = results(&status, "build");
+    assert_eq!(
+        (&build[0]["passed"], &build[1]["passed"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(status["repairs"].as_array().unwrap().len(), 1);
+    assert_eq!(results(&status, "record")[0]["passed"], true);
+}
+
+/// Kills the runner while the dispatch program is still working on `build`.
+pub(crate) fn kill_during_build(scratch: &Scratch, run: &str, budget: &str) {
+    let mut child = scratch.spawn(run, budget);
+    scratch.wait_while_running(&mut child, "started");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    scratch.release();
+    scratch.wait_for("done");
+    let status = scratch.status(run);
+    assert_eq!(status["pending"]["step"], "build", "{status}");
+}
+
+/// After a kill, a resumed run reuses completed steps, starts a new attempt for the interrupted
+/// one, and counts the interrupted reservation as spent.
+pub(crate) fn resume_after_kill_skips_completed_steps() {
+    let scratch = Scratch::new("resume");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true }, { "output": BUILD, "spent": 4 }],
+    }));
+    kill_during_build(&scratch, "killed", "20");
+
+    let out = scratch.resume("killed");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build", "build"]);
+    let attempts: Vec<Value> = scratch.dispatches()[1..]
+        .iter()
+        .map(|order| order["attempt"].clone())
+        .collect();
+    assert_eq!(attempts, [json!(1), json!(2)]);
+
+    let status = scratch.status("killed");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(results(&status, "plan").len(), 1, "plan ran once");
+    let build = results(&status, "build");
+    assert_eq!(build[0]["output"], Value::Null);
+    assert_eq!(
+        (&build[0]["spent"], &build[1]["passed"]),
+        (&json!(5), &json!(true))
+    );
+    assert_eq!(status["budget"]["spent"], 11);
+}
+
+/// Spending stays cumulative across restarts: a resumed run can't start work the remaining
+/// authorization doesn't cover, and an operator authorization lets the same run continue.
+pub(crate) fn resume_keeps_cumulative_spending() {
+    let scratch = Scratch::new("spending");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true }, { "output": BUILD, "spent": 4 }],
+    }));
+    kill_during_build(&scratch, "window", "10");
+
+    let out = scratch.resume("window");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let blocked: Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    let decision = &blocked["blocked"]["decision"];
+    assert_eq!(decision, &json!({ "needed": 5, "remaining": 3 }));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["plan", "build"],
+        "no unpaid dispatch"
+    );
+
+    scratch.ok("window", "authorize", &["--amount", "2"]);
+    let out = scratch.resume("window");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("window");
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 12, "spent": 11, "reserved": 0 })
+    );
+}
+
+/// A dispatch program that fails leaves a failed result and a repair task in the runner's own
+/// record. The run stops at its attempt limit, and a corrected input lets it continue.
+pub(crate) fn failed_dispatch_keeps_runner_record() {
+    let scratch = Scratch::new("failure");
+    scratch.answers(&json!({
+        "plan": [{ "exit": 1 }, { "exit": 1 }, { "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let out = scratch.start("failing", "20");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let blocked: Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(blocked["blocked"]["cause"], "attempts");
+
+    let status = scratch.status("failing");
+    let plan = results(&status, "plan");
+    assert_eq!(plan.len(), 2);
+    assert!(plan.iter().all(|result| result["passed"] == false));
+    let repairs = status["repairs"].as_array().unwrap();
+    assert_eq!(repairs.len(), 2);
+    assert!(
+        repairs[0]["actual"].as_str().unwrap().contains("exit"),
+        "{}",
+        repairs[0]
+    );
+    assert_eq!(
+        status["budget"]["spent"], 6,
+        "an unreported charge is the reservation"
+    );
+
+    fs::write(scratch.work.join("scope.txt"), "gadgets\n").unwrap();
+    scratch.ok("failing", "supply", &["--input", "scope=scope.txt"]);
+    let out = scratch.resume("failing");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["plan", "plan", "plan", "build"]
+    );
+    assert_eq!(scratch.status("failing")["status"], "complete");
+}
+
+/// `--stop-before` pauses a run where a step would begin a new attempt. Nothing is reserved or
+/// dispatched for that step and the run isn't blocked, so a later `runner run` continues from it.
+/// A step the workflow doesn't define is refused before a new run is created.
+pub(crate) fn stop_before_pauses_without_dispatching_the_step() {
+    let scratch = Scratch::new("pause");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let mut misspelled = start_args("20").to_vec();
+    misspelled.extend(["--stop-before", "biuld"]);
+    let out = scratch.launch("misspelled", &misspelled);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(text(&out.stderr).contains("biuld"), "{}", text(&out.stderr));
+    assert!(
+        !scratch.state.join("runs").join("misspelled").exists(),
+        "a refused `--stop-before` created the run"
+    );
+    assert_eq!(scratch.dispatched_steps(), Vec::<String>::new());
+
+    let mut rest = start_args("20").to_vec();
+    rest.extend(["--stop-before", "build"]);
+    let out = scratch.launch("pause", &rest);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.ends_with(r#"{"stopped":{"before":"build"}}"#),
+        "{stdout}"
+    );
+    assert_eq!(scratch.dispatched_steps(), ["plan"]);
+    let status = scratch.status("pause");
+    assert_eq!(
+        (&status["status"], &status["current"], &status["pending"]),
+        (&json!("running"), &json!("build"), &Value::Null)
+    );
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 20, "spent": 2, "reserved": 0 })
+    );
+
+    let again = scratch.launch("pause", &["--stop-before", "build"]);
+    assert_eq!(again.status.code(), Some(4), "{}", text(&again.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["plan"],
+        "stopping again dispatches nothing"
+    );
+
+    let unknown = scratch.launch("pause", &["--stop-before", "deploy"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(
+        text(&unknown.stderr).contains("deploy"),
+        "{}",
+        text(&unknown.stderr)
+    );
+
+    let out = scratch.resume("pause");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build"]);
+    assert_eq!(scratch.status("pause")["status"], "complete");
+}

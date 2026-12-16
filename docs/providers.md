@@ -1,0 +1,142 @@
+# Providers
+
+A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes, an optional command group for the `azure-double` command line, and the management operations that read or change its data. The `azure-double` executable lists its providers in one function, and the server and the command line serve every provider in that list the same way. Adding a provider changes neither the server nor the command line.
+
+## Add a provider
+
+The steps for adding a provider to the `azure-double` executable are:
+
+1. Create a crate under `crates/` that depends on `azure-double-provider`, and give it the workspace lints with `[lints] workspace = true`.
+2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one. If people or agents manage the provider's data, `management` declares those operations and `manage` runs them, as [management operations](#management-operations) describes.
+3. In `crates/azure-double/Cargo.toml`, add the new crate as a dependency.
+4. In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), add `Box::new(<provider type>)` to the list that `providers()` returns.
+5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`, and it lists the provider's management commands under `Management commands`.
+6. Run `cargo run --locked -p azure-double -- start` and send a request to one of the provider's routes at the endpoint that the startup banner lists for the route's host. The provider's response comes back.
+
+The [example provider's route list](../crates/azure-double-provider-example/src/lib.rs#L109) and [management declarations](../crates/azure-double-provider-example/src/manage.rs) show how a provider registers routes, a command group, and management operations. Its executable, [`azure-double-example`](../crates/azure-double-provider-example/src/main.rs), uses the same `azure_double::run` entry point as `azure-double`. The [contract tests](../crates/azure-double-provider-example/tests/contract.rs) and [start tests](../crates/azure-double-provider-example/tests/start.rs) exercise the example over HTTP and on the command line. The `azure-double` executable doesn't include it.
+
+## Hosts
+
+A *host* is one service that `azure-double start` serves. Every host but the managed identity listener is on `127.0.0.1`, the loopback address that only programs on the same machine can reach, and `--bind` can move every one but the portal to other addresses ([CLI guide](start-azure-double.md#choose-the-addresses-that-listeners-bind)). The managed identity listener listens on its origin's address, which can be `169.254.169.254`. A client reaches each Azure service at its own endpoint, such as `https://management.azure.com/` for Azure Resource Manager, so Azure Double gives each host its own listener, and a route answers only for its own host. The same path on another host matches nothing there. HTTPS hosts whose origins give the same port share one listener, which sends each request to the host whose name the request targets ([CLI guide](start-azure-double.md#share-a-port-among-https-services)). The following table lists the hosts and the listener that `azure-double start` runs for each one. The [listener table](start-azure-double.md) in the CLI guide lists what each listener serves, its default port, and the option that sets the port.
+
+| Host | Listener |
+|---|---|
+| `Host::Portal` | Portal |
+| `Host::ResourceManager` | Resource Manager |
+| `Host::Authority` | Sign-in authority |
+| `Host::Graph` | Microsoft Graph |
+| `Host::KeyVault` | Key Vault |
+| `Host::DevOps` | [Azure DevOps](providers/azure-devops/README.md), off unless selected |
+| `Host::ManagedIdentity` | Managed identity: IMDS's `/metadata/identity/oauth2/token` (`IMDS_TOKEN_PATH`) and App Service's `/MSI/token` (`APP_SERVICE_TOKEN_PATH`) |
+
+`azure-double start` runs `Host::DevOps` only with `--devops-port` or `--devops-origin`. It runs `Host::ManagedIdentity` only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
+
+`Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
+
+An *origin* is the scheme, host, and port advertised to clients. For example, the Resource Manager listener can advertise `http://localhost:7401/` while its socket binds to `127.0.0.1:7401`. Build response URLs, such as a discovery document's token endpoint or a list's next-page link, from `call.origins` rather than the request's `Host` header. `call.origins.get(host)` returns the advertised origin with the actual port, or `None` if the host isn't running.
+
+### Call another host
+
+A provider sometimes needs a document from another host while it answers a request. For example, a service that checks access tokens reads the sign-in authority's signing keys from its `jwks_uri`. `call.origins.fetch(url)` sends `GET url` to a running listener and returns the response, with its status, headers, and body. The provider needs no setting, environment variable, or certificate file of its own to make the call:
+
+- **HTTPS.** `azure-double start` records in `call.origins` what Azure Double trusts, as [What Azure Double trusts](cli.md#what-azure-double-trusts) describes: the installation root, each operator's certificate from `--host-certificate`, and each root an operator names with `--trust-root`. `fetch` trusts, for each name, what the listener presents for it. For a name an operator gave a certificate, that is exactly the operator's certificate while it's within its validity period, and no root. When the operator gave one for the exact name and one for a wildcard that covers it, `fetch` expects the exact name's, as the listener does. For any other name, it is a certificate that chains to one of the roots, and no operator's certificate. So the call succeeds without an entry in the system's trust store.
+- **Plain HTTP.** `fetch` sends the request as it is.
+- **Name resolution.** `fetch` connects to the address that `start` recorded for the listener, so the call performs no DNS lookup.
+
+`fetch` refuses a URL whose scheme, host, and port aren't the origin of a running listener, or another name that listener serves for its host, without connecting. It does not infer a public or alternate origin. `call.origins.get(host)` still returns the host's own origin. `fetch` also refuses, without connecting, a URL whose host, port, path, or query a request line can't carry, such as one with a space or a line break, or a port that isn't only digits. Each step of the call times out after 5 seconds (`FETCH_TIMEOUT`), and a body over 1 MiB (`FETCH_LIMIT`) is an error. A response with any status, such as `404`, is `Ok`. The error names the URL and the problem, such as `can't fetch https://example.com/keys: its scheme, host, and port aren't the origin of a running Azure Double listener`.
+
+The example provider's `GET /example/v1.0/fetch?url=<url>` route, on the Resource Manager host, answers with what `fetch` returned for `url`, or `502` with the error. Its [fetch tests](../crates/azure-double-provider-example/tests/fetch.rs) fetch the sign-in authority's discovery document over HTTPS and over plain HTTP, and fetch from a name served with an operator's certificate.
+
+The [fetch trust tests](../crates/azure-double-provider-example/tests/fetch_pin.rs) check that, for a name with an operator's certificate, `fetch` refuses a certificate a root issued, and that, for any other name, it refuses an operator's certificate given for another name.
+
+A provider that calls a server outside Azure Double, such as a test issuer that an override names, can't use `fetch`. It builds its own HTTPS client from `call.origins.tls_client_config()`, a `rustls::ClientConfig` (the crate re-exports `rustls`) that trusts every root and operator's certificate `start` recorded, so the provider still needs no trust setting of its own. Because the server isn't one of Azure Double's listeners, the client doesn't tie a certificate to the name it was given for. It accepts an operator's certificate, byte for byte, for any name the certificate lists and while it's within its validity period, and any other certificate only when it chains to a recorded root. Without anything to trust, as in plain-HTTP mode, it returns an error, so the client fails closed. The example provider's `GET /example/v1.0/own-client?url=<url>` route reads `url` with such a client. It connects only to `localhost`, a name under it, or a loopback address, and refuses any other host without resolving it. Its [trust tests](../crates/azure-double-provider-example/tests/trust.rs) check that it trusts the installation root, an operator's certificate, and a root an operator names, but not an intermediate in a `--host-certificate` file, refuses an operator's certificate once it expires or before it's valid, and refuses any other server before it sends a request. They also check that a provider's trust changes at the next start, along with the certificate the listener presents, when the installation root or a `--trust-root` file changes.
+
+## Routes
+
+A `Route` names one method and one path template on one host. The server reads every provider's routes once, when it starts. The following table lists the fields of a route.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | `&'static str` | Names the route. `handle` receives it as `call.route`, so the provider knows which route matched. |
+| `host` | `Host` | The listener that serves the route, as the [hosts](#hosts) section describes. |
+| `method` | `http::Method` | The one method the route answers. |
+| `path` | `&'static str` | The path template, such as `/v1.0/groups/{id}`. |
+
+A path template is a list of segments separated by `/`. A segment written `{name}` matches any non-empty segment and captures it. Every other segment matches only itself. On the Resource Manager host it matches in any case, because Resource Manager [compares the names in a request URL without regard to case](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests) and released clients rely on it: Azure.ResourceManager 1.14.0 and azure-mgmt-resource 26.0.0, which the Azure CLI uses, send `resourcegroups` where the Resource Manager specification writes `resourceGroups`. On every other host it matches only in its own case. A captured segment keeps the case the client sent. The query string isn't part of the match.
+
+### Versions
+
+When a service puts its API version in the path, the version is a literal segment of the template, such as `v1.0` in `/v1.0/groups`. A request for a version that the provider doesn't declare matches no route and gets `501`.
+
+When a service sends its API version as a query parameter, such as the `api-version` parameter of Azure Resource Manager, the template doesn't contain the version. The provider reads the parameter from `call.request.uri().query()` and answers a missing or unsupported version itself, with the status and error body that its service returns. For example, the example provider, which emulates no Azure service, answers `GET /example/items/{name}` without `api-version=2026-01-01` with `400` and a JSON error whose `code` is its own `MissingApiVersion` or `UnsupportedApiVersion`. A provider for an Azure service returns the status, error code, and message that the service's published contract and recorded responses show.
+
+### Matching order
+
+For each request, the server tries the routes of the request's listener in the order of the `providers()` list, and within one provider in the order that `routes` returns them. The first route whose template matches the path and whose method matches the request answers it. The following table shows how the server answers each kind of request.
+
+| Request | Response |
+|---|---|
+| A path and method that match a route | The provider's response from `handle` |
+| A path that matches one or more routes, with a method that none of them answers | `405` with the plain-text body `Method not allowed.` and an `Allow` header that lists the methods of those routes in declaration order, such as `GET, PUT` |
+| A body larger than 16 MiB (16,777,216 bytes) on a matched route | `413` with the plain-text body `Request body too large.`, without a call to `handle`. The server reads and discards up to 64 MiB more of the body first, so a client that sends its whole body before it reads the answer gets the `413`. A client that sends `Expect: 100-continue` with a larger `Content-Length` gets the `413` before it sends the body. |
+| A body that the server can't read on a matched route | `400` with the plain-text body `The request body could not be read.` |
+| A path under `/api/management`, on the portal listener | The [management API](management.md), before any provider route. A provider can't declare a portal route there: Azure Double refuses to start and names the route. |
+| A path that matches no route, on the portal listener | The portal's own pages and `/api/status`, as the [CLI guide](cli.md#start-the-portal) describes |
+| A path that matches no route, on any other listener | `501` with `Content-Type: application/json` and the body `{"error":{"code":"NotImplemented","message":"Azure Double doesn't emulate GET /v1.0/groups."}}`, which names the request's method and path without its query |
+
+Before the server answers `405`, `501`, or a portal error to a request that no route receives, it reads and discards up to 64 MiB of the request's body, so a client that sends its body after the headers gets the answer instead of a reset connection. A client that sends `Expect: 100-continue` gets the answer without sending the body.
+
+A request that no route serves gets `501`, not `404`, because a client reads `404` as a resource that doesn't exist and may act on it. For example, [`az group exists`](https://github.com/Azure/azure-cli/blob/4c4fbeb41777f4dc1b74c6875cbc894f8ebfa582/src/azure-cli/azure/cli/command_modules/resource/commands.py#L316) calls the Azure SDK's resource group [`check_existence`](https://github.com/Azure/azure-sdk-for-python/blob/azure-mgmt-resource_23.2.0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10483), which returns `false` for a `404`. The body uses the error format of the [Azure REST API guidelines](https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md#handling-errors). The azure-core [retry policy](https://github.com/Azure/azure-sdk-for-python/blob/azure-core_1.32.0/sdk/core/azure-core/azure/core/pipeline/policies/_retry.py) retries `408`, `429`, `500`, `502`, `503`, and `504`, but not `501`, so a client reports the error at once.
+
+A route answers only its own method. A `GET` route doesn't answer `HEAD`. If a provider needs `HEAD`, it declares a second route.
+
+## Handle a call
+
+The server calls `handle` with a `Call` for each request that matches one of the provider's routes, and sends the `Response` it returns without changing it. The provider sets the status, the headers, including `Content-Type`, and the body. For example, a provider can answer a long-running request with `202`, the `Location` to poll, and a `Retry-After` delay, or answer an error with its service's own error body. On a path that matches a route, the server itself writes only the plain-text `405`, `413`, and `400` responses in the [matching order](#matching-order) table. These responses, and the `501` for a path that matches no route, are Azure Double's own, not those of any Azure service. A provider that emulates how its service answers another method declares a route for that method and answers it in `handle`.
+
+The 16 MiB body limit only bounds the memory that one request can take. Microsoft documents request bodies of up to 4 MB for an Azure Resource Manager [template and another 4 MB for its parameter file](https://learn.microsoft.com/azure/azure-resource-manager/templates/best-practices#template-limits), which the Azure CLI sends together in one deployment request. Microsoft also documents up to 4 MB for a Microsoft Graph [profile photo](https://learn.microsoft.com/graph/api/profilephoto-update). Because the limit is above these sizes, a provider receives these requests and answers an oversized one with its service's own error. Some services accept larger bodies, such as a Microsoft Graph [file upload](https://learn.microsoft.com/graph/api/driveitem-put-content) of up to 250 MB in one request. A route like that gets the server's `413` above 16 MiB, so the server doesn't serve it as the service does.
+
+The following table lists what a `Call` holds.
+
+| Member | Holds |
+|---|---|
+| `route` | The `id` of the route that matched |
+| `params` | Every segment that the route's `{name}` segments captured, as `&[(&'static str, String)]` pairs of name and segment in template order, still percent-encoded as the client sent them |
+| `param(name)` | The segment that `{name}` captured, still percent-encoded as the client sent it, or `None` if the route has no such segment |
+| `request` | The request as an `http::Request<Bytes>`, with its body read in full |
+| `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes. `origins.fetch(url)` calls another host, as [call another host](#call-another-host) describes. |
+
+`handle` is synchronous and runs on a thread of its own, so the server keeps answering other requests while it runs. A provider can therefore wait on another host, even its own listener, with `call.origins.fetch`. Calls on separate connections run at the same time, and a management operation can run while they do. `Provider` requires `Send + Sync`, so the compiler refuses a provider whose data two calls could change without synchronization. That rules out data races. Two calls can still both read an item and both write it, so a provider keeps its data in a store that checks each change against the version it read, such as the state engine's `Store`. The example provider's [concurrent test](../crates/azure-double-provider-example/tests/concurrent.rs) sends creates and reads from eight clients at once, with a management list running, and checks that every item is kept and that exactly one client creates an item they all race to create. Another test holds a call in `handle` on the example's `POST /example/v1.0/stored/{name}/wait` route, which waits until the item exists, and checks that management operations finish while the call is held and that the call answers only once a management operation creates the item.
+
+### Read the service time
+
+A provider that issues or checks anything with a lifetime, such as a token, an authorization code, a session, or a secret's expiry, reads the time from the instance's one [service clock](management.md#service-time), so `azure-double time` moves it with every other provider. The provider takes an `azure_double_ambient::ServiceClock` when it's created, keeps it, and calls `clock.now()` for the current service instant wherever it would read the time. A `ServiceClock` is a cheap handle: each clone reads and changes the same clock, without a lock.
+
+In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), `main` creates the clock, `providers(&clock)` gives each provider that takes one a clone, such as `Box::new(Issuer::with_clock(clock.clone()))`, and `azure_double::run(clock, providers)` gives that clock to the `azure-double time` commands; the main binary also passes it to its fault provider. The example provider's [`Example::with_clock`](../crates/azure-double-provider-example/src/lib.rs) and its [token module](../crates/azure-double-provider-example/src/token.rs) show the pattern: its managed identity tokens carry `iat`, `nbf`, and `exp` in service time, and a route refuses a token whose lifetime the service time is outside, and a token whose `nbf` or `exp` is missing or later than the service clock can hold, with `401` and an `invalid_token` challenge. A provider created without a clock, such as with `Default`, gets its own, which follows the host.
+
+## Command groups
+
+A provider adds one command group to the `azure-double` command line by returning a `CommandGroup` from `command_group`. The following table lists its fields.
+
+| Field | Meaning |
+|---|---|
+| `name` | The word that follows `azure-double`, such as `example` in `azure-double example greet` |
+| `summary` | One line for the list of command groups in `azure-double --help` |
+| `run` | A function that receives the arguments after the group's name and returns the exit status |
+
+`azure-double --help` lists the built-in `directory`, `management`, and `portal` groups first, then each provider's group in the order of the `providers()` list, with the summaries aligned. The built-in `start` command, the `directory`, `management`, and `portal` groups, `--help`, and `--version` take precedence: a provider group with one of those names never runs. If two providers use the same name, the first one in the list runs. A management command takes precedence over a provider group when the arguments start with the command's noun, so `azure-double-example example item list` runs the example provider's management command and `azure-double-example example greet` runs its group.
+
+The group answers its own `--help`. For an argument it doesn't accept, it calls `usage_error` with the problem, the argument and the group's help command. `usage_error` writes one line to standard error in the format that every `azure-double` command uses, and returns exit status `2`. For example, the example provider reports an unknown command like this:
+
+```console
+$ azure-double-example example nonesuch
+Unknown example command or option "nonesuch". Run 'azure-double example --help' for usage.
+```
+
+## Management operations
+
+A provider whose data a person or an agent changes, such as the users in a tenant, declares each change once as a management `Operation` from `management`, and runs it in `manage`. From that one declaration, Azure Double serves an HTTP request under `/api/management` on the portal listener, an `azure-double <noun> <verb>` command, and the request the portal sends, so the command line, the portal, and scripts make the same change and see the same state. A provider writes no command-line or HTTP code for an operation.
+
+[Manage Azure Double](management.md#declare-management-operations-in-a-provider) lists the fields of an operation, the kinds of input, the checks Azure Double runs on every declaration when it starts, and how to regenerate the [management reference](management-reference.md).
+
+Management handlers receive the advertised origins of running listeners in `Manage::origins`. A handler can use those origins to return a link to a local service or find out that an optional listener is off.

@@ -1,0 +1,42 @@
+FROM mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca AS portal
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo .cargo
+COPY crates crates
+COPY xtask xtask
+COPY portal/dist portal/dist
+ARG CARGO_REGISTRY
+RUN test -n "$CARGO_REGISTRY" && \
+    printf '[source.mirror]\nregistry = "%s"\n[source.crates-io]\nreplace-with = "mirror"\n' "$CARGO_REGISTRY" > "$CARGO_HOME/config.toml" && \
+    cargo build --locked --release -p azure-double -p azure-double-provider-example
+
+FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+
+RUN rpm -qa | sort > /opt/base-rpms.txt && \
+    tdnf -y install gnupg2 nodejs24 nodejs24-npm procps-ng shadow-utils && \
+    curl -fsSLo /opt/microsoft.asc https://packages.microsoft.com/keys/microsoft.asc && \
+    test "$(gpg --show-keys --with-colons /opt/microsoft.asc | grep '^fpr:' | cut -d: -f10)" = BC528686B50D79E339D3721CEB3E94ADBE1229CF && \
+    rpmkeys --import /opt/microsoft.asc && \
+    curl -fsSLo /opt/edge.rpm https://packages.microsoft.com/yumrepos/edge/Packages/m/microsoft-edge-stable-159.0.4402.55-1.x86_64.rpm && \
+    echo '8dffb9df8cd4cb7426126c21e3495ac5f3919a24d63516d094d5b0f2acaf62ff  /opt/edge.rpm' | sha256sum -c - && \
+    rpmkeys --checksig /opt/edge.rpm && tdnf -y install /opt/edge.rpm && \
+    rpm -qa | sort > /opt/all-rpms.txt && comm -13 /opt/base-rpms.txt /opt/all-rpms.txt > /opt/portal-rpms.txt && \
+    rm /opt/edge.rpm /opt/microsoft.asc /opt/base-rpms.txt /opt/all-rpms.txt && tdnf clean all && \
+    useradd --create-home dev && mkdir -p /home/dev/portal && chown dev:dev /home/dev/portal
+
+ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double AZURE_DOUBLE_EXAMPLE=/usr/local/bin/azure-double-example
+COPY --from=portal /src/target/release/azure-double /src/target/release/azure-double-example /usr/local/bin/
+USER dev
+WORKDIR /home/dev/portal
+COPY --chown=dev:dev portal/package*.json ./
+ARG NPM_REGISTRY
+RUN test -n "$NPM_REGISTRY" && npm ci --registry="$NPM_REGISTRY" --ignore-scripts --no-audit --no-fund --no-update-notifier
+COPY --chown=dev:dev THIRD-PARTY-NOTICES.txt ../
+COPY --chown=dev:dev portal/dist ./dist
+COPY --chown=dev:dev portal/*.mjs portal/portal.js portal/shell.css portal/shell.html ./
+COPY --chown=dev:dev portal/pages ./pages
+COPY --chown=dev:dev portal/tests ./tests
+COPY --chown=dev:dev tests/clients/azure-devops/review-scenario.json ../tests/clients/azure-devops/
+COPY --chown=dev:dev tests/clients/azure-devops/fixtures/review-tab.vsix ../tests/clients/azure-devops/fixtures/
+CMD ["sh", "-ec", "npm run build && npm test && npm run test:management"]

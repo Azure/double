@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "powershell": "& (Join-Path $env:COPILOT_HOOK_DIR 'session-start.ps1')",
+        "bash": "sh \"$COPILOT_HOOK_DIR/session-start.sh\"",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}

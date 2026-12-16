@@ -1,0 +1,36 @@
+# A sample suite whose runner reports one pass, one skip, and one error, and omits one required
+# scenario. The skip of the excluded scenario is expected.
+name = "sample-counts"
+version = "1"
+pack = "counts-pack.json"
+tools = "localhost/acceptance-check-tools"
+ready_seconds = 60
+required = ["product-answers", "skipped-scenario", "error-scenario", "missing-scenario"]
+
+[excluded]
+out-of-scope = "Outside the sample's scope; the runner reports it as skipped."
+
+[product]
+args = ["python3", "-m", "http.server", "8080", "--bind", "127.0.0.1"]
+ready = 8080
+
+[[client]]
+name = "runner"
+image = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+results = "/tmp/results.json"
+versions = { python = "3.12.16" }
+version_command = ["python3", "-c", "import importlib.metadata as m, platform, sys\nfor name in sys.argv[1:]: print(platform.python_version() if name == 'python' else m.version(name))"]
+args = ["python3", "-c", '''
+import json, urllib.request
+
+with urllib.request.urlopen("http://127.0.0.1:8080/", timeout=10) as response:
+    product = "passed" if response.status == 200 else "failed"
+cases = [
+    {"id": "product-answers", "outcome": product},
+    {"id": "skipped-scenario", "outcome": "skipped", "detail": "the runner skipped it"},
+    {"id": "error-scenario", "outcome": "error", "detail": "the runner raised an error"},
+    {"id": "out-of-scope", "outcome": "skipped"},
+]
+with open("/tmp/results.json", "w") as results:
+    json.dump({"cases": cases}, results)
+''']

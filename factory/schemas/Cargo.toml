@@ -1,0 +1,19 @@
+[package]
+name = "factory-schemas"
+version = "0.1.0"
+description = "Check specification pack evidence and render its coverage matrix"
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+boon = "0.6.1"
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+[package]
+name = "factory-runner"
+version = "0.1.0"
+description = "Local workflow steps for the Azure Double factory"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "copilot-dispatch"
+path = "src/copilot.rs"
+
+[[bin]]
+name = "runner"
+path = "src/runner.rs"
+
+[[test]]
+name = "copilot"
+path = "tests/copilot/main.rs"
+# The test binary is also the stand-in Copilot program, so it has its own entry point.
+harness = false
+
+[[test]]
+name = "dispatch"
+path = "tests/dispatch/main.rs"
+# The test binary is also the stand-in dispatch program, so it has its own entry point.
+harness = false
+
+[dependencies]
+azure-double-ambient = { path = "../../crates/azure-double-ambient" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+yaml-rust2 = { version = "0.13.2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["process", "std"] }
+
+[dev-dependencies]
+boon = "0.6.1"
+
+[lints]
+workspace = true

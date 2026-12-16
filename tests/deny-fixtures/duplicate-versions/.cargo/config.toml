@@ -1,0 +1,7 @@
+# Serves crates.io dependencies from stubs in a local directory so that Cargo
+# resolves them offline. Cargo still reports crates.io as their source.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "../vendor"

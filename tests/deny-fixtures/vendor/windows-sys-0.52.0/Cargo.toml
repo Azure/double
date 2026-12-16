@@ -1,0 +1,6 @@
+[package]
+name = "windows-sys"
+version = "0.52.0"
+description = "Stands in for the older crates.io release that ring 0.17 requires"
+edition = "2024"
+license = "MIT"

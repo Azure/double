@@ -1,0 +1,21 @@
+[package]
+name = "factory-security-check"
+version = "0.1.0"
+description = "Runs authentication, authorization, and tenant-isolation cases against a built Azure Double package"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "security"
+path = "src/main.rs"
+
+[dependencies]
+factory-schemas = { path = "../../schemas" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

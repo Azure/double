@@ -1,0 +1,51 @@
+# A neutral sample suite. Python's standard HTTP server stands in for the product and a sample
+# app, and a Python client is the test runner. Each of them uses the same pinned Azure Linux image.
+# The tools image is built from the check's Containerfile.
+name = "sample"
+version = "1"
+pack = "pass-pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["status.sample.test"]
+ready_seconds = 60
+required = ["product-answers", "app-answers", "name-resolves-locally"]
+
+[excluded]
+out-of-scope = "Outside the sample's scope; the runner reports it as skipped."
+
+[product]
+args = ["python3", "-m", "http.server", "8080", "--bind", "127.0.0.1"]
+ready = 8080
+
+[[client]]
+name = "app"
+image = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+args = ["python3", "-m", "http.server", "5080", "--bind", "127.0.0.1"]
+ready = 5080
+versions = { python = "3.12.16" }
+version_command = ["python3", "-c", "import importlib.metadata as m, platform, sys\nfor name in sys.argv[1:]: print(platform.python_version() if name == 'python' else m.version(name))"]
+
+[[client]]
+name = "runner"
+image = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+results = "/tmp/results.json"
+versions = { python = "3.12.16" }
+version_command = ["python3", "-c", "import importlib.metadata as m, platform, sys\nfor name in sys.argv[1:]: print(platform.python_version() if name == 'python' else m.version(name))"]
+args = ["python3", "-c", '''
+import json, urllib.request
+
+def outcome(url):
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            return "passed" if response.status == 200 else "failed"
+    except OSError:
+        return "error"
+
+cases = [
+    {"id": "product-answers", "outcome": outcome("http://127.0.0.1:8080/")},
+    {"id": "app-answers", "outcome": outcome("http://127.0.0.1:5080/")},
+    {"id": "name-resolves-locally", "outcome": outcome("http://status.sample.test:8080/")},
+    {"id": "out-of-scope", "outcome": "skipped"},
+]
+with open("/tmp/results.json", "w") as results:
+    json.dump({"cases": cases}, results)
+''']

@@ -1,0 +1,113 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "use_case": "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it.",
+  "operations": [
+    {
+      "name": "ResourceGroups_CreateOrUpdate",
+      "method": "PUT",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "name": "ResourceGroups_CheckExistence",
+      "method": "HEAD",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L530",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "name": "ResourceGroups_List",
+      "method": "GET",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    },
+    {
+      "name": "ResourceGroups_Delete",
+      "method": "DELETE",
+      "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "plane": "control",
+      "api_version": "2022-09-01",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628",
+        "license": "MIT",
+        "commit": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      }
+    }
+  ],
+  "clients": [
+    { "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }
+  ],
+  "experiences": [
+    {
+      "experience": "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.",
+      "surface": "Azure Resource Manager control plane: ResourceGroups_CreateOrUpdate, ResourceGroups_CheckExistence, ResourceGroups_List, and ResourceGroups_Delete at api-version 2022-09-01.",
+      "choice": "emulate",
+      "tradeoffs": "The use case reaches these four operations only through the released client (P4), and the official search found no Microsoft emulator or local runtime that serves them, so the fake serves them itself (P8). The fake keeps resource groups per subscription in its own state and computes each response from the request and that state (P3); it creates nothing outside that state (P1).",
+      "sources": [
+        "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json",
+        "https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/manage-resource-groups-python (retrieved 2026-12-12)",
+        "docs/design/principles.md#p8-fake-only-what-tests-need"
+      ]
+    },
+    {
+      "experience": "Deleting a resource group that still holds resources deletes those resources too.",
+      "surface": "Azure Resource Manager control plane: the cascade behind ResourceGroups_Delete.",
+      "choice": "not-emulated",
+      "tradeoffs": "The use case deletes an empty group, and this build adds no resource type that a group could hold, so a cascade would be state with no scenario to check it (P8). The coverage matrix lists the cascade as not supported, so a test that relies on it fails visibly instead of passing on an empty group (P3). A later service whose resources live in resource groups adds the cascade with scenarios of its own.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2021-04-01 (retrieved 2026-12-12): \"When you delete a resource group, all of its resources are also deleted.\"",
+        "docs/design/principles.md#p3-support-only-proven-behavior"
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "rg-create-check-list",
+      "quote": "Create a resource group with azure-mgmt-resource 23.1.1, check that it exists, and list the subscription's resource groups, following every `nextLink`.",
+      "names": ["create", "check", "list", "nextLink"],
+      "context": []
+    },
+    {
+      "id": "rg-delete",
+      "quote": "Delete the resource group and wait for the poller to finish.",
+      "names": ["delete", "poller"],
+      "context": []
+    }
+  ],
+  "set_aside": [
+    {
+      "quote": "The step fixtures share this use case.",
+      "reason": "It describes the use case; it puts nothing in scope."
+    },
+    {
+      "heading": "Where it runs",
+      "reason": "How the application runs, which every scenario's conditions already state; it names no operation or behavior."
+    }
+  ],
+  "portal_pages": ["Resource groups"],
+  "official_implementation": false,
+  "official_search": [
+    "Web search on 2026-12-11 for a Microsoft-published Azure Resource Manager emulator or local runtime: none found.",
+    "https://docs.localstack.cloud/azure/services/resource-manager/ (retrieved 2026-12-11): a third-party emulator, not published or supported by Microsoft."
+  ],
+  "gaps": [
+    "Microsoft Learn's REST reference for resource groups doesn't list api-version 2022-09-01; the 2022-09-01 view redirects to 2021-04-01 (retrieved 2026-12-11)."
+  ]
+}

@@ -1,0 +1,137 @@
+# Builds one service: docs/design/workflows/service-build.md.
+# The runner resolves programs on PATH from the service worktree root. `prompts` is the
+# factory/checks/prompts binary and `acceptance` is the factory/checks/acceptance binary.
+# Each agent step's prompt is factory/prompts/service-build/<step id>.md.
+name: service-build
+inputs: [service, use-case, target-base, versions, references]
+required_checks: [scenarios, package, acceptance]
+start: select-scope
+steps:
+  # 1. Select scope. A Microsoft emulator or local runtime goes to official integration.
+  - id: select-scope
+    kind: agent
+    agent: Linden
+    inputs: [service, use-case, versions]
+    output_schema: schemas/scope.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "5", --input, use-case, "{input:use-case}"]
+    transitions:
+      success: discover-behavior
+      failure: select-scope
+      branches:
+        - when: /official_implementation
+          to: official-integration
+    limits: { attempts: 3, minutes: 45, spending: 10 }
+    after_interruption: { mode: rerun }
+
+  - id: official-integration
+    kind: workflow
+    workflow: official-integration
+    inputs: [select-scope, target-base, versions]
+    output_schema: schemas/service-result.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, official-integration, --output, "{output}", --contract, "5"]
+    checks: [scenarios, package, acceptance]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 480, spending: 60 }
+    after_interruption: { mode: rerun }
+
+  # 2. Discover behavior from the contract, released clients, and observed behavior.
+  - id: discover-behavior
+    kind: agent
+    agent: Marin
+    inputs: [select-scope, versions]
+    output_schema: schemas/discovery.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "5", --input, select-scope, "{input:select-scope}"]
+    transitions: { success: write-and-validate-scenarios, failure: discover-behavior }
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  # 3. Write and validate scenarios, then lock them. Without a reference authorization the
+  # scenarios lock from the contract and client analysis and Azure validation stays open.
+  # An authorized reference run that hasn't run yet holds the run until `references` changes.
+  - id: write-and-validate-scenarios
+    kind: agent
+    agent: Sage
+    inputs: [discover-behavior, references, select-scope]
+    output_schema: schemas/scenarios.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-and-validate-scenarios, --output, "{output}", --contract, "5", --input, references, "{input:references}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}"]
+    checks: [scenarios]
+    transitions:
+      success: build-the-fake
+      failure: write-and-validate-scenarios
+      branches:
+        - when: /awaiting_reference
+          to: blocked
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  # 4. Build the fake against the locked scenarios. A wrong expectation holds for scenario
+  # review; the build never edits an expectation. The build changes only its service's paths in
+  # docs/services/services.yaml and the shared files each `--shared` gives: files every service
+  # build may change. Add a shared file here as another `--shared, <path>` pair.
+  - id: build-the-fake
+    kind: agent
+    agent: Rowan
+    inputs: [write-and-validate-scenarios, discover-behavior, target-base]
+    output_schema: schemas/build.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "5", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock]
+    transitions:
+      success: check-and-repair
+      failure: build-the-fake
+      branches:
+        - when: /scenario_review
+          to: blocked
+    limits: { attempts: 4, minutes: 240, spending: 60 }
+    after_interruption: { mode: rerun }
+
+  # 5. Check and repair: independent evaluation with generated values.
+  - id: check-and-repair
+    kind: agent
+    agent: Ellis
+    inputs: [build-the-fake, write-and-validate-scenarios]
+    output_schema: schemas/evaluation.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, check-and-repair, --output, "{output}", --contract, "5", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
+    checks: [package]
+    transitions: { success: run-acceptance, failure: build-the-fake }
+    limits: { attempts: 4, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  # 6. Run acceptance offline with unchanged released clients on the image and suite the
+  # evaluation recorded, then on a control product that answers nothing. The suite must
+  # require every locked required scenario, the report's trace must match each locked case, and
+  # each implemented claim must pass its named tests against the product and not against the
+  # control. Any failure returns to step 5.
+  - id: run-acceptance
+    kind: command
+    command: [prompts, --run-acceptance, --evaluation, "{input:check-and-repair}"]
+    inputs: [check-and-repair, write-and-validate-scenarios, build-the-fake, versions]
+    output_schema: schemas/acceptance.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, run-acceptance, --output, "{output}", --contract, "5", --input, check-and-repair, "{input:check-and-repair}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}"]
+    checks: [acceptance]
+    transitions: { success: write-service-docs, failure: check-and-repair }
+    limits: { attempts: 3, minutes: 90, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  # 7. Write the service's user documentation from the checked results: what it emulates, how
+  # each pinned client reaches it, the coverage matrix that `prompts --coverage-matrix` generates,
+  # written into the page unchanged, and the Portal pages captured headless and offline in each
+  # theme. A failure retries this step.
+  - id: write-service-docs
+    kind: agent
+    agent: Iris
+    inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, run-acceptance]
+    output_schema: schemas/docs.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "5", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
+    transitions: { success: publish-results, failure: write-service-docs }
+    limits: { attempts: 3, minutes: 90, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  # 8. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps.
+  - id: publish-results
+    kind: agent
+    agent: Sage
+    inputs: [select-scope, write-and-validate-scenarios, check-and-repair, run-acceptance, write-service-docs, target-base]
+    output_schema: schemas/service-result.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "5", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}"]
+    transitions: { success: complete, failure: publish-results }
+    limits: { attempts: 2, minutes: 30, spending: 5 }
+    after_interruption: { mode: rerun }

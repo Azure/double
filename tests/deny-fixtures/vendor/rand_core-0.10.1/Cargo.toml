@@ -1,0 +1,6 @@
+[package]
+name = "rand_core"
+version = "0.10.1"
+description = "Stands in for the newer crates.io release"
+edition = "2024"
+license = "MIT"

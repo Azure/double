@@ -1,0 +1,93 @@
+{
+  "product": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1",
+  "clients": [
+    {
+      "name": "python",
+      "image": "sha256:2b7e0c4a9d1f6e3b8a5c0d7f2e9b4a1c6d3f8e0b5a2c7d4f9e1b6a3c8d0f5e27",
+      "versions": { "azure-mgmt-resource": "23.1.1" }
+    }
+  ],
+  "required": 5,
+  "passed": 5,
+  "failed": 0,
+  "skipped": 0,
+  "errors": 0,
+  "missing": 0,
+  "excluded": 0,
+  "scenarios": [
+    { "id": "rg-create-or-update", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_create_or_update_returns_the_resource_group"] },
+    { "id": "rg-check-existence-absent", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_of_an_absent_group_is_404"] },
+    { "id": "rg-check-existence-present", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_after_create_is_204"] },
+    { "id": "rg-list-follows-next-link", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_list_pages_through_next_link"] },
+    { "id": "rg-delete", "outcome": "passed", "detail": "", "tests": ["tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent"] }
+  ],
+  "trace": {
+    "rg-create-or-update": {
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json",
+        "license": "MIT",
+        "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      },
+      "api_version": "2022-09-01",
+      "client": { "name": "azure-mgmt-resource", "version": "23.1.1" },
+      "level": "inventoried",
+      "expected_result": "Status 200 or 201 with a ResourceGroup body: id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}, name {resourceGroupName}, location eastus, and properties.provisioningState Succeeded. The client accepts either status and returns the resource group."
+    },
+    "rg-check-existence-absent": {
+      "source": {
+        "location": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10482-L10488",
+        "license": "MIT",
+        "version": "23.1.1"
+      },
+      "api_version": "2022-09-01",
+      "client": { "name": "azure-mgmt-resource", "version": "23.1.1" },
+      "level": "inventoried",
+      "expected_result": "Status 404, and check_existence returns False."
+    },
+    "rg-check-existence-present": {
+      "source": {
+        "location": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L10482-L10488",
+        "license": "MIT",
+        "version": "23.1.1"
+      },
+      "api_version": "2022-09-01",
+      "client": { "name": "azure-mgmt-resource", "version": "23.1.1" },
+      "level": "inventoried",
+      "expected_result": "Status 204, and check_existence returns True."
+    },
+    "rg-list-follows-next-link": {
+      "source": {
+        "location": "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/operations/_operations.py#L11095-L11132",
+        "license": "MIT",
+        "version": "23.1.1"
+      },
+      "api_version": "2022-09-01",
+      "client": { "name": "azure-mgmt-resource", "version": "23.1.1" },
+      "level": "inventoried",
+      "expected_result": "Every resource group appears once across the pages. The client sends GET to the first page's nextLink with api-version=2022-09-01 and stops at the page without nextLink."
+    },
+    "rg-delete": {
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682",
+        "license": "MIT",
+        "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      },
+      "api_version": "2022-09-01",
+      "client": { "name": "azure-mgmt-resource", "version": "23.1.1" },
+      "level": "inventoried",
+      "expected_result": "DELETE returns 200 or 202, and the poller reaches a terminal state. check_existence then returns False."
+    }
+  },
+  "control": {
+    "run": "control-4f1e",
+    "scenarios": [
+      { "id": "rg-create-or-update", "outcome": "error" },
+      { "id": "rg-check-existence-absent", "outcome": "error" },
+      { "id": "rg-check-existence-present", "outcome": "error" },
+      { "id": "rg-list-follows-next-link", "outcome": "error" },
+      { "id": "rg-delete", "outcome": "error" }
+    ]
+  },
+  "accepted": true,
+  "reasons": []
+}

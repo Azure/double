@@ -1,0 +1,428 @@
+# Manage Azure Double
+
+A running Azure Double holds data that a test needs to control: the tenants and users that sign in, and the faults that a client should run into. The *management API* is the one way to read and change that data. It's a set of HTTP routes on the portal listener under `/api/management`. The `azure-double` command line and the portal send the same requests to the same routes, so whatever a person does in the portal, a script or an agent can do from the command line or over HTTP, and the reverse.
+
+Each management operation is declared once, in the provider that owns the data. That one declaration produces:
+
+- the HTTP route, such as `PUT /api/management/faults/{name}`;
+- the command, such as `azure-double fault set`, with one option for each input field;
+- an entry in the listing at `GET /api/management`, from which the portal builds a form that sends the same request as the command;
+- an entry in the [management reference](management-reference.md), which lists every operation with its route, command, and fields.
+
+## Use the management API
+
+Start Azure Double with `azure-double start`, or only the portal with `azure-double portal start`. Then run a management command from another terminal. Every command reads or changes the running instance at `http://127.0.0.1:7400/` unless `--portal <url>` names another loopback address.
+
+```console
+$ azure-double fault set --name users --path /v1.0/users --count 4 --retry-after 1
+name        users
+host        graph
+path        /v1.0/users
+count       4
+remaining   4
+retryAfter  1
+etag        "1"
+$ azure-double fault list
+NAME   HOST   PATH         COUNT  REMAINING  RETRY-AFTER  ETAG
+users  graph  /v1.0/users  4      4          1            "1"
+```
+
+`azure-double --help` lists every management command, and `azure-double <command> --help` lists a command's options and the request it sends. `azure-double management reference` prints the reference for this build, and `azure-double management reference --output json` prints the listing that `GET /api/management` returns.
+
+Each command prints text for a person by default. With `--output json`, it prints the API's JSON response unchanged, so an agent reads the same data from the command as from the route. A command exits with status `0` when it succeeds, `1` when Azure Double refuses the request or isn't answering, and `2` when the command line is wrong.
+
+The same change over HTTP:
+
+```shell
+curl -X PUT http://127.0.0.1:7400/api/management/faults/users \
+  -H "Content-Type: application/json" \
+  -d '{"path":"/v1.0/users","count":4,"retryAfter":1}'
+```
+
+A path field, such as `name`, goes in the path. A `GET` sends every other field in the query string, such as `?status=501`, and gets `400 InvalidInput` for a parameter the operation doesn't declare or one it sends twice. Other methods send every other field in a JSON object in the body, and a `DELETE` sends `{}` when it has no body fields.
+
+### Versions and If-Match
+
+Every item that a management operation returns has an *etag*: a version number in double quotes, such as `"3"`. The API sends it in the item's `etag` field and, for a single item, in the `ETag` response header. A change to an existing item must send the version it read, in an `If-Match: "3"` header or with `--if-match 3`. If the item changed after that read, the change fails with `412 PreconditionFailed` and changes nothing, so two people or two agents never overwrite each other's work without seeing it. The error names the current version; read the item again, check it, and retry with that version.
+
+A create sends no `If-Match`. If the item already exists, the request fails with `428 VersionRequired`, which names the version to send. Azure Double takes no lock: each change is checked and applied in one step.
+
+### Errors
+
+Every error is JSON in the form `{"error":{"code":"...","message":"..."}}`, and the command prints it as `Code: message` on standard error. The message says what failed, why, and what to do, such as the command to run or the field to change:
+
+```console
+$ azure-double fault set --name x --path v1.0/users --count 1 --retry-after 1
+InvalidInput: The path 'v1.0/users' must start with '/', such as /v1.0/users or /v1.0/users/*/memberOf.
+```
+
+The server sends an error, or any other answer, after it reads and discards the rest of the request body, up to 64 MiB, as it does for a request that [no provider route](providers.md#matching-order) receives. A client that sends its body after the headers gets the error instead of a reset connection, and a client that sends `Expect: 100-continue` gets the error without sending the body.
+
+### Who can call it
+
+The management API changes data on this machine, and any web page open in a browser can send requests to a loopback port. So the server checks every request before it runs an operation:
+
+- The request must be addressed to `127.0.0.1`, `localhost`, or `[::1]`. This refuses *DNS rebinding*, in which a page points its own host name at this machine.
+- A change must come from the portal's own page or from a program that isn't a browser. Browsers name the sending page in the `Origin` and `Sec-Fetch-Site` headers, and the server refuses a change from any other page.
+- A change must send its body as `Content-Type: application/json`. Before a page on another origin can send JSON, the browser asks the server for permission, a *CORS preflight*, and the server never grants it.
+
+The portal's listener, which serves the API, binds only `127.0.0.1`, even when `--bind` moves the other listeners ([CLI guide](start-azure-double.md#choose-the-addresses-that-listeners-bind)), so programs on other machines can't reach the API.
+
+## Declare management operations in a provider
+
+A provider declares its operations in `Provider::management` and runs them in `Provider::manage`, both in the [`azure-double-provider`](../crates/azure-double-provider/src/management.rs) crate. `management` returns one `Operation` for each operation:
+
+| Field | Meaning |
+|---|---|
+| `id` | Names the operation. `manage` receives it as `call.operation`. |
+| `summary` | One sentence for the help, the reference, and the portal. |
+| `noun`, `verb` | The command, such as `fault` and `set` for `azure-double fault set`. A noun may have two words, such as `tenant resource`. |
+| `method`, `path` | The request. The path is relative to `/api/management`, such as `/faults/{name}`. A `{name}` segment takes the input field of that name. |
+| `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
+| `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
+
+A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, `Kind::Document`, or `Kind::Pairs`. A document is a JSON object, such as a whole tenant. The command reads it from a file, from inline JSON when the option's value starts with `{`, or from standard input when the value is `-`. *Pairs* are names with text values, such as HTTP headers. The API takes them as a JSON object whose values are strings, and the command takes each one as `name=value` and lets the option repeat, as in `--header x-ms-a=1 --header x-ms-b=2`. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, `object`, and `object`, the JSON types they accept. Each listed input also has `repeats`: `true` when the command line takes the option once per `name=value` pair, which is so for pairs alone, and `false` otherwise. The command line refuses every other option given twice.
+
+Before `manage` runs, the server checks the input against the declaration: it refuses a missing required field, a field of the wrong kind, and a field the operation doesn't declare. `manage` returns a `Reply` or a `ManagementError`. `ManagementError::invalid_input`, `not_found`, and `stale` build the common errors; `stale` writes the `412` and `428` messages from the version the caller sent and the current one. A provider keeps its data in an `azure-double-state` `Store`, whose conditional writes give each item its version.
+
+Azure Double reads every declaration when it starts. It refuses to start, and names the operation and the problem, when a declaration breaks one of these rules:
+
+- No two operations share a command or a request, and no command starts with another one.
+- A noun doesn't start with a built-in command, such as `start` or `portal`.
+- Each `{name}` in a path is a required `Kind::Text` input field.
+- A `GET` sends no body, so every input field of a `GET` operation is in its path.
+- No input field takes the option of a common one, such as `--portal` or `--if-match`, and no output field is named `etag`, which Azure Double adds itself.
+- No provider declares a portal route under `/api/management`. The [example provider](../crates/azure-double-provider-example/src/manage.rs) declares five operations, and its [tests](../crates/azure-double-provider-example/tests/management.rs) check every operation through both the API and the command line.
+
+After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page`, and commit [management-reference.md](management-reference.md). The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) also lists the command for the example provider's reference.
+
+## Tenants
+
+The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) directory, the tenants with their users, groups, applications, and service principals, lives in the `azure-double-directory` crate. [main.rs](../crates/azure-double/src/main.rs) creates one `Directory`, and the management operations hold it. Code that reads it takes one `Arc<Tenant>` per request with `Directory::tenant(id)` or `Directory::tenant_by_domain(name)`, so a request sees one consistent version of the tenant.
+
+`azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`. `azure-double directory check tenant.json` runs the same check without a running Azure Double, including the 16 MiB limit on a management request's body, and names the field to fix and its reference page; [Check a tenant document](cli.md#check-a-tenant-document) shows it.
+
+A tenant document is a JSON object with up to eight keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 or Azure Resource Manager publishes for that resource type, with the IDs you choose:
+
+| Key | Holds |
+|---|---|
+| `organization` | One [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization). Its `id` is the tenant ID, and its `verifiedDomains` are the domains users sign in with. Required. |
+| `users` | [Users](https://learn.microsoft.com/en-us/graph/api/resources/user), members and guests. |
+| `groups` | [Groups](https://learn.microsoft.com/en-us/graph/api/resources/group). |
+| `applications` | [Applications](https://learn.microsoft.com/en-us/graph/api/resources/application), the app registrations. |
+| `servicePrincipals` | [Service principals](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), each application's identity in the tenant. |
+| `appRoleAssignments` | [App role assignments](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), which give a user, group, or service principal an app role. |
+| `oauth2PermissionGrants` | [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), the consent for a client to call an API for users. |
+| `subscriptions` | Azure Resource Manager [subscriptions](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) whose home is this tenant. [Subscriptions](#subscriptions) describes them. |
+
+The Learn pages above aren't version-pinned. The full v1.0 shape for every resource type in the table is pinned at commit [`17df136`](https://github.com/microsoftgraph/msgraph-metadata/blob/17df1363424c607c4cfa6a8bc4936541838aaf26/schemas/v1.0-Prod.csdl) of the `msgraph-metadata` CSDL schema.
+
+The import keeps a property it doesn't otherwise recognize, and doesn't check its JSON type. A document can carry a property Microsoft Graph v1.0 doesn't publish for that resource type, or a value of the wrong shape, and the import stores it as sent; nothing here refuses it.
+
+A document also holds a few values that Microsoft Graph accepts when it creates a resource but never returns:
+
+- A user's `passwordProfile.password` and an application's `passwordCredentials[].secretText`. Azure Double keeps them to check a sign-in.
+- A group's `members@odata.bind`: a list of references to its users, groups, and service principals. A group may contain another group. Each reference ends in a collection (`directoryObjects`, `users`, `groups`, or `servicePrincipals`) and an ID. Azure Double accepts the address that Microsoft Graph's [Add members](https://learn.microsoft.com/en-us/graph/api/group-post-members) shows, `https://graph.microsoft.com/v1.0/directoryObjects/<id>`, the same path on Azure Double's Microsoft Graph listener, and `directoryObjects/<id>`. It stores `directoryObjects/<id>`, a relative reference that resolves against the address of the request that carries it, as [OData JSON 4.01](https://docs.oasis-open.org/odata/odata-json-format/v4.01/os/odata-json-format-v4.01-os.html#sec_RelativeURLs) allows for bind values, so a document read back from Azure Double holds no address in the cloud.
+- A guest's home tenant, in the annotation `@azureDouble.homeTenantId`, because no Microsoft Graph v1.0 user property holds it.
+
+An application's `keyCredentials[].key` takes a public certificate, as PEM text or as base64 of its DER bytes. Azure Double stores base64 DER, the form the [keyCredential](https://learn.microsoft.com/en-us/graph/api/resources/keycredential) resource defines, and fills `customKeyIdentifier` with the certificate's SHA-1 thumbprint when the document leaves it out, as Microsoft Graph does. It refuses a private key. Each credential needs its own `keyId`. Azure Double never chooses an ID, so the same document always makes the same directory. An application keeps its `web.redirectUris`, `spa.redirectUris`, and `publicClient.redirectUris` as the document gives them.
+
+The import never drops a field, but it stores some fields in another form than the document sent. The reply lists each one in `changes`, by its path in the document, with `changed` or `added`. `changes` is empty when the tenant holds the document as sent:
+
+| Field | Change |
+|---|---|
+| Each `id`, `appId`, and credential `keyId`, and the `principalId`, `resourceId`, `appRoleId`, and `clientId` of an assignment or grant | `changed`: lowercased. |
+| `keyCredentials[].key` | `changed`: PEM text becomes base64 DER. |
+| `keyCredentials[].customKeyIdentifier` | `added`: the certificate's SHA-1 thumbprint, when the document leaves it out. |
+| `passwordCredentials[].hint` | `added`: the first three characters of `secretText`, as the [passwordCredential](https://learn.microsoft.com/en-us/graph/api/resources/passwordcredential) resource defines it, when the document leaves it out. |
+| `members@odata.bind[]` | `changed`: an address becomes `directoryObjects/<id>`. |
+| A subscription's `subscriptionId`, `id`, `tenantId`, and `managedByTenants[].tenantId` | `changed`: lowercased. |
+| A subscription's `id`, `tenantId`, and `state` | `added`: `/subscriptions/<subscriptionId>`, the tenant's ID, and `Enabled`, when the document leaves them out, as [Subscriptions](#subscriptions) describes. |
+
+Importing the harness seed, [contoso.json](../crates/azure-double-directory/tests/seed/contoso.json), changes its certificate and its member addresses:
+
+```console
+$ azure-double tenant import --document contoso.json
+tenant                  96105bea-7666-4165-8e4e-220407addb9b
+displayName             Contoso Harness
+users                   4
+groups                  4
+applications            2
+servicePrincipals       3
+appRoleAssignments      2
+oauth2PermissionGrants  1
+subscriptions           0
+etag                    "1"
+
+changes:
+  {
+    "applications[0].keyCredentials[0].customKeyIdentifier": "added",
+    "applications[0].keyCredentials[0].key": "changed",
+    "groups[0].members@odata.bind[0]": "changed",
+    "groups[0].members@odata.bind[1]": "changed",
+    "groups[1].members@odata.bind[0]": "changed",
+    "groups[2].members@odata.bind[0]": "changed",
+    "groups[2].members@odata.bind[1]": "changed",
+    "groups[3].members@odata.bind[0]": "changed"
+  }
+```
+
+With `--output json`, `changes` is an object in the reply. A document read back with `tenant show` imports with no changes.
+
+An application's `federatedIdentityCredentials` hold up to 20 [federated identity credentials](https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycredential), following the [limits Microsoft Entra publishes](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations):
+
+- `id`: a GUID, required, because Azure Double never chooses one.
+- `name`: 3 to 120 characters, starting with a letter or a digit, then only letters, digits, hyphens, and underscores. Each name is unique within the application.
+- `issuer` and `subject`: required, at most 600 characters each. Each issuer and subject pair is unique within the application.
+- `audiences`: exactly one audience of at most 600 characters, normally `api://AzureADTokenExchange`.
+- `description`: optional, at most 600 characters.
+
+A document that breaks one of these rules is refused with `400 InvalidInput` and a message that names the field. Microsoft Graph v1.0 reads federated identity credentials from the application's [relationship of that name](https://learn.microsoft.com/en-us/graph/api/resources/application), `/applications/{id}/federatedIdentityCredentials`, not from the application itself, so an application's `resource` form leaves them out and its `document` form keeps them. Azure Double stores the credentials; the token endpoint doesn't yet accept a federated `client_assertion`, so a workload identity federation sign-in still fails.
+
+Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
+
+`azure-double tenant resource list --tenant <id> --collection <key>` lists one kind of resource, such as `users`. `tenant resource show`, `set`, and `delete` also take `--id <id>` and read or change one resource at a time. `azure-double tenant show --tenant <id>` prints the whole tenant as a tenant document. A resource that another resource refers to, such as a user in a group, can't be deleted until the reference is removed.
+
+### Subscriptions
+
+The `subscriptions` key holds the tenant's subscriptions, in the `Subscription` shape of the [Microsoft.Resources 2022-12-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json). They live in the same directory as the tenant, so every provider that reads the tenant sees the subscriptions that `tenant import` and the management API manage. The portal's [Directory](portal.md#directory) page lists and edits them through the same management API.
+
+```json
+"subscriptions": [
+  {
+    "subscriptionId": "f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01",
+    "displayName": "Contoso Test",
+    "tenantId": "975b7a10-c962-476d-89ce-5bbafa8c8941",
+    "subscriptionPolicies": { "quotaId": "PayAsYouGo_2014-09-01", "spendingLimit": "Off" },
+    "tags": { "env": "test" }
+  }
+]
+```
+
+A subscription takes the properties the specification publishes: `id`, `subscriptionId`, `displayName`, `state`, `tenantId`, `subscriptionPolicies` (`locationPlacementId`, `quotaId`, `spendingLimit`), `authorizationSource`, `managedByTenants` (each `{"tenantId": "<GUID>"}`), and `tags`. Azure Double refuses any other property. The rules:
+
+- `subscriptionId` is required and is a GUID. Azure Double stores it in lowercase, and it is the subscription's ID in the management API and the commands, such as `--id` in `tenant resource show`.
+- No two subscriptions share a `subscriptionId`, in the same tenant or across tenants.
+- `id`, when given, is `/subscriptions/<subscriptionId>`. Azure Double fills it when the document leaves it out.
+- `tenantId`, when given, is the tenant the document creates. Azure Double fills it when the document leaves it out.
+- `state` is one of `Enabled`, `Warned`, `PastDue`, `Disabled`, and `Deleted`, the values the specification lists. When the document leaves it out, Azure Double uses `Enabled`, the state of an active subscription in [Azure subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states) and in each example of the specification. The specification sets no default.
+- `spendingLimit` is one of `On`, `Off`, and `CurrentPeriodOff`.
+
+Azure Double fills no other property.
+
+Each subscription reads back with the same `resource` and `document`. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
+
+## Listener names
+
+`azure-double request list --help` and `azure-double fault set --help` list every accepted `--host` name, including listeners that start only when requested. These names match the endpoint keys in `azure-double start --output json` when those listeners are running. The `host` inputs in `GET /api/management` publish the same inventory as `choices` with a `value` and a display `label` for each listener. The portal's Faults page uses those choices.
+
+## Fault rules
+
+A *fault rule* makes Azure Double answer chosen requests with an error before the request reaches a provider route, so a test can check how a client copes. `azure-double` registers `Faults` alongside `Management`; an executable that doesn't register `Faults` doesn't get fault rules. A rule names:
+
+- the [listener](#listener-names) whose requests it answers, with `--host`. Without `--host`, the rule answers Microsoft Graph.
+- the requests it answers, with `--path`, and optionally `--method` and `--principal`;
+- the answer, with `--status`, `--body`, `--header`, and `--retry-after`;
+- how many matching requests it answers, with `--count`.
+
+A rule matches the listener a request arrives on, not how it arrives, so it answers over plain HTTP and over HTTPS alike. On the portal listener, a rule never answers the management API under `/api/management`, so a rule can always be changed or deleted; `fault set` refuses such a path.
+
+### Throttle Microsoft Graph
+
+Without `--status` and `--body`, a rule answers with `429 Too Many Requests`, the status Microsoft Graph sends when it [throttles](https://learn.microsoft.com/en-us/graph/throttling) a client:
+
+```console
+$ azure-double fault set --name users --path /v1.0/users --count 4 --retry-after 1
+```
+
+The next 4 requests to `/v1.0/users` on the Microsoft Graph listener get the throttling response. Then requests reach the Microsoft Graph routes again. The response has `Retry-After: 1` and the body from the [sample response](https://learn.microsoft.com/en-us/graph/throttling#sample-response) in Microsoft Graph's throttling guidance, with the time of the response in `date` and a new `request-id`:
+
+```json
+{"error":{"code":"TooManyRequests","innerError":{"code":"429","date":"2026-12-12T03:38:40","message":"Please retry after","request-id":"ff4f5eab-a09e-42b4-83c7-2489bca01337","status":"429"},"message":"Please retry again later."}}
+```
+
+By default, the date follows the host clock and request IDs come from a randomly seeded sequence for the instance. An executable embedding Azure Double can supply a [controlled clock and identifier seed](ambient-sources.md) when it constructs `Faults`. Its tests can then reproduce `innerError.date` and the sequence of `innerError.request-id` values. No CLI command or management route changes these inputs.
+
+A test that stops and sets the [service time](#service-time) first checks the exact `innerError.date`: after `time stop` and `time set --instant 2030-01-02T03:04:05Z`, the date is `2030-01-02T03:04:05`, as [`providers_answer_in_service_time`](../crates/azure-double/tests/time.rs) checks. A test can't pin `innerError.request-id`: each one is a new random GUID, and no command or management route sets the instance's random seed. Microsoft Graph's [throttling sample response](https://learn.microsoft.com/en-us/graph/throttling#sample-response) and its [error response](https://learn.microsoft.com/en-us/graph/errors#error-resource-type) show `date` as the time of the response and `request-id` as the ID of the request, and the error response says to code against the `code` properties. So a test checks only the format of `request-id`, a GUID, as `assert_throttled` in [the fault tests](../crates/azure-double/tests/fault.rs) does.
+
+Without `--retry-after`, the response has no `Retry-After` header. The same guidance tells a client what to do then: "If no `Retry-After` header is provided by the response, we recommend implementing an exponential backoff retry policy."
+
+The [raw HTTP integration test](../crates/azure-double/tests/fault.rs) sends four requests for each rule without an SDK. With `--count 3`, it checks that the first three requests get `429` and the fourth gets through the rule to routing. With `--count 4`, it checks that all four get `429`. The test does not verify that a Graph operation runs or that an SDK retries.
+
+### Answer with any error
+
+`--status` takes any error status from 400 to 599, and `--body` the JSON object to answer with: a file, inline JSON that starts with `{`, or `-` for standard input. `--header name=value` adds a header and repeats for more than one:
+
+```console
+$ azure-double fault set --name arm-busy --host resourceManager --path '/subscriptions/*/resourceGroups' --status 503 --body '{"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}' --header x-ms-ratelimit-remaining-subscription-reads=0 --retry-after 5 --count 2
+name        arm-busy
+host        resourceManager
+path        /subscriptions/*/resourceGroups
+status      503
+header      {"x-ms-ratelimit-remaining-subscription-reads":"0"}
+count       2
+remaining   2
+retryAfter  5
+etag        "2"
+
+body:
+  {
+    "error": {
+      "code": "ServiceUnavailable",
+      "message": "The service is unavailable."
+    }
+  }
+```
+
+The next 2 requests for the resource groups of any subscription on the Resource Manager listener get this answer, whatever their query string:
+
+```http
+HTTP/1.1 503 Service Unavailable
+content-type: application/json
+retry-after: 5
+x-ms-ratelimit-remaining-subscription-reads: 0
+
+{"error":{"code":"ServiceUnavailable","message":"The service is unavailable."}}
+```
+
+Azure Resource Manager's [resource provider contract](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content) requires an error's `code` and `message` under `error`, and Resource Manager's [throttling guidance](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling#remaining-requests) lists the `x-ms-ratelimit-remaining-subscription-reads` response header, which it returns on read operations with the number of reads the subscription has left. The code, message, and header value in this example are made up, because Azure Double knows no `503` body that Microsoft documents for it.
+
+Azure Double never makes up an error body. So it answers without `--body` only for Microsoft Graph's `429`, whose body Microsoft documents. For any other status or listener, a rule must name its body, and `fault set` refuses one that doesn't:
+
+```console
+$ azure-double fault set --name vault --host keyVault --path '/secrets/*' --status 503 --count 1
+InvalidInput: Azure Double knows no error body that Microsoft documents for status 503 on keyVault. Give the JSON object to answer with in --body.
+```
+
+The answer carries the body as the same JSON value, but not always the same text, because Azure Double writes the JSON again: its spacing and the order of its keys can differ. Every answer has `Content-Type: application/json` unless `--header content-type=...` replaces it. A rule can't set `Retry-After` with `--header`, because `--retry-after` sets it, or a header that the server sets for each connection and body, such as `Content-Length` or `Transfer-Encoding`.
+
+### Choose the requests
+
+A rule matches the request path one segment at a time, ignoring the letter case and the query string. A `*` segment matches any one segment, so `/v1.0/users/*/memberOf` matches the groups of every user. `--method GET` limits the rule to one method. `--principal <object ID>` limits it to one caller: the user or service principal whose ID is in the `oid` claim of the request's bearer token. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) describes `oid` as the requestor's immutable identifier, which Microsoft Graph returns as the user's `id`. A request without a token doesn't match a rule with a principal. When several rules match, the one whose name sorts first answers.
+
+A rule also answers a route that no provider serves, so a test can fake an error there instead of the `501` that a service listener otherwise answers, as [Routes](providers.md#routes) describes.
+
+### Watch and change rules
+
+`azure-double fault show` and `fault list` show each rule's `remaining` count. Each answered request lowers it, which also changes the rule's etag, so read a rule again before you change or delete it. When requests race for a rule's last answers, exactly `count` of them get the error. Changing a rule with `fault set --if-match` starts its count again.
+
+```console
+$ azure-double fault list
+NAME      HOST             PATH                             STATUS  HEADER                                               COUNT  REMAINING  RETRY-AFTER  ETAG
+arm-busy  resourceManager  /subscriptions/*/resourceGroups  503     {"x-ms-ratelimit-remaining-subscription-reads":"0"}  2      2          5            "2"
+users     graph            /v1.0/users                                                                                   4      4          1            "1"
+```
+
+## Service time
+
+Every instance has one *service clock*. The host owns it and shares it with every provider it serves and with the fault rules, so the tokens a provider issues, the lifetimes a provider checks, and the `date` in a throttling answer all read the same time. Until a command changes it, the service clock follows the host's clock, so an instance that no one sets behaves as if it had no clock of its own. The `azure-double time` commands implement the [clock operations](design/ambient-conditions.md#clock-operations) in the design:
+
+| Command | Route | Clock operation | Effect |
+|---|---|---|---|
+| `azure-double time show` | `GET /api/management/time` | Read | Prints the service instant and mode. |
+| `azure-double time set --instant <UTC>` | `PUT /api/management/time` | Set | Moves the service time to any instant, earlier or later, and keeps the clock running or stopped. |
+| `azure-double time stop` | `POST /api/management/time/stop` | Stop | Stops the service time at its current instant. |
+| `azure-double time run` | `POST /api/management/time/run` | Run | Resumes a stopped clock from the instant it stopped at. A running clock is unchanged. |
+| `azure-double time synchronize` | `POST /api/management/time/synchronize` | Synchronize | Follows the host's clock again, running. |
+
+Each command prints the clock as `show` does. `mode` is `systemSynchronized` while the clock follows the host, `overriddenRunning` while it advances from a set instant at the host's rate, and `overriddenStopped` while it stays at one instant:
+
+```console
+$ azure-double time stop
+instant  2026-12-12T17:33:35.340Z
+mode     overriddenStopped
+etag     "2"
+$ azure-double time set --instant 2030-01-02T03:04:05Z
+instant  2030-01-02T03:04:05.000Z
+mode     overriddenStopped
+etag     "3"
+$ azure-double time synchronize
+instant  2026-12-12T17:33:35.634Z
+mode     systemSynchronized
+etag     "5"
+```
+
+`--instant` takes a UTC time written `YYYY-MM-DDTHH:MM:SSZ`, with up to three fraction digits, from `1970-01-01T00:00:00Z` through `9999-12-31T23:59:59.999Z`, and sets the clock to exactly that instant. Any other text, a fourth fraction digit, an offset such as `+00:00`, a date that doesn't exist, or an instant outside that range answers `400 InvalidInput` and leaves the clock unchanged. The API takes the same value as `{"instant":"2030-01-02T03:04:05Z"}`; `stop`, `run`, and `synchronize` take an empty object, `{}`.
+
+The clock is one item that always exists, so its commands don't need `--if-match`, unlike the other changes on this page. A harness that shares an instance with others can still send `--if-match` with the etag of its last read, and the change applies only if no one changed the clock since; otherwise it answers `412 PreconditionFailed`, as [Versions and If-Match](#versions-and-if-match) describes.
+
+The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
+
+### Reproduce token expiry without waiting
+
+A test that checks how a provider refuses an expired token, code, or session doesn't wait for it to expire. It moves the service time past the lifetime instead:
+
+1. Get the token, code, or session from the provider while the clock follows the host.
+2. Run `azure-double time stop`, then `azure-double time set --instant <later>` with an instant at or after the expiry. A token whose `exp` is that instant is already expired, as [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4) defines.
+3. Send the token. The provider reads the service time and refuses it with the error it documents for an expired token.
+4. Run `azure-double time synchronize`. The issuer's clock offset goes away: new tokens carry `iat` and `nbf` near the host's time again.
+
+The [example provider](../crates/azure-double-provider-example/tests/token_lifetime.rs) checks these steps through the CLI as a lifetime check: its managed identity token is refused with `401` and `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired"` once the service time reaches its `exp`, and after `time synchronize` a new token carries `iat` and `nbf` between the host times read before and after and passes the example's lifetime check. No released client signs in, so the example checks lifetimes only. A test that needs host time to run on, such as one that also uses a released client, can set a running clock instead of a stopped one: `time set` keeps the mode it finds.
+
+A provider that issues or checks anything with a lifetime takes the shared clock as a `ServiceClock` and reads `clock.now()` wherever it would read the time, as [Providers](providers.md) and the example's `Example::with_clock` show.
+
+## Request log
+
+Each listener records every request it answers: the portal and its management API, Resource Manager, the sign-in authority, Microsoft Graph, and Key Vault. When a client fails against Azure Double, the log shows which of its requests arrived, where they went, and what answered them.
+
+```console
+$ azure-double request list
+TIME                      HOST             METHOD  PATH                                QUERY                                            STATUS  DURATION-MS  ANSWERED-BY
+2026-12-12T08:52:42.822Z  resourceManager  GET     /subscriptions/0000/resourceGroups  api-version=2021-04-01                           501     0            unrouted
+2026-12-12T08:52:43.028Z  graph            GET     /v1.0/me                            $select=REDACTED                                 501     0            unrouted
+2026-12-12T08:52:43.200Z  authority        GET     /common/discovery/instance          api-version=1.1&authorization_endpoint=REDACTED  501     0            unrouted
+2026-12-12T08:52:43.364Z  portal           PUT     /api/management/faults/arm-busy                                                      200     0            management
+2026-12-12T08:52:43.533Z  resourceManager  GET     /subscriptions/0000/resourceGroups  api-version=2021-04-01                           503     0            fault:arm-busy
+```
+
+Each entry has these fields:
+
+| Field | What it holds |
+|---|---|
+| `time` | When the request arrived, in UTC to the millisecond, read from the host's clock. |
+| `host` | The [listener](#listener-names) that answered. |
+| `method` and `path` | The request's method and path, without the query string. |
+| `query` | The query string with only the value of `api-version` kept. Every other value reads `REDACTED`, because a query can carry a code, a secret, or a token. A parameter that isn't a plain name, `=`, and a value, such as a bare token, a name with no value, or a percent-encoded name, reads `REDACTED` whole, and so does an `api-version` whose value doesn't look like a version. An empty string when the request had no query. |
+| `status` | The HTTP status code of the answer. |
+| `durationMs` | Whole milliseconds from arrival to answer. |
+| `answeredBy` | `route:<id>` for a provider route, by the route's ID; `fault:<name>` for a [fault rule](#fault-rules), by its name; `interceptor` for another provider interceptor; `management` for the management API; `portal` for the portal's pages and `/api/status`; `identity-header` when the [managed identity listener](start-azure-double.md#run-the-managed-identity-listener) refuses an App Service token request without its secret; `metadata-header` when it refuses an IMDS request without `Metadata: true`; `unrouted` when nothing serves the path or the method; or `misdirected` when an HTTPS listener answers `421 Misdirected Request` ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)) because no host on it has the name the request names, or the name differs from the TLS handshake's ([CLI guide](start-azure-double.md#share-a-port-among-https-services)). A `misdirected` entry's `host` is the host whose name the client sent in the handshake, or else the first host on that listener. |
+
+The log never records headers, bodies, tokens, or credentials.
+
+A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
+
+### Choose the entries
+
+Every option narrows the list, and they combine:
+
+- `--host <listener>` keeps the requests to one [listener](#listener-names).
+- `--status <code>` keeps the requests answered with one status, such as `501`.
+- `--since <time>` keeps the requests that arrived at or after a UTC time, such as `2026-01-31T09:30:00Z` or an entry's `time`.
+- `--limit <n>` keeps the newest `n` entries that match.
+
+```console
+$ azure-double request list --status 501 --limit 1 --output json
+[{"answeredBy":"unrouted","durationMs":0,"host":"authority","method":"GET","path":"/common/discovery/instance","query":"api-version=1.1&authorization_endpoint=REDACTED","status":501,"time":"2026-12-12T08:52:43.200Z"}]
+```
+
+The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A listener name that doesn't exist, a status outside 100 to 599, a time that isn't UTC, or a limit below 1 gets `400 InvalidInput`.
+
+### How much it keeps
+
+Azure Double keeps the newest 1,000 entries in memory. When a 1,001st request is answered, the oldest entry goes. Nothing is written to disk unless you ask, and the log empties when Azure Double stops.
+
+To keep every entry, start Azure Double with `--request-log <path>`. It appends each entry to that file as one line of JSON, in the same form and order as the API, and creates the file if it's missing. On Linux and macOS it creates the file readable and writable only by its owner; on Windows the new file takes the permissions of its folder. An existing file keeps its permissions and its earlier lines. If the file can't be opened, `azure-double start` stops before it binds any listener. If a later write fails, Azure Double warns once on standard error, stops writing the file, and keeps the in-memory log.
+
+```shell
+azure-double start --request-log requests.jsonl
+```
+
+### Troubleshoot a failing client
+
+When a client fails against Azure Double, start with the request log:
+
+1. Run `azure-double request list --status 501`. An `unrouted` entry there is a request for a path that Azure Double doesn't serve. Its host, method, and path show whether the client sent it to the wrong listener or used a route that isn't emulated yet. `--status 405` lists the requests whose method the route doesn't accept.
+2. Look for the client's requests at all. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS.
+3. Check `answeredBy` on the errors. A `fault:<name>` entry came from a fault rule that's still set; `azure-double fault list` shows it.
+4. Compare `api-version` with the versions the provider serves, and `time` with the client's own log, to match each failure to its request.
+5. For a long run, or one that ends before you look, start with `--request-log <path>` and read the file afterward.

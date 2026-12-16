@@ -1,0 +1,3 @@
+# The synthetic VSIX contains these files byte for byte.
+review-tab/** text eol=lf
+*.vsix binary

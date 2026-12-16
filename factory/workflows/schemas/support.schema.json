@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Coverage recorded for a candidate version",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "versions", "supported", "commit", "results", "matrix", "comparison", "gaps"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tested", "candidate"],
+      "properties": {
+        "tested": { "$ref": "#/$defs/versions" },
+        "candidate": { "$ref": "#/$defs/versions" }
+      }
+    },
+    "supported": {
+      "description": "True only when every required scenario passed with the candidate client.",
+      "type": "boolean"
+    },
+    "commit": { "$ref": "common.schema.json#/$defs/sha" },
+    "results": {
+      "description": "The candidate run's outcome for each scenario.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "outcome"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "outcome": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "matrix": {
+      "description": "The support matrix: the tested version's row as it was published, and the candidate's row when it is supported.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["api", "clients", "commit", "required", "passed"],
+        "properties": {
+          "api": { "$ref": "#/$defs/versions/properties/api" },
+          "clients": { "$ref": "#/$defs/versions/properties/clients" },
+          "commit": { "$ref": "common.schema.json#/$defs/sha" },
+          "required": { "$ref": "common.schema.json#/$defs/count" },
+          "passed": { "$ref": "common.schema.json#/$defs/count" }
+        }
+      }
+    },
+    "comparison": {
+      "description": "What the comparison found, for the contributor or audit that asked.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" }
+  },
+  "$defs": {
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["api", "clients"],
+      "properties": {
+        "api": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/api_version" } },
+        "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } }
+      }
+    }
+  }
+}

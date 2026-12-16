@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Discovered behavior for one service",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "contract", "clients", "observations", "behavior", "experiences", "ambient", "gaps", "credential_forms"],
+  "x-required-from-contract": { "5": ["credential_forms"] },
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["specification", "documentation", "operations"],
+      "properties": {
+        "specification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "commit", "tag", "files", "license"],
+          "properties": {
+            "repository": { "$ref": "common.schema.json#/$defs/text" },
+            "commit": { "$ref": "common.schema.json#/$defs/sha" },
+            "tag": { "$ref": "common.schema.json#/$defs/text" },
+            "files": { "$ref": "common.schema.json#/$defs/cited" },
+            "license": { "$ref": "common.schema.json#/$defs/text" }
+          }
+        },
+        "documentation": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/source" } },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operation_id", "method", "path", "api_version", "long_running", "pageable", "examples"],
+            "properties": {
+              "operation_id": {
+                "description": "The operationId the OpenAPI description gives, or `none: <why>` when the protocol publishes none. A scope operation is discovered when its name equals this ID, or when its method and path equal this entry's.",
+                "$ref": "common.schema.json#/$defs/text"
+              },
+              "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+              "path": {
+                "description": "The request path as the contract writes it, with parameters in braces. The join ignores case, parameter names, the host, the query, and a trailing slash.",
+                "$ref": "common.schema.json#/$defs/text"
+              },
+              "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
+              "long_running": { "type": "boolean" },
+              "pageable": { "type": "boolean" },
+              "examples": { "$ref": "common.schema.json#/$defs/texts" }
+            }
+          }
+        }
+      }
+    },
+    "clients": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "documentation", "dependencies", "reachable", "call_shapes", "unresolved"],
+        "x-required-from-contract": { "4": ["documentation"] },
+        "properties": {
+          "client": { "$ref": "common.schema.json#/$defs/client" },
+          "repository": {
+            "description": "The client's source repository, as a URL or owner/name. A file this entry reads at `commit` can be cited as <repository>/blob/<commit>/<path>.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "commit": { "$ref": "common.schema.json#/$defs/sha" },
+          "license": { "$ref": "common.schema.json#/$defs/text" },
+          "lockfile": { "$ref": "common.schema.json#/$defs/text" },
+          "integrity": { "$ref": "common.schema.json#/$defs/text" },
+          "settings": { "$ref": "common.schema.json#/$defs/text" },
+          "documentation": {
+            "description": "The client's documentation pages that discovery read, including the page that documents the setting that points the client at an endpoint. The service's docs page links that setting to one of these.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "common.schema.json#/$defs/source" }
+          },
+          "dependencies": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "version"],
+              "properties": {
+                "name": { "$ref": "common.schema.json#/$defs/text" },
+                "version": { "$ref": "common.schema.json#/$defs/version" }
+              }
+            }
+          },
+          "reachable": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["core", "identity", "transport", "generated"],
+            "properties": {
+              "core": { "$ref": "common.schema.json#/$defs/cited" },
+              "identity": { "$ref": "common.schema.json#/$defs/cited" },
+              "transport": { "$ref": "common.schema.json#/$defs/cited" },
+              "generated": { "$ref": "common.schema.json#/$defs/cited" }
+            }
+          },
+          "call_shapes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["operation", "method", "path", "query", "headers", "source"],
+              "properties": {
+                "operation": { "$ref": "common.schema.json#/$defs/text" },
+                "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+                "path": { "$ref": "common.schema.json#/$defs/text" },
+                "query": { "$ref": "common.schema.json#/$defs/texts" },
+                "headers": { "$ref": "common.schema.json#/$defs/texts" },
+                "body": { "$ref": "common.schema.json#/$defs/text" },
+                "source": { "$ref": "common.schema.json#/$defs/text" }
+              }
+            }
+          },
+          "unresolved": { "$ref": "common.schema.json#/$defs/texts" }
+        }
+      }
+    },
+    "observations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["searched", "recordings"],
+      "properties": {
+        "searched": { "$ref": "common.schema.json#/$defs/cited" },
+        "recordings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repository", "commit", "path", "client", "operations"],
+            "properties": {
+              "repository": { "$ref": "common.schema.json#/$defs/text" },
+              "commit": { "$ref": "common.schema.json#/$defs/sha" },
+              "path": { "$ref": "common.schema.json#/$defs/text" },
+              "client": { "$ref": "common.schema.json#/$defs/client" },
+              "operations": { "$ref": "common.schema.json#/$defs/cited" }
+            }
+          }
+        },
+        "notes": { "$ref": "common.schema.json#/$defs/texts" }
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pagination", "authentication", "errors", "retries", "polling"],
+      "properties": {
+        "pagination": { "$ref": "common.schema.json#/$defs/finding" },
+        "authentication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["token_acquisition", "challenges"],
+          "properties": {
+            "token_acquisition": { "$ref": "common.schema.json#/$defs/finding" },
+            "challenges": { "$ref": "common.schema.json#/$defs/finding" }
+          }
+        },
+        "errors": { "$ref": "common.schema.json#/$defs/finding" },
+        "retries": { "$ref": "common.schema.json#/$defs/finding" },
+        "polling": { "$ref": "common.schema.json#/$defs/finding" }
+      }
+    },
+    "experiences": {
+      "description": "What the sources show for each experience the scope chose to emulate, run on a local runtime, or record for review. The experience text matches the scope's.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["experience", "findings"],
+        "properties": {
+          "experience": { "$ref": "common.schema.json#/$defs/text" },
+          "findings": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/finding" } }
+        }
+      }
+    },
+    "ambient": {
+      "description": "Every condition in the Conditions table of docs/design/ambient-conditions.md, keyed by its anchor, with its effect on what the client observes. The check reads the table, so a condition added there is required here.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/condition" }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" },
+    "credential_forms": {
+      "description": "Every form of a credential, token, assertion, or other client-generated input that the pinned released clients send to an in-scope operation, one entry per form and client release. A form differs from another when a service could accept one and reject the other: a client secret against a certificate assertion, a different signing algorithm or key-identifier header, a claim encoded another way, or a request resent after a challenge. Empty when no in-scope operation receives one.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "client", "operations", "form", "sources"],
+        "properties": {
+          "id": {
+            "description": "A name for the form, unique in this list. Scenarios name it in `credential_form`, and an `unsupported` entry names it as its item.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "client": {
+            "description": "The released client that sends the form, as one of `clients` names it.",
+            "$ref": "common.schema.json#/$defs/client"
+          },
+          "operations": {
+            "description": "The scope operations that receive the form, each written exactly as select-scope writes its name.",
+            "$ref": "common.schema.json#/$defs/cited"
+          },
+          "form": {
+            "description": "What goes on the wire and when the client chooses it: the header or parameter, the algorithm and key-identifier headers, each claim's encoding, and the setting, authority type, or response that selects it.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The client files that build the form, each as <repository>/blob/<commit>/<path> with a line fragment, for a client this discovery analyzed at its pinned commit.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    },
+    "external_operations": {
+      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "method", "path", "provided_by", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+          "path": {
+            "description": "The request path the client sends, with parameters in braces and without the host or query.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "provided_by": {
+            "description": "The registered short name, from docs/services/services.yaml, of the service that answers the operation, never the service this run builds.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The released client files that send the request, each as <repository>/blob/<commit>/<path> for a client this discovery analyzed at its pinned commit.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "method", "path", "provided_by", "purpose", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
+          "path": {
+            "description": "The request path the service sends, with parameters in braces and without the host or query.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "provided_by": {
+            "description": "The registered short name, from docs/services/services.yaml, of the service that answers the request, never the service this run builds.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "purpose": {
+            "description": "What this service does with the response, such as validating the signature of each request's access token.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The Microsoft Learn pages, or REST specification files at a 40-digit commit, that say this service sends the request.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    }
+  }
+}

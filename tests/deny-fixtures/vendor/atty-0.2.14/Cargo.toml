@@ -1,0 +1,6 @@
+[package]
+name = "atty"
+version = "0.2.14"
+description = "Stands in for a crates.io release with an unsound advisory"
+edition = "2024"
+license = "MIT"

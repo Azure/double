@@ -1,0 +1,39 @@
+{
+  "doc": "docs/services/resource-groups.md",
+  "matrix_sha256": "ee2414a875e74d2ab36f3b45b69b05546593a35293db475994edf3657d5c62f2",
+  "screenshots": [
+    {
+      "path": "docs/images/services/resource-groups/resource-groups-light.png",
+      "page": "Resource groups",
+      "theme": "light",
+      "sha256": "73e6605313cb6c45507c1180fbc70d20d2f555470925f6c4091d059878ba4795",
+      "alt": "The Resource groups page in the light theme, listing two fictional resource groups"
+    },
+    {
+      "path": "docs/images/services/resource-groups/resource-groups-dark.png",
+      "page": "Resource groups",
+      "theme": "dark",
+      "sha256": "d343558c6531dbe4a13b09ca8a7ec7661b20b64e6b95e4f1270bfc9e707d9e0e",
+      "alt": "The Resource groups page in the dark theme, listing two fictional resource groups"
+    }
+  ],
+  "capture": {
+    "command": "podman run --rm --pull=never --network none --user dev --volume ./docs/images/services/resource-groups:/home/dev/portal/captures portal-check:3f1c9a7 npm run capture -- --page resource-groups --theme light --theme dark --out captures",
+    "scenario": "Two fictional resource groups, contoso-test-rg and fabrikam-test-rg, in eastus in subscription 00000000-0000-0000-0000-000000000000, created through the emulator's API before the capture."
+  },
+  "commands": [
+    {"purpose":"write","operation":"ResourceGroups_CreateOrUpdate","command":"curl -s -X PUT \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/contoso-test-rg?api-version=2022-09-01\" -H \"Content-Type: application/json\" -d '{\"location\": \"eastus\"}'","output":"{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}"},
+    {"purpose":"read","operation":"ResourceGroups_List","command":"curl -s -X GET \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01\"","output":"{\"value\":[{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}]}"}
+  ],
+  "links": [
+    { "target": "https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python", "kind": "external" },
+    { "target": "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient", "kind": "external" },
+    { "target": "../overview.md", "kind": "relative" },
+    { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/create-or-update", "kind": "external" },
+    { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/check-existence", "kind": "external" },
+    { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/list", "kind": "external" },
+    { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/delete", "kind": "external" },
+    { "target": "../images/services/resource-groups/resource-groups-light.png", "kind": "relative" },
+    { "target": "../images/services/resource-groups/resource-groups-dark.png", "kind": "relative" }
+  ]
+}

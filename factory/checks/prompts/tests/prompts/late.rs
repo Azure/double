@@ -1,0 +1,331 @@
+//! Build, evaluation, acceptance, and published outputs: what the last four steps must show.
+use crate::support::{Tree, fixture, scenario};
+use serde_json::json;
+
+pub(crate) fn build_never_changes_an_expectation() {
+    let tree = Tree::new("expectation");
+    let mut build = fixture("build-the-fake");
+    scenario(&mut build, "rg-delete")["expected_result"] = json!("DELETE returns 200.");
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: changed-expectation: rg-delete");
+
+    let mut skipped = fixture("build-the-fake");
+    let entry = scenario(&mut skipped, "rg-delete");
+    entry["status"] = json!("not-implemented");
+    entry["tests"] = json!([]);
+    tree.check("build-the-fake", &skipped)
+        .names("build-the-fake: locked-not-implemented: rg-delete");
+}
+
+/// A scenario the build leaves `not-implemented` says why, and cites sources that discovery read
+/// to show it. The open case is listed so the coverage matrix can report it, and its reason is
+/// what it reports.
+pub(crate) fn unimplemented_scenario_needs_a_reason() {
+    let tree = Tree::new("reason");
+    let mut explained = fixture("build-the-fake");
+    scenario(&mut explained, "rg-created-vs-existing")["reason"] = json!(
+        "Open in the locked scenarios: resources.json at 2e5d83c, L569-L623, describes 200 \
+         and 201 identically, and no recording shows which one Azure returns."
+    );
+    tree.check("build-the-fake", &explained)
+        .passes("build-the-fake");
+
+    let mut unexplained = explained.clone();
+    let entry = scenario(&mut unexplained, "rg-created-vs-existing");
+    entry.as_object_mut().unwrap().remove("reason");
+    tree.check("build-the-fake", &unexplained)
+        .names("build-the-fake: reason-missing: rg-created-vs-existing");
+
+    let mut blank = explained.clone();
+    scenario(&mut blank, "rg-created-vs-existing")["reason"] = json!(" ");
+    tree.check("build-the-fake", &blank)
+        .names("build-the-fake: reason-missing: rg-created-vs-existing");
+
+    let mut unsourced = explained.clone();
+    let entry = scenario(&mut unsourced, "rg-created-vs-existing");
+    entry.as_object_mut().unwrap().remove("sources");
+    tree.check("build-the-fake", &unsourced)
+        .names("build-the-fake: evidence-missing: ");
+    tree.check_pinned("build-the-fake", &unsourced, &[])
+        .passes("build-the-fake");
+
+    let mut unread = explained;
+    scenario(&mut unread, "rg-created-vs-existing")["sources"] =
+        json!(["https://example.org/unread.md"]);
+    tree.check("build-the-fake", &unread).names(
+        "build-the-fake: untraced-source: rg-created-vs-existing: none of its sources is a \
+         location discovery read",
+    );
+}
+
+/// A test cited by two implemented scenarios is evidence for at most one of them, so each
+/// implemented scenario names its own behavior test, under every contract.
+pub(crate) fn implemented_scenarios_cite_their_own_tests() {
+    let tree = Tree::new("shared-test");
+    let test =
+        "tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent";
+    let mut shared = fixture("build-the-fake");
+    scenario(&mut shared, "rg-create-or-update")["tests"] = json!([test]);
+    let named =
+        format!("build-the-fake: implemented-shared-test: {test}: rg-create-or-update, rg-delete");
+    tree.check("build-the-fake", &shared).names(&named);
+    tree.check_pinned("build-the-fake", &shared, &[])
+        .names(&named);
+}
+
+/// The evaluation holds only the fields its schema defines; an evaluation with another field is
+/// refused, and the refusal names the field.
+pub(crate) fn evaluation_refuses_an_unlisted_field() {
+    let tree = Tree::new("unlisted");
+    let evaluation = fixture("check-and-repair");
+    tree.check("check-and-repair", &evaluation)
+        .passes("check-and-repair");
+    tree.check_pinned("check-and-repair", &evaluation, &[])
+        .passes("check-and-repair");
+
+    let mut listed = fixture("check-and-repair");
+    listed["unlisted"] = json!({ "result": "failed" });
+    let refused = tree.check("check-and-repair", &listed);
+    refused.names("check-and-repair: schema-invalid: /: ");
+    assert!(refused.stderr.contains("unlisted"), "{}", refused.stderr);
+}
+
+/// A locked scenario that didn't pass against the product fails the evaluation.
+pub(crate) fn failed_scenario_fails_the_evaluation() {
+    let tree = Tree::new("failed");
+    let mut failed = fixture("check-and-repair");
+    failed["scenarios"][0]["result"] = json!("failed");
+    tree.check("check-and-repair", &failed)
+        .names("check-and-repair: scenario-failed: rg-create-or-update");
+}
+
+/// The evaluation runs the locked scenarios, and the suite excludes an open one, so a result
+/// for an open scenario is reported without failing the evaluation.
+pub(crate) fn open_scenario_result_is_not_a_failure() {
+    let tree = Tree::new("open-result");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["scenarios"].as_array_mut().unwrap().push(json!({
+        "id": "rg-created-vs-existing",
+        "result": "skipped",
+        "artifact": "runs/check/evaluation/rg-created-vs-existing.json"
+    }));
+    tree.check("check-and-repair", &evaluation)
+        .passes("check-and-repair");
+
+    evaluation["scenarios"][0]["result"] = json!("skipped");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: scenario-failed: rg-create-or-update: skipped");
+}
+
+/// A value generated at execution time that already appears in the locked scenarios could have
+/// been written into the fake, so it proves nothing.
+pub(crate) fn generated_value_in_scenarios_fails() {
+    let tree = Tree::new("generated");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["generated"][0]["value"] = json!("eastus");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: generated-value-seen: eastus");
+}
+
+pub(crate) fn acceptance_accepts_the_evaluated_image() {
+    let tree = Tree::new("acceptance");
+    let mut report = fixture("run-acceptance");
+    report["product"] = json!(format!("sha256:{}", "0".repeat(64)));
+    tree.check("run-acceptance", &report)
+        .names("run-acceptance: image-mismatch: ");
+
+    let mut rejected = fixture("run-acceptance");
+    rejected["passed"] = json!(4);
+    rejected["failed"] = json!(1);
+    rejected["scenarios"][4]["outcome"] = json!("failed");
+    rejected["accepted"] = json!(false);
+    rejected["reasons"] = json!(["required scenario rg-delete failed"]);
+    tree.check("run-acceptance", &rejected)
+        .names("run-acceptance: not-accepted: ");
+}
+
+/// No reference run is authorized, so no published scenario may claim Azure validation, and
+/// every scenario is listed as open.
+pub(crate) fn published_azure_validation_is_earned() {
+    let tree = Tree::new("published-azure");
+    let mut result = fixture("publish-results");
+    for outcome in result["outcomes"].as_array_mut().unwrap() {
+        if outcome["id"] == "rg-delete" {
+            outcome["azure_validated"] = json!(true);
+            outcome["level"] = json!("reference-compared");
+        }
+    }
+    result["azure_validated_open"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|id| id != "rg-delete");
+    let checked = tree.check("publish-results", &result);
+    checked.names("publish-results: azure-validation-promoted: rg-delete");
+    checked.names("publish-results: unearned-level: rg-delete");
+}
+
+pub(crate) fn published_counts_match_acceptance() {
+    let tree = Tree::new("published-counts");
+    let mut result = fixture("publish-results");
+    result["passed"] = json!(4);
+    tree.check("publish-results", &result)
+        .names("publish-results: count-mismatch: passed");
+}
+
+/// A scenario id that the locked scenarios don't define is named in the build, the evaluation,
+/// and the published result.
+pub(crate) fn unknown_scenario_is_named() {
+    let tree = Tree::new("unknown-scenario");
+    let mut build = fixture("build-the-fake");
+    let mut extra = scenario(&mut build, "rg-delete").clone();
+    extra["id"] = json!("rg-move");
+    build["scenarios"].as_array_mut().unwrap().push(extra);
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: unknown-scenario: rg-move");
+
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["scenarios"][0]["id"] = json!("rg-move");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: unknown-scenario: rg-move");
+
+    let mut result = fixture("publish-results");
+    let mut outcome = result["outcomes"][0].clone();
+    outcome["id"] = json!("rg-move");
+    result["outcomes"].as_array_mut().unwrap().push(outcome);
+    tree.check("publish-results", &result)
+        .names("publish-results: unknown-scenario: rg-move");
+}
+
+/// The build accounts for every scenario.
+pub(crate) fn build_lists_every_scenario() {
+    let tree = Tree::new("scenario-missing");
+    let mut build = fixture("build-the-fake");
+    build["scenarios"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["id"] != "rg-list-follows-next-link");
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: scenario-missing: rg-list-follows-next-link");
+}
+
+/// A scenario that isn't locked isn't implemented.
+pub(crate) fn unlocked_scenario_is_not_implemented() {
+    let tree = Tree::new("unlocked-implemented");
+    let mut build = fixture("build-the-fake");
+    let entry = scenario(&mut build, "rg-created-vs-existing");
+    entry["status"] = json!("implemented");
+    entry["tests"] = json!(["services/resource-groups/tests/scenarios.rs::put_twice"]);
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: unlocked-implemented: rg-created-vs-existing");
+}
+
+/// An implemented scenario names the tests that exercise it.
+pub(crate) fn implemented_scenario_is_tested() {
+    let tree = Tree::new("untested");
+    let mut build = fixture("build-the-fake");
+    scenario(&mut build, "rg-delete")["tests"] = json!([]);
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: untested: rg-delete");
+}
+
+/// A package that didn't pass fails the build and the evaluation, naming its command.
+pub(crate) fn failed_package_is_named() {
+    let tree = Tree::new("package-failed");
+    let mut build = fixture("build-the-fake");
+    build["package"]["result"] = json!("failed");
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: package-failed: cargo test --locked -p resource-groups");
+
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["package"]["result"] = json!("failed");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: package-failed: cargo test --locked -p resource-groups");
+}
+
+/// The evaluation runs every locked required scenario.
+pub(crate) fn locked_required_scenario_is_evaluated() {
+    let tree = Tree::new("scenario-unevaluated");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["scenarios"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["id"] != "rg-delete");
+    tree.check("check-and-repair", &evaluation)
+        .names("check-and-repair: scenario-unevaluated: rg-delete");
+}
+
+/// Each published outcome is the one acceptance reported, and keeps the scenario's required flag.
+pub(crate) fn published_outcome_matches_acceptance() {
+    let tree = Tree::new("outcome-mismatch");
+    let mut result = fixture("publish-results");
+    for outcome in result["outcomes"].as_array_mut().unwrap() {
+        if outcome["id"] == "rg-delete" {
+            outcome["outcome"] = json!("failed");
+            outcome["level"] = json!("implemented");
+        }
+        if outcome["id"] == "rg-list-follows-next-link" {
+            outcome["required"] = json!(false);
+        }
+    }
+    let checked = tree.check("publish-results", &result);
+    checked.names("publish-results: outcome-mismatch: rg-delete: published failed");
+    checked.names("publish-results: outcome-mismatch: rg-list-follows-next-link: required");
+}
+
+/// Every scenario is reported or excluded.
+pub(crate) fn every_scenario_is_reported() {
+    let tree = Tree::new("scenario-unreported");
+    let mut result = fixture("publish-results");
+    result["outcomes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|outcome| outcome["id"] != "rg-created-vs-existing");
+    tree.check("publish-results", &result)
+        .names("publish-results: scenario-unreported: rg-created-vs-existing");
+}
+
+/// `azure_validated_open` lists every scenario Azure hasn't validated.
+pub(crate) fn open_azure_validation_is_listed() {
+    let tree = Tree::new("azure-validation-unreported");
+    let mut result = fixture("publish-results");
+    result["azure_validated_open"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|id| id != "rg-delete");
+    tree.check("publish-results", &result)
+        .names("publish-results: azure-validation-unreported: ");
+}
+
+/// A scenario a recorded Azure run validated is published as Azure-validated.
+pub(crate) fn earned_azure_validation_is_published() {
+    let tree = Tree::new("azure-validation-misreported");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let entry = scenario(&mut scenarios, "rg-delete");
+    entry["validation"]["kind"] = json!("recorded");
+    entry["azure_validated"] = json!(true);
+    let mut result = fixture("publish-results");
+    result["azure_validated_open"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|id| id != "rg-delete");
+    tree.check_with(
+        "publish-results",
+        &result,
+        &[("write-and-validate-scenarios", &scenarios)],
+    )
+    .names("publish-results: azure-validation-misreported: rg-delete");
+}
+
+/// A result that acceptance didn't accept is published with `gap` set.
+pub(crate) fn rejected_acceptance_flags_a_gap() {
+    let tree = Tree::new("gap-unflagged");
+    let mut rejected = fixture("run-acceptance");
+    rejected["accepted"] = json!(false);
+    rejected["reasons"] = json!(["the released client timed out"]);
+    tree.check_with(
+        "publish-results",
+        &fixture("publish-results"),
+        &[("run-acceptance", &rejected)],
+    )
+    .names("publish-results: gap-unflagged: ");
+}

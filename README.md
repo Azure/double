@@ -1,20 +1,69 @@
+<div align="center">
+
+<img src="assets/azure-double.svg" alt="Azure Double mark: a blue tilted cube with a half-filled white circle" width="180">
+
 # Azure Double
 
-**Double** is a locally runnable emulator for Azure Services that allows you to test Azure solutions hermetically. Its name references the concept of Test Doubles given its aim to allow developers to test their changes locally before deployment. It implements fakes for portions of the Azure control plane and data plane that are not already covered by existing emulators (e.g., Azurite) and has a single executable and management experience. With Azure Double you can develop locally, and deploy globally.
+**Real tests. Fake cloud.**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.TXT)
+
+</div>
+
+> **Experimental.** Azure Double is an experimental project, not an official Microsoft product. Its commands, output, and behavior may change in any version.
+
+**Local test doubles for Azure applications.**
+
+Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints.
+
+The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
+
+The [documentation overview](docs/overview.md) explains the emulators and the factory that builds them, and links to every page. To build, install, and run Azure Double step by step, follow [Get started](docs/getting-started.md).
+
+> **For development and testing only. Do not use in production or as a substitute for Azure services. Never enter production credentials.**
 
 ## Project status
 
-This repository currently contains project documentation and community contribution templates only. The description above outlines the project's goals; no emulator implementation, executable, installation instructions, or automated tests are available yet.
+The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output. A running Azure Double has a management API on its portal listener. Each management operation is one HTTP request, which an `azure-double <noun> <verb>` command, a script, or a portal page sends the same way, such as `azure-double tenant import` to load a Microsoft Entra tenant and `azure-double fault set` to make a listener answer chosen requests with an error, such as `429 Too Many Requests` from Microsoft Graph. [Manage Azure Double](docs/management.md) describes how a person or an agent uses it.
+
+## Releases and coverage
+
+Each release lists the services, API versions, and clients it supports on the [releases page](https://github.com/Azure/double/releases). Azure Double supports only what a release's support matrix shows.
+
+## Project scope
+
+The project's plan has two parts:
+
+- A local environment with one CLI and management experience for Azure control-plane and data-plane fakes.
+- An installable Copilot plugin to help contributors research service contracts, build additional emulators, and verify them with real clients.
+
+The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access. The [factory design](docs/design/factory.md) describes how the factory builds an emulator and proves it with real clients.
+
+The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
+
+When Microsoft provides an emulator or local runtime, the factory is designed to [integrate it](docs/design/workflows/official-integration.md). Examples include [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage and the local host for Azure Functions.
+
+## Tech stack
+
+The planned implementation uses this stack:
+
+- [Rust](https://www.rust-lang.org/) is the implementation language.
+- [Podman](https://podman.io/) is the container runtime. Azure Double uses it for its own development and testing and wherever it starts a container for a person.
+- [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
+- A [dev container](CONTRIBUTING.md#use-the-dev-container) based on Azure Linux 4, run as the `dev` account, is the development environment for building and checking Azure Double. It's also the planned environment for running the complete local end-to-end experience.
+- [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](docs/design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
+- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state store experiment](docs/design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
+- [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](docs/design/certificates.md) describes them.
 
 ## Contributing
 
-Contributions to documentation and project discussions are welcome. Read the [contribution guide](CONTRIBUTING.md) before opening an issue or pull request.
+Read the [contribution guide](CONTRIBUTING.md) to build the workspace, run its checks, or open an issue or pull request.
 
 This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Support and security
 
-See [support](SUPPORT.md) for questions and bug reports. Report security vulnerabilities privately using the instructions in [SECURITY.md](SECURITY.md), not through public issues.
+See [support](SUPPORT.md) for questions and bug reports. Report security vulnerabilities privately using the instructions in [SECURITY.md](SECURITY.md). Never report one in a public issue.
 
 ## License
 

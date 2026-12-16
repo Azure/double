@@ -1,0 +1,6 @@
+[package]
+name = "rand"
+version = "0.8.8"
+description = "Stands in for the older crates.io release that shuttle 0.9 requires"
+edition = "2024"
+license = "MIT"

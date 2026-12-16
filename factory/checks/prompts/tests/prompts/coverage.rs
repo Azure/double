@@ -1,0 +1,249 @@
+//! How scope, discovery, and scenarios join: operations by their HTTP route, sources by the
+//! files discovery read, and every in-scope item by a scenario or a cited `unsupported` entry.
+use crate::support::{Tree, fixture, scenario};
+use serde_json::{Value, json};
+
+/// The released client's repository and commit in the discovery fixture.
+const CLIENT_BLOB: &str =
+    "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/";
+
+/// A scope operation joins discovery by method and path, so a protocol with no `OpenAPI`
+/// operation IDs is still discovered; a route discovery never recorded is not.
+pub(crate) fn operations_join_on_method_and_path() {
+    let tree = Tree::new("join-route");
+    let mut discovery = fixture("discover-behavior");
+    for operation in discovery["contract"]["operations"].as_array_mut().unwrap() {
+        operation["operation_id"] = json!("none: the protocol publishes no OpenAPI operation IDs");
+    }
+    tree.check("discover-behavior", &discovery)
+        .passes("discover-behavior");
+
+    let mut scope = fixture("select-scope");
+    let delete = &mut scope["operations"][3];
+    assert_eq!(delete["name"], "ResourceGroups_Delete");
+    delete["name"] = json!("Update a resource group's tags");
+    delete["method"] = json!("PATCH");
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .names("discover-behavior: operation-undiscovered: Update a resource group's tags");
+}
+
+/// A scope written before operations had their own method and path names the route in the
+/// operation's name, as the Entra runs do; the check reads the route from there.
+pub(crate) fn route_in_the_name_joins_a_pinned_scope() {
+    let tree = Tree::new("join-name");
+    let mut scope = fixture("select-scope");
+    let mut discovery = fixture("discover-behavior");
+    scope["operations"].as_array_mut().unwrap().push(json!({
+        "name": "Acquire an app-only token: POST /{tenant}/oauth2/v2.0/token; grant_type=client_credentials",
+        "plane": "identity",
+        "api_version": "none",
+        "source": { "location": "https://learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow", "retrieved_on": "2026-12-12" }
+    }));
+    let token = json!({
+        "operation_id": "none: the v2.0 token endpoint publishes no OpenAPI description",
+        "method": "POST",
+        "path": "/{tenant}/oauth2/v2.0/token",
+        "api_version": "none",
+        "long_running": false,
+        "pageable": false,
+        "examples": []
+    });
+    discovery["contract"]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(token);
+    tree.check_pinned("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+
+    discovery["contract"]["operations"][4]["path"] = json!("/{tenant}/oauth2/v2.0/authorize");
+    tree.check_pinned("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .names("discover-behavior: operation-undiscovered: Acquire an app-only token");
+}
+
+/// Discovery records a released client's repository and commit once and the files it read
+/// relative to them; a scenario that cites the composed blob URL cites a file discovery read.
+pub(crate) fn composed_client_source_traces() {
+    let tree = Tree::new("composed");
+    let text = fixture("discover-behavior").to_string();
+    assert!(text.contains(CLIENT_BLOB));
+    let discovery: Value = serde_json::from_str(&text.replace(CLIENT_BLOB, "")).unwrap();
+    assert_eq!(
+        discovery["clients"][0]["repository"],
+        "https://github.com/Azure/azure-sdk-for-python"
+    );
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &fixture("write-and-validate-scenarios"),
+        &[("discover-behavior", &discovery)],
+    )
+    .passes("write-and-validate-scenarios");
+
+    let mut moved = discovery;
+    moved["clients"][0]["commit"] = json!("0000000000000000000000000000000000000000");
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &fixture("write-and-validate-scenarios"),
+        &[("discover-behavior", &moved)],
+    )
+    .names("write-and-validate-scenarios: untraced-source: rg-check-existence-absent");
+}
+
+/// A recording named once by repository and commit.
+const RECORDINGS: &str = "https://github.com/Azure/azure-sdk-assets/blob/dd685d29e8f61af94e434e37f5d604521e073f15/net/sdk/resourcemanager/Azure.ResourceManager/tests/SessionRecords";
+
+/// .NET recording names carry brackets and parentheses, which a blob URL percent-encodes; a
+/// scenario that cites the encoded URL cites the file discovery read, and only that file.
+pub(crate) fn encoded_recording_name_traces() {
+    let tree = Tree::new("encoded");
+    let mut discovery = fixture("discover-behavior");
+    let recording = |path: &str| {
+        json!({
+            "repository": "Azure/azure-sdk-assets",
+            "commit": "dd685d29e8f61af94e434e37f5d604521e073f15",
+            "path": format!("net/sdk/resourcemanager/Azure.ResourceManager/tests/SessionRecords/{path}"),
+            "client": { "language": ".NET", "package": "Azure.ResourceManager", "version": "1.13.0" },
+            "operations": ["ResourceGroups_Delete"],
+        })
+    };
+    discovery["observations"]["recordings"] = json!([
+        recording("ResourceGroupOperationsTests/DeleteRg[2022-09-01].json"),
+        recording("TenantCollectionTests/List().json"),
+    ]);
+    let cite = |location: &str| {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenarios["scenarios"][3]["case"]["source"]["location"] = json!(location);
+        scenarios
+    };
+    let id = fixture("write-and-validate-scenarios")["scenarios"][3]["case"]["id"].clone();
+    for read in [
+        "ResourceGroupOperationsTests/DeleteRg%5B2022-09-01%5D.json",
+        "TenantCollectionTests/List%28%29.json",
+    ] {
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &cite(&format!("{RECORDINGS}/{read}")),
+            &[("discover-behavior", &discovery)],
+        )
+        .passes("write-and-validate-scenarios");
+    }
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &cite(&format!(
+            "{RECORDINGS}/ResourceGroupOperationsTests/DeleteRg%5B2024-11-01%5D.json"
+        )),
+        &[("discover-behavior", &discovery)],
+    )
+    .names(&format!(
+        "write-and-validate-scenarios: untraced-source: {}",
+        id.as_str().unwrap()
+    ));
+}
+
+/// Removes `item` from every scenario's `covers` list.
+fn uncover(scenarios: &mut Value, item: &str) {
+    for entry in scenarios["scenarios"].as_array_mut().unwrap() {
+        entry["covers"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|c| c != item);
+    }
+}
+
+/// Every operation and discovered experience in scope has a scenario, or an `unsupported`
+/// entry whose sources discovery read.
+pub(crate) fn every_scope_item_has_a_scenario() {
+    let tree = Tree::new("coverage");
+    let mut uncovered = fixture("write-and-validate-scenarios");
+    uncover(&mut uncovered, "ResourceGroups_List");
+    tree.check("write-and-validate-scenarios", &uncovered)
+        .names("write-and-validate-scenarios: scope-uncovered: ResourceGroups_List");
+
+    let read = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
+    let mut declared = uncovered.clone();
+    declared["unsupported"].as_array_mut().unwrap().push(json!({
+        "item": "ResourceGroups_List",
+        "reason": "Paging is out of this build's scope.",
+        "sources": [read]
+    }));
+    tree.check("write-and-validate-scenarios", &declared)
+        .passes("write-and-validate-scenarios");
+
+    let mut unread = declared;
+    let last = unread["unsupported"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    last["sources"] = json!(["https://example.org/unread.md"]);
+    tree.check("write-and-validate-scenarios", &unread)
+        .names("write-and-validate-scenarios: untraced-source: unsupported ResourceGroups_List");
+
+    let experience = fixture("select-scope")["experiences"][0]["experience"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut silent = fixture("write-and-validate-scenarios");
+    uncover(&mut silent, &experience);
+    tree.check("write-and-validate-scenarios", &silent)
+        .names(&format!(
+            "write-and-validate-scenarios: scope-uncovered: {experience}"
+        ));
+
+    let mut stray = fixture("write-and-validate-scenarios");
+    scenario(&mut stray, "rg-delete")["covers"] = json!(["ResourceGroups_Update"]);
+    tree.check("write-and-validate-scenarios", &stray).names(
+        "write-and-validate-scenarios: unknown-scope-item: rg-delete: ResourceGroups_Update",
+    );
+}
+
+/// A run whose workflow passes no `--contract` runs under contract 1, so the fields contract 2
+/// adds don't fail its steps; contract 2 requires them.
+pub(crate) fn pinned_runs_keep_their_contract() {
+    let tree = Tree::new("pinned");
+    let mut scope = fixture("select-scope");
+    for operation in scope["operations"].as_array_mut().unwrap() {
+        let operation = operation.as_object_mut().unwrap();
+        operation.remove("method");
+        operation.remove("path");
+    }
+    tree.check_pinned("select-scope", &scope, &[])
+        .passes("select-scope");
+    tree.check("select-scope", &scope)
+        .names("select-scope: evidence-missing: ");
+
+    let mut build = fixture("build-the-fake");
+    let open = scenario(&mut build, "rg-created-vs-existing");
+    open.as_object_mut().unwrap().remove("reason");
+    tree.check_pinned("build-the-fake", &build, &[])
+        .passes("build-the-fake");
+    tree.check("build-the-fake", &build)
+        .names("build-the-fake: reason-missing: rg-created-vs-existing");
+}
+
+/// Contract 1 requires every field the base step check requires, so a pinned run records the
+/// experiences in scope and discovery, the suite it evaluated, and the pull request it published.
+pub(crate) fn contract_one_keeps_the_base_fields() {
+    let tree = Tree::new("contract-one");
+    let mut scope = fixture("select-scope");
+    scope.as_object_mut().unwrap().remove("experiences");
+    tree.check_pinned("select-scope", &scope, &[])
+        .names("select-scope: evidence-missing: ");
+
+    let mut discovery = fixture("discover-behavior");
+    discovery.as_object_mut().unwrap().remove("experiences");
+    tree.check_pinned("discover-behavior", &discovery, &[])
+        .names("discover-behavior: evidence-missing: ");
+
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["package"]
+        .as_object_mut()
+        .unwrap()
+        .remove("suite");
+    tree.check_pinned("check-and-repair", &evaluation, &[])
+        .names("check-and-repair: evidence-missing: ");
+
+    let mut result = fixture("publish-results");
+    result.as_object_mut().unwrap().remove("pull_request");
+    tree.check_pinned("publish-results", &result, &[])
+        .names("publish-results: evidence-missing: ");
+}

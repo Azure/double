@@ -1,0 +1,4 @@
+{
+  "decision": "The maintainer has authorized no reference run against Azure for this build. Scenarios lock from the published contract and released-client analysis, and Azure validation is reported as open.",
+  "authorizations": []
+}

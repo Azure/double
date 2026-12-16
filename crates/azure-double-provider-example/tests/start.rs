@@ -1,0 +1,557 @@
+//! Runs `start` in an executable that adds the example provider, and checks that each listener
+//! serves the routes declared on its host, and that a provider receives the origin of every host.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::Value;
+
+#[path = "support/http_endpoint.rs"]
+mod http_endpoint;
+
+use http_endpoint::port_of;
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
+/// Bounds every wait, so a hung server fails the test instead of stalling the run.
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+/// A service instant no host running these tests is set to, and its seconds since 1970.
+const ISSUED_AT: &str = "2030-01-02T03:04:05Z";
+const ISSUED: u64 = 1_893_553_445;
+
+#[test]
+fn each_listener_serves_the_routes_on_its_host() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let port = |name: &str| port_of(&endpoints[name]);
+
+    let (status, head, body) = request(port("portal"), "GET", "/example/v1.0/echo/hi");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(body, b"hi");
+
+    // The origins route is declared on the Resource Manager host only.
+    let (status, head, body) = request(port("resourceManager"), "GET", "/example/v1.0/origins");
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    let origins: Value = serde_json::from_slice(&body).expect("the origins are JSON");
+    assert_eq!(
+        &origins, endpoints,
+        "a provider sees the origins start reports"
+    );
+
+    let (status, head, _) = request(port("resourceManager"), "DELETE", "/example/v1.0/origins");
+    assert_eq!(status, 405, "{head}");
+    assert!(head.lines().any(|line| line == "allow: get"), "{head}");
+
+    let (status, head, _) = request(port("portal"), "GET", "/example/v1.0/origins");
+    assert_eq!(status, 404, "{head}");
+    for name in ["authority", "graph", "keyVault"] {
+        let (status, head, _) = request(port(name), "GET", "/example/v1.0/origins");
+        assert_eq!(status, 501, "{name}: {head}");
+    }
+    for name in ["resourceManager", "authority", "graph", "keyVault"] {
+        let (status, head, _) = request(port(name), "GET", "/example/v1.0/echo/hi");
+        assert_eq!(status, 501, "{name}: {head}");
+        let (status, head, _) = request(port(name), "GET", "/");
+        assert_eq!(
+            status, 501,
+            "only the portal serves its pages: {name}: {head}"
+        );
+    }
+    let (status, head, _) = request(port("portal"), "GET", "/");
+    assert_eq!(status, 200, "{head}");
+}
+
+/// The request log names the provider route that answered a request by the route's ID, and a
+/// path served only with other methods as unrouted.
+#[test]
+fn the_request_log_names_the_route_that_answered() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let portal = port_of(&endpoints["portal"]);
+    let resource_manager = port_of(&endpoints["resourceManager"]);
+
+    let (status, head, _) = request(resource_manager, "GET", "/example/v1.0/origins");
+    assert_eq!(status, 200, "{head}");
+    let (status, head, _) = request(resource_manager, "DELETE", "/example/v1.0/origins");
+    assert_eq!(status, 405, "{head}");
+    let (status, head, _) = request(portal, "GET", "/example/v1.0/echo/hi?api-version=1&word=x");
+    assert_eq!(status, 200, "{head}");
+
+    let (status, head, body) = request(portal, "GET", "/api/management/requests");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    let summary: Vec<(String, String, String, u64)> = entries
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter(|entry| {
+            entry["path"]
+                .as_str()
+                .is_some_and(|path| path.starts_with("/example/"))
+        })
+        .map(|entry| {
+            (
+                entry["host"].as_str().expect("a host").to_owned(),
+                entry["query"].as_str().expect("a query").to_owned(),
+                entry["answeredBy"].as_str().expect("answeredBy").to_owned(),
+                entry["status"].as_u64().expect("a status"),
+            )
+        })
+        .collect();
+    let expected = [
+        ("resourceManager", "", "route:origins", 200),
+        ("resourceManager", "", "unrouted", 405),
+        (
+            "portal",
+            "api-version=1&word=REDACTED",
+            "route:echo-word",
+            200,
+        ),
+    ]
+    .map(|(host, query, by, status)| (host.to_owned(), query.to_owned(), by.to_owned(), status));
+    assert_eq!(summary, expected);
+}
+
+/// The Key Vault provider receives the original `Host` header for the advertised service
+/// address and the literal loopback address.
+#[test]
+fn a_provider_on_the_key_vault_host_receives_the_vault_host_name() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let key_vault = port_of(&endpoints["keyVault"]);
+
+    for name in ["localhost", "127.0.0.1"] {
+        let (status, head, body) = request_to(key_vault, name, "GET", "/example/v1.0/host");
+        assert_eq!(status, 200, "{name}: {head}");
+        assert_eq!(body, format!("{name}:{key_vault}").as_bytes(), "{name}");
+    }
+    for name in ["portal", "resourceManager", "authority", "graph"] {
+        let (status, head, _) = request(port_of(&endpoints[name]), "GET", "/example/v1.0/host");
+        let unrouted = if name == "portal" { 404 } else { 501 };
+        assert_eq!(status, unrouted, "{name}: {head}");
+    }
+}
+
+/// The managed identity listener runs only with `--managed-identity-origin`. A provider's routes
+/// on its host are served there, and the provider learns the listener's origin. The listener
+/// checks the `X-IDENTITY-HEADER` secret of an App Service token request before the provider sees
+/// it, so the provider answers only requests that carry the secret. Here the provider is a test
+/// issuer, which answers an App Service token request in the shape App Service documents.
+#[test]
+fn a_provider_on_the_managed_identity_host_issues_tokens_for_checked_requests() {
+    let server = start_with_managed_identity();
+    let endpoints = &server.ready["endpoints"];
+    let managed_identity = port_of(&endpoints["managedIdentity"]);
+    let app_service = &server.ready["managedIdentity"]["appService"];
+    let path = app_service["IDENTITY_ENDPOINT"]
+        .as_str()
+        .and_then(|url| url.strip_prefix(&format!("http://127.0.0.1:{managed_identity}")))
+        .expect("the IDENTITY_ENDPOINT is on the managed identity listener")
+        .to_owned();
+    let query = format!("{path}?api-version=2019-08-01&resource=https%3A%2F%2Fvault.azure.net");
+
+    server.stop_clock_at(ISSUED_AT);
+    let (status, head, body) = request_with(
+        managed_identity,
+        &query,
+        &[("X-IDENTITY-HEADER", "synthetic-secret")],
+    );
+    assert_app_service_token(status, &head, &body, ISSUED);
+    let (status, head, body) =
+        request_with(managed_identity, &query, &[("X-IDENTITY-HEADER", "guess")]);
+    assert_eq!(status, 401, "{head}");
+    let error: Value = serde_json::from_slice(&body).expect("the 401 body is JSON");
+    assert_eq!(error["error"], "invalid_request", "{error}");
+    for name in [
+        "portal",
+        "resourceManager",
+        "authority",
+        "graph",
+        "keyVault",
+    ] {
+        let port = port_of(&endpoints[name]);
+        let (status, head, _) =
+            request_with(port, &query, &[("X-IDENTITY-HEADER", "synthetic-secret")]);
+        let unrouted = if name == "portal" { 404 } else { 501 };
+        assert_eq!(status, unrouted, "{name}: {head}");
+    }
+
+    let (status, head, body) = request(
+        port_of(&endpoints["resourceManager"]),
+        "GET",
+        "/example/v1.0/origins",
+    );
+    assert_eq!(status, 200, "{head}");
+    let origins: Value = serde_json::from_slice(&body).expect("the origins are JSON");
+    assert_eq!(
+        &origins, endpoints,
+        "a provider sees the origins start reports"
+    );
+}
+
+/// The test issuer answers an IMDS token request in the shape the virtual machine page documents.
+#[test]
+fn the_test_issuer_answers_imds_in_the_documented_shape() {
+    let server = start_with_managed_identity();
+    let managed_identity = port_of(&server.ready["endpoints"]["managedIdentity"]);
+    let imds_query = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    let (status, head, body) = request_with(managed_identity, imds_query, &[("Metadata", "true")]);
+    assert_imds_token(status, &head, &body);
+}
+
+/// Starts every listener on a free port, with the managed identity listener on loopback and the
+/// App Service secret `synthetic-secret`.
+fn start_with_managed_identity() -> Server {
+    Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--managed-identity-origin",
+        "http://127.0.0.1:0",
+        "--managed-identity-header",
+        "synthetic-secret",
+        "--output",
+        "json",
+    ])
+}
+
+/// Checks the test issuer's App Service token answer against the sample response that App Service
+/// documents, which has exactly these fields, `expires_on` as a string of seconds:
+/// <https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#connect-to-azure-services-in-app-code>.
+/// The token was issued at `issued` seconds of service time and lasts 3599 seconds, so its `iat`
+/// and `nbf` claims are `issued`, and its `exp` claim and `expires_on` are 3599 seconds later.
+fn assert_app_service_token(status: u16, head: &str, body: &[u8], issued: u64) {
+    let token = token_fields(status, head, body);
+    let claims = jwt_claims(&token);
+    assert_eq!(claims["iat"], issued, "{claims}");
+    assert_eq!(claims["nbf"], issued, "{claims}");
+    assert_eq!(claims["exp"], issued + 3599, "{claims}");
+    assert_eq!(token["expires_on"], (issued + 3599).to_string(), "{token}");
+    assert_eq!(
+        keys(&token),
+        [
+            "access_token",
+            "client_id",
+            "expires_on",
+            "resource",
+            "token_type"
+        ],
+        "{token}"
+    );
+    assert_eq!(token["resource"], "https://vault.azure.net", "{token}");
+    assert!(token["client_id"].is_string(), "{token}");
+}
+
+/// Checks the test issuer's IMDS token answer against the sample response that the virtual
+/// machine page documents, which has exactly these fields, the times as strings of seconds:
+/// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>.
+fn assert_imds_token(status: u16, head: &str, body: &[u8]) {
+    let token = token_fields(status, head, body);
+    assert_eq!(
+        keys(&token),
+        [
+            "access_token",
+            "expires_in",
+            "expires_on",
+            "not_before",
+            "refresh_token",
+            "resource",
+            "token_type"
+        ],
+        "{token}"
+    );
+    assert_eq!(token["resource"], "https://vault.azure.net", "{token}");
+    assert_eq!(token["refresh_token"], "", "{token}");
+    assert_eq!(token["expires_in"], "3599", "{token}");
+    let not_before: u64 = token["not_before"]
+        .as_str()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("not_before is a number of seconds: {token}"));
+    let expires_on: u64 = token["expires_on"]
+        .as_str()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("expires_on is a number of seconds: {token}"));
+    assert_eq!(expires_on - not_before, 3599, "{token}");
+}
+
+/// The fields both token answers share: a JSON bearer token and when it expires.
+fn token_fields(status: u16, head: &str, body: &[u8]) -> Value {
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    let token: Value = serde_json::from_slice(body).expect("the answer is JSON");
+    let access = token["access_token"].as_str().unwrap_or_default();
+    assert_eq!(access.split('.').count(), 3, "a JWT: {token}");
+    assert_eq!(token["token_type"], "Bearer", "{token}");
+    let expires_on: u64 = token["expires_on"]
+        .as_str()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("expires_on is a number of seconds: {token}"));
+    assert!(expires_on > 1_700_000_000, "{token}");
+    token
+}
+
+/// The claims of the JWT in a token answer's `access_token`.
+fn jwt_claims(token: &Value) -> Value {
+    let access = token["access_token"].as_str().unwrap_or_default();
+    let payload = access
+        .split('.')
+        .nth(1)
+        .unwrap_or_else(|| panic!("a JWT has a payload: {token}"));
+    let json = URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap_or_else(|error| panic!("{error}: {token}"));
+    serde_json::from_slice(&json).unwrap_or_else(|error| panic!("{error}: {token}"))
+}
+
+/// The names of a JSON object's fields, sorted.
+fn keys(value: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .unwrap_or_else(|| panic!("an object: {value}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// `portal start` runs only the portal listener, so a route on another host isn't served there.
+#[test]
+fn portal_start_serves_only_the_portal_host() {
+    let server = Server::start(&["portal", "start", "--port", "0", "--output", "json"]);
+    let port = port_of(&server.ready["url"]);
+
+    let (status, head, _) = request(port, "GET", "/example/v1.0/origins");
+    assert_eq!(status, 404, "{head}");
+    let (status, head, _) = request(port, "GET", "/example/v1.0/echo/hi");
+    assert_eq!(status, 200, "{head}");
+}
+
+/// Resource Manager compares the names in a request URL without regard to case
+/// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
+/// and released clients rely on it: its specification writes `resourceGroups`, but
+/// Azure.ResourceManager 1.14.0 (`ResourceGroupsRestOperations.cs`, line 45) and
+/// azure-mgmt-resource 26.0.0, which the Azure CLI uses (`resources/operations/_operations.py`,
+/// line 76), send `resourcegroups`. So a Resource Manager route answers its path in any case, and
+/// the name it captures keeps the case the client sent. Other hosts don't document this, so their
+/// routes still match only their own case.
+#[test]
+fn a_resource_manager_route_answers_its_path_in_any_case() {
+    let server = Server::start(&[
+        "start",
+        "--portal-port",
+        "0",
+        "--resource-manager-port",
+        "0",
+        "--authority-port",
+        "0",
+        "--graph-port",
+        "0",
+        "--key-vault-port",
+        "0",
+        "--output",
+        "json",
+    ]);
+    let endpoints = &server.ready["endpoints"];
+    let resource_manager = port_of(&endpoints["resourceManager"]);
+    let subscription = "/subscriptions/00000000-0000-0000-0000-000000000000";
+
+    for path in [
+        format!("{subscription}/resourceGroups/MyGroup"),
+        format!("{subscription}/resourcegroups/MyGroup"),
+        format!("{subscription}/RESOURCEGROUPS/MyGroup?api-version=2024-11-01"),
+    ] {
+        let (status, head, body) = request(resource_manager, "GET", &path);
+        assert_eq!(status, 200, "{path}: {head}");
+        assert_eq!(body, b"MyGroup", "{path}");
+    }
+
+    let (status, head, _) = request(
+        port_of(&endpoints["portal"]),
+        "GET",
+        "/EXAMPLE/v1.0/echo/hi",
+    );
+    assert_eq!(status, 404, "{head}");
+}
+
+/// A server started by a test, with the JSON object from its first line. Dropping it kills and
+/// reaps the process.
+struct Server {
+    child: Child,
+    ready: Value,
+}
+
+impl Server {
+    fn start(args: &[&str]) -> Self {
+        let mut child = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("azure-double-example starts");
+        let stdout = child.stdout.take().expect("standard output is piped");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+            let _ = sender.send(read);
+        });
+        let line = match receiver.recv_timeout(HANG_LIMIT) {
+            Ok(Ok(line)) if !line.is_empty() => line,
+            other => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
+            }
+        };
+        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
+        Self { child, ready }
+    }
+
+    /// Stops the service clock and sets it to `instant` with `azure-double time`.
+    fn stop_clock_at(&self, instant: &str) {
+        let portal = self.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("a portal endpoint");
+        for args in [
+            &["time", "stop"][..],
+            &["time", "set", "--instant", instant],
+        ] {
+            let output = Command::new(BIN)
+                .args(args)
+                .args(["--portal", portal])
+                .stdin(Stdio::null())
+                .output()
+                .expect("azure-double-example runs");
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Sends one HTTP/1.1 request and returns the status code, the lowercase header block, and the
+/// body.
+fn request(port: u16, method: &str, path: &str) -> (u16, String, Vec<u8>) {
+    request_to(port, "127.0.0.1", method, path)
+}
+
+/// Sends one HTTP/1.1 request to `host` on `port` with the same authority in the `Host` header.
+fn request_to(port: u16, host: &str, method: &str, path: &str) -> (u16, String, Vec<u8>) {
+    send(port, host, method, path, &[])
+}
+
+/// Sends a GET request with these headers to the listener on `port`.
+fn request_with(port: u16, path: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
+    send(port, "127.0.0.1", "GET", path, headers)
+}
+
+/// Sends one HTTP/1.1 request and returns the status code, the lowercase header block, and the
+/// body.
+fn send(
+    port: u16,
+    host: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (u16, String, Vec<u8>) {
+    let mut stream = TcpStream::connect((host, port)).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\n");
+    for (name, value) in headers {
+        head.extend([*name, ": ", *value, "\r\n"]);
+    }
+    head.push_str("Content-Length: 0\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(head.as_bytes())
+        .expect("the request is sent");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .expect("the listener answers");
+    let end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("the response has a header block");
+    let head = String::from_utf8(response[..end].to_vec())
+        .expect("the header block is text")
+        .to_lowercase();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("the response has a status code");
+    (status, head, response[end + 4..].to_vec())
+}

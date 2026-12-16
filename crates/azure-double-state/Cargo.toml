@@ -1,0 +1,20 @@
+[package]
+name = "azure-double-state"
+version = "0.1.0"
+description = "Versioned shared state with optimistic concurrency, snapshots, and reset"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+arc-swap = "1.9.5"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = "1.12.0"
+proptest-state-machine = "0.9.0"
+shuttle = "0.9.11"

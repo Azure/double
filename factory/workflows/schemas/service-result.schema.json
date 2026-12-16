@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Published result of one service build",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "commit": { "$ref": "common.schema.json#/$defs/sha" },
+    "base": { "$ref": "common.schema.json#/$defs/text" },
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["api", "clients"],
+      "properties": {
+        "api": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/api_version" } },
+        "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } }
+      }
+    },
+    "required": { "$ref": "common.schema.json#/$defs/count" },
+    "passed": { "$ref": "common.schema.json#/$defs/count" },
+    "outcomes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "required", "outcome", "level", "azure_validated"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "required": { "type": "boolean" },
+          "outcome": { "enum": ["passed", "failed", "skipped", "error", "open"] },
+          "level": { "enum": ["inventoried", "implemented", "reference-compared", "released-client passed", "undetermined", "disputed"] },
+          "azure_validated": { "type": "boolean" }
+        }
+      }
+    },
+    "azure_validated_open": {
+      "description": "Every scenario whose Azure validation is open, reported as open.",
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/id" }
+    },
+    "excluded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reason"],
+        "properties": { "id": { "$ref": "common.schema.json#/$defs/id" }, "reason": { "$ref": "common.schema.json#/$defs/text" } }
+      }
+    },
+    "gaps": { "$ref": "common.schema.json#/$defs/texts" },
+    "gap": {
+      "description": "True when the build returns the evidence or input still needed instead of a fully tested change.",
+      "type": "boolean"
+    },
+    "pull_request": {
+      "description": "The pull request draft. Before opening it, the operator appends the output of `runner summary` for the run, which factory/checks/evidence checks.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "body"],
+      "properties": {
+        "title": { "$ref": "common.schema.json#/$defs/text" },
+        "body": { "$ref": "common.schema.json#/$defs/text" }
+      }
+    }
+  }
+}

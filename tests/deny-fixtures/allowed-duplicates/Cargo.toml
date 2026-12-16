@@ -1,0 +1,26 @@
+[package]
+name = "allowed-duplicates"
+version = "0.1.0"
+description = "Uses each older version that deny.toml allows beside the newer one"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base64 = "=0.23.1"
+base64-old = { package = "base64", version = "=0.22.1" }
+rand = "=0.10.5"
+rand-old = { package = "rand", version = "=0.8.8" }
+rand_core = "=0.10.1"
+rand_core-old = { package = "rand_core", version = "=0.6.4" }
+getrandom = "=0.4.4"
+getrandom-old = { package = "getrandom", version = "=0.2.17" }
+windows-sys = "=0.61.2"
+windows-sys-old = { package = "windows-sys", version = "=0.59.0" }
+windows-sys-ring = { package = "windows-sys", version = "=0.52.0" }
+hashbrown = "=0.17.2"
+hashbrown-old = { package = "hashbrown", version = "=0.14.5" }
+syn = "=3.0.10"
+syn-old = { package = "syn", version = "=2.0.119" }
+
+[workspace]

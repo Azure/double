@@ -1,0 +1,475 @@
+//! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
+use crate::registry::{self, Registry};
+use crate::{
+    Defect, defect,
+    scope::{items, text},
+    sources::{self, normalize},
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::{Command, Stdio},
+};
+
+/// The scenarios output's entries by case id.
+fn by_id(scenarios: Option<&Value>) -> BTreeMap<&str, &Value> {
+    scenarios
+        .map(|scenarios| items(scenarios, "scenarios"))
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| (text(&entry["case"], "id"), entry))
+        .collect()
+}
+
+fn locked(entry: &Value) -> bool {
+    entry["locked"].as_bool() == Some(true)
+}
+
+/// Whether `test` names one test: `<file>::<test name>`, with no spaces, rather than a command.
+fn named_test(test: &str) -> bool {
+    test.split_once("::")
+        .is_some_and(|(file, name)| !file.is_empty() && !name.is_empty())
+        && !test.contains(char::is_whitespace)
+}
+
+/// The build implements every locked scenario as written and nothing that isn't locked, and
+/// every implemented scenario names its own tests under every contract: a test another
+/// implemented scenario also cites is evidence for at most one of them. Under the current
+/// contract, every scenario left unimplemented also says why and cites a location discovery read.
+/// A scenario that names a token validator names a client discovery recorded.
+pub(crate) fn build(
+    build: &Value,
+    scenarios: Option<&Value>,
+    discovery: Option<&Value>,
+    current: bool,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let Some(scenarios) = scenarios else {
+        return defects;
+    };
+    let cases = by_id(Some(scenarios));
+    let review = build["scenario_review"].as_bool() == Some(true);
+    let reviewed =
+        |id: &str| review && items(&build["review"], "scenarios").iter().any(|r| r == id);
+    let read = discovery.filter(|_| current).map(sources::read);
+    let clients: Vec<&Value> = discovery
+        .map(|discovery| items(discovery, "clients"))
+        .unwrap_or_default()
+        .iter()
+        .map(|client| &client["client"])
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut citing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for entry in items(build, "scenarios") {
+        let id = text(entry, "id");
+        seen.insert(id);
+        let Some(case) = cases.get(id) else {
+            defects.push(defect("unknown-scenario", id));
+            continue;
+        };
+        if entry["expected_result"] != case["case"]["expected_result"] {
+            defects.push(defect(
+                "changed-expectation",
+                format!("{id}: the build copies the locked expected result unchanged"),
+            ));
+        }
+        let implemented = text(entry, "status") == "implemented";
+        if current && !implemented && text(entry, "reason").trim().is_empty() {
+            defects.push(defect("reason-missing", id));
+        }
+        if let Some(read) = &read
+            && !implemented
+            && !items(entry, "sources")
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|source| read.contains(&normalize(source)))
+        {
+            defects.push(defect(
+                "untraced-source",
+                format!("{id}: none of its sources is a location discovery read"),
+            ));
+        }
+        let validator = &entry["validator"];
+        if validator.is_object() && !clients.contains(&validator) {
+            defects.push(defect(
+                "validator-unpinned",
+                format!(
+                    "{id}: {} {} {}",
+                    text(validator, "language"),
+                    text(validator, "package"),
+                    text(validator, "version")
+                ),
+            ));
+        }
+        if implemented {
+            for test in items(entry, "tests").iter().filter_map(Value::as_str) {
+                if !named_test(test) {
+                    defects.push(defect("test-unnamed", format!("{id}: {test}")));
+                }
+                citing.entry(test).or_default().insert(id);
+            }
+        }
+        if locked(case) && !implemented && !reviewed(id) {
+            defects.push(defect("locked-not-implemented", id));
+        }
+        if !locked(case) && implemented {
+            defects.push(defect("unlocked-implemented", id));
+        }
+        if implemented && items(entry, "tests").is_empty() {
+            defects.push(defect("untested", id));
+        }
+    }
+    for id in cases.keys().filter(|id| !seen.contains(*id)) {
+        defects.push(defect("scenario-missing", *id));
+    }
+    for (test, ids) in citing.iter().filter(|(_, ids)| ids.len() > 1) {
+        let ids: Vec<&str> = ids.iter().copied().collect();
+        defects.push(defect(
+            "implemented-shared-test",
+            format!("{test}: {}", ids.join(", ")),
+        ));
+    }
+    if text(&build["package"], "result") != "passed" && !review {
+        defects.push(defect("package-failed", text(&build["package"], "command")));
+    }
+    defects
+}
+
+/// The evaluation passed every locked scenario it ran and every locked required scenario with
+/// fresh values. The suite excludes an open scenario, so a result for one isn't a failure.
+/// Without the scenarios to say which are locked, every result counts.
+pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    if text(&evaluation["package"], "result") != "passed" {
+        defects.push(defect(
+            "package-failed",
+            text(&evaluation["package"], "command"),
+        ));
+    }
+    let cases = by_id(scenarios);
+    let judged = |id: &str| scenarios.is_none() || cases.get(id).is_none_or(|case| locked(case));
+    let results = items(evaluation, "scenarios");
+    for entry in results {
+        let id = text(entry, "id");
+        if scenarios.is_some() && !cases.contains_key(id) {
+            defects.push(defect("unknown-scenario", id));
+        }
+        if judged(id) && text(entry, "result") != "passed" {
+            defects.push(defect(
+                "scenario-failed",
+                format!("{id}: {}", text(entry, "result")),
+            ));
+        }
+    }
+    for (id, case) in &cases {
+        let needed = locked(case) && case["required"].as_bool() == Some(true);
+        if needed && !results.iter().any(|entry| text(entry, "id") == *id) {
+            defects.push(defect("scenario-unevaluated", *id));
+        }
+    }
+    if let Some(scenarios) = scenarios {
+        let written = scenarios.to_string();
+        for generated in items(evaluation, "generated") {
+            let value = text(generated, "value");
+            if !value.is_empty() && written.contains(value) {
+                defects.push(defect("generated-value-seen", value));
+            }
+        }
+    }
+    defects
+}
+
+/// An image digest without its `sha256:` prefix.
+fn digest(image: &str) -> &str {
+    image.strip_prefix("sha256:").unwrap_or(image)
+}
+
+/// The acceptance report accepted the image the evaluation built, under a suite that requires
+/// every locked required scenario and traces each one to that scenario as locked.
+pub(crate) fn accept(
+    report: &Value,
+    evaluation: Option<&Value>,
+    scenarios: Option<&Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let count = |key: &str| report[key].as_u64().unwrap_or_default();
+    let clean = ["failed", "skipped", "errors", "missing"]
+        .iter()
+        .all(|key| count(key) == 0);
+    if report["accepted"].as_bool() != Some(true) || count("passed") != count("required") || !clean
+    {
+        let reasons: Vec<&str> = items(report, "reasons")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        defects.push(defect(
+            "not-accepted",
+            format!(
+                "{} of {} required scenarios passed; {}",
+                count("passed"),
+                count("required"),
+                if reasons.is_empty() {
+                    "no reason given".to_owned()
+                } else {
+                    reasons.join("; ")
+                }
+            ),
+        ));
+    }
+    if let Some(evaluation) = evaluation {
+        let built = text(&evaluation["package"], "image");
+        let product = text(report, "product");
+        if digest(built) != digest(product) {
+            defects.push(defect(
+                "image-mismatch",
+                format!("acceptance ran {product}, but the evaluation built {built}"),
+            ));
+        }
+    }
+    let required: Vec<&str> = items(report, "scenarios")
+        .iter()
+        .filter(|entry| entry.get("excluded").is_none())
+        .map(|entry| text(entry, "id"))
+        .collect();
+    for (id, entry) in by_id(scenarios) {
+        if !locked(entry) || entry["required"].as_bool() != Some(true) {
+            continue;
+        }
+        if !required.contains(&id) {
+            defects.push(defect(
+                "suite-incomplete",
+                format!("{id}: the acceptance suite doesn't require this locked scenario"),
+            ));
+        }
+        trace(report, id, &entry["case"], &mut defects);
+    }
+    defects
+}
+
+/// The report traces `id` to the locked scenario's source, client release, API version, and
+/// expected result. A scenario that passed must be traced.
+fn trace(report: &Value, id: &str, case: &Value, defects: &mut Vec<Defect>) {
+    let Some(traced) = report["trace"].get(id) else {
+        let passed = items(report, "scenarios")
+            .iter()
+            .any(|entry| text(entry, "id") == id && text(entry, "outcome") == "passed");
+        if passed {
+            defects.push(defect(
+                "untraced",
+                format!("{id}: the report passes this scenario but doesn't trace it"),
+            ));
+        }
+        return;
+    };
+    for field in ["source", "client", "api_version", "expected_result"] {
+        if traced[field] != case[field] {
+            defects.push(defect(
+                "trace-mismatch",
+                format!("{id}: {field} differs from the locked scenario"),
+            ));
+        }
+    }
+}
+
+/// The published counts and gap flag agree with the acceptance report.
+fn publish_counts(result: &Value, acceptance: &Value, defects: &mut Vec<Defect>) {
+    for key in ["passed", "required"] {
+        if result[key] != acceptance[key] {
+            defects.push(defect(
+                "count-mismatch",
+                format!(
+                    "{key}: published {}, acceptance {}",
+                    result[key], acceptance[key]
+                ),
+            ));
+        }
+    }
+    if acceptance["accepted"].as_bool() != Some(true) && result["gap"].as_bool() != Some(true) {
+        defects.push(defect(
+            "gap-unflagged",
+            "acceptance didn't accept, so gap must be true",
+        ));
+    }
+}
+
+/// Every scenario is reported or excluded, and the open Azure validations are listed exactly.
+fn publish_coverage(
+    result: &Value,
+    cases: &BTreeMap<&str, &Value>,
+    reported: &BTreeSet<&str>,
+    defects: &mut Vec<Defect>,
+) {
+    let excluded: BTreeSet<&str> = items(result, "excluded")
+        .iter()
+        .map(|e| text(e, "id"))
+        .collect();
+    for id in cases
+        .keys()
+        .filter(|id| !reported.contains(*id) && !excluded.contains(*id))
+    {
+        defects.push(defect("scenario-unreported", *id));
+    }
+    let open: BTreeSet<&str> = cases
+        .iter()
+        .filter(|(_, case)| case["azure_validated"].as_bool() != Some(true))
+        .map(|(id, _)| *id)
+        .collect();
+    let listed: BTreeSet<&str> = items(result, "azure_validated_open")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if open != listed {
+        defects.push(defect(
+            "azure-validation-unreported",
+            "azure_validated_open must list exactly the scenarios Azure hasn't validated",
+        ));
+    }
+}
+
+/// The published result reports what acceptance and the scenarios show, and no more.
+pub(crate) fn publish(
+    result: &Value,
+    scenarios: Option<&Value>,
+    acceptance: Option<&Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    if let Some(acceptance) = acceptance {
+        publish_counts(result, acceptance, &mut defects);
+    }
+    let accepted: BTreeMap<&str, &str> = acceptance
+        .map(|acceptance| items(acceptance, "scenarios"))
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| (text(entry, "id"), text(entry, "outcome")))
+        .collect();
+    let cases = by_id(scenarios);
+    let mut reported = BTreeSet::new();
+    for outcome in items(result, "outcomes") {
+        let id = text(outcome, "id");
+        reported.insert(id);
+        if let Some(found) = accepted.get(id)
+            && text(outcome, "outcome") != *found
+        {
+            defects.push(defect(
+                "outcome-mismatch",
+                format!(
+                    "{id}: published {}, acceptance {found}",
+                    text(outcome, "outcome")
+                ),
+            ));
+        }
+        let validated = outcome["azure_validated"].as_bool() == Some(true);
+        let level = text(outcome, "level");
+        if level == "released-client passed" && text(outcome, "outcome") != "passed" {
+            defects.push(defect(
+                "unearned-level",
+                format!("{id}: {level} needs a passed outcome"),
+            ));
+        }
+        let Some(case) = cases.get(id) else {
+            if scenarios.is_some() {
+                defects.push(defect("unknown-scenario", id));
+            }
+            continue;
+        };
+        if outcome["required"] != case["required"] {
+            defects.push(defect(
+                "outcome-mismatch",
+                format!("{id}: required differs from the scenario"),
+            ));
+        }
+        let earned = case["azure_validated"].as_bool() == Some(true);
+        if validated && !earned {
+            defects.push(defect("azure-validation-promoted", id));
+        } else if earned && !validated {
+            defects.push(defect("azure-validation-misreported", id));
+        }
+        if level == "reference-compared" && !earned {
+            defects.push(defect(
+                "unearned-level",
+                format!("{id}: {level} needs Azure validation"),
+            ));
+        }
+    }
+    if scenarios.is_some() {
+        publish_coverage(result, &cases, &reported, &mut defects);
+    }
+    defects
+}
+
+/// Whether `id` is a full commit ID, so it reaches Git as a revision and never as an option.
+fn commit_id(id: &str) -> bool {
+    id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The files the build's commit changed since the commit it started from, in the repository
+/// at `root`. Renames count as a removal and an addition, so both paths are checked.
+fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--name-only",
+            "--no-renames",
+        ])
+        .arg(format!("{base}...{commit}"))
+        .arg("--")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The build changes only the files of the service the scenarios describe, as the registry
+/// lists them, and the `shared` files every service build may change. Each other file the
+/// commit changed since `base` is a defect.
+pub(crate) fn owned(
+    build: &Value,
+    scenarios: Option<&Value>,
+    registry: &Registry,
+    root: &Path,
+    shared: &[String],
+) -> Vec<Defect> {
+    let base = text(build, "base");
+    let commit = text(build, "commit");
+    // The schema reports a missing or malformed commit ID; Git is never given one.
+    if !commit_id(base) || !commit_id(commit) {
+        return Vec::new();
+    }
+    let Some(scenarios) = scenarios else {
+        return vec![defect(
+            "service-unknown",
+            "pass the write-and-validate-scenarios output as an input",
+        )];
+    };
+    let service = text(scenarios, "service");
+    let Some(short) = registry.serving(service) else {
+        return vec![defect("service-unregistered", service)];
+    };
+    let files = match changed(root, base, commit) {
+        Ok(files) => files,
+        Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
+    };
+    let occupied = registry.paths(short);
+    files
+        .into_iter()
+        .filter(|file| {
+            !occupied
+                .iter()
+                .chain(shared)
+                .any(|pattern| registry::matches(pattern, file))
+        })
+        .map(|file| defect("path-not-owned", file))
+        .collect()
+}

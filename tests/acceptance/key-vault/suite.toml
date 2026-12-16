@@ -1,0 +1,49 @@
+name = "key-vault-secrets"
+version = "1"
+pack = "pack.json"
+tools = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "secret-version-lifecycle",
+    "python-latest-property-update",
+    "enumerate-secret-pages",
+    "python-enumerate-secret-pages",
+    "delete-recover-purge",
+    "backup-restore-versions",
+    "disabled-secret-transition",
+    "read-outside-validity-window",
+    "permission-isolation",
+    "https-bearer-challenge",
+    "v1-v2-token-validation",
+    "key-vault-audience-alias",
+    "missing-secret-error-and-request-id",
+    "malformed-backup-error",
+    "retry-read-without-mutation",
+    "python-retry-read-without-mutation",
+    "dotnet-refuses-http-authentication",
+    "python-https-and-http-authentication",
+    "purge-protection-preserves-recovery",
+]
+
+[excluded]
+"advanced-authorization-evidence" = "The pinned Secrets specification states the permission each operation requires but doesn't say how nested groups, group overage or inherited role-based access control grant it, or how soon a grant or membership change takes effect. No recorded result settles these cases. The required permission-isolation case covers direct user, service principal and direct-group grants. Source: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
+"api-version-rejection-details" = "The pinned Secrets specification marks api-version as a required query parameter but gives no status, error code, message or default version for a request that omits it, and none for a request that specifies an unsupported version. These are 2 separate unknowns. The pinned released clients document no public option to omit api-version. Source: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
+"authority-key-selection-and-audience-alias" = "General token-validation guidance for resource servers doesn't establish which discovery metadata and signing keys Azure Key Vault itself selects for v1 and v2 tokens. The required v1-v2-token-validation case covers the vault's configured-authority v2 discovery and jwks_uri, and the required key-vault-audience-alias case covers the GUID audience alias. Source: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+
+[product]
+ready = 18445
+
+[[client]]
+name = "dotnet-secrets"
+image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc"
+results = "/tmp/results-dotnet.json"
+args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
+versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
+
+[[client]]
+name = "python-secrets"
+image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc"
+results = "/tmp/results-python.json"
+args = ["--client", "python", "--results", "/tmp/results-python.json"]
+versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }

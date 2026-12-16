@@ -1,0 +1,55 @@
+{
+  "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+  "base": "9b2e4d6f80a1c3e5f7092b4d6e8a0c2f4b6d8e1a",
+  "branch": "services/resource-groups",
+  "scenario_review": false,
+  "scenarios": [
+    {
+      "id": "rg-create-or-update",
+      "expected_result": "Status 200 or 201 with a ResourceGroup body: id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}, name {resourceGroupName}, location eastus, and properties.provisioningState Succeeded. The client accepts either status and returns the resource group.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/resource-groups/run.py::test_create_or_update_returns_the_resource_group"]
+    },
+    {
+      "id": "rg-created-vs-existing",
+      "expected_result": { "status": "undetermined", "investigation": "rg-put-status" },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Open in the locked scenarios (investigation rg-put-status): https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623 describes 200 and 201 identically, and no recording shows which status Azure returns for an existing group.",
+      "sources": ["https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L569-L623"]
+    },
+    {
+      "id": "rg-check-existence-absent",
+      "expected_result": "Status 404, and check_existence returns False.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_of_an_absent_group_is_404"]
+    },
+    {
+      "id": "rg-check-existence-present",
+      "expected_result": "Status 204, and check_existence returns True.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/resource-groups/run.py::test_check_existence_after_create_is_204"]
+    },
+    {
+      "id": "rg-list-follows-next-link",
+      "expected_result": "Every resource group appears once across the pages. The client sends GET to the first page's nextLink with api-version=2022-09-01 and stops at the page without nextLink.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/resource-groups/run.py::test_list_pages_through_next_link"]
+    },
+    {
+      "id": "rg-delete",
+      "expected_result": "DELETE returns 200 or 202, and the poller reaches a terminal state. check_existence then returns False.",
+      "status": "implemented",
+      "tests": ["tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent"]
+    }
+  ],
+  "tests": [
+    "tests/acceptance/resource-groups/run.py::test_create_or_update_returns_the_resource_group",
+    "tests/acceptance/resource-groups/run.py::test_check_existence_of_an_absent_group_is_404",
+    "tests/acceptance/resource-groups/run.py::test_check_existence_after_create_is_204",
+    "tests/acceptance/resource-groups/run.py::test_list_pages_through_next_link",
+    "tests/acceptance/resource-groups/run.py::test_delete_then_check_existence_is_absent"
+  ],
+  "documentation": ["services/resource-groups/README.md"],
+  "package": { "command": "cargo test --locked -p resource-groups", "result": "passed" }
+}

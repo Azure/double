@@ -1,0 +1,216 @@
+//! A private run directory, and helpers that run `runner` and `copilot-dispatch` as separate
+//! processes with this test binary standing in for Copilot.
+use crate::stand_in;
+use serde_json::Value;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+/// One agent step whose check compares its output with `plan.json`.
+const FLOW: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [plan]
+start: plan
+steps:
+  - id: plan
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, plan.json, "{output}"]
+    checks: [plan]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 4 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// The output that passes the step's check.
+pub(crate) const PLAN: &str = "{\"plan\": 1}\n";
+
+/// The plugin name the test plugin declares.
+pub(crate) const PLUGIN: &str = "test-plugin";
+
+/// A run's private directories under the system temporary directory, outside every repository.
+pub(crate) struct Scratch {
+    pub(crate) root: PathBuf,
+    pub(crate) state: PathBuf,
+    pub(crate) work: PathBuf,
+    /// Where the stand-in reads its answer and records its calls.
+    stand_in: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Scratch {
+    pub(crate) fn new(test: &str) -> Self {
+        let root = env::temp_dir().join(format!("factory-copilot-{test}-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let (state, work, stand_in) = (root.join("state"), root.join("work"), root.join("copilot"));
+        for dir in [&state, &work, &stand_in, &work.join("plugin")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let plugin = serde_json::json!({ "name": PLUGIN, "version": "0.1.0" });
+        fs::write(work.join("plugin").join("plugin.json"), plugin.to_string()).unwrap();
+        fs::write(work.join("result.schema.json"), r#"{"type":"object"}"#).unwrap();
+        fs::write(work.join("plan.json"), PLAN).unwrap();
+        fs::write(work.join("flow.yaml"), FLOW).unwrap();
+        fs::write(work.join("scope.txt"), "widgets\n").unwrap();
+        Self {
+            root,
+            state,
+            work,
+            stand_in,
+        }
+    }
+
+    /// Sets what the stand-in Copilot does when it's called.
+    pub(crate) fn answer(&self, answer: &Value) {
+        fs::write(self.stand_in.join("answer.json"), answer.to_string()).unwrap();
+    }
+
+    /// Writes the plan step's prompt template where the runner looks for it.
+    pub(crate) fn prompt(&self, text: &str) {
+        let dir = self.work.join("factory").join("prompts").join("flow");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("plan.md"), text).unwrap();
+    }
+
+    /// The arguments of each call the stand-in received, in order.
+    pub(crate) fn calls(&self) -> Vec<Vec<String>> {
+        fs::read_to_string(self.stand_in.join("calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// What the stand-in read from the file its prompt pointed to, or nothing.
+    pub(crate) fn read(&self) -> String {
+        fs::read_to_string(self.stand_in.join("read.md")).unwrap_or_default()
+    }
+    /// A process in the working directory, with the stand-in in place of Copilot.
+    fn process(&self, program: &str) -> Command {
+        let mut process = Command::new(program);
+        process
+            .env(stand_in::VAR, &self.stand_in)
+            .current_dir(&self.work)
+            .stdin(Stdio::null());
+        process
+    }
+
+    /// Starts `run` of the flow workflow with `copilot-dispatch` as its dispatch program, given
+    /// `extra` after the options that point it at the stand-in, and waits for it to finish.
+    pub(crate) fn run(&self, run: &str, extra: &[&str]) -> Output {
+        let state = self.state.to_str().unwrap();
+        let mut runner = self.process(env!("CARGO_BIN_EXE_runner"));
+        runner
+            .args([
+                "run",
+                "--state",
+                state,
+                "--run",
+                run,
+                "--workflow",
+                "flow.yaml",
+            ])
+            .args(["--budget", "20", "--input", "scope=scope.txt", "--"])
+            .arg(env!("CARGO_BIN_EXE_copilot-dispatch"))
+            .args(options())
+            .args(extra);
+        runner.output().unwrap()
+    }
+
+    /// Continues `run` with `copilot-dispatch` as its dispatch program, given `extra` after the
+    /// options that point it at the stand-in, and waits for it to finish or stop.
+    pub(crate) fn resume(&self, run: &str, extra: &[&str]) -> Output {
+        let state = self.state.to_str().unwrap();
+        let mut runner = self.process(env!("CARGO_BIN_EXE_runner"));
+        runner
+            .args(["run", "--state", state, "--run", run, "--"])
+            .arg(env!("CARGO_BIN_EXE_copilot-dispatch"))
+            .args(options())
+            .args(extra);
+        runner.output().unwrap()
+    }
+
+    /// The agent's reply to the last order given to `dispatch`, kept beside the order.
+    pub(crate) fn reply(&self) -> String {
+        fs::read_to_string(self.root.join("order").join("reply.md")).unwrap()
+    }
+
+    /// Runs `copilot-dispatch` on its own with `order` as the work order, as the runner would.
+    pub(crate) fn dispatch(&self, order: &Value, options: &[String]) -> Output {
+        let dir = self.root.join("order");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("order.json");
+        fs::write(&file, order.to_string()).unwrap();
+        let mut dispatch = self.process(env!("CARGO_BIN_EXE_copilot-dispatch"));
+        dispatch.args(options).arg(&file);
+        dispatch.output().unwrap()
+    }
+
+    /// A work order for the plan step, as the runner writes one.
+    pub(crate) fn order(&self, prompt: Option<&Path>) -> Value {
+        let dir = self.root.join("order");
+        serde_json::json!({
+            "run": "solo",
+            "step": "plan",
+            "agent": "Sage",
+            "workflow": null,
+            "attempt": 1,
+            "inputs": { "scope": self.work.join("scope.txt") },
+            "prompt": prompt,
+            "output": dir.join("output.json"),
+            "minutes": 5,
+            "reserved": 30,
+        })
+    }
+
+    pub(crate) fn status(&self, run: &str) -> Value {
+        let state = self.state.to_str().unwrap();
+        let out = self
+            .process(env!("CARGO_BIN_EXE_runner"))
+            .args(["status", "--state", state, "--run", run])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+}
+
+/// The options that point `copilot-dispatch` at the stand-in and the test plugin.
+pub(crate) fn options() -> Vec<String> {
+    let program = env::current_exe().unwrap();
+    let program = program.to_str().unwrap();
+    ["--copilot", program, "--plugin-dir", "plugin"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// Whether two paths name the same existing file or directory.
+pub(crate) fn same(left: &Path, right: &Path) -> bool {
+    fs::canonicalize(left).unwrap() == fs::canonicalize(right).unwrap()
+}
+
+pub(crate) fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim().to_owned()
+}
+
+/// What `copilot-dispatch` prints for a Copilot call that spent `spent` units: the line that
+/// says it started Copilot, then its spending.
+pub(crate) fn started_then_spent(spent: u64) -> String {
+    format!(
+        "{}\n{}",
+        serde_json::json!({ "started": true }),
+        serde_json::json!({ "spent": spent })
+    )
+}

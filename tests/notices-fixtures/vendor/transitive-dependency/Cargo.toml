@@ -1,0 +1,9 @@
+[package]
+name = "transitive-dependency"
+version = "0.1.0"
+description = "A dependency of a dependency that ships a license, a NOTICE file, and a declared license file"
+edition = "2024"
+license = "Apache-2.0"
+license-file = "legal/terms.txt"
+repository = "https://example.com/transitive-dependency"
+publish = false

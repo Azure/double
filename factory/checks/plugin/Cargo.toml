@@ -1,0 +1,20 @@
+[package]
+name = "factory-plugin-checks"
+version = "0.1.0"
+description = "Installation checks for the Azure Double factory plugin"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+engine = []
+
+[[test]]
+name = "plugin"
+path = "plugin.rs"
+required-features = ["engine"]
+
+[lints]
+workspace = true

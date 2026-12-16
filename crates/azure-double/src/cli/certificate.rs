@@ -1,0 +1,373 @@
+//! The `azure-double certificate` command group. It manages the installation root: the
+//! certificate authority Azure Double creates for each installation to issue HTTPS server
+//! certificates.
+
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fmt::Display;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::SystemTime;
+
+use azure_double_provider::usage_error;
+use azure_double_tls::InstallationRoot;
+
+#[cfg(target_os = "linux")]
+mod trust_store;
+
+#[cfg(target_os = "linux")]
+use trust_store::{rotate, trust, untrust};
+
+const HELP: &str = "\
+Usage: azure-double certificate <command>
+
+Manages the installation root, the certificate authority Azure Double creates for this
+installation to issue HTTPS server certificates. It issues them only for localhost, 127.0.0.0/8,
+and ::1. The first command that needs the root creates it.
+
+Commands:
+  env      Print shell settings that make programs started from the shell trust the root.
+           Changes no trust store.
+  export   Print the root certificate in PEM form. Changes no trust store.
+  trust    Add the root to this Azure Linux 4 system's trust store. Runs only as root.
+  untrust  Remove every Azure Double root from this Azure Linux 4 system's trust store.
+  rotate   Replace the root with a new one, and trust the new root in place of the old.
+
+Before trust, untrust, or rotate changes the trust store, it states the change, what the change
+affects, and how to undo it.
+
+Options:
+  --help   Show this help.
+";
+
+const HELP_COMMAND: &str = "azure-double certificate --help";
+
+#[cfg(not(windows))]
+pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation root in \
+$XDG_STATE_HOME/azure-double, or in $HOME/.local/state/azure-double when XDG_STATE_HOME isn't \
+an absolute path. Neither XDG_STATE_HOME nor HOME is an absolute path, so set one of them.";
+
+#[cfg(windows)]
+pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation root in \
+%XDG_STATE_HOME%\\azure-double, or in %LOCALAPPDATA%\\azure-double when XDG_STATE_HOME isn't \
+an absolute path. Neither XDG_STATE_HOME nor LOCALAPPDATA is an absolute path, so set one of \
+them.";
+
+#[derive(Clone, Copy)]
+enum Command {
+    Env,
+    Export,
+    Trust,
+    Untrust,
+    Rotate,
+}
+
+impl Command {
+    fn parse(name: &OsStr) -> Option<Self> {
+        Some(match name.to_str()? {
+            "env" => Self::Env,
+            "export" => Self::Export,
+            "trust" => Self::Trust,
+            "untrust" => Self::Untrust,
+            "rotate" => Self::Rotate,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Export => "export",
+            Self::Trust => "trust",
+            Self::Untrust => "untrust",
+            Self::Rotate => "rotate",
+        }
+    }
+
+    fn run(self) -> io::Result<ExitCode> {
+        if matches!(self, Self::Trust | Self::Rotate)
+            && refused_under_sudo(env::var_os("SUDO_UID").as_deref())
+        {
+            return fail(format!(
+                "azure-double certificate {} doesn't run through sudo, because sudo can change \
+                 HOME and so trust an installation root other than the one you use. Run it as \
+                 the root user that runs Azure Double, as in a container, or use 'azure-double \
+                 certificate env', which changes no trust store.",
+                self.name()
+            ));
+        }
+        let in_state_directory = |action: fn(&Path) -> io::Result<ExitCode>| match state_directory()
+        {
+            Some(state) => action(&state),
+            None => fail(NO_STATE_DIRECTORY),
+        };
+        match self {
+            Self::Env => in_state_directory(env_settings),
+            Self::Export => in_state_directory(export),
+            Self::Trust => in_state_directory(trust),
+            Self::Untrust => untrust(),
+            Self::Rotate => in_state_directory(rotate),
+        }
+    }
+}
+
+pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
+    let mut command = None;
+    let mut wants_help = false;
+    for arg in args {
+        if arg == "--help" && !wants_help {
+            wants_help = true;
+        } else if command.is_none() && !wants_help {
+            let Some(parsed) = Command::parse(&arg) else {
+                return usage_error("Unknown certificate command or option", &arg, HELP_COMMAND);
+            };
+            command = Some(parsed);
+        } else {
+            return usage_error("Unexpected argument", &arg, HELP_COMMAND);
+        }
+    }
+    match command {
+        Some(command) if !wants_help => command.run(),
+        _ => {
+            io::stdout().lock().write_all(HELP.as_bytes())?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Whether `trust` and `rotate` refuse to run, given `SUDO_UID`, which sudo sets to the ID of
+/// the user who ran it.
+fn refused_under_sudo(sudo_uid: Option<&OsStr>) -> bool {
+    sudo_uid.is_some_and(|uid| uid != "0")
+}
+
+/// The directory for Azure Double's state: `$XDG_STATE_HOME/azure-double` when
+/// `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double`, or
+/// `%LOCALAPPDATA%\azure-double` on Windows. The XDG Base Directory Specification says to
+/// ignore a relative `XDG_STATE_HOME`.
+pub(super) fn state_directory() -> Option<PathBuf> {
+    let absolute = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    absolute("XDG_STATE_HOME")
+        .map(|state| state.join("azure-double"))
+        .or_else(|| {
+            if cfg!(windows) {
+                absolute("LOCALAPPDATA").map(|local| local.join("azure-double"))
+            } else {
+                absolute("HOME").map(|home| home.join(".local/state/azure-double"))
+            }
+        })
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a new installation root, and each leaf it issues, is valid from the current time"
+)]
+pub(super) fn now() -> SystemTime {
+    SystemTime::now()
+}
+
+fn fail(message: impl Display) -> io::Result<ExitCode> {
+    writeln!(io::stderr().lock(), "{message}")?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// Prints `export` lines for `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` that name the published
+/// root certificate. `SSL_CERT_DIR` keeps the directories it already names after ours.
+#[cfg(unix)]
+fn env_settings(state: &Path) -> io::Result<ExitCode> {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let published = match InstallationRoot::load_or_create(state, now())
+        .and_then(|root| root.publish_certificate(state))
+    {
+        Ok(published) => published,
+        Err(error) => return fail(error),
+    };
+    let ours = published.directory().as_os_str().as_bytes();
+    let existing = env::var_os("SSL_CERT_DIR").unwrap_or_default();
+    let mut directories = vec![ours];
+    for directory in existing.as_bytes().split(|&byte| byte == b':') {
+        if !directory.is_empty() && !directories.contains(&directory) {
+            directories.push(directory);
+        }
+    }
+    let mut output = export_line("SSL_CERT_DIR", &directories.join(&b':'));
+
+    let file = published.file().as_os_str();
+    let other_file = env::var_os("NODE_EXTRA_CA_CERTS")
+        .filter(|other| !other.is_empty() && other.as_os_str() != file);
+    if other_file.is_none() {
+        output.extend(export_line("NODE_EXTRA_CA_CERTS", file.as_bytes()));
+    }
+    io::stdout().lock().write_all(&output)?;
+    if let Some(other) = other_file {
+        keeps_node_file(Path::new(&other), published.file())?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Prints PowerShell lines for `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` that name the
+/// published root certificate. `SSL_CERT_DIR` keeps the directories it already names after ours.
+#[cfg(windows)]
+fn env_settings(state: &Path) -> io::Result<ExitCode> {
+    let published = match InstallationRoot::load_or_create(state, now())
+        .and_then(|root| root.publish_certificate(state))
+    {
+        Ok(published) => published,
+        Err(error) => return fail(error),
+    };
+    let not_unicode = |path: &Path| {
+        fail(format!(
+            "azure-double certificate env can't write {} as PowerShell text, because the name \
+             isn't valid Unicode.",
+            path.display()
+        ))
+    };
+    let Some(ours) = published.directory().to_str() else {
+        return not_unicode(published.directory());
+    };
+    let Some(file) = published.file().to_str() else {
+        return not_unicode(published.file());
+    };
+    let existing = env::var_os("SSL_CERT_DIR").unwrap_or_default();
+    let Some(existing) = existing.to_str() else {
+        return fail(
+            "SSL_CERT_DIR isn't valid Unicode, so azure-double certificate env can't keep the \
+             directories it names.",
+        );
+    };
+    let mut directories = vec![ours];
+    for directory in existing.split(';') {
+        if !directory.is_empty() && !directories.contains(&directory) {
+            directories.push(directory);
+        }
+    }
+    let mut output = powershell_line("SSL_CERT_DIR", &directories.join(";"));
+
+    let other_file = env::var_os("NODE_EXTRA_CA_CERTS")
+        .filter(|other| !other.is_empty() && other.as_os_str() != published.file().as_os_str());
+    if other_file.is_none() {
+        output.push_str(&powershell_line("NODE_EXTRA_CA_CERTS", file));
+    }
+    io::stdout().lock().write_all(output.as_bytes())?;
+    if let Some(other) = other_file {
+        keeps_node_file(Path::new(&other), published.file())?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Says that the settings leave `NODE_EXTRA_CA_CERTS` naming `other` rather than `ours`.
+#[cfg(any(unix, windows))]
+fn keeps_node_file(other: &Path, ours: &Path) -> io::Result<()> {
+    writeln!(
+        io::stderr().lock(),
+        "NODE_EXTRA_CA_CERTS already names {}, and Node.js reads only one such file, so the \
+         settings leave it unchanged. Node.js programs trust the installation root only if that \
+         file also holds the certificate in {}.",
+        other.display(),
+        ours.display()
+    )
+}
+
+/// `$env:NAME = 'value'`, which PowerShell reads as setting the variable to exactly `value`.
+#[cfg(windows)]
+fn powershell_line(name: &str, value: &str) -> String {
+    format!(
+        "$env:{name} = {}\n",
+        azure_double_tls::powershell_string(value)
+    )
+}
+
+#[cfg(not(any(unix, windows)))]
+fn env_settings(state: &Path) -> io::Result<ExitCode> {
+    fail(azure_double_tls::RootError::Unsupported {
+        path: state.to_owned(),
+    })
+}
+
+/// `export NAME='value'`, with each `'` in the value written as `'\''`, so a POSIX shell sets
+/// the variable to exactly `value`.
+#[cfg(unix)]
+fn export_line(name: &str, value: &[u8]) -> Vec<u8> {
+    let mut line = format!("export {name}='").into_bytes();
+    for &byte in value {
+        if byte == b'\'' {
+            line.extend_from_slice(b"'\\''");
+        } else {
+            line.push(byte);
+        }
+    }
+    line.extend_from_slice(b"'\n");
+    line
+}
+
+fn export(state: &Path) -> io::Result<ExitCode> {
+    match InstallationRoot::load_or_create(state, now()) {
+        Ok(root) => {
+            io::stdout()
+                .lock()
+                .write_all(root.certificate_pem().as_bytes())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(error) => fail(error),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trust(_state: &Path) -> io::Result<ExitCode> {
+    only_on_linux(Command::Trust)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn untrust() -> io::Result<ExitCode> {
+    only_on_linux(Command::Untrust)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rotate(_state: &Path) -> io::Result<ExitCode> {
+    only_on_linux(Command::Rotate)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn only_on_linux(command: Command) -> io::Result<ExitCode> {
+    fail(format!(
+        "azure-double certificate {} changes the system trust store only on Linux. Use \
+         'azure-double certificate env' instead, which changes no trust store.",
+        command.name()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sudo_from_another_user_is_refused() {
+        assert!(!refused_under_sudo(None));
+        assert!(!refused_under_sudo(Some(OsStr::new("0"))));
+        assert!(refused_under_sudo(Some(OsStr::new("1000"))));
+        assert!(refused_under_sudo(Some(OsStr::new(""))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_lines_quote_for_a_posix_shell() {
+        assert_eq!(export_line("A", b"/x y"), b"export A='/x y'\n");
+        assert_eq!(export_line("A", b"it's"), b"export A='it'\\''s'\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_lines_double_every_single_quotation_mark() {
+        assert_eq!(powershell_line("A", r"C:\x y"), "$env:A = 'C:\\x y'\n");
+        assert_eq!(
+            powershell_line("A", "it's \u{2019}$HOME"),
+            "$env:A = 'it''s \u{2019}\u{2019}$HOME'\n"
+        );
+    }
+}

@@ -1,0 +1,39 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+description = "Development tasks for the Azure Double workspace"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+engine = []
+
+[[test]]
+name = "hermetic_engine"
+path = "tests/hermetic_engine.rs"
+required-features = ["engine"]
+
+[[test]]
+name = "ci_runtime"
+required-features = ["engine"]
+
+[[test]]
+name = "ci_concurrent"
+required-features = ["engine"]
+
+[[test]]
+name = "artifact"
+path = "tests/artifact.rs"
+required-features = ["engine"]
+
+[dependencies]
+flate2 = "1.1.11"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+[lints]
+workspace = true

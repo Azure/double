@@ -1,0 +1,392 @@
+//! Scope, discovery, and scenario outputs: what the first three steps must show.
+use crate::support::{Tree, WORKFLOW, authorized, fixture, scenario};
+use serde_json::json;
+use std::fs;
+
+const STEPS: &[&str] = &[
+    "select-scope",
+    "discover-behavior",
+    "write-and-validate-scenarios",
+    "build-the-fake",
+    "check-and-repair",
+    "run-acceptance",
+    "write-service-docs",
+    "publish-results",
+];
+
+/// Each step's fixture output passes with the fixture inputs it reads. The references input
+/// authorizes no reference run, so this is also the path where scenarios lock from the
+/// contract and Azure validation stays open.
+pub(crate) fn every_step_fixture_passes() {
+    let tree = Tree::new("pass");
+    for step in STEPS {
+        tree.check(step, &fixture(step)).passes(step);
+    }
+}
+
+pub(crate) fn usage_errors_exit_2() {
+    let tree = Tree::new("usage");
+    let unknown = tree.check("no-such-step", &json!({}));
+    assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
+    assert!(
+        unknown.stderr.contains("no-such-step"),
+        "{}",
+        unknown.stderr
+    );
+    let missing = tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "select-scope",
+        "--output",
+        "missing.json",
+    ]);
+    assert_eq!(missing.code, Some(2), "{}", missing.stderr);
+    let bare = tree.prompts(&[]);
+    assert_eq!(bare.code, Some(2), "{}", bare.stderr);
+}
+
+/// An experience served by a Microsoft emulator or local runtime routes the whole build to
+/// official integration, and the route needs that experience on record.
+pub(crate) fn official_runtime_routes_to_integration() {
+    let tree = Tree::new("official");
+    let mut scope = fixture("select-scope");
+    scope["experiences"][0]["choice"] = json!("official");
+    tree.check("select-scope", &scope)
+        .names("select-scope: official-unrouted: ");
+
+    let mut routed = fixture("select-scope");
+    routed["official_implementation"] = json!(true);
+    routed["official"] = json!({
+        "name": "Example local runtime",
+        "version": "1.0.0",
+        "source": { "location": "https://learn.microsoft.com/example", "retrieved_on": "2026-12-12" }
+    });
+    tree.check("select-scope", &routed)
+        .names("select-scope: official-unrecorded: ");
+}
+
+pub(crate) fn missing_ambient_condition_is_named() {
+    let tree = Tree::new("ambient-missing");
+    let mut discovery = fixture("discover-behavior");
+    discovery["ambient"]
+        .as_object_mut()
+        .unwrap()
+        .remove("latency");
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: ambient-missing: latency");
+}
+
+/// The categories come from the design's conditions table, so a condition added there is
+/// required of every discovery from then on.
+pub(crate) fn ambient_conditions_come_from_the_design() {
+    let tree = Tree::new("ambient-design");
+    let doc = tree.work().join("docs/design/ambient-conditions.md");
+    let text = fs::read_to_string(&doc).unwrap();
+    let last = "| [Injected signals](#injected-signals) |";
+    let at = text.find(last).unwrap();
+    let end = at + text[at..].find('\n').unwrap() + 1;
+    let row = "| [Power](#power) | Battery level | None | Environment |\n";
+    fs::write(&doc, format!("{}{row}{}", &text[..end], &text[end..])).unwrap();
+    tree.check("discover-behavior", &fixture("discover-behavior"))
+        .names("discover-behavior: ambient-missing: power");
+}
+
+/// "No effect found" is a finding only with the locations searched.
+pub(crate) fn unsourced_ambient_condition_fails() {
+    let tree = Tree::new("ambient-unsourced");
+    let mut discovery = fixture("discover-behavior");
+    discovery["ambient"]["time"] = json!({
+        "effect": "no effect found",
+        "sources": ["Searched the documentation."]
+    });
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: ambient-unsourced: time");
+}
+
+/// Each source is an `https://` URL or a path in the repository. A slash alone, as in "n/a",
+/// or blank text locates nothing.
+pub(crate) fn source_is_a_url_or_repository_path() {
+    let tree = Tree::new("located");
+    for bad in ["n/a", " ", "https://", "notes/unwritten.md"] {
+        let mut discovery = fixture("discover-behavior");
+        discovery["ambient"]["time"]["sources"] = json!([bad]);
+        tree.check("discover-behavior", &discovery)
+            .names("discover-behavior: ambient-unsourced: time");
+    }
+    for good in [
+        "https://learn.microsoft.com/azure/azure-resource-manager/management/overview",
+        "docs/design/ambient-conditions.md#time",
+    ] {
+        let mut discovery = fixture("discover-behavior");
+        discovery["ambient"]["time"]["sources"] = json!([good]);
+        tree.check("discover-behavior", &discovery)
+            .passes("discover-behavior");
+    }
+}
+
+/// Every source of a scope experience and of a discovered experience's findings is a location.
+pub(crate) fn experience_source_is_located() {
+    let tree = Tree::new("experience-located");
+    let mut scope = fixture("select-scope");
+    scope["experiences"][0]["sources"] = json!(["n/a"]);
+    tree.check("select-scope", &scope)
+        .names("select-scope: experience-unsourced: ");
+
+    let mut discovery = fixture("discover-behavior");
+    discovery["experiences"][0]["findings"][0]["sources"] = json!(["n/a"]);
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: experience-unsourced: ");
+}
+
+pub(crate) fn chosen_experience_must_be_discovered() {
+    let tree = Tree::new("experience");
+    let mut discovery = fixture("discover-behavior");
+    discovery["experiences"] = json!([]);
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: experience-undiscovered: ");
+}
+
+/// A locked case's source is a location the discovery step read.
+pub(crate) fn scenario_source_traces_to_discovery() {
+    let tree = Tree::new("trace");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-delete")["case"]["source"]["location"] =
+        json!("https://example.org/specification/unread.json");
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: untraced-source: rg-delete");
+}
+
+/// A case runs through a client discovery analyzed. A raw-protocol case names the tool that
+/// sends the request, at its exact version, and only a case whose source is a Learn page, which
+/// documents raw HTTP use, can name curl without analysis.
+pub(crate) fn scenario_client_was_analyzed() {
+    let tree = Tree::new("analyzed");
+    let mut other = fixture("write-and-validate-scenarios");
+    scenario(&mut other, "rg-delete")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
+    tree.check("write-and-validate-scenarios", &other)
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-delete");
+
+    let mut raw = fixture("write-and-validate-scenarios");
+    scenario(&mut raw, "rg-delete")["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    tree.check("write-and-validate-scenarios", &raw)
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-delete");
+
+    let mut documented = fixture("write-and-validate-scenarios");
+    let mut raw = scenario(&mut documented, "rg-create-or-update").clone();
+    raw["case"]["id"] = json!("rg-create-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    documented["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check("write-and-validate-scenarios", &documented)
+        .passes("write-and-validate-scenarios");
+
+    scenario(&mut documented, "rg-create-raw")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
+    tree.check("write-and-validate-scenarios", &documented)
+        .names("write-and-validate-scenarios: client-unanalyzed: rg-create-raw");
+
+    scenario(&mut documented, "rg-create-raw")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.1.1"});
+    scenario(&mut documented, "rg-create-raw")["credential_form"] =
+        scenario(&mut documented, "rg-create-or-update")["credential_form"].clone();
+    tree.check("write-and-validate-scenarios", &documented)
+        .passes("write-and-validate-scenarios");
+}
+
+/// A locked or required scenario names the client release that sends its request, under any
+/// contract. Only a case that is neither locked nor required can leave the client out.
+pub(crate) fn locked_scenario_names_its_client() {
+    let tree = Tree::new("client");
+    let mut missing = fixture("write-and-validate-scenarios");
+    scenario(&mut missing, "rg-delete")["case"]["client"] = json!(null);
+    tree.check("write-and-validate-scenarios", &missing)
+        .names("write-and-validate-scenarios: client-missing: rg-delete");
+    tree.check_pinned("write-and-validate-scenarios", &missing, &[])
+        .names("write-and-validate-scenarios: client-missing: rg-delete");
+
+    let mut required = fixture("write-and-validate-scenarios");
+    let entry = scenario(&mut required, "rg-created-vs-existing");
+    entry["required"] = json!(true);
+    entry["case"]["client"] = json!(null);
+    tree.check("write-and-validate-scenarios", &required)
+        .names("write-and-validate-scenarios: client-missing: rg-created-vs-existing: the case is required, so it needs the client release that sends its request");
+
+    let mut open = fixture("write-and-validate-scenarios");
+    scenario(&mut open, "rg-created-vs-existing")["case"]["client"] = json!(null);
+    tree.check("write-and-validate-scenarios", &open)
+        .passes("write-and-validate-scenarios");
+
+    // A raw-protocol case names the tool that sends the request, at its exact version. The
+    // tool sends no form a pinned client library builds, so the case names none, and the
+    // library's own case still covers the operation's forms.
+    let mut curl = fixture("write-and-validate-scenarios");
+    let mut raw = scenario(&mut curl, "rg-delete").clone();
+    raw["case"]["id"] = json!("rg-delete-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    curl["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check("write-and-validate-scenarios", &curl)
+        .passes("write-and-validate-scenarios");
+}
+
+/// Without a reference authorization the scenarios lock from the contract and the run goes on;
+/// claiming to wait for a reference that nobody authorized is a defect, not a hold.
+pub(crate) fn no_reference_authorization_never_holds() {
+    let tree = Tree::new("no-reference");
+    let references = fixture("references");
+    assert_eq!(references["authorizations"], json!([]));
+    let passing = fixture("write-and-validate-scenarios");
+    assert_eq!(passing["awaiting_reference"], json!(false));
+    tree.check("write-and-validate-scenarios", &passing)
+        .passes("write-and-validate-scenarios");
+
+    let mut held = fixture("write-and-validate-scenarios");
+    held["awaiting_reference"] = json!(true);
+    tree.check("write-and-validate-scenarios", &held)
+        .names("write-and-validate-scenarios: hold-mismatch: ");
+
+    let mut claimed = fixture("write-and-validate-scenarios");
+    scenario(&mut claimed, "rg-delete")["azure_validated"] = json!(true);
+    tree.check("write-and-validate-scenarios", &claimed)
+        .names("write-and-validate-scenarios: azure-validated-mismatch: rg-delete");
+}
+
+/// An authorized reference run without a result means the case waits for it: locking it from
+/// the contract instead fails, and the waiting output passes with the hold flag set.
+pub(crate) fn unrun_authorization_holds_instead_of_locking() {
+    let tree = Tree::new("unrun");
+    let references = authorized("rg-delete");
+    let locked = fixture("write-and-validate-scenarios");
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &locked,
+        &[("references", &references)],
+    )
+    .names("write-and-validate-scenarios: validation-mismatch: rg-delete");
+
+    let mut waiting = fixture("write-and-validate-scenarios");
+    waiting["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut waiting, "rg-delete");
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &waiting,
+        &[("references", &references)],
+    )
+    .passes("write-and-validate-scenarios");
+}
+
+/// Output that isn't JSON is reported as such, before any other rule.
+pub(crate) fn output_not_json_is_named() {
+    let tree = Tree::new("output-not-json");
+    let output = tree.root.join("files").join("select-scope.json");
+    fs::write(&output, "{ \"service\": ").unwrap();
+    tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "select-scope",
+        "--output",
+        output.to_str().unwrap(),
+    ])
+    .names("select-scope: output-not-json: ");
+}
+
+/// An input that isn't JSON is named, and the output is still checked.
+pub(crate) fn input_not_json_is_named() {
+    let tree = Tree::new("input-not-json");
+    let output = tree.write("discover-behavior", &fixture("discover-behavior"));
+    let input = tree.root.join("files").join("input-select-scope.json");
+    fs::write(&input, "not JSON").unwrap();
+    tree.prompts(&[
+        "--workflow",
+        WORKFLOW,
+        "--step",
+        "discover-behavior",
+        "--output",
+        output.to_str().unwrap(),
+        "--input",
+        "select-scope",
+        input.to_str().unwrap(),
+    ])
+    .names("discover-behavior: input-not-json: select-scope: ");
+}
+
+/// A required field the output leaves out is missing evidence.
+pub(crate) fn missing_field_is_missing_evidence() {
+    let tree = Tree::new("evidence-missing");
+    let mut scope = fixture("select-scope");
+    scope.as_object_mut().unwrap().remove("service");
+    let checked = tree.check("select-scope", &scope);
+    checked.names("select-scope: evidence-missing: /: ");
+    assert!(checked.stderr.contains("service"), "{}", checked.stderr);
+}
+
+/// Each client the scope pins is analyzed at the same version.
+pub(crate) fn pinned_client_must_be_analyzed() {
+    let tree = Tree::new("client-unanalyzed");
+    let mut discovery = fixture("discover-behavior");
+    discovery["clients"][0]["client"]["version"] = json!("23.2.0");
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: client-unanalyzed: azure-mgmt-resource 23.1.1");
+}
+
+/// Each operation the scope selects appears in the discovered contract.
+pub(crate) fn selected_operation_must_be_discovered() {
+    let tree = Tree::new("operation-undiscovered");
+    let mut discovery = fixture("discover-behavior");
+    discovery["contract"]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|operation| operation["operation_id"] != "ResourceGroups_List");
+    tree.check("discover-behavior", &discovery)
+        .names("discover-behavior: operation-undiscovered: ResourceGroups_List");
+}
+
+/// A case id appears once in the scenarios.
+pub(crate) fn duplicate_scenario_is_named() {
+    let tree = Tree::new("duplicate-scenario");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let copy = scenario(&mut scenarios, "rg-delete").clone();
+    scenarios["scenarios"].as_array_mut().unwrap().push(copy);
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: duplicate-scenario: rg-delete");
+}
+
+/// A case locked from the contract is marked locked.
+pub(crate) fn contract_validation_locks_the_case() {
+    let tree = Tree::new("lock-mismatch");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-delete")["locked"] = json!(false);
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: lock-mismatch: rg-delete");
+}
+
+/// A case whose expected result is still a question never locks.
+pub(crate) fn open_question_never_locks() {
+    let tree = Tree::new("question-locked");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-created-vs-existing")["locked"] = json!(true);
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: question-locked: rg-created-vs-existing");
+}
+
+/// An open case states its question; a guessed result in its place fails.
+pub(crate) fn open_case_states_its_question() {
+    let tree = Tree::new("open-guessed");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-created-vs-existing")["case"]["expected_result"] =
+        json!("Status 201 with the ResourceGroup body.");
+    tree.check("write-and-validate-scenarios", &scenarios)
+        .names("write-and-validate-scenarios: open-guessed: rg-created-vs-existing");
+}

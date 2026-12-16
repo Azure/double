@@ -1,0 +1,82 @@
+//! Stand-ins for the programs around `prompts`, so tests control what they report.
+//!
+//! - Copied to a directory on `PATH` as `acceptance`, this binary answers the acceptance check:
+//!   it reads `<suite>.stand-in.json`, `{"exit": N, "report": {...}}`, sets the report's
+//!   `product` to `--image`, writes it to `--report`, prints it, records the report path in
+//!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N.
+//! - Started as `<this binary> dispatch <script> <order>`, it is the runner's dispatch program:
+//!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
+//!   Nth output, or the last one, and reports one unit spent. It appends each order to
+//!   `<script>.log`.
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+    process::ExitCode,
+};
+
+/// Whether this process was started under the name `acceptance`.
+pub(crate) fn started_as_acceptance() -> bool {
+    env::current_exe()
+        .unwrap()
+        .file_stem()
+        .is_some_and(|stem| stem == "acceptance")
+}
+
+/// Copies this binary into `bin` as the `acceptance` stand-in.
+pub(crate) fn install_acceptance(bin: &Path) {
+    let name = format!("acceptance{}", env::consts::EXE_SUFFIX);
+    fs::copy(env::current_exe().unwrap(), bin.join(name)).unwrap();
+}
+
+fn flag<'a>(args: &'a [String], name: &str) -> &'a str {
+    let at = args.iter().position(|arg| arg == name).unwrap();
+    &args[at + 1]
+}
+
+pub(crate) fn acceptance() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let (image, suite, report_path) = (
+        flag(&args, "--image"),
+        flag(&args, "--suite"),
+        flag(&args, "--report"),
+    );
+    let script: Value =
+        serde_json::from_slice(&fs::read(format!("{suite}.stand-in.json")).unwrap()).unwrap();
+    let mut report = script["report"].clone();
+    report["product"] = json!(image);
+    fs::write(report_path, report.to_string()).unwrap();
+    fs::write(format!("{suite}.report-path"), report_path).unwrap();
+    fs::write(format!("{suite}.args"), json!(args).to_string()).unwrap();
+    println!("{report}");
+    let mut stderr = std::io::stderr().lock();
+    writeln!(stderr, "Run ID: stand-in").unwrap();
+    let code = script["exit"].as_u64().unwrap();
+    ExitCode::from(u8::try_from(code).unwrap())
+}
+
+pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
+    let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
+    let step = order["step"].as_str().unwrap().to_owned();
+    let log = format!("{script}.log");
+    let earlier = fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| serde_json::from_str::<Value>(line).unwrap()["step"] == step.as_str())
+        .count();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .unwrap();
+    writeln!(file, "{order}").unwrap();
+    drop(file);
+    let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
+    let outputs = script[&step].as_array().unwrap();
+    let output = &outputs[earlier.min(outputs.len() - 1)];
+    fs::write(order["output"].as_str().unwrap(), output.to_string()).unwrap();
+    println!("{}", json!({ "spent": 1 }));
+    ExitCode::SUCCESS
+}

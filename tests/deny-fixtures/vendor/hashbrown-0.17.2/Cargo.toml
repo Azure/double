@@ -1,0 +1,6 @@
+[package]
+name = "hashbrown"
+version = "0.17.2"
+description = "Stands in for the newer crates.io release"
+edition = "2024"
+license = "MIT"

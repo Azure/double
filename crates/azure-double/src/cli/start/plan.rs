@@ -1,0 +1,330 @@
+//! Checks the arguments `start` reads and groups its services onto listeners.
+
+use std::ffi::OsString;
+use std::io;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use azure_double_provider::{Host, usage_error};
+use azure_double_tls::{authority_leaf_covers, is_local_dns_name};
+
+use super::managed_identity::{self, HttpOrigin};
+use super::origin::{HostCertificateFiles, HttpsOrigin};
+use super::{Arguments, HELP_COMMAND, SERVICES, usage_problem};
+
+/// One listener `start` runs.
+pub(super) struct ListenerPlan {
+    /// The port it listens on. Port 0 lets the operating system pick a free port.
+    pub(super) port: u16,
+    /// The services it serves, by their indexes in [`SERVICES`], in that order.
+    pub(super) services: Vec<usize>,
+}
+
+/// The listeners to run, once the arguments pass every check.
+pub(super) struct Plan {
+    pub(super) listeners: Vec<ListenerPlan>,
+    /// Each service's HTTPS origin, or `None` for a service on plain HTTP, in [`SERVICES`] order.
+    pub(super) origins: Vec<Option<HttpsOrigin>>,
+    /// The index of each service's listener, or `None` for an unselected optional service.
+    pub(super) listener_of: Vec<Option<usize>>,
+    /// The option that chose each service's port, for messages, in [`SERVICES`] order.
+    pub(super) chosen_by: Vec<&'static str>,
+    pub(super) host_certificates: Vec<HostCertificateFiles>,
+    /// The files `--trust-root` names, in order.
+    pub(super) trust_roots: Vec<PathBuf>,
+    /// The managed identity listener's origin, when it runs. Its listener follows `listeners`.
+    pub(super) managed_identity: Option<HttpOrigin>,
+    /// The App Service secret the operator chose, if any.
+    pub(super) identity_header: Option<String>,
+    pub(super) json: bool,
+    /// The file `--request-log` names, if any.
+    pub(super) request_log: Option<PathBuf>,
+    /// The addresses `--bind` names, in order. Every listener in `listeners` but the portal's
+    /// listens on each.
+    pub(super) binds: Vec<IpAddr>,
+}
+
+/// Checks the arguments and plans the listeners, as [`plan_services`] does, then adds the managed
+/// identity listener when an origin asks for it. That listener has a port of its own, and the
+/// App Service secret option needs it.
+pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
+    let managed_identity = arguments.managed_identity.take();
+    let identity_header = arguments.identity_header.take();
+    if identity_header.is_some() && managed_identity.is_none() {
+        return Err(usage_problem(&format!(
+            "{} needs the {} listener. Choose its origin with {}.",
+            managed_identity::HEADER_OPTION,
+            managed_identity::LISTENER,
+            managed_identity::ORIGIN_OPTION
+        )));
+    }
+    let mut plan = plan_services(arguments)?;
+    if let Some(origin) = &managed_identity
+        && let Some(other) = plan
+            .listeners
+            .iter()
+            .find(|listener| origin.port != 0 && listener.port == origin.port)
+    {
+        let problem = format!(
+            "{} and {} both choose port",
+            plan.chosen_by[other.services[0]],
+            managed_identity::ORIGIN_OPTION
+        );
+        let port = OsString::from(origin.port.to_string());
+        return Err(usage_error(&problem, &port, HELP_COMMAND));
+    }
+    plan.managed_identity = managed_identity;
+    plan.identity_header = identity_header;
+    Ok(plan)
+}
+
+/// Checks that the arguments name one port for each service, a certificate for each HTTPS host,
+/// and addresses that don't overlap, then puts each service on its own listener, except that HTTPS
+/// services with the same port and different hosts share one. The plan it returns has no managed
+/// identity listener.
+fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
+    let Arguments {
+        ports,
+        origins,
+        host_certificates,
+        trust_roots,
+        json,
+        request_log,
+        binds,
+        ..
+    } = arguments;
+    let (origin_options, origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) = origins
+        .into_iter()
+        .map(|origin| {
+            origin.map_or((None, None), |(option, origin)| {
+                (Some(option), Some(origin))
+            })
+        })
+        .unzip();
+    if let Some(problem) = origin_problem(&ports, &origin_options, &origins, &host_certificates) {
+        return Err(usage_problem(&problem));
+    }
+    if !trust_roots.is_empty() && origins.iter().all(Option::is_none) {
+        return Err(usage_problem(
+            "--trust-root needs an HTTPS listener, since Azure Double records what to trust only \
+             when it serves HTTPS. Choose one with an origin option, such as --graph-origin.",
+        ));
+    }
+    let chosen_by: Vec<&'static str> = SERVICES
+        .iter()
+        .zip(&origin_options)
+        .map(|(service, option)| option.unwrap_or(service.option))
+        .collect();
+    let mut listeners: Vec<ListenerPlan> = Vec::new();
+    let mut listener_of = Vec::with_capacity(SERVICES.len());
+    for (index, (service, port)) in SERVICES.iter().zip(ports).enumerate() {
+        let origin = origins[index].as_ref();
+        if service.host == Host::DevOps && port.is_none() && origin.is_none() {
+            listener_of.push(None);
+            continue;
+        }
+        let port = origin.map_or(port.unwrap_or(service.port), |origin| origin.port);
+        let shared = listeners
+            .iter()
+            .position(|listener| port != 0 && listener.port == port);
+        let Some(at) = shared else {
+            listener_of.push(Some(listeners.len()));
+            listeners.push(ListenerPlan {
+                port,
+                services: vec![index],
+            });
+            continue;
+        };
+        let others = &listeners[at].services;
+        let problem = match origin {
+            Some(origin) if origins[others[0]].is_some() => others.iter().find_map(|&other| {
+                let theirs = origins[other].as_ref()?;
+                (origin.host == theirs.host).then(|| {
+                    let name = &origin.host;
+                    format!(
+                        "{} and {} both serve {name} on port",
+                        chosen_by[other], chosen_by[index]
+                    )
+                })
+            }),
+            _ => Some(format!(
+                "{} and {} both choose port",
+                chosen_by[others[0]], chosen_by[index]
+            )),
+        };
+        if let Some(problem) = problem {
+            let port = OsString::from(port.to_string());
+            return Err(usage_error(&problem, &port, HELP_COMMAND));
+        }
+        listeners[at].services.push(index);
+        listener_of.push(Some(at));
+    }
+    if let Some(problem) = overlap(&binds) {
+        return Err(usage_problem(&problem));
+    }
+    Ok(Plan {
+        listeners,
+        origins,
+        listener_of,
+        chosen_by,
+        host_certificates,
+        trust_roots,
+        managed_identity: None,
+        identity_header: None,
+        json,
+        request_log,
+        binds,
+    })
+}
+
+/// Why the origin options can't serve their services, if they can't: an origin option and a port
+/// option both set one listener, a host certificate has no HTTPS listener to serve it on, or an
+/// origin names a host that no certificate covers.
+fn origin_problem(
+    ports: &[Option<u16>],
+    origin_options: &[Option<&'static str>],
+    origins: &[Option<HttpsOrigin>],
+    host_certificates: &[HostCertificateFiles],
+) -> Option<String> {
+    for (service, (port, option)) in SERVICES.iter().zip(ports.iter().zip(origin_options)) {
+        if let (Some(_), Some(option)) = (port, option) {
+            return Some(format!(
+                "{} and {option} both set the {} listener. Use one of them.",
+                service.option, service.listener
+            ));
+        }
+    }
+    if !host_certificates.is_empty() && origins.iter().all(Option::is_none) {
+        return Some(
+            "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
+             option, such as --graph-origin."
+                .to_owned(),
+        );
+    }
+    for (service, origin) in SERVICES.iter().zip(origins) {
+        let Some(origin) = origin else { continue };
+        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) {
+            return Some(format!(
+                "The {} origin {} must use localhost, a concrete .localhost subdomain, or 127.0.0.1.",
+                service.listener, origin.given
+            ));
+        }
+        if !certified(&origin.host, host_certificates) {
+            return Some(format!(
+                "The {} origin {} names a host Azure Double has no certificate for. Give its \
+                 certificate with --host-certificate {}=<certificate>,<key>, or use localhost or \
+                 127.0.0.1.",
+                service.listener, origin.given, origin.host
+            ));
+        }
+    }
+    if let Some(files) = host_certificates
+        .iter()
+        .find(|files| !is_local_dns_name(&files.name))
+    {
+        return Some(format!(
+            "--host-certificate name {} must use localhost or a concrete .localhost subdomain.",
+            files.name
+        ));
+    }
+    None
+}
+
+/// Why two of the addresses `--bind` names can't both be bound, if any two can't. A listener binds
+/// each address on one port, and the operating system refuses a second socket on an address and
+/// port that one already covers. An unspecified address, such as `0.0.0.0`, covers every address
+/// of its family, but not the other family, since each IPv6 socket accepts only IPv6 connections.
+fn overlap(binds: &[IpAddr]) -> Option<String> {
+    for (at, first) in binds.iter().enumerate() {
+        for second in &binds[at + 1..] {
+            if first == second {
+                return Some(format!("--bind {first} is given twice."));
+            }
+            if first.is_ipv4() != second.is_ipv4() {
+                continue;
+            }
+            let (every, covered) = match (first.is_unspecified(), second.is_unspecified()) {
+                (true, _) => (first, second),
+                (_, true) => (second, first),
+                _ => continue,
+            };
+            let family = if every.is_ipv4() { "IPv4" } else { "IPv6" };
+            return Some(format!(
+                "--bind {every} covers --bind {covered}, since {every} is every {family} address \
+                 on this machine. Give only one of them."
+            ));
+        }
+    }
+    None
+}
+
+/// Whether Azure Double has a certificate for an origin's host. The installation root's leaf
+/// covers `localhost`, `127.0.0.1`, and concrete vault names under `vault.localhost`. Other
+/// names need an explicit certificate mapping for that exact host.
+fn certified(host: &str, host_certificates: &[HostCertificateFiles]) -> bool {
+    authority_leaf_covers(host)
+        || host_certificates
+            .iter()
+            .any(|files| files.name.eq_ignore_ascii_case(host))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+    use std::path::PathBuf;
+
+    use super::{HostCertificateFiles, certified, overlap};
+
+    fn certificate(name: &str) -> HostCertificateFiles {
+        HostCertificateFiles {
+            name: name.to_owned(),
+            certificate: PathBuf::from("host.pem"),
+            key: PathBuf::from("host.key"),
+        }
+    }
+
+    #[test]
+    fn the_installation_root_certifies_localhost_and_its_address() {
+        assert!(certified("localhost", &[]));
+        assert!(certified("127.0.0.1", &[]));
+        assert!(!certified("graph.microsoft.com", &[]));
+    }
+
+    #[test]
+    fn an_explicit_local_certificate_matches_its_concrete_name() {
+        let certificates = [certificate("graph.localhost")];
+        assert!(certified("graph.localhost", &certificates));
+        assert!(!certified("other.localhost", &certificates));
+    }
+
+    fn addresses(list: &[&str]) -> Vec<IpAddr> {
+        list.iter()
+            .map(|address| address.parse().expect("an IP address"))
+            .collect()
+    }
+
+    // Each IPv6 socket accepts only IPv6 connections, so an unspecified address covers only its own
+    // family.
+    #[test]
+    fn only_a_repeated_address_or_an_unspecified_one_of_its_family_overlaps() {
+        assert_eq!(overlap(&addresses(&["0.0.0.0", "::"])), None);
+        assert_eq!(
+            overlap(&addresses(&["127.0.0.2", "127.0.0.3", "::1"])),
+            None
+        );
+        assert_eq!(overlap(&addresses(&["0.0.0.0", "::1"])), None);
+
+        assert_eq!(
+            overlap(&addresses(&["::1", "127.0.0.2", "::1"])).as_deref(),
+            Some("--bind ::1 is given twice.")
+        );
+        assert_eq!(
+            overlap(&addresses(&["127.0.0.2", "0.0.0.0"])).as_deref(),
+            Some(
+                "--bind 0.0.0.0 covers --bind 127.0.0.2, since 0.0.0.0 is every IPv4 address on \
+                 this machine. Give only one of them."
+            )
+        );
+    }
+}

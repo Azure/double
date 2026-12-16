@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The fake built against the locked scenarios",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["commit", "base", "branch", "scenario_review", "scenarios", "tests", "documentation", "package"],
+  "x-required-from-contract": { "4": ["base"] },
+  "properties": {
+    "commit": { "$ref": "common.schema.json#/$defs/sha" },
+    "base": {
+      "description": "The commit the build started from. Every file the build changed since this commit lies in the paths the service registry lists for the service, or in the shared files the workflow passes to the check.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "branch": { "$ref": "common.schema.json#/$defs/text" },
+    "scenario_review": {
+      "description": "True when the builder believes a locked expectation is wrong. The run holds for scenario review; the builder never edits the expectation.",
+      "type": "boolean"
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenarios", "reason", "sources"],
+      "properties": {
+        "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/id" } },
+        "reason": { "$ref": "common.schema.json#/$defs/text" },
+        "sources": { "$ref": "common.schema.json#/$defs/cited" }
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "expected_result", "status", "tests"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "expected_result": { "description": "The locked expected result, copied unchanged." },
+          "status": { "enum": ["implemented", "not-implemented"] },
+          "tests": {
+            "description": "The behavior tests that run this scenario through the pinned released client against the built fake, each written <file path relative to the service worktree>::<test name>. A crate-wide or suite-wide command names no test.",
+            "$ref": "common.schema.json#/$defs/texts"
+          },
+          "reason": {
+            "description": "Why the scenario isn't implemented: the open validation, the missing reference run, or what the contract or client shows.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The locations that show the reason. At least one is a location the discover-behavior step read.",
+            "$ref": "common.schema.json#/$defs/cited"
+          },
+          "validator": {
+            "description": "For a scenario that issues or accepts a token, the library its tests use to validate the token's signature against the keys at the fake's jwks_uri. It names one released version, and the discover-behavior step records it among the clients.",
+            "$ref": "common.schema.json#/$defs/client"
+          }
+        },
+        "if": { "properties": { "status": { "const": "not-implemented" } } },
+        "then": { "required": ["reason", "sources"], "x-required-from-contract": { "2": ["reason", "sources"] } }
+      }
+    },
+    "tests": { "$ref": "common.schema.json#/$defs/cited" },
+    "documentation": { "$ref": "common.schema.json#/$defs/texts" },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "result"],
+      "properties": {
+        "command": { "$ref": "common.schema.json#/$defs/text" },
+        "result": { "enum": ["passed", "failed"] }
+      }
+    }
+  },
+  "if": { "properties": { "scenario_review": { "const": true } } },
+  "then": { "required": ["review"] }
+}

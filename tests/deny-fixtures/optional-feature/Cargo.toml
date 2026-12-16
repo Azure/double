@@ -1,0 +1,15 @@
+[package]
+name = "optional-feature"
+version = "0.1.0"
+description = "Depends on a crate with a disallowed license only when a feature is enabled"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+gpl-dependency = { path = "../disallowed-license/gpl-dependency", optional = true }
+
+[features]
+gpl = ["dep:gpl-dependency"]
+
+[workspace]

@@ -1,0 +1,753 @@
+//! The installation root: a certificate authority unique to one installation, limited by X.509
+//! name constraints to local names, and the authority leaf it issues.
+
+use std::error::Error;
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyIdMethod, KeyUsagePurpose, PublicKeyData as _, SerialNumber,
+};
+use ring::digest::{SHA256, digest};
+use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::sign::CertifiedKey;
+
+use crate::der;
+use crate::key::{EcdsaKey, random_bytes};
+use crate::local_names::{AUTHORITY_NAMES, name_constraints};
+#[cfg(any(unix, windows))]
+use crate::storage::StateDirectory;
+
+/// The file in the state directory that holds the root's private key and certificate.
+pub const ROOT_FILE_NAME: &str = "installation-root.pem";
+
+/// How far before `now` certificates become valid, so a client whose clock runs slightly behind
+/// still accepts them.
+const BACKDATE: Duration = Duration::from_hours(1);
+
+/// How long after `now` the root stays valid: 3,650 days.
+const ROOT_LIFETIME: Duration = Duration::from_hours(3650 * 24);
+
+/// How long after `now` a leaf stays valid: 397 days, under the 825-day limit that Apple
+/// platforms set for every TLS server certificate, including those from roots a person adds.
+const LEAF_LIFETIME: Duration = Duration::from_hours(397 * 24);
+
+/// A certificate authority unique to one installation.
+///
+/// Its name constraints permit only DNS `localhost` and its subdomains, IPv4 127.0.0.0/8, and
+/// IPv6 `::1`, and its extended key usage lists only TLS server authentication. A verifier that
+/// enforces name constraints rejects any certificate it signs for another DNS name or IP address.
+/// The constraints don't limit email addresses, URIs, or other name forms, which a TLS client
+/// doesn't check against the server's name.
+pub struct InstallationRoot {
+    key: EcdsaKey,
+    certificate: CertificateDer<'static>,
+}
+
+impl InstallationRoot {
+    /// Generates a root with a new key from the operating system's random source. The root is
+    /// valid from one hour before `now` for ten years.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::Certificate`] when the operating system's random source or signing
+    /// fails.
+    pub fn generate(now: SystemTime) -> Result<Self, RootError> {
+        let key = EcdsaKey::generate().map_err(RootError::Certificate)?;
+        let mut params = root_params(&key);
+        params.not_before = (now - BACKDATE).into();
+        params.not_after = (now + ROOT_LIFETIME).into();
+        params.serial_number = Some(random_serial()?);
+        let certificate = params
+            .self_signed(&key)
+            .map_err(RootError::Certificate)?
+            .der()
+            .clone();
+        Ok(Self { key, certificate })
+    }
+
+    /// Loads the root from [`ROOT_FILE_NAME`] in `directory`, or generates it and stores it there
+    /// when the file does not exist. When two processes create the root at once, both get the
+    /// one that reached the file first.
+    ///
+    /// The directory, and any missing parent this creates, is openable only by its owner. The
+    /// root is read from and written to it only when both belong to the current user and no other
+    /// user can read the file or change the directory. Symbolic links are refused rather than
+    /// followed. The folders above the directory aren't checked, so it must not sit under a
+    /// folder another user can change.
+    ///
+    /// On Windows, the counterpart of owner-only is an access list that grants access only to
+    /// the current user, `SYSTEM`, and Administrators, the way Unix lets the owner and the
+    /// superuser in. Junctions are refused too. Only Unix and Windows systems keep a root.
+    /// Elsewhere this returns [`RootError::Unsupported`], because the crate can't check who can
+    /// read or change a file there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::NotPrivate`] when the directory or the file fails those checks,
+    /// [`RootError::Io`] when either cannot be read or written, [`RootError::Malformed`] when
+    /// the file does not hold a root, and [`RootError::Unsupported`] on a system that is neither
+    /// Unix nor Windows.
+    #[cfg(any(unix, windows))]
+    pub fn load_or_create(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
+        let state = StateDirectory::open(directory)?;
+        match state.read(ROOT_FILE_NAME)? {
+            Some(contents) => Self::from_file_contents(&state.path_of(ROOT_FILE_NAME), &contents),
+            None => Self::create(&state, now),
+        }
+    }
+
+    /// Loads the root from [`ROOT_FILE_NAME`] in `directory`, or returns `None` when the
+    /// directory or the file does not exist. Creates nothing, so a command that only needs an
+    /// existing root leaves the state directory as it found it.
+    ///
+    /// The checks [`InstallationRoot::load_or_create`] makes apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors [`InstallationRoot::load_or_create`] returns.
+    #[cfg(any(unix, windows))]
+    pub fn load(directory: &Path) -> Result<Option<Self>, RootError> {
+        let Some(state) = StateDirectory::open_existing(directory)? else {
+            return Ok(None);
+        };
+        state
+            .read(ROOT_FILE_NAME)?
+            .map(|contents| Self::from_file_contents(&state.path_of(ROOT_FILE_NAME), &contents))
+            .transpose()
+    }
+
+    /// Generates a root and stores it in `directory` in place of the root there, if any. The
+    /// file is replaced in one step, so a reader sees the old root or the new one. The old key
+    /// is gone afterward.
+    ///
+    /// The checks [`InstallationRoot::load_or_create`] makes on the directory apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::NotPrivate`] when the directory fails those checks,
+    /// [`RootError::Io`] when the file can't be written, and [`RootError::Certificate`] when
+    /// generating the root fails.
+    #[cfg(any(unix, windows))]
+    pub fn replace(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
+        let state = StateDirectory::open(directory)?;
+        let root = Self::generate(now)?;
+        state.replace(
+            &temporary_name(ROOT_FILE_NAME)?,
+            &state,
+            ROOT_FILE_NAME,
+            root.file_contents().as_bytes(),
+        )?;
+        Ok(root)
+    }
+
+    /// Returns [`RootError::Unsupported`]: only Unix and Windows systems keep a root.
+    ///
+    /// # Errors
+    ///
+    /// Always returns [`RootError::Unsupported`] for `directory`.
+    #[cfg(not(any(unix, windows)))]
+    pub fn load_or_create(directory: &Path, now: SystemTime) -> Result<Self, RootError> {
+        let _ = now;
+        Err(RootError::Unsupported {
+            path: directory.to_owned(),
+        })
+    }
+
+    /// Generates a root and publishes it in `state` without replacing a root file that is
+    /// already there. When another process published one first, returns that root instead.
+    #[cfg(any(unix, windows))]
+    fn create(state: &StateDirectory, now: SystemTime) -> Result<Self, RootError> {
+        let root = Self::generate(now)?;
+        let temporary = temporary_name(ROOT_FILE_NAME)?;
+        if state.publish(ROOT_FILE_NAME, &temporary, root.file_contents().as_bytes())? {
+            return Ok(root);
+        }
+        let path = state.path_of(ROOT_FILE_NAME);
+        let Some(contents) = state.read(ROOT_FILE_NAME)? else {
+            return Err(RootError::Io {
+                path,
+                source: io::ErrorKind::NotFound.into(),
+            });
+        };
+        Self::from_file_contents(&path, &contents)
+    }
+
+    /// Reads a root from the contents of its file. The certificate must be one that
+    /// [`InstallationRoot::generate`] makes for the stored key, so a planted file can't widen what
+    /// the root certifies. The issuer name is derived from the key, so the loaded root signs leaves
+    /// that chain to the stored certificate.
+    #[cfg_attr(
+        all(not(unix), not(windows), not(test)),
+        expect(dead_code, reason = "only Unix and Windows systems keep a root file")
+    )]
+    fn from_file_contents(path: &Path, contents: &[u8]) -> Result<Self, RootError> {
+        let malformed = |reason: String| RootError::Malformed {
+            path: path.to_owned(),
+            reason,
+        };
+        let pkcs8 = PrivatePkcs8KeyDer::from_pem_slice(contents)
+            .map_err(|error| malformed(format!("no PKCS #8 private key: {error}")))?;
+        let certificate = CertificateDer::from_pem_slice(contents)
+            .map_err(|error| malformed(format!("no certificate: {error}")))?;
+        let key = EcdsaKey::from_pkcs8(pkcs8.secret_pkcs8_der())
+            .map_err(|error| malformed(format!("the key is not ECDSA P-256: {error}")))?;
+        check_is_root_for(&key, &certificate).map_err(malformed)?;
+        Ok(Self { key, certificate })
+    }
+
+    /// The root file's contents: the private key, then the certificate, in PEM form.
+    #[cfg_attr(
+        not(any(unix, windows)),
+        expect(dead_code, reason = "only Unix and Windows systems keep a root file")
+    )]
+    fn file_contents(&self) -> String {
+        let key = pem::Pem::new("PRIVATE KEY", self.key.pkcs8());
+        format!(
+            "{}{}",
+            pem::encode_config(&key, pem_config()),
+            self.certificate_pem()
+        )
+    }
+
+    /// The root certificate in DER form.
+    #[must_use]
+    pub fn certificate_der(&self) -> &CertificateDer<'static> {
+        &self.certificate
+    }
+
+    /// The root certificate in PEM form, as trust stores and `SSL_CERT_DIR` read it.
+    #[must_use]
+    pub fn certificate_pem(&self) -> String {
+        let certificate = pem::Pem::new("CERTIFICATE", self.certificate.as_ref());
+        pem::encode_config(&certificate, pem_config())
+    }
+
+    /// The SHA-256 fingerprint of the root certificate, as uppercase hexadecimal byte pairs
+    /// separated by colons.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        hex(digest(&SHA256, &self.certificate).as_ref(), ":")
+    }
+
+    /// Issues the authority leaf: a server certificate for `localhost`, `*.vault.localhost`,
+    /// 127.0.0.1, and `::1` with a new key, valid from one hour before `now` for 397 days.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::Certificate`] when key generation or signing fails, and
+    /// [`RootError::Key`] when rustls rejects the new key.
+    pub fn issue_authority_leaf(&self, now: SystemTime) -> Result<CertifiedKey, RootError> {
+        let (certificate, key) = self.issue_unchecked(&AUTHORITY_NAMES, now)?;
+        let signing_key = key.rustls_signing_key().map_err(RootError::Key)?;
+        Ok(CertifiedKey::new(vec![certificate], signing_key))
+    }
+
+    /// Issues a server certificate with a new key for the given names. Nothing here checks the
+    /// names against the root's name constraints; verifiers enforce them.
+    fn issue_unchecked(
+        &self,
+        names: &[&str],
+        now: SystemTime,
+    ) -> Result<(CertificateDer<'static>, EcdsaKey), RootError> {
+        let key = EcdsaKey::generate().map_err(RootError::Certificate)?;
+        let subject_names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        let mut params = CertificateParams::new(subject_names).map_err(RootError::Certificate)?;
+        let mut subject = DistinguishedName::new();
+        if let Some(first) = names.first() {
+            subject.push(DnType::CommonName, *first);
+        }
+        params.distinguished_name = subject;
+        params.is_ca = IsCa::ExplicitNoCa;
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
+        params.key_identifier_method = KeyIdMethod::PreSpecified(key.key_identifier());
+        params.not_before = (now - BACKDATE).into();
+        params.not_after = (now + LEAF_LIFETIME).into();
+        params.serial_number = Some(random_serial()?);
+        let issuer_params = issuer_params(&self.key);
+        let issuer = Issuer::from_params(&issuer_params, &self.key);
+        let certificate = params
+            .signed_by(&key, &issuer)
+            .map_err(RootError::Certificate)?;
+        Ok((certificate.der().clone(), key))
+    }
+}
+
+/// The parts of the root's certificate that an issuer needs: its name, key identifier, and key
+/// usages. All three derive from the key, so a root loaded from its file issues the same way as
+/// the root that wrote it.
+fn issuer_params(key: &EcdsaKey) -> CertificateParams {
+    let key_identifier = key.key_identifier();
+    let mut name = DistinguishedName::new();
+    name.push(DnType::OrganizationName, "Azure Double");
+    name.push(
+        DnType::CommonName,
+        format!("Azure Double Local Root {}", hex(&key_identifier[..4], "")),
+    );
+    let mut params = CertificateParams::default();
+    params.distinguished_name = name;
+    params.key_identifier_method = KeyIdMethod::PreSpecified(key_identifier);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    params
+}
+
+/// The root certificate's fields except its serial number and validity. All of them derive from
+/// the key.
+fn root_params(key: &EcdsaKey) -> CertificateParams {
+    let mut params = issuer_params(key);
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.name_constraints = Some(name_constraints());
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    params
+}
+
+/// The names of a certificate's `TBSCertificate` fields, in order, as RFC 5280 section 4.1 lists
+/// them. The root has no unique identifiers.
+const TBS_FIELDS: [&str; 8] = [
+    "version",
+    "serial number",
+    "signature algorithm",
+    "issuer",
+    "validity",
+    "subject",
+    "subject public key",
+    "extensions",
+];
+
+/// The fields that may differ between two roots for the same key.
+const FREE_FIELDS: [&str; 2] = ["serial number", "validity"];
+
+/// Checks that `certificate` is a root that [`InstallationRoot::generate`] makes for `key`: each
+/// field matches the root rebuilt from the key except the serial number and validity, and `key`
+/// signed it. A change to the root's fields makes older roots fail this check.
+fn check_is_root_for(key: &EcdsaKey, certificate: &[u8]) -> Result<(), String> {
+    let mut params = root_params(key);
+    params.serial_number = Some(SerialNumber::from(1_u64));
+    let expected = params
+        .self_signed(key)
+        .map_err(|error| format!("cannot rebuild the root for the key: {error}"))?;
+    let (expected_tbs, expected_algorithm, _) =
+        certificate_parts(expected.der()).ok_or("the rebuilt root is not DER")?;
+    let (tbs, algorithm, signature) =
+        certificate_parts(certificate).ok_or("the certificate is not DER")?;
+    let expected_fields =
+        der::sequence(expected_tbs.encoded).ok_or("the rebuilt root is not DER")?;
+    let fields = der::sequence(tbs.encoded).ok_or("the certificate is not DER")?;
+    if fields.len() != expected_fields.len() || expected_fields.len() != TBS_FIELDS.len() {
+        return Err(format!(
+            "the certificate has {} fields; the installation root has {}",
+            fields.len(),
+            TBS_FIELDS.len()
+        ));
+    }
+    for ((field, expected), name) in fields.iter().zip(&expected_fields).zip(TBS_FIELDS) {
+        let matches = if FREE_FIELDS.contains(&name) {
+            field.tag == expected.tag
+        } else {
+            field.encoded == expected.encoded
+        };
+        if !matches {
+            return Err(format!("its {name} differs from the installation root's"));
+        }
+    }
+    if algorithm.encoded != expected_algorithm.encoded {
+        return Err("its signature algorithm differs from the installation root's".to_owned());
+    }
+    let Some((&0, signature)) = signature.contents.split_first() else {
+        return Err("its signature is not a whole number of bytes".to_owned());
+    };
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key.der_bytes())
+        .verify(tbs.encoded, signature)
+        .map_err(|ring::error::Unspecified| "the stored key did not sign it".to_owned())
+}
+
+/// A certificate's three parts: `tbsCertificate`, `signatureAlgorithm`, and `signatureValue`.
+fn certificate_parts(
+    certificate: &[u8],
+) -> Option<(der::Element<'_>, der::Element<'_>, der::Element<'_>)> {
+    match der::sequence(certificate)?.as_slice() {
+        [tbs, algorithm, signature]
+            if tbs.tag == der::SEQUENCE
+                && algorithm.tag == der::SEQUENCE
+                && signature.tag == der::BIT_STRING =>
+        {
+            Some((*tbs, *algorithm, *signature))
+        }
+        _ => None,
+    }
+}
+
+/// A random positive serial number of 16 bytes whose first byte is not zero, as RFC 5280 section
+/// 4.1.2.2 requires.
+fn random_serial() -> Result<SerialNumber, RootError> {
+    let mut bytes = random_bytes::<16>().map_err(RootError::Certificate)?;
+    bytes[0] = (bytes[0] & 0x7F) | 0x01;
+    Ok(SerialNumber::from_slice(&bytes))
+}
+
+/// A random name for the temporary file that becomes `name`.
+#[cfg(any(unix, windows))]
+pub(crate) fn temporary_name(name: &str) -> Result<String, RootError> {
+    let suffix = hex(&random_bytes::<8>().map_err(RootError::Certificate)?, "");
+    Ok(format!(".{name}.{suffix}.tmp"))
+}
+
+/// PEM with LF line endings on every platform.
+fn pem_config() -> pem::EncodeConfig {
+    pem::EncodeConfig::new().set_line_ending(pem::LineEnding::LF)
+}
+
+/// Uppercase hexadecimal byte pairs joined by `separator`.
+fn hex(bytes: &[u8], separator: &str) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+impl fmt::Debug for InstallationRoot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InstallationRoot")
+            .field("fingerprint", &self.fingerprint())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the installation root could not be loaded, created, or used.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum RootError {
+    /// Reading or writing a file or directory failed.
+    Io {
+        /// The file or directory.
+        path: PathBuf,
+        /// The underlying error.
+        source: io::Error,
+    },
+    /// The root file does not hold a PKCS #8 ECDSA P-256 private key and the installation root
+    /// certificate for that key.
+    Malformed {
+        /// The root file.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// Another user could read or change the root file, or the directory that holds it, so
+    /// Azure Double neither reads nor writes it.
+    NotPrivate {
+        /// The file or directory.
+        path: PathBuf,
+        /// What makes it unsafe.
+        reason: String,
+    },
+    /// The system is neither Unix nor Windows, so Azure Double can't check who can read or
+    /// change the root file, and keeps no root.
+    Unsupported {
+        /// The state directory.
+        path: PathBuf,
+    },
+    /// Generating a key or signing a certificate failed.
+    Certificate(rcgen::Error),
+    /// rustls rejected a generated key.
+    Key(rustls::Error),
+}
+
+impl fmt::Display for RootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => {
+                write!(f, "cannot access {}: {source}", path.display())
+            }
+            Self::Malformed { path, reason } => write!(
+                f,
+                "{} does not hold an installation root: {reason}. Azure Double leaves the file \
+                 unchanged.",
+                path.display()
+            ),
+            Self::NotPrivate { path, reason } => write!(
+                f,
+                "{} is not private: {reason}. Azure Double keeps the installation root only where \
+                 no other user can read or change it, and leaves {} unchanged.",
+                path.display(),
+                path.display()
+            ),
+            Self::Unsupported { path } => write!(
+                f,
+                "Azure Double keeps an installation root only on Unix systems, such as Linux and \
+                 macOS, and on Windows, where it can check that no other user can read or change \
+                 it. It leaves {} unchanged.",
+                path.display()
+            ),
+            Self::Certificate(source) => {
+                write!(f, "cannot create a certificate: {source}")
+            }
+            Self::Key(source) => write!(f, "cannot use a generated key: {source}"),
+        }
+    }
+}
+
+impl Error for RootError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Malformed { .. } | Self::NotPrivate { .. } | Self::Unsupported { .. } => None,
+            Self::Certificate(source) => Some(source),
+            Self::Key(source) => Some(source),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use rcgen::{BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, SerialNumber};
+    use rustls::{CertificateError, Error as TlsError};
+
+    use super::{
+        InstallationRoot, ROOT_FILE_NAME, RootError, issuer_params, pem_config, root_params,
+    };
+    use crate::key::EcdsaKey;
+    #[cfg(any(unix, windows))]
+    use crate::storage::StateDirectory;
+    use crate::test_support::{ScratchDirectory, now, verify_server_certificate};
+
+    const DAY: Duration = Duration::from_hours(24);
+
+    /// Gives params a serial number, which rcgen needs when the key identifier is given.
+    fn with_serial(mut params: CertificateParams) -> CertificateParams {
+        params.serial_number = Some(SerialNumber::from(1_u64));
+        params
+    }
+
+    /// Loads a root file that holds `key` and `certificate`.
+    fn load(key: &EcdsaKey, certificate: &Certificate) -> Result<InstallationRoot, RootError> {
+        let key = pem::Pem::new("PRIVATE KEY", key.pkcs8());
+        let certificate = pem::Pem::new("CERTIFICATE", certificate.der().as_ref());
+        let contents = format!(
+            "{}{}",
+            pem::encode_config(&key, pem_config()),
+            pem::encode_config(&certificate, pem_config())
+        );
+        InstallationRoot::from_file_contents(Path::new(ROOT_FILE_NAME), contents.as_bytes())
+    }
+
+    /// Makes a certificate for a key.
+    type Certify<'a> = &'a dyn Fn(&EcdsaKey) -> Certificate;
+
+    /// A root file can't widen what the root certifies. Its certificate must be the one
+    /// `generate` makes for its key, apart from the serial number and validity.
+    #[test]
+    fn refuses_a_stored_certificate_that_is_not_the_installation_root() {
+        let unconstrained = |key: &EcdsaKey| {
+            let mut params = with_serial(issuer_params(key));
+            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            params.self_signed(key).unwrap()
+        };
+        let without_extended_key_usage = |key: &EcdsaKey| {
+            let mut params = with_serial(root_params(key));
+            params.extended_key_usages.clear();
+            params.self_signed(key).unwrap()
+        };
+        let signed_by_another_key = |key: &EcdsaKey| {
+            let other = EcdsaKey::generate().unwrap();
+            let issuer_params = root_params(key);
+            let issuer = Issuer::from_params(&issuer_params, &other);
+            with_serial(root_params(key))
+                .signed_by(key, &issuer)
+                .unwrap()
+        };
+        let variants: [(&str, Certify<'_>); 3] = [
+            ("unconstrained", &unconstrained),
+            ("without extended key usage", &without_extended_key_usage),
+            ("signed by another key", &signed_by_another_key),
+        ];
+        let mut accepted = Vec::new();
+        for (variant, certify) in variants {
+            let key = EcdsaKey::generate().unwrap();
+            let certificate = certify(&key);
+            match load(&key, &certificate) {
+                Err(RootError::Malformed { .. }) => {}
+                other => accepted.push(format!("{variant}: {other:?}")),
+            }
+        }
+        assert!(accepted.is_empty(), "{accepted:#?}");
+    }
+
+    /// The serial number and validity of a stored root can be anything, so a root still loads
+    /// after the code that made it changes those.
+    #[test]
+    fn loads_a_stored_root_with_any_serial_number_and_validity() {
+        let key = EcdsaKey::generate().unwrap();
+        let certificate = with_serial(root_params(&key)).self_signed(&key).unwrap();
+        let loaded = load(&key, &certificate).unwrap();
+        assert_eq!(loaded.certificate_der(), certificate.der());
+    }
+
+    #[test]
+    fn generated_roots_differ() {
+        let first = InstallationRoot::generate(now()).unwrap();
+        let second = InstallationRoot::generate(now()).unwrap();
+        assert_ne!(first.fingerprint(), second.fingerprint());
+        assert_ne!(first.key.key_identifier(), second.key.key_identifier());
+    }
+
+    #[test]
+    fn fingerprint_is_colon_separated_uppercase_sha256() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let fingerprint = root.fingerprint();
+        assert_eq!(fingerprint.len(), 32 * 3 - 1, "{fingerprint}");
+        assert!(
+            fingerprint.split(':').all(|pair| pair.len() == 2
+                && pair
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase())),
+            "{fingerprint}"
+        );
+    }
+
+    #[test]
+    fn certificate_pem_holds_only_the_certificate() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let pem = root.certificate_pem();
+        assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"), "{pem}");
+        assert!(pem.ends_with("-----END CERTIFICATE-----\n"), "{pem}");
+        assert!(!pem.contains("PRIVATE KEY"));
+        assert!(!pem.contains('\r'));
+    }
+
+    #[test]
+    fn authority_leaf_verifies_for_localhost_and_the_loopback_addresses() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let leaf = root.issue_authority_leaf(now()).unwrap();
+        leaf.keys_match().unwrap();
+        assert_eq!(leaf.cert.len(), 1, "the chain holds only the leaf");
+        for name in ["localhost", "127.0.0.1", "::1"] {
+            verify_server_certificate(&[root.certificate_der()], &leaf.cert[0], name, now())
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+    }
+
+    /// A Key Vault client reaches a vault at `<vault>.vault.localhost`, so the leaf covers one
+    /// label under `vault.localhost`, and no other name.
+    #[test]
+    fn authority_leaf_verifies_for_each_vault_name_under_vault_localhost() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let leaf = root.issue_authority_leaf(now()).unwrap();
+        let roots = [root.certificate_der()];
+        for name in ["contoso.vault.localhost", "fabrikam.vault.localhost"] {
+            verify_server_certificate(&roots, &leaf.cert[0], name, now())
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+        for name in [
+            "vault.localhost",
+            "a.contoso.vault.localhost",
+            "login.localhost",
+        ] {
+            let refused = verify_server_certificate(&roots, &leaf.cert[0], name, now());
+            assert!(
+                matches!(
+                    refused,
+                    Err(TlsError::InvalidCertificate(
+                        CertificateError::NotValidForName
+                            | CertificateError::NotValidForNameContext { .. }
+                    ))
+                ),
+                "{name}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn authority_leaf_is_valid_for_397_days() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let leaf = root.issue_authority_leaf(now()).unwrap();
+        let roots = [root.certificate_der()];
+        verify_server_certificate(&roots, &leaf.cert[0], "localhost", now() + 396 * DAY).unwrap();
+        let expired =
+            verify_server_certificate(&roots, &leaf.cert[0], "localhost", now() + 398 * DAY);
+        assert!(
+            matches!(
+                expired,
+                Err(TlsError::InvalidCertificate(
+                    CertificateError::Expired | CertificateError::ExpiredContext { .. }
+                ))
+            ),
+            "{expired:?}"
+        );
+    }
+
+    #[test]
+    fn each_authority_leaf_has_a_new_key() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let first = root.issue_authority_leaf(now()).unwrap();
+        let second = root.issue_authority_leaf(now()).unwrap();
+        assert_ne!(first.cert[0], second.cert[0]);
+    }
+
+    #[test]
+    fn verifier_rejects_a_root_signed_leaf_for_a_name_outside_the_constraints() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let (outside, _key) = root
+            .issue_unchecked(&["graph.microsoft.com"], now())
+            .unwrap();
+        let refused = verify_server_certificate(
+            &[root.certificate_der()],
+            &outside,
+            "graph.microsoft.com",
+            now(),
+        );
+        let error = refused.expect_err("a name outside the constraints must not verify");
+        assert!(
+            format!("{error:?}").contains("NameConstraintViolation"),
+            "{error:?}"
+        );
+
+        let (inside, _key) = root.issue_unchecked(&["localhost"], now()).unwrap();
+        verify_server_certificate(&[root.certificate_der()], &inside, "localhost", now()).unwrap();
+    }
+
+    /// A second process that loses the race to link the root file gets the first process's root
+    /// and leaves no temporary file behind.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn create_returns_the_root_another_process_linked_first() {
+        let directory = ScratchDirectory::new("root-linked-first");
+        let path = directory.path().join(ROOT_FILE_NAME);
+        let state = StateDirectory::open(directory.path()).unwrap();
+        let first = InstallationRoot::create(&state, now()).unwrap();
+        let second = InstallationRoot::create(&state, now()).unwrap();
+        assert_eq!(first.fingerprint(), second.fingerprint());
+        assert_eq!(
+            first.file_contents(),
+            std::fs::read_to_string(&path).unwrap()
+        );
+        let names: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [ROOT_FILE_NAME]);
+    }
+
+    /// A system that is neither Unix nor Windows keeps no root, and the state directory stays as it was.
+    #[cfg(not(any(unix, windows)))]
+    #[test]
+    fn load_or_create_keeps_no_root_on_a_system_that_is_neither_unix_nor_windows() {
+        let directory = ScratchDirectory::new("root-unsupported");
+        let refused = InstallationRoot::load_or_create(directory.path(), now());
+        assert!(
+            matches!(refused, Err(RootError::Unsupported { .. })),
+            "{refused:?}"
+        );
+        assert!(!directory.path().join(ROOT_FILE_NAME).exists());
+    }
+}

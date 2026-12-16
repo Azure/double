@@ -1,0 +1,6 @@
+[package]
+name = "registry-dependency"
+version = "0.1.0"
+description = "Stands in for a crates.io release"
+edition = "2024"
+license = "MIT"

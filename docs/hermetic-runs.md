@@ -1,0 +1,239 @@
+# Hermetic runs
+
+A check that starts containers, networks, or scratch directories must not touch anything another check created or another person owns. `cargo xtask run` gives each check a hermetic run: a run ID, names that include that ID, and a manifest in `target/hermetic/<run>/manifest/` that records each resource before the run makes it. Cleanup reads the manifest and removes only what the run recorded and labeled, so two runs in one workspace never remove each other's resources. The code is in [xtask/src/run.rs](../xtask/src/run.rs) and the [xtask/src/run](../xtask/src/run) folder, and the [development tasks page](xtask.md#cargo-xtask-run) shows the task's usage.
+
+## Start a run and create resources
+Start a run from the worktree that contains the check's code. Even two runs in the same workspace get separate IDs, names, and manifests. Azure Double uses Podman as its container runtime. Pass `--runtime podman` once per command, before any `--`; any other runtime, including `docker`, is rejected before the run changes. Use the same workspace and runtime for cleanup.
+
+A `run` argument that is not valid UTF-8 produces an error on standard error and exit status 1.
+
+```sh
+run=$(cargo xtask run start --runtime podman)
+network=$(cargo xtask run create "$run" network services --runtime podman)
+volume=$(cargo xtask run create "$run" volume data --runtime podman)
+scratch=$(cargo xtask run create "$run" directory client --runtime podman)
+```
+
+`create` makes the resource and prints its name. A directory is `target/hermetic/<run>/double-<run>-<role>`. A network or volume is named `double-<run>-<role>` and carries the label `org.azure.double.run=<run>`. Every network the run creates is internal, so its containers can't connect to addresses outside it.
+
+A role is 1 to 32 characters long, uses only lowercase ASCII letters, digits, and hyphens, and starts and ends with a letter or digit. Any other role is rejected before the run changes. Each role names one resource of each kind per run.
+
+Use `reserve` before a Podman command that creates a container or builds an image. It prints a run-scoped container name or local image tag. Pass that exact result to Podman and apply `--label "org.azure.double.run=$run"` when creating the container or building the image. For example:
+
+```sh
+name=$(cargo xtask run reserve "$run" container client --runtime podman)
+tag=$(cargo xtask run reserve "$run" image client --runtime podman)
+```
+
+Only reserve tags for images the run builds. Use a digest for a base image, and never reserve a base image. Cleanup removes only the reserved tag, so the base image stays.
+
+## Run commands at the same time
+
+- Commands for different runs can run at the same time.
+- In one run, `create`, `reserve`, and `publish` commands with different roles can run at the same time, and the manifest records every resource they make.
+- If two commands in one run record the same kind and role, one of them exits with status 1 and the message `resource already recorded`.
+- Run `cleanup` after every other command for the run has finished.
+
+## Publish a TCP port
+
+`publish` gives a host client access to a listener in a container. It creates an internal network named like the container, then starts a named, labeled container on that network from a local image. It never pulls the image. It asks Podman to bind an available IPv4 loopback port, reads back the binding, records the container port, host port, and address in the container's manifest entry, and prints the host port. Use the printed number rather than choosing a host port in advance.
+
+```sh
+image=mcr.microsoft.com/azurelinux/base/python:3.12@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
+podman pull "$image"
+host_port=$(cargo xtask run --runtime podman publish "$run" listener 8080 "$image" -- python3 -m http.server 8080)
+curl --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://127.0.0.1:$host_port/"
+```
+
+The `publish` command prints only the host port, which the script keeps in `host_port`. `curl` then gets the directory listing that the server in the container returns. In this run, the commands print the port and the first lines of the listing. While the server starts, `curl` can report a reset connection before a retry succeeds:
+
+```console
+$ echo "$host_port"
+42625
+$ curl --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://127.0.0.1:$host_port/" | head -n 5
+curl: (56) Recv failure: Connection reset by peer
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Directory listing for /</title>
+$ echo "exit $?"
+exit 0
+```
+
+Arguments after `--` replace the image's default command and reach it unchanged, including arguments such as `--runtime`. The container can reach other containers on its network, and the host can reach it through the published port. It can't connect to any address outside its network.
+
+The container is recorded before it starts, so cleanup can still remove it if the process stops before the port reaches the manifest.
+
+Podman chooses the host port when it creates the container and binds it when the container starts, so another local socket can take the port in between. When the start fails because the address is in use, `publish` removes that container and starts a new one, which gets a new port. It makes at most three starts and reports any other start error at once.
+
+## Recover after interruption
+
+`create` and `publish` record each resource as `pending` in the run's manifest, make the resource, and then mark it `created`. `publish` records the port at the same time. `reserve` records a name as `pending`, and it stays `pending` because Podman makes the resource outside `cargo xtask run`.
+
+Each change to the manifest writes the next numbered file in `target/hermetic/<run>/manifest/`, and the file with the highest number is the current manifest. When two commands try to write the same number, the second one reloads the newer manifest and applies its change again, so no change is lost.
+
+To recover, keep the run ID, which is also the name of the run directory, and run:
+
+```sh
+cargo xtask run cleanup "$run" --runtime podman
+```
+
+Cleanup removes recorded containers first, then the other recorded resources, newest first.
+
+- **Podman resources:** Cleanup removes a recorded container, image tag, network, or volume in either state when it carries the run's label. A missing resource needs no action. If a recorded name exists without the run's label, cleanup stops with status 1 and the message `ownership label mismatch`, and leaves that resource in place.
+- **Directories:** Cleanup removes `created` directories and their contents. It leaves `pending` directories in place, because `create` failed or stopped before it could confirm that it made them. Another process may own a directory with that name, so check a pending directory before you remove it yourself.
+
+Cleanup leaves the manifest and unrecorded resources in place. On an inspection, label, or removal error, cleanup exits with status 1. Resolve the cause and run the same command again. Don't broaden cleanup to other resources.
+
+## Test hermetic runs
+
+The default `hermetic` tests in [xtask/tests/hermetic.rs](../xtask/tests/hermetic.rs) need no container runtime. They use a Podman stand-in where a test needs one:
+
+```console
+$ cargo test --locked -p xtask --test hermetic
+   Compiling xtask v0.1.0 (/tmp/work/xtask)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.62s
+     Running tests/hermetic.rs (target/debug/build/xtask/d2c321372764d9b9/out/hermetic-d2c321372764d9b9)
+
+running 14 tests
+test docker_runtime_is_rejected_with_the_supported_runtime ... ok
+test workspace_identity_uses_fnv1a ... ok
+test create_does_not_claim_an_existing_dangling_symlink ... ok
+test runtime_position_is_independent_of_operation ... ok
+test failed_create_leaves_a_directory_another_process_made ... ok
+test non_utf8_run_argument_reports_an_error ... ok
+test engine_launch_error_names_runtime ... ok
+test absence_uses_status_not_diagnostic_text ... ok
+test concurrent_runs_have_disjoint_names_and_manifests ... ok
+test directory_cleanup_resumes_after_partial_removal ... ok
+test concurrent_creates_in_one_run_are_all_recorded_and_removed ... ok
+test publish_starts_again_when_another_socket_takes_the_chosen_port ... ok
+test publish_does_not_start_again_after_other_start_errors ... ok
+test invalid_runtime_or_resource_cannot_change_a_run ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+$ echo "exit $?"
+exit 0
+```
+
+### Check cleanup scope with Podman
+
+The `hermetic_engine` integration target requires the `engine` feature. Default workspace tests skip it; Clippy checks it with `--all-targets --all-features`. Set `DOUBLE_TEST_RUNTIME=podman` and set `DOUBLE_TEST_IMAGE` to a local digest reference for a Linux image that contains `sh`, `sleep`, and `python3`, such as the image in the publish example. Pull the image first; the lane never pulls. Then run:
+
+```sh
+cargo test --locked -p xtask --features engine --test hermetic_engine
+```
+
+The lane fails when the runtime is unset or unavailable, or can't use the image. It checks that:
+
+- Cleanup removes recorded networks and volumes, and leaves an unrecorded network with the same label unchanged.
+- Cleanup leaves a recorded container name that lacks the run's label in place and exits with status 1.
+- The manifest records each published port, and the port matches Podman's live loopback binding.
+- A host client gets a response from a published listener, and the listener's container can't connect to an address outside its network.
+- Arguments after `--` reach the container unchanged.
+- Cleanup removes two recorded image tags, one built from the other, and keeps their base image.
+- Cleanup removes a container before the network and volume it uses.
+- A `publish` that fails leaves the container recorded as `pending`, and cleanup still succeeds.
+
+The default `hermetic` tests use a Podman stand-in to check that `publish` starts again only after the port-in-use error, because the real engine can't be made to lose that race on demand.
+
+Each test removes what it made and checks every removal. If a removal fails, the test fails and keeps the run directory for recovery.
+
+### Check concurrent runs with Podman
+
+The following check needs no image. It creates networks and volumes for two runs concurrently. It removes one recorded network as if cleanup stopped there, then checks that retrying leaves both the peer's resources and an unrecorded volume with the same prefix and label intact. The `teardown` function runs every removal step even when an earlier step fails, and the script exits with status 1 if any step failed.
+
+```sh
+set -eu
+run() { cargo xtask run "$@" --runtime podman; }
+a=$(run start)
+b=$(run start)
+sentinel="double-$a-sentinel"
+podman volume create --label "org.azure.double.run=$a" "$sentinel"
+teardown() {
+  status=$?
+  run cleanup "$a" || status=1
+  run cleanup "$b" || status=1
+  podman volume rm "$sentinel" || status=1
+  exit "$status"
+}
+trap teardown EXIT
+pair() { run create "$1" network services && run create "$1" volume data; }
+pair "$a" & first=$!
+pair "$b" & second=$!
+wait "$first"
+wait "$second"
+before=$(podman volume inspect "$sentinel")
+peer=$(podman network inspect "double-$b-services")
+podman network rm "double-$a-services"
+run cleanup "$a"
+run cleanup "$a"
+test "$(podman volume inspect "$sentinel")" = "$before"
+test "$(podman network inspect "double-$b-services")" = "$peer"
+podman volume exists "double-$b-data"
+if podman volume exists "double-$a-data"; then exit 1; else test "$?" -eq 1; fi
+```
+
+## Isolated workspace checks
+
+Run the standard CI suite inside an isolated acceptance container:
+
+```sh
+cargo xtask ci --runtime podman
+```
+
+The command checks the current `HEAD` commit; commit the desired changes before running it. It provisions the pinned image and dependencies first, then runs the ordinary `cargo xtask ci` check list in a container with no network and no host mounts. Provisioning may need network access to obtain the image, toolchain, crates, and advisory data. A failed check preserves its exit status; a cleanup error also makes an otherwise successful run fail.
+
+To fetch crates from a registry mirror instead of crates.io, set `DOUBLE_CARGO_CONFIG` to the path of a Cargo configuration file on the host. Provisioning copies that file into its container as the `dev` user's Cargo configuration after it installs the system packages and before it installs the Rust toolchain and fetches the crates. After the fetch, provisioning deletes the file and links the fetched registry index, cache, and source directories under the crates.io registry name, so the checks can resolve the locked crates without network access. The acceptance container starts from that provisioned image and doesn't have the file.
+
+The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. When every check passes, the last check line is `all 10 steps passed`. The output below comes from a test that sets `RUSTDOC=/bin/false` in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test`, `lint-fixtures` and `lint-map` output:
+
+```console
+Run ID: e985723df5e4c636-1e78cdd763af283f
+...
+Run inspection: 6f7f65354f352eee77dac569fbb228582348f6415254f6cc23f5075ce53e021e double-e985723df5e4c636-1e78cdd763af283f-accept 2026-12-15 10:06:28.963658942 +0000 UTC e985723df5e4c636-1e78cdd763af283f none
+==> fmt: cargo fmt --all -- --check
+ok fmt
+==> build: cargo build --workspace --locked
+ok build
+==> test: cargo test --workspace --locked
+...
+FAILED test: exit status: 1
+==> clippy: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+ok clippy
+==> doc: cargo doc --workspace --no-deps --locked
+FAILED doc: exit status: 101
+==> lint-fixtures: cargo xtask lint-fixtures
+...
+ok lint-fixtures
+==> lint-map: cargo xtask lint-map
+...
+ok lint-map
+==> deny: cargo xtask deny
+advisories ok, bans ok, licenses ok, sources ok
+Advisory database commit: e38d1f9528843c0beafa140dfd9f646e74728dec
+ok deny
+==> portal-assets: cargo xtask portal-assets --check
+ok portal-assets
+==> notices: cargo xtask notices --check
+THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt are current: 29 Rust crates listed.
+ok notices
+2 of 10 steps failed: test, doc
+```
+
+## Concurrent engine-host check
+
+The concurrent test runs two isolated workspace checks against the same commit and verifies that their containers overlap without sharing run-owned names, ports, or manifests. It also checks that sentinel resources and selected host configuration remain unchanged.
+
+Run this test on a Linux engine host with Podman, Bash, Git, `jq`, `ss`, `timeout`, and GNU core utilities. The pinned image from [`xtask/ci/azure-linux-image`](../xtask/ci/azure-linux-image) must be present locally; if it is absent, pull that image before running the test. The host must have at least 8 GB of available memory for both checks and the sentinel; an 8 GB total-memory allocation does not establish that 8 GB is available.
+
+```sh
+export DOUBLE_TEST_RUNTIME=podman
+export DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)"
+podman image exists "$DOUBLE_TEST_IMAGE" || podman pull "$DOUBLE_TEST_IMAGE"
+cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture
+```
+
+The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. On hosts that cannot supply the required available memory, use the CI runtime job instead.

@@ -1,0 +1,16 @@
+{
+  "name": "azure-double-devops-scenarios",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test projects.test.js git.test.js extension.test.js",
+    "test:extension": "node --test extension.test.js"
+  },
+  "dependencies": {
+    "azure-devops-node-api": "17.0.2"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2",
+    "yauzl": "3.4.0"
+  }
+}
