@@ -38,7 +38,12 @@ mod version;
 mod version_walk;
 mod walk;
 
-use std::{env, panic, process::ExitCode};
+use std::{
+    env, panic,
+    process::ExitCode,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
 
 /// Each test, by name.
 const TESTS: &[(&str, fn())] = &[
@@ -469,6 +474,55 @@ const TESTS: &[(&str, fn())] = &[
     ),
 ];
 
+/// How many tests run at once: `--test-threads=N` or `RUST_TEST_THREADS`, as libtest reads them,
+/// otherwise one for each processor.
+fn threads(args: &[String]) -> usize {
+    args.iter()
+        .find_map(|arg| arg.strip_prefix("--test-threads="))
+        .map(str::to_owned)
+        .or_else(|| env::var("RUST_TEST_THREADS").ok())
+        .and_then(|count| count.parse().ok())
+        .or_else(|| thread::available_parallelism().ok().map(usize::from))
+        .unwrap_or(1)
+        .max(1)
+}
+
+/// Runs the tests on `threads` threads and returns the names of those that failed, in the order
+/// the tests are listed. Each test keeps its files in a folder of its own, so the tests share
+/// nothing but the processors.
+fn run_all(tests: &[&(&'static str, fn())], threads: usize) -> Vec<&'static str> {
+    let next = AtomicUsize::new(0);
+    let mut failed: Vec<usize> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(tests.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut failed = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((name, test)) = tests.get(index) else {
+                            return failed;
+                        };
+                        let outcome = panic::catch_unwind(test);
+                        println!(
+                            "test {name} ... {}",
+                            if outcome.is_ok() { "ok" } else { "FAILED" }
+                        );
+                        if outcome.is_err() {
+                            failed.push(index);
+                        }
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect()
+    });
+    failed.sort_unstable();
+    failed.into_iter().map(|index| tests[index].0).collect()
+}
+
 fn main() -> ExitCode {
     if stand_in::started_as_acceptance() {
         return stand_in::acceptance();
@@ -491,17 +545,7 @@ fn main() -> ExitCode {
         .filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())))
         .collect();
     println!("running {} tests", selected.len());
-    let mut failed = Vec::new();
-    for (name, test) in &selected {
-        let outcome = panic::catch_unwind(test);
-        println!(
-            "test {name} ... {}",
-            if outcome.is_ok() { "ok" } else { "FAILED" }
-        );
-        if outcome.is_err() {
-            failed.push(*name);
-        }
-    }
+    let failed = run_all(&selected, threads(&args));
     let passed = selected.len() - failed.len();
     println!("test result: {passed} passed; {} failed", failed.len());
     if failed.is_empty() {

@@ -1,8 +1,10 @@
 //! Tests for the pre-commit hook in `.githooks/pre-commit`.
 //!
-//! Each test commits in its own clone of the repository inside the test run's
-//! temporary directory. Only the clone's configuration enables the hook, so the
-//! contributor's own Git configuration never changes.
+//! Each test commits in its own small repository inside the test run's temporary
+//! directory. The repository holds one crate under this workspace's lint levels
+//! and lint configuration, so the hook applies the workspace's rules without
+//! building the workspace. Only that repository's configuration enables the
+//! hook, so the contributor's own Git configuration never changes.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -11,7 +13,10 @@ use std::process::{self, Command, Output};
 
 const PASSED: &str = "pre-commit: rustfmt and Clippy passed";
 
-/// A clone of the repository with the hook enabled, removed when dropped.
+/// Where the small repository keeps its one crate.
+const MEMBER: &str = "crates/azure-double";
+
+/// A small repository with the hook enabled, removed when dropped.
 struct ScratchClone {
     dir: PathBuf,
 }
@@ -26,23 +31,52 @@ impl ScratchClone {
             fs::remove_dir_all(&dir).expect("a stale scratch clone is removed");
         }
         let clone = Self { dir };
-        succeed(git(
-            root,
-            [
-                OsStr::new("clone"),
-                OsStr::new("--quiet"),
-                OsStr::new("--no-hardlinks"),
-                OsStr::new("."),
-                clone.dir.as_os_str(),
-            ],
-        ));
-        // Overlaying the working tree's hook tests uncommitted edits to it.
-        let hook = root.join(".githooks").join("pre-commit");
-        if hook.exists() {
-            let hooks = clone.dir.join(".githooks");
-            fs::create_dir_all(&hooks).expect("the hook directory is created");
-            fs::copy(&hook, hooks.join("pre-commit")).expect("the hook is copied");
+        // The hook checks whatever workspace is staged, so the test stages a small one. Its
+        // manifest ends with this workspace's package settings and lint levels, and the lint
+        // configuration files are this workspace's own.
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("the manifest is read");
+        // Profile overrides name packages the small workspace doesn't have.
+        let shared = manifest
+            .find("[workspace.package]")
+            .map(|at| &manifest[at..])
+            .map(|rest| rest.find("\n[profile").map_or(rest, |end| &rest[..=end]))
+            .expect("the manifest sets the workspace's package and lints");
+        let member = clone.dir.join(MEMBER);
+        fs::create_dir_all(member.join("src")).expect("the member is created");
+        fs::create_dir_all(member.join("tests")).expect("the member's tests are created");
+        clone.write(
+            "Cargo.toml",
+            &format!("[workspace]\nmembers = [\"{MEMBER}\"]\nresolver = \"3\"\n\n{shared}"),
+        );
+        clone.write(
+            &format!("{MEMBER}/Cargo.toml"),
+            "[package]\nname = \"azure-double\"\nversion = \"0.0.0\"\nedition.workspace = true\n\
+             publish.workspace = true\n\n[lints]\nworkspace = true\n",
+        );
+        clone.write(
+            &format!("{MEMBER}/src/lib.rs"),
+            "//! A crate to commit into.\n",
+        );
+        clone.write(".gitignore", "/target\n");
+        for file in ["clippy.toml", "rustfmt.toml", "rust-toolchain.toml"] {
+            fs::copy(root.join(file), clone.dir.join(file)).expect("the configuration is copied");
         }
+        // The hook passes `--locked`, so the lockfile is committed with the workspace.
+        let locked = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&clone.dir)
+            .output()
+            .expect("cargo starts");
+        assert!(locked.status.success(), "{}", text(&locked));
+        succeed(git(&clone.dir, ["init", "--quiet"]));
+        // The working tree's hook, so the test covers uncommitted edits to it.
+        let hooks = clone.dir.join(".githooks");
+        fs::create_dir_all(&hooks).expect("the hook directory is created");
+        fs::copy(
+            root.join(".githooks").join("pre-commit"),
+            hooks.join("pre-commit"),
+        )
+        .expect("the hook is copied");
         for (key, value) in [
             ("core.hooksPath", ".githooks"),
             ("user.name", "dev"),
@@ -51,6 +85,11 @@ impl ScratchClone {
         ] {
             clone.git_ok(["config", "--local", key, value]);
         }
+        clone.git_ok(["add", "--all"]);
+        succeed(git(
+            &clone.dir,
+            ["commit", "--quiet", "--no-verify", "--message", "Start"],
+        ));
         clone
     }
 

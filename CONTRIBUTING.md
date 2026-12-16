@@ -136,7 +136,7 @@ Git doesn't run hooks from a fresh clone. To turn on the hook for one clone, run
 git config core.hooksPath .githooks
 ```
 
-The setting applies only to that clone. To turn the hook off, run `git config --unset core.hooksPath`. The hook's tests in [xtask/tests/commit_hook.rs](xtask/tests/commit_hook.rs) commit in scratch clones inside the test run's temporary directory and never change your Git configuration.
+The setting applies only to that clone. To turn the hook off, run `git config --unset core.hooksPath`. The hook's tests in [xtask/tests/commit_hook.rs](xtask/tests/commit_hook.rs) commit in small scratch repositories inside the test run's temporary directory and never change your Git configuration. Each repository holds one crate under this workspace's lint levels and lint configuration, so the hook applies the workspace's rules without building the workspace.
 
 ## Continuous integration
 

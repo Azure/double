@@ -191,7 +191,23 @@ fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Re
     Ok(image)
 }
 
+/// How many compiler jobs Cargo runs at once in the acceptance container. One job keeps two
+/// concurrent checks within 8 GB of memory, so a host with more sets `DOUBLE_CI_BUILD_JOBS`.
+fn build_jobs(requested: Option<&str>) -> Result<u32> {
+    match requested.map(str::parse) {
+        None => Ok(1),
+        Some(Ok(jobs)) if jobs > 0 => Ok(jobs),
+        Some(_) => Err(format!(
+            "DOUBLE_CI_BUILD_JOBS takes a whole number of jobs above zero, not {}",
+            requested.unwrap_or_default()
+        )
+        .into()),
+    }
+}
+
 fn check(root: &Path, run: &Manifest) -> Result<ExitCode> {
+    let requested = env::var("DOUBLE_CI_BUILD_JOBS").ok();
+    let jobs = format!("CARGO_BUILD_JOBS={}", build_jobs(requested.as_deref())?);
     let commit = revision(root, "HEAD")?;
     let tree = revision(root, "HEAD^{tree}")?;
     let image = provision(root, run, &commit, &tree)?;
@@ -215,7 +231,7 @@ fn check(root: &Path, run: &Manifest) -> Result<ExitCode> {
             "--env",
             "CARGO_NET_OFFLINE=true",
             "--env",
-            "CARGO_BUILD_JOBS=1",
+            &jobs,
             "--env",
             "CARGO_INCREMENTAL=0",
             "--env",
@@ -260,4 +276,28 @@ pub(crate) fn acceptance(runtime: &str) -> Result<ExitCode> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_jobs;
+
+    #[test]
+    fn the_container_builds_with_one_job_unless_the_host_asks_for_more() {
+        assert_eq!(build_jobs(None).unwrap(), 1);
+        assert_eq!(build_jobs(Some("4")).unwrap(), 4);
+    }
+
+    #[test]
+    fn a_job_count_that_is_not_a_positive_number_is_refused() {
+        for requested in ["0", "-1", "many", ""] {
+            let error = build_jobs(Some(requested)).unwrap_err().to_string();
+            assert_eq!(
+                error,
+                format!(
+                    "DOUBLE_CI_BUILD_JOBS takes a whole number of jobs above zero, not {requested}"
+                )
+            );
+        }
+    }
 }
