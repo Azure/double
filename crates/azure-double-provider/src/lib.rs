@@ -16,10 +16,14 @@ pub use http;
 pub use rustls;
 pub use serde_json;
 
+mod authorization;
 mod fetch;
 mod management;
 mod trust;
 
+pub use authorization::{
+    Ask, Authorizer, Decision, Gate, Plane, Principal, Reason, Refusal, Stage, Standard, Verdict,
+};
 pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
@@ -351,7 +355,11 @@ impl Origins {
 }
 
 /// A request matched to one of a provider's routes.
+///
+/// A new field can be added without breaking a provider: the struct is `#[non_exhaustive]`, so a
+/// provider reads its fields and builds one, in a test, with [`Call::new`].
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Call<'a> {
     /// The [`Route::id`] of the matched route.
     pub route: &'static str,
@@ -361,6 +369,33 @@ pub struct Call<'a> {
     pub request: &'a Request,
     /// The origin of every running host.
     pub origins: &'a Origins,
+    /// The one authorization point. A provider that decides who may call it hands the [`Gate`]
+    /// what its own checks found, and answers as the decision says.
+    pub gate: &'a Gate,
+}
+
+impl<'a> Call<'a> {
+    /// A call to `route` with the segments `params` captured, for `request`, with the origins of
+    /// the running hosts and the gate for this request.
+    ///
+    /// The server builds each call this way. A test that calls a provider without the server
+    /// does the same, and passes [`Gate::standard`] to get the provider's own checks.
+    #[must_use]
+    pub fn new(
+        route: &'static str,
+        params: &'a [(&'static str, String)],
+        request: &'a Request,
+        origins: &'a Origins,
+        gate: &'a Gate,
+    ) -> Self {
+        Self {
+            route,
+            params,
+            request,
+            origins,
+            gate,
+        }
+    }
 }
 
 impl Call<'_> {

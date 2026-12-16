@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use azure_double_ambient::SystemClock;
+use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_provider::{
-    APP_SERVICE_TOKEN_PATH, Call, Host, IMDS_TOKEN_PATH, Origins, Provider,
+    APP_SERVICE_TOKEN_PATH, Authorizer, Call, Gate, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -15,7 +15,7 @@ use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, Head
 use hyper::{Method, Request, Response, StatusCode};
 
 use super::routes::{Found, Routes};
-use super::{assets, manage};
+use super::{Services, assets, manage};
 use crate::cli;
 use crate::faults::FaultName;
 use crate::management::Catalog;
@@ -45,8 +45,11 @@ pub(super) struct Served {
     origins: Arc<Origins>,
     providers: Vec<Arc<dyn Provider>>,
     requests: Arc<Requests>,
+    /// The one authorization point, which each provider call reaches through its gate.
+    authorizer: Arc<dyn Authorizer>,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
+    service_clock: ServiceClock,
     /// The App Service secret that the managed identity listener checks.
     identity_header: Option<String>,
 }
@@ -57,7 +60,7 @@ impl Served {
         catalog: Catalog,
         origins: Origins,
         providers: Vec<Arc<dyn Provider>>,
-        requests: Arc<Requests>,
+        services: Services,
         identity_header: Option<String>,
     ) -> Self {
         Self {
@@ -65,8 +68,10 @@ impl Served {
             catalog,
             origins: Arc::new(origins),
             providers,
-            requests,
+            requests: services.requests,
+            authorizer: services.authorizer,
             clock: SystemClock::new(),
+            service_clock: services.service_clock,
             identity_header,
         }
     }
@@ -117,7 +122,7 @@ impl Served {
             .and_then(requests::guid);
         let ending = Ending {
             done: self.clock.now(),
-            service_time: self.faults.service_now(),
+            service_time: self.service_clock.now(),
             correlation_id,
         };
         self.requests.record(arrival, ending, response.status(), by);
@@ -225,15 +230,12 @@ impl Served {
         };
         let request = Request::from_parts(parts, body);
         let origins = Arc::clone(&self.origins);
+        let authorizer = Arc::clone(&self.authorizer);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
         let handled = tokio::task::spawn_blocking(move || {
-            let call = Call {
-                route: id,
-                params: &params,
-                request: &request,
-                origins: &origins,
-            };
+            let gate = Gate::new(authorizer);
+            let call = Call::new(id, &params, &request, &origins, &gate);
             provider.handle(&call)
         })
         .await;

@@ -1,0 +1,261 @@
+//! Key Vault asks the core's authorization point for the decision on what its own checks found,
+//! and answers as the decision says. These tests use no authority, so they cover the checks that
+//! need none: a request that carries no token.
+
+use std::sync::Arc;
+
+use azure_double_directory::Directory;
+use azure_double_keyvault::KeyVault;
+use azure_double_provider::http::header::WWW_AUTHENTICATE;
+use azure_double_provider::{
+    Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Provider, Reason, Refusal,
+    Request, Response, Verdict, http,
+};
+use serde_json::{Map, Value, json};
+
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+
+/// An authorization point that lets through each request the vault refused and offered an
+/// identity for, and otherwise returns the vault's verdict as it is.
+#[derive(Debug)]
+struct LetsRefusalsThrough;
+
+impl Authorizer for LetsRefusalsThrough {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        match ask.verdict {
+            Verdict::Refused(Refusal {
+                stage,
+                accept_all: Some(principal),
+                ..
+            }) => Decision::Allow {
+                principal,
+                reason: Reason::AcceptAll { overridden: stage },
+            },
+            Verdict::Refused(refusal) => Decision::Deny {
+                response: refusal.response,
+                reason: Reason::Provider,
+            },
+            Verdict::Accepted(principal) => Decision::Allow {
+                principal,
+                reason: Reason::Provider,
+            },
+        }
+    }
+}
+
+/// An authorization point that refuses everything with `418`, the vault's verdict aside.
+#[derive(Debug)]
+struct Teapot;
+
+impl Authorizer for Teapot {
+    fn decide(&self, _ask: Ask<'_>) -> Decision {
+        let mut response = Response::new(Bytes::from_static(b"the core refuses"));
+        *response.status_mut() = http::StatusCode::IM_A_TEAPOT;
+        Decision::Deny {
+            response,
+            reason: Reason::Provider,
+        }
+    }
+}
+
+/// An authorization point that refuses everything with a body that says what it was asked.
+#[derive(Debug)]
+struct Echo;
+
+impl Authorizer for Echo {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        let found = match &ask.verdict {
+            Verdict::Refused(refusal) => format!(
+                "{:?} {:?}",
+                refusal.stage,
+                refusal
+                    .accept_all
+                    .as_ref()
+                    .and_then(|principal| principal.tenant_id.as_deref())
+            ),
+            Verdict::Accepted(_) => "accepted".to_owned(),
+        };
+        let body = format!(
+            "{:?} {:?} {} {} {found}",
+            ask.plane, ask.host, ask.action, ask.scope
+        );
+        Decision::Deny {
+            response: Response::new(Bytes::from(body)),
+            reason: Reason::Provider,
+        }
+    }
+}
+
+fn request(method: http::Method, path: &str, body: &'static str) -> Request {
+    http::Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Bytes::from_static(body.as_bytes()))
+        .expect("a valid request")
+}
+
+fn set(value: &'static str) -> Request {
+    request(http::Method::PUT, "/secrets/s1?api-version=7.5", value)
+}
+
+fn get() -> Request {
+    request(http::Method::GET, "/secrets/s1?api-version=7.5", "")
+}
+
+/// Sends `request` to `vault` as the route `route` of secret `s1`, through `gate`.
+fn send(vault: &KeyVault, gate: &Gate, route: &'static str, request: &Request) -> Response {
+    let origins = Origins::new(vec![(Host::KeyVault, "http://127.0.0.1:7404/".to_owned())]);
+    vault.handle(&Call::new(
+        route,
+        &[("name", "s1".to_owned())],
+        request,
+        &origins,
+        gate,
+    ))
+}
+
+fn body(response: &Response) -> Value {
+    serde_json::from_slice(response.body()).expect("a JSON body")
+}
+
+/// A vault that a tenant and an authority are configured for.
+fn configured() -> KeyVault {
+    let directory = Arc::new(Directory::new());
+    let tenant = json!({"organization": {"id": TENANT}});
+    directory
+        .import(tenant.as_object().expect("an object"), None)
+        .expect("the tenant imports");
+    let vault = KeyVault::new(directory);
+    let input = Map::from_iter([(
+        "document".to_owned(),
+        json!({"tenant": TENANT, "authority": "http://127.0.0.1:7499/", "grants": {}}),
+    )]);
+    let origins = Origins::new(Vec::new());
+    vault
+        .manage(&Manage {
+            operation: "key-vault-configure",
+            input: &input,
+            if_match: None,
+            origins: &origins,
+        })
+        .expect("the vault configures");
+    vault
+}
+
+/// With the standard gate a request that carries no token gets the vault's own `401` and its
+/// challenge, and nothing is stored.
+#[test]
+fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() {
+    let vault = KeyVault::default();
+    let gate = Gate::standard();
+
+    let response = send(&vault, &gate, "set-secret", &set(r#"{"value":"x"}"#));
+
+    assert_eq!(response.status(), http::StatusCode::UNAUTHORIZED);
+    let challenge = response
+        .headers()
+        .get(WWW_AUTHENTICATE)
+        .expect("a challenge")
+        .to_str()
+        .expect("text");
+    assert_eq!(
+        challenge,
+        r#"Bearer authorization="http://localhost/common", resource="https://vault.azure.net""#
+    );
+    assert_eq!(body(&response)["error"]["code"], "Unauthorized");
+    assert!(!gate.overridden());
+    let read = send(
+        &vault,
+        &Gate::new(Arc::new(LetsRefusalsThrough)),
+        "get-secret",
+        &get(),
+    );
+    assert_eq!(
+        read.status(),
+        http::StatusCode::NOT_FOUND,
+        "nothing was set"
+    );
+}
+
+/// A gate whose authorizer lets a refusal through serves the same two calls, a set and a get,
+/// with no token, and the gate reports that it overrode the vault.
+#[test]
+fn a_gate_that_lets_refusals_through_serves_a_set_and_a_get_without_a_token() {
+    let vault = KeyVault::default();
+
+    let setting = Gate::new(Arc::new(LetsRefusalsThrough));
+    let response = send(&vault, &setting, "set-secret", &set(r#"{"value":"x"}"#));
+    assert_eq!(
+        response.status(),
+        http::StatusCode::OK,
+        "{}",
+        body(&response)
+    );
+    assert!(setting.overridden());
+
+    let getting = Gate::new(Arc::new(LetsRefusalsThrough));
+    let response = send(&vault, &getting, "get-secret", &get());
+    assert_eq!(
+        response.status(),
+        http::StatusCode::OK,
+        "{}",
+        body(&response)
+    );
+    assert_eq!(body(&response)["value"], "x");
+    assert!(getting.overridden());
+}
+
+/// The authorizer's refusal is the answer, whatever the vault concluded, and the request goes no
+/// further.
+#[test]
+fn a_denial_from_the_authorizer_is_the_answer_and_stores_nothing() {
+    let vault = KeyVault::default();
+
+    let response = send(
+        &vault,
+        &Gate::new(Arc::new(Teapot)),
+        "set-secret",
+        &set(r#"{"value":"x"}"#),
+    );
+
+    assert_eq!(response.status(), http::StatusCode::IM_A_TEAPOT);
+    let read = send(
+        &vault,
+        &Gate::new(Arc::new(LetsRefusalsThrough)),
+        "get-secret",
+        &get(),
+    );
+    assert_eq!(
+        read.status(),
+        http::StatusCode::NOT_FOUND,
+        "nothing was set"
+    );
+}
+
+/// What the vault asks is on the data plane, for the host of the vault, with the permission's name
+/// as the action and the request path as the scope, and its refusal stage and the tenant it offers
+/// for an override are the ones its checks found.
+#[test]
+fn the_vault_asks_on_the_data_plane_with_its_permission_and_the_request_path() {
+    let unconfigured = send(
+        &KeyVault::default(),
+        &Gate::new(Arc::new(Echo)),
+        "set-secret",
+        &set(r#"{"value":"x"}"#),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(unconfigured.body()),
+        "Data KeyVault set /secrets/s1 Authentication None"
+    );
+
+    let configured = send(
+        &configured(),
+        &Gate::new(Arc::new(Echo)),
+        "get-secret",
+        &get(),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(configured.body()),
+        format!("Data KeyVault get /secrets/s1 Authentication Some(\"{TENANT}\")")
+    );
+}

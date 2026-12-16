@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use azure_double_provider::{
-    Bytes, Origins,
+    Bytes, Gate, Origins,
     http::{
         Request,
         header::{CONTENT_TYPE, LOCATION},
@@ -25,12 +25,13 @@ fn post(entra: &Entra, route: &'static str, uri: &str, body: String) -> Response
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Bytes::from(body))
         .expect("request");
-    entra.handle(&Call {
+    entra.handle(&Call::new(
         route,
-        params: &[("tenant", TENANT.to_owned())],
-        request: &request,
-        origins: &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
-    })
+        &[("tenant", TENANT.to_owned())],
+        &request,
+        &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
+        &Gate::standard(),
+    ))
 }
 
 #[test]

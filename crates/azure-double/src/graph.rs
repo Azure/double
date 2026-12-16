@@ -6,7 +6,9 @@ use std::time::SystemTime;
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Collection, Directory, Resource, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
-use azure_double_provider::{Call, Host, Provider, Response, Route};
+use azure_double_provider::{
+    Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
+};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
@@ -27,9 +29,65 @@ impl Graph {
         Self { directory, clock }
     }
 
-    fn serve(&self, call: &Call<'_>) -> Result<Value, Failure> {
-        let identity = auth::authenticate(call, &self.directory, &self.clock)?;
-        answer(call, &identity)
+    /// The identity a request runs as if the core lets it through against a refusal: the
+    /// documented synthetic principal in the tenant that the token's unverified `tid` names, or in
+    /// the only imported tenant. With no such tenant there is no one to answer as, so the refusal
+    /// stands.
+    fn accept_all(&self, call: &Call<'_>) -> Option<Principal> {
+        let hint = auth::unverified_tenant(call);
+        self.directory
+            .tenant_or_only(hint.as_deref())
+            .map(|tenant| Principal::accept_all(Some(tenant.id().to_owned())))
+    }
+
+    /// Checks the caller, asks the core whether the request goes on, and answers from the
+    /// caller's tenant.
+    fn serve(&self, call: &Call<'_>) -> Response {
+        let found = auth::authenticate(call, &self.directory, &self.clock);
+        let verdict = match &found {
+            Ok(identity) => Verdict::Accepted(Principal::verified(
+                identity.oid.clone(),
+                Some(identity.tenant.id().to_owned()),
+            )),
+            Err(failure) => Verdict::Refused(Refusal {
+                response: failure.render(self.clock.now()),
+                stage: Stage::Authentication,
+                accept_all: self.accept_all(call),
+            }),
+        };
+        let decision = call.gate.decide(Ask {
+            plane: Plane::Data,
+            host: Host::Graph,
+            request: call.request,
+            action: call.route,
+            scope: call.request.uri().path(),
+            verdict,
+        });
+        let principal = match decision {
+            Decision::Allow { principal, .. } => principal,
+            Decision::Deny { response, .. } => return response,
+        };
+        let identity = match found {
+            Ok(identity) => identity,
+            // The core let the request through against the refusal, as the principal it was
+            // offered. That principal is app-only: it holds no delegated permission.
+            Err(failure) => match principal
+                .tenant_id
+                .as_deref()
+                .and_then(|id| self.directory.tenant(id))
+            {
+                Some(tenant) => auth::Identity {
+                    tenant,
+                    oid: principal.object_id,
+                    delegated: false,
+                },
+                None => return failure.render(self.clock.now()),
+            },
+        };
+        match answer(call, &identity) {
+            Ok(value) => response(StatusCode::OK, &value),
+            Err(failure) => failure.render(self.clock.now()),
+        }
     }
 }
 /// Answers an authenticated call from the caller's tenant.
@@ -415,10 +473,7 @@ impl Provider for Graph {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match self.serve(call) {
-            Ok(value) => response(StatusCode::OK, &value),
-            Err(failure) => failure.render(self.clock.now()),
-        }
+        self.serve(call)
     }
 }
 
@@ -426,28 +481,38 @@ impl Provider for Graph {
 mod tests {
     //! The answers after authentication, read from the offline harness seed.
 
+    use std::sync::Arc;
+
+    use azure_double_ambient::ServiceClock;
     use azure_double_directory::Directory;
     use azure_double_provider::http::{Method, StatusCode};
-    use azure_double_provider::{Call, Host, Origins, Request};
+    use azure_double_provider::{
+        Ask, Authorizer, Call, Decision, Gate, Host, Origins, Provider, Reason, Refusal, Request,
+        Standard, Verdict,
+    };
     use serde_json::{Map, Value};
     use std::time::SystemTime;
 
-    use super::{USER_DEFAULTS, answer, auth::Identity};
+    use super::{Graph, USER_DEFAULTS, answer, auth::Identity};
 
     const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
     const ALEX: &str = "4d743db0-1f43-4957-a6f2-97959524a0d9";
     const ADMINS: &str = "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241";
     const ABSENT: &str = "0b7d5e4f-3a6e-4c1d-9f2a-6c3b8e1d2f40";
 
-    fn identity() -> Identity {
+    fn seeded() -> Directory {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../azure-double-directory/tests/seed/contoso.json");
         let text = std::fs::read_to_string(path).expect("the seed is readable");
         let seed: Map<String, Value> = serde_json::from_str(&text).expect("the seed is JSON");
         let directory = Directory::new();
         directory.import(&seed, None).expect("the seed imports");
+        directory
+    }
+
+    fn identity() -> Identity {
         Identity {
-            tenant: directory.tenant(TENANT).expect("the seed's tenant"),
+            tenant: seeded().tenant(TENANT).expect("the seed's tenant"),
             oid: ALEX.to_owned(),
             delegated: true,
         }
@@ -485,13 +550,9 @@ mod tests {
             .expect("a valid request");
         let params: Vec<(&'static str, String)> =
             id.map(|id| vec![("id", id.to_owned())]).unwrap_or_default();
-        let origins = Origins::new(vec![(Host::Graph, "https://localhost/".into())]);
-        let call = Call {
-            route,
-            params: &params,
-            request: &request,
-            origins: &origins,
-        };
+        let origins = origins();
+        let gate = Gate::standard();
+        let call = Call::new(route, &params, &request, &origins, &gate);
         match answer(&call, identity) {
             Ok(value) => (StatusCode::OK, value),
             Err(failure) => {
@@ -754,10 +815,7 @@ mod tests {
     #[test]
     fn me_membership_forms_are_routed() {
         use azure_double_provider::Provider;
-        let graph = super::Graph::with_clock(
-            std::sync::Arc::new(Directory::new()),
-            azure_double_ambient::ServiceClock::new(),
-        );
+        let graph = Graph::with_clock(Arc::new(Directory::new()), ServiceClock::new());
         let routes = graph.routes();
         for (me, _, suffix) in ME_FORMS {
             let path = format!("/v1.0/me/{suffix}");
@@ -840,9 +898,6 @@ mod tests {
     /// token lifetimes, so `azure-double time set` moves both.
     #[test]
     fn errors_carry_the_service_time() {
-        use azure_double_ambient::ServiceClock;
-        use azure_double_provider::Provider;
-        use std::sync::Arc;
         use std::time::Duration;
 
         let clock = ServiceClock::new();
@@ -850,21 +905,147 @@ mod tests {
         clock
             .set(SystemTime::UNIX_EPOCH + Duration::from_hours(500_000), None)
             .expect("a fresh clock");
-        let graph = super::Graph::with_clock(Arc::new(Directory::new()), clock);
-        let request: Request = azure_double_provider::http::Request::builder()
-            .uri("/v1.0/me")
-            .body(Vec::new().into())
-            .expect("a valid request");
-        let origins = Origins::new(vec![(Host::Graph, "https://localhost/".into())]);
-        let call = Call {
-            route: "me",
-            params: &[],
-            request: &request,
-            origins: &origins,
-        };
+        let graph = Graph::with_clock(Arc::new(Directory::new()), clock);
+        let request = get("/v1.0/me", None);
+        let origins = origins();
+        let gate = Gate::standard();
+        let call = Call::new("me", &[], &request, &origins, &gate);
         let response = graph.handle(&call);
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let body: Value = serde_json::from_slice(response.body()).expect("a JSON error body");
         assert_eq!(body["error"]["innerError"]["date"], "2027-01-15T08:00:00Z");
+    }
+
+    fn origins() -> Origins {
+        Origins::new(vec![(Host::Graph, "https://localhost/".into())])
+    }
+
+    fn get(path: &str, token: Option<&str>) -> Request {
+        let mut request = azure_double_provider::http::Request::builder().uri(path);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        request.body(Vec::new().into()).expect("a valid request")
+    }
+
+    fn body(response: &azure_double_provider::Response) -> Value {
+        serde_json::from_slice(response.body()).expect("a JSON body")
+    }
+
+    /// Stands in for a core that lets a refused request through: it allows each refusal that
+    /// offers an identity, as that identity, and keeps every other verdict as it is.
+    #[derive(Debug)]
+    struct LetsRefusalsThrough;
+
+    impl Authorizer for LetsRefusalsThrough {
+        fn decide(&self, ask: Ask<'_>) -> Decision {
+            match ask.verdict {
+                Verdict::Refused(Refusal {
+                    stage,
+                    accept_all: Some(principal),
+                    ..
+                }) => Decision::Allow {
+                    principal,
+                    reason: Reason::AcceptAll { overridden: stage },
+                },
+                verdict => Standard.decide(Ask { verdict, ..ask }),
+            }
+        }
+    }
+
+    /// Stands in for a core that refuses every request with an answer of its own.
+    #[derive(Debug)]
+    struct RefusesEverything;
+
+    impl Authorizer for RefusesEverything {
+        fn decide(&self, _ask: Ask<'_>) -> Decision {
+            Decision::Deny {
+                response: azure_double_provider::http::Response::builder()
+                    .status(StatusCode::IM_A_TEAPOT)
+                    .body("the core's answer".into())
+                    .expect("a valid response"),
+                reason: Reason::Provider,
+            }
+        }
+    }
+
+    /// With the authorizer an instance starts with, a request without a token gets the same 401
+    /// that Graph answered before it asked the core.
+    #[test]
+    fn a_request_without_a_token_gets_graphs_401_through_the_default_gate() {
+        let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new());
+        let request = get("/v1.0/users", None);
+        let origins = origins();
+        let gate = Gate::standard();
+        let call = Call::new("users", &[], &request, &origins, &gate);
+
+        let response = graph.handle(&call);
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().contains_key("request-id"));
+        let body = body(&response);
+        assert_eq!(body["error"]["code"], "InvalidAuthenticationToken");
+        assert_eq!(
+            body["error"]["message"],
+            "The bearer token is missing or invalid. Supply a valid token from the configured local authority."
+        );
+        assert!(!gate.overridden());
+    }
+
+    /// Graph asks the core and obeys it: when the core lets a refused request through, Graph
+    /// answers from the tenant, as an application with no delegated permission.
+    #[test]
+    fn graph_answers_a_request_the_core_lets_through_as_an_app_only_caller() {
+        let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new());
+        let origins = origins();
+        let gate = Gate::new(Arc::new(LetsRefusalsThrough));
+
+        let users = get("/v1.0/users", None);
+        let response = graph.handle(&Call::new("users", &[], &users, &origins, &gate));
+        assert_eq!(response.status(), StatusCode::OK);
+        let users = body(&response);
+        assert!(
+            users["value"]
+                .as_array()
+                .is_some_and(|users| !users.is_empty()),
+            "{users}"
+        );
+        assert!(gate.overridden());
+
+        let me = get("/v1.0/me", None);
+        let response = graph.handle(&Call::new("me", &[], &me, &origins, &gate));
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body(&response)["error"]["message"],
+            "/me request is only valid with delegated authentication flow."
+        );
+    }
+
+    /// The unverified `tid` of a token the core lets through chooses only among imported tenants:
+    /// a request that names none and finds no tenant to answer from stays refused.
+    #[test]
+    fn graph_keeps_the_refusal_when_there_is_no_tenant_to_answer_from() {
+        let graph = Graph::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let request = get("/v1.0/users", None);
+        let origins = origins();
+        let gate = Gate::new(Arc::new(LetsRefusalsThrough));
+
+        let response = graph.handle(&Call::new("users", &[], &request, &origins, &gate));
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(!gate.overridden());
+    }
+
+    #[test]
+    fn graph_answers_as_the_core_decides_when_the_core_refuses() {
+        let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new());
+        let request = get("/v1.0/users", None);
+        let origins = origins();
+        let gate = Gate::new(Arc::new(RefusesEverything));
+
+        let response = graph.handle(&Call::new("users", &[], &request, &origins, &gate));
+
+        assert_eq!(response.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(response.body().as_ref(), b"the core's answer");
     }
 }

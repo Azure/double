@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use azure_double_directory::Collection;
-use azure_double_provider::{Call, Host, Response, http::StatusCode};
+use azure_double_provider::{
+    Call, Host, Principal, Refusal, Response, Stage, Verdict, http::StatusCode,
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::{Value, json};
@@ -39,27 +41,32 @@ pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value
     response
 }
 
-pub(crate) fn authorize(
+/// Key Vault's own checks of a request: the bearer token first, then the route's permission, then
+/// the caller's grants, in the order the vault has always run them.
+///
+/// It returns the action it judged, which is the permission's name or, for a route no permission
+/// covers, the route, and what the checks concluded as a [`Verdict`]. The caller answers as the
+/// authorization point decides.
+pub(crate) fn judge<'a>(
     vault: &KeyVault,
-    call: &Call<'_>,
+    call: &Call<'a>,
     configuration: &Value,
     now: i64,
-) -> Result<(), Response> {
-    let principal = validate(vault, call, configuration, now)
-        .ok_or_else(|| challenge(vault, call, configuration))?;
-    let permission = match call.route {
-        "set-secret" | "update-secret" => "set",
-        "get-secret" | "get-secret-version" | "get-deleted" => "get",
-        "list-secrets" | "list-secret-versions" | "list-deleted" => "list",
-        "delete-secret" => "delete",
-        "recover-secret" => "recover",
-        "purge-secret" => "purge",
-        "backup-secret" => "backup",
-        "restore-secret" => "restore",
-        _ => return Err(challenge(vault, call, configuration)),
+) -> (&'a str, Verdict) {
+    let permission = permission_for(call.route);
+    let action = permission.unwrap_or(call.route);
+    let unauthenticated = || {
+        let response = challenge(vault, call, configuration);
+        refused(configuration, response, Stage::Authentication)
+    };
+    let Some(caller) = validate(vault, call, configuration, now) else {
+        return (action, unauthenticated());
+    };
+    let Some(permission) = permission else {
+        return (action, unauthenticated());
     };
     let allowed = configuration["grants"].as_object().is_some_and(|grants| {
-        principal.iter().any(|id| {
+        caller.principals.iter().any(|id| {
             grants
                 .get(id)
                 .and_then(Value::as_array)
@@ -71,13 +78,56 @@ pub(crate) fn authorize(
         })
     });
     if allowed {
-        Ok(())
-    } else {
-        Err(vault.response(
-            StatusCode::FORBIDDEN,
-            &json!({"error":{"code":"Forbidden","message":"The caller lacks the operation permission."}}),
-        ))
+        let principal = Principal::verified(caller.object_id, Some(caller.tenant_id));
+        return (action, Verdict::Accepted(principal));
     }
+    let response = vault.response(
+        StatusCode::FORBIDDEN,
+        &json!({"error":{"code":"Forbidden","message":"The caller lacks the operation permission."}}),
+    );
+    (
+        action,
+        refused(configuration, response, Stage::Authorization),
+    )
+}
+
+/// A refusal that the authorization point may override. The request then runs as the synthetic
+/// principal of the vault's tenant.
+fn refused(configuration: &Value, response: Response, stage: Stage) -> Verdict {
+    Verdict::Refused(Refusal {
+        response,
+        stage,
+        accept_all: Some(Principal::accept_all(
+            configuration["tenant"].as_str().map(str::to_owned),
+        )),
+    })
+}
+
+/// The permission that a vault grant names for `route`, or `None` for a route no permission
+/// covers.
+fn permission_for(route: &str) -> Option<&'static str> {
+    Some(match route {
+        "set-secret" | "update-secret" => "set",
+        "get-secret" | "get-secret-version" | "get-deleted" => "get",
+        "list-secrets" | "list-secret-versions" | "list-deleted" => "list",
+        "delete-secret" => "delete",
+        "recover-secret" => "recover",
+        "purge-secret" => "purge",
+        "backup-secret" => "backup",
+        "restore-secret" => "restore",
+        _ => return None,
+    })
+}
+
+/// The caller that a valid bearer token names.
+struct Caller {
+    /// The object ID of the user or service principal.
+    object_id: String,
+    /// The tenant the token was issued for.
+    tenant_id: String,
+    /// The caller's object ID and the object ID of each group it belongs to, which is what the
+    /// vault's grants name.
+    principals: BTreeSet<String>,
 }
 
 fn validate(
@@ -85,7 +135,7 @@ fn validate(
     call: &Call<'_>,
     configuration: &Value,
     now: i64,
-) -> Option<BTreeSet<String>> {
+) -> Option<Caller> {
     let token = call.request.headers().get("authorization")?.to_str().ok()?;
     let (scheme, token) = token.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("Bearer") {
@@ -179,5 +229,9 @@ fn validate(
             principals.insert(group.id().to_owned());
         }
     }
-    Some(principals)
+    Some(Caller {
+        object_id: principal.id().to_owned(),
+        tenant_id: tenant_id.to_owned(),
+        principals,
+    })
 }

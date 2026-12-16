@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_monitor::{Capture, Monitor};
-use azure_double_provider::{CommandGroup, Provider, usage_error};
+use azure_double_provider::{CommandGroup, Provider, Standard, usage_error};
 
 use crate::banner;
 use crate::management::Catalog;
 use crate::requests::Requests;
+use crate::server::Services;
 use crate::time::Time;
 
 mod certificate;
@@ -67,6 +68,11 @@ const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
     let requests = Arc::new(Requests::default());
+    let services = Services {
+        service_clock: clock.clone(),
+        requests: Arc::clone(&requests),
+        authorizer: Arc::new(Standard),
+    };
     // The monitor reads the request log, so both are built from the same recorder.
     let providers: Vec<Arc<dyn Provider>> = providers
         .into_iter()
@@ -95,12 +101,12 @@ pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io:
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
         Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog, requests);
+            return start::run(args, &providers, catalog, services);
         }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => {
-            return portal::run(args, &providers, catalog, requests);
+            return portal::run(args, &providers, catalog, services);
         }
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
