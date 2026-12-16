@@ -210,6 +210,27 @@ fn evaluation_option_reads_the_evaluation() {
     fs::remove_dir_all(&dir).expect("remove the worktree");
 }
 
+/// The engine reads a timeout of zero as no limit, so the check takes only a positive number.
+#[test]
+fn a_timeout_that_is_not_a_positive_number_of_seconds_is_invalid() {
+    for timeout in ["soon", "0", "-5", "1.5"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+            .args(["--image", IMAGE, "--suite", "suite.toml", "--report", "-"])
+            .args(["--timeout", timeout])
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .output()
+            .expect("start the acceptance check");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{timeout}: {stderr}");
+        assert!(
+            stderr.starts_with(&format!(
+                "--timeout takes a whole number of seconds above zero, not {timeout}\n"
+            )),
+            "{stderr}"
+        );
+    }
+}
+
 /// The check runs the product, and with `--control` a control product; it takes no other
 /// image to run the suite against.
 #[test]

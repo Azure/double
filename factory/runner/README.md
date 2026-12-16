@@ -72,6 +72,7 @@ The same test target keeps the [schema](src/schema/workflow.schema.json) and the
 - A repeated step, a missing start step, and a step named like an input.
 - A required check that no step passes, and a step check that isn't a required check.
 - An unknown input, a step that lists itself as an input, and an unknown transition target.
+- An `{input:NAME}` argument, in a command, a validation command, or an interruption check, that names no input of the step.
 - An output schema path that is absolute, missing, or not a JSON object, and a branch on a value that isn't a boolean.
 - A path that skips a required check, a workflow with no path to `complete`, and an unreachable step.
 

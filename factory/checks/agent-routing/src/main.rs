@@ -171,16 +171,29 @@ fn definitions(agents: &Path, report: &mut Report) -> Result<BTreeMap<String, St
     Ok(found)
 }
 
-/// Reads the table rows whose first cell names an agent type in backticks.
-fn table(file: &Path) -> Result<BTreeMap<String, String>, String> {
-    Ok(read(file)?
-        .lines()
-        .filter_map(|line| {
-            let cells: Vec<&str> = line.trim().strip_prefix('|')?.split('|').collect();
-            let agent = cells.first()?.trim().strip_prefix('`')?.strip_suffix('`')?;
-            Some((agent.to_owned(), cells.get(1)?.trim().to_owned()))
-        })
-        .collect())
+/// Reads the table rows whose first cell names an agent type in backticks. A second row for the
+/// same agent is a problem, because the hooks would print both and only one can be right.
+fn table(file: &Path, report: &mut Report) -> Result<BTreeMap<String, String>, String> {
+    let mut rows = BTreeMap::new();
+    for line in read(file)?.lines() {
+        let Some((agent, role)) = row(line) else {
+            continue;
+        };
+        if rows.insert(agent.to_owned(), role.to_owned()).is_some() {
+            report.problem(
+                "repeated",
+                agent,
+                format!("the routing table lists `{agent}` in more than one row"),
+            );
+        }
+    }
+    Ok(rows)
+}
+
+fn row(line: &str) -> Option<(&str, &str)> {
+    let cells: Vec<&str> = line.trim().strip_prefix('|')?.split('|').collect();
+    let agent = cells.first()?.trim().strip_prefix('`')?.strip_suffix('`')?;
+    Some((agent, cells.get(1)?.trim()))
 }
 
 fn compare(
@@ -359,7 +372,7 @@ fn hooks(directory: &Path, table: &Path, report: &mut Report) -> Result<(), Stri
 fn check([agents, table_file, hook_directory]: &[PathBuf; 3]) -> Result<Report, String> {
     let mut report = Report::default();
     let defined = definitions(agents, &mut report)?;
-    let listed = table(table_file)?;
+    let listed = table(table_file, &mut report)?;
     report.agents = defined.keys().cloned().collect();
     compare(&defined, &listed, &mut report);
     hooks(hook_directory, table_file, &mut report)?;
