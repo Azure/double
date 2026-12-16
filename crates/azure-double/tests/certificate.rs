@@ -1,30 +1,21 @@
-//! Runs `azure-double certificate` as a person or script would. Only Unix systems keep an
-//! installation root, so these tests run only there. None of them changes a trust store:
-//! `tests/trust_store.rs` covers `trust`, `untrust`, and `rotate` in a container.
+//! Runs `azure-double certificate` as a person or script would, on Unix and on Windows. None of
+//! them changes a trust store: `tests/trust_store.rs` covers `trust`, `untrust`, and `rotate` in
+//! a container.
 
-#![cfg(unix)]
-
-use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const ENVIRONMENT: [&str; 5] = [
-    "HOME",
-    "XDG_STATE_HOME",
-    "SSL_CERT_DIR",
-    "NODE_EXTRA_CA_CERTS",
-    "SUDO_UID",
-];
+#[path = "support/shell.rs"]
+mod shell;
+
+use shell::{ENVIRONMENT, SEPARATOR, evaluated, let_others_change, setting};
 
 /// An empty directory for one test under Cargo's temporary directory for integration tests.
 fn test_directory(test: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("certificate-{test}"));
     if fs::symlink_metadata(&path).is_ok() {
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
-            .expect("the old test directory's mode can change");
+        shell::make_removable(&path);
         fs::remove_dir_all(&path).expect("the old test directory is removable");
     }
     fs::create_dir_all(&path).expect("the test directory is created");
@@ -46,31 +37,6 @@ fn certificate(args: &[&str], state_home: &Path, variables: &[(&str, &str)]) -> 
 
 fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).expect("UTF-8 output")
-}
-
-/// The value `sh` sees for each variable after it evaluates `script`.
-fn evaluated(script: &str, names: &[&str]) -> Vec<String> {
-    let mut printed = String::new();
-    for name in names {
-        writeln!(printed, "printf '%s\\n' \"${name}\"").expect("a String accepts text");
-    }
-    let mut child = Command::new("sh")
-        .arg("-s")
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("sh starts");
-    let mut stdin = child.stdin.take().expect("sh's standard input");
-    stdin
-        .write_all(format!("{script}\n{printed}").as_bytes())
-        .expect("sh reads the script");
-    drop(stdin);
-    let output = child.wait_with_output().expect("sh finishes");
-    assert_eq!(text(&output.stderr), "", "sh reported an error");
-    assert!(output.status.success(), "sh failed");
-    text(&output.stdout).lines().map(str::to_owned).collect()
 }
 
 #[test]
@@ -127,9 +93,9 @@ fn env_prints_settings_that_trust_the_published_root() {
     assert_eq!(
         text(&output.stdout),
         format!(
-            "export SSL_CERT_DIR='{}'\nexport NODE_EXTRA_CA_CERTS='{}'\n",
-            directory.display(),
-            file.display()
+            "{}{}",
+            setting("SSL_CERT_DIR", &directory.display().to_string()),
+            setting("NODE_EXTRA_CA_CERTS", &file.display().to_string())
         )
     );
     let names: Vec<_> = fs::read_dir(&directory)
@@ -147,12 +113,13 @@ fn env_prints_settings_that_trust_the_published_root() {
 fn env_prints_the_same_settings_every_time() {
     let home = test_directory("env-again");
     let first = certificate(&["certificate", "env"], &home, &[]);
-    let root = fs::read(home.join("azure-double/installation-root.pem")).expect("a root");
+    let root_file = home.join("azure-double").join("installation-root.pem");
+    let root = fs::read(&root_file).expect("a root");
     let second = certificate(&["certificate", "env"], &home, &[]);
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(first.stdout, second.stdout);
     assert_eq!(
-        fs::read(home.join("azure-double/installation-root.pem")).expect("a root"),
+        fs::read(&root_file).expect("a root"),
         root,
         "env keeps the root it finds"
     );
@@ -161,14 +128,19 @@ fn env_prints_the_same_settings_every_time() {
 #[test]
 fn env_keeps_the_certificate_directories_already_set() {
     let home = test_directory("env-existing");
-    let ours = home.join("azure-double/certificates");
+    let ours = home.join("azure-double").join("certificates");
     let ours = ours.to_str().expect("a UTF-8 path");
+    let s = SEPARATOR;
     for (existing, expected) in [
-        ("/etc/ssl/certs", format!("{ours}:/etc/ssl/certs")),
-        ("/a::/b:/a:", format!("{ours}:/a:/b")),
-        (&*format!("/a:{ours}"), format!("{ours}:/a")),
-        ("", ours.to_owned()),
+        (
+            "/etc/ssl/certs".to_owned(),
+            format!("{ours}{s}/etc/ssl/certs"),
+        ),
+        (format!("/a{s}{s}/b{s}/a{s}"), format!("{ours}{s}/a{s}/b")),
+        (format!("/a{s}{ours}"), format!("{ours}{s}/a")),
+        (String::new(), ours.to_owned()),
     ] {
+        let existing = existing.as_str();
         let output = certificate(
             &["certificate", "env"],
             &home,
@@ -177,8 +149,8 @@ fn env_keeps_the_certificate_directories_already_set() {
         assert_eq!(output.status.code(), Some(0), "{existing}");
         let first = text(&output.stdout).lines().next().unwrap_or_default();
         assert_eq!(
-            first,
-            format!("export SSL_CERT_DIR='{expected}'"),
+            format!("{first}\n"),
+            setting("SSL_CERT_DIR", &expected),
             "{existing}"
         );
     }
@@ -194,7 +166,10 @@ fn env_leaves_another_node_certificate_file_in_place() {
     );
     assert_eq!(output.status.code(), Some(0));
     let stdout = text(&output.stdout);
-    assert!(stdout.starts_with("export SSL_CERT_DIR='"), "{stdout}");
+    assert!(
+        stdout.starts_with(setting("SSL_CERT_DIR", "").trim_end_matches(['\'', '\n'])),
+        "{stdout}"
+    );
     assert!(!stdout.contains("NODE_EXTRA_CA_CERTS"), "{stdout}");
     let stderr = text(&output.stderr);
     assert!(
@@ -202,7 +177,9 @@ fn env_leaves_another_node_certificate_file_in_place() {
         "{stderr}"
     );
 
-    let file = home.join("azure-double/installation-root-certificate.pem");
+    let file = home
+        .join("azure-double")
+        .join("installation-root-certificate.pem");
     let ours = file.to_str().expect("a UTF-8 path");
     let output = certificate(
         &["certificate", "env"],
@@ -210,12 +187,16 @@ fn env_leaves_another_node_certificate_file_in_place() {
         &[("NODE_EXTRA_CA_CERTS", ours)],
     );
     assert_eq!(text(&output.stderr), "");
-    assert!(text(&output.stdout).ends_with(&format!("export NODE_EXTRA_CA_CERTS='{ours}'\n")));
+    assert!(
+        text(&output.stdout).ends_with(&setting("NODE_EXTRA_CA_CERTS", ours)),
+        "{}",
+        text(&output.stdout)
+    );
 }
 
 #[test]
 fn env_output_sets_the_variables_in_a_shell() {
-    let home = test_directory("env-shell").join("it's $HOME `here`");
+    let home = test_directory("env-shell").join(shell::AWKWARD_NAME);
     fs::create_dir_all(&home).expect("the state home is created");
     let output = certificate(&["certificate", "env"], &home, &[]);
     assert_eq!(output.status.code(), Some(0));
@@ -236,19 +217,20 @@ fn env_output_sets_the_variables_in_a_shell() {
 }
 
 #[test]
-fn env_uses_home_when_xdg_state_home_is_not_absolute() {
+fn env_uses_the_fallback_when_xdg_state_home_is_not_absolute() {
     let home = test_directory("env-home");
     let output = certificate(
         &["certificate", "env"],
         &home,
         &[
             ("XDG_STATE_HOME", "relative/state"),
-            ("HOME", home.to_str().expect("a UTF-8 path")),
+            (shell::FALLBACK, home.to_str().expect("a UTF-8 path")),
         ],
     );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(
-        home.join(".local/state/azure-double/installation-root.pem")
+        home.join(shell::FALLBACK_STATE)
+            .join("installation-root.pem")
             .is_file()
     );
 }
@@ -269,7 +251,7 @@ fn env_without_a_home_reports_the_missing_variable() {
     assert_eq!(output.stdout, b"");
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("HOME") && stderr.contains("XDG_STATE_HOME"),
+        stderr.contains(shell::FALLBACK) && stderr.contains("XDG_STATE_HOME"),
         "{stderr}"
     );
 }
@@ -279,7 +261,7 @@ fn env_refuses_a_state_directory_other_users_can_change() {
     let home = test_directory("env-shared");
     let state = home.join("azure-double");
     fs::create_dir(&state).expect("the state directory is created");
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o777)).expect("mode 0777");
+    let_others_change(&state);
     let output = certificate(&["certificate", "env"], &home, &[]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stdout, b"");
@@ -318,8 +300,11 @@ fn export_prints_the_root_certificate_that_env_publishes() {
         Some(0)
     );
     assert_eq!(
-        fs::read_to_string(home.join("azure-double/installation-root-certificate.pem"))
-            .expect("env publishes the certificate"),
+        fs::read_to_string(
+            home.join("azure-double")
+                .join("installation-root-certificate.pem")
+        )
+        .expect("env publishes the certificate"),
         pem,
         "export and env name the same root"
     );

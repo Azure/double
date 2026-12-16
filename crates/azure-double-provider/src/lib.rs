@@ -8,17 +8,23 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::process::ExitCode;
 
 pub use bytes::Bytes;
 pub use http;
+pub use rustls;
 pub use serde_json;
 
+mod fetch;
 mod management;
+mod trust;
 
+pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
+pub use trust::TrustError;
 
 /// A request whose body the server has read in full.
 pub type Request = http::Request<Bytes>;
@@ -154,10 +160,14 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 
 /// Where a route is served.
 ///
-/// Each host is one listener on the loopback address. A client reaches each Azure service at its
-/// own endpoint, so each service has its own listener, and a route is served only on the
-/// listener of its host. `azure-double start` runs every host; `azure-double portal start` runs
-/// only [`Host::Portal`].
+/// Each host is one service on its own listener. Every listener but the managed identity
+/// listener listens on the loopback address `127.0.0.1`; the managed identity listener listens on
+/// the address in its origin, a loopback address or `169.254.169.254`. A client reaches each
+/// Azure service at its own endpoint, so each service has its own listener, and a route is served
+/// only for its host. HTTPS services whose origins give the same port share one listener, which
+/// sends each request to the host whose name the request targets. `azure-double start` runs every
+/// host but [`Host::ManagedIdentity`] and [`Host::DevOps`], which require an explicit listener option;
+/// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Host {
@@ -176,7 +186,25 @@ pub enum Host {
     /// reports the local service listener, not an individual vault, and omits
     /// `--suffix-keyvault-dns` from the printed Azure CLI registration command.
     KeyVault,
+    /// Azure DevOps. Its listener runs only with `--devops-port` or `--devops-origin`.
+    DevOps,
+    /// The managed identity endpoint, which gives code running in Azure tokens for the identity
+    /// Azure assigns it. It serves the Azure Instance Metadata Service (IMDS) token path,
+    /// [`IMDS_TOKEN_PATH`], which released clients reach at `http://169.254.169.254`, and the
+    /// App Service token path, [`APP_SERVICE_TOKEN_PATH`], which they reach at the URL in
+    /// `IDENTITY_ENDPOINT`. Before a provider sees a token request, the listener checks that an
+    /// App Service request's `X-IDENTITY-HEADER` header carries the `IDENTITY_HEADER` secret and
+    /// that an IMDS request carries the `Metadata: true` header.
+    ManagedIdentity,
 }
+
+/// The path of the IMDS token endpoint, which Microsoft documents at
+/// `http://169.254.169.254/metadata/identity/oauth2/token`.
+pub const IMDS_TOKEN_PATH: &str = "/metadata/identity/oauth2/token";
+
+/// The path of the App Service token endpoint that `azure-double start` reports in
+/// `IDENTITY_ENDPOINT`: `/MSI/token`, as App Service's REST endpoint reference shows it.
+pub const APP_SERVICE_TOKEN_PATH: &str = "/MSI/token";
 
 impl Host {
     /// Every host, in the order `azure-double start` lists their endpoints.
@@ -186,6 +214,8 @@ impl Host {
         Self::Authority,
         Self::Graph,
         Self::KeyVault,
+        Self::DevOps,
+        Self::ManagedIdentity,
     ];
 
     /// The host's name, as `azure-double start --output json` names its endpoint and as
@@ -198,6 +228,8 @@ impl Host {
             Self::Authority => "authority",
             Self::Graph => "graph",
             Self::KeyVault => "keyVault",
+            Self::DevOps => "devOps",
+            Self::ManagedIdentity => "managedIdentity",
         }
     }
 
@@ -216,10 +248,20 @@ impl Host {
 /// Azure services put their own and each other's addresses in responses: a sign-in authority
 /// names its token endpoint in its discovery document, and a list response links to its next
 /// page. A provider builds those addresses from these origins, which are the addresses the
-/// listeners actually bound, rather than from a request's `Host` header.
+/// listeners actually bound, rather than from a request's `Host` header. A wildcard origin keeps
+/// its wildcard, such as `https://*.keys.localhost/`, and a provider puts a name such as the
+/// vault's in place of the `*`.
+///
+/// The origins also carry the root certificates that Azure Double trusts, and the certificates an
+/// operator gave for host names, so that a provider can call another host with [`Origins::fetch`],
+/// or build an HTTPS client with [`Origins::tls_client_config`], and no setting of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,
+    aliases: Vec<(Host, String)>,
+    addresses: Vec<(Host, IpAddr)>,
+    roots: Vec<Vec<u8>>,
+    certificates: Vec<(String, Vec<u8>)>,
 }
 
 impl Origins {
@@ -227,7 +269,52 @@ impl Origins {
     /// with `/`.
     #[must_use]
     pub fn new(entries: Vec<(Host, String)>) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            aliases: Vec::new(),
+            addresses: Vec::new(),
+            roots: Vec::new(),
+            certificates: Vec::new(),
+        }
+    }
+
+    /// Records the other origins at which a running host's listener serves it, such as
+    /// `https://authority.localhost:7402/` for an authority whose origin is
+    /// `https://localhost:7402/`. [`Origins::fetch`] calls these too; [`Origins::get`] still
+    /// returns each host's own origin.
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: Vec<(Host, String)>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// Records the address at which a client on this machine connects to each running host's
+    /// listener, such as `127.0.0.1`.
+    #[must_use]
+    pub fn with_addresses(mut self, addresses: Vec<(Host, IpAddr)>) -> Self {
+        self.addresses = addresses;
+        self
+    }
+
+    /// Records the root certificates, each DER encoded, that Azure Double trusts: the roots the
+    /// HTTPS listeners' certificates chain to and any an operator names.
+    /// [`Origins::tls_client_config`] trusts these roots and the recorded certificates, and no
+    /// others. [`Origins::fetch`] trusts these roots for a name with no recorded certificate.
+    #[must_use]
+    pub fn with_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
+        self.roots = roots;
+        self
+    }
+
+    /// Records the certificates, each DER encoded, that an operator gave the HTTPS listeners for
+    /// host names, each with its name, such as `graph.microsoft.com` or `*.vault.azure.net`.
+    /// [`Origins::tls_client_config`] trusts exactly these certificates, each for the names it
+    /// lists, as well as the roots. [`Origins::fetch`] trusts the certificate recorded for the
+    /// name it calls, chosen as the listener chooses it, and nothing else for that name.
+    #[must_use]
+    pub fn with_certificates(mut self, certificates: Vec<(String, Vec<u8>)>) -> Self {
+        self.certificates = certificates;
+        self
     }
 
     /// Returns the origin of `host`, or `None` if that host isn't running.
@@ -237,6 +324,16 @@ impl Origins {
             .iter()
             .find(|(running, _)| *running == host)
             .map(|(_, origin)| origin.as_str())
+    }
+
+    /// Returns the recorded address at which a client reaches this host's listener, or
+    /// `None` if none was recorded.
+    #[must_use]
+    pub fn address(&self, host: Host) -> Option<IpAddr> {
+        self.addresses
+            .iter()
+            .find(|(running, _)| *running == host)
+            .map(|&(_, address)| address)
     }
 }
 

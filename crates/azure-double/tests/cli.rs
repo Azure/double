@@ -136,6 +136,10 @@ fn start_help_lists_each_listener_option_and_its_default() {
     for expected in ["--output json", "127.0.0.1", "az cloud register", "Ctrl+C"] {
         assert!(help.contains(expected), "{expected}: {help}");
     }
+    assert!(
+        help.contains("\n\nOptions:\n"),
+        "a blank line precedes Options: {help}"
+    );
 }
 
 #[test]
@@ -181,6 +185,26 @@ fn start_rejects_invalid_arguments_with_its_help() {
         (
             &["start", "--key-vault-port", "vault"],
             "Invalid port \"vault\"",
+        ),
+        (
+            &[
+                "start",
+                "--authority-origin",
+                "https://localhost:18443",
+                "--graph-origin",
+                "https://LocalHost:18443",
+            ],
+            "--authority-origin and --graph-origin both serve localhost on port \"18443\"",
+        ),
+        (
+            &[
+                "start",
+                "--authority-origin",
+                "https://localhost:18443",
+                "--graph-port",
+                "18443",
+            ],
+            "--authority-origin and --graph-port both choose port \"18443\"",
         ),
     ] {
         let output = run(args);

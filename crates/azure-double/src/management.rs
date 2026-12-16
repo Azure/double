@@ -255,20 +255,62 @@ pub(crate) fn usage(field: &Field) -> String {
     format!("{} {placeholder}", field.option())
 }
 
+/// Whether this input uses the host's listener inventory. Other providers may use `host` for
+/// unrelated inputs.
+pub(crate) fn is_listener_input(operation: &Operation, field: &Field) -> bool {
+    field.name == "host"
+        && matches!(
+            (operation.noun, operation.verb),
+            ("fault", "set") | ("request", "list")
+        )
+}
+
+/// The listener names as an option description or an error lists them.
+pub(crate) fn host_names() -> String {
+    let names: Vec<_> = Host::ALL.iter().map(|host| host.name()).collect();
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// The label the portal displays for each listener name.
+fn listener_label(host: Host) -> &'static str {
+    match host {
+        Host::Portal => "Azure Double portal",
+        Host::ResourceManager => "Azure Resource Manager",
+        Host::Authority => "Microsoft Entra sign-in",
+        Host::Graph => "Microsoft Graph",
+        Host::KeyVault => "Azure Key Vault",
+        Host::DevOps => "Azure DevOps",
+        Host::ManagedIdentity => "Managed identity",
+        _ => host.name(),
+    }
+}
+
 /// Describes one operation for the listing.
 fn describe(operation: &Operation) -> Value {
     let input: Vec<Value> = operation
         .input
         .iter()
         .map(|field| {
-            json!({
+            let mut input = json!({
                 "name": field.name,
                 "option": field.option(),
                 "in": place(operation, field),
                 "kind": field.kind.name(),
+                "repeats": field.kind.repeats(),
                 "required": field.required,
                 "summary": field.summary,
-            })
+            });
+            if is_listener_input(operation, field) {
+                input["choices"] = Host::ALL
+                    .iter()
+                    .map(|&host| json!({ "value": host.name(), "label": listener_label(host) }))
+                    .collect();
+            }
+            input
         })
         .collect();
     let (kind, fields) = match operation.output {
@@ -603,6 +645,7 @@ mod tests {
         assert_eq!(listing["operations"][1]["input"][0]["in"], "path");
         assert_eq!(listing["operations"][1]["input"][1]["in"], "body");
         assert_eq!(listing["operations"][1]["input"][1]["option"], "--color");
+        assert_eq!(listing["operations"][1]["input"][1]["repeats"], false);
         assert!(matches!(
             catalog.find(&Method::PUT, "/sample/things/a"),
             Lookup::Operation { captured, .. } if captured == [("name", "a")]

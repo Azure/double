@@ -17,6 +17,11 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double example item set` | `PUT /api/management/example/items/{name}` | yes |
 | `azure-double example item import` | `POST /api/management/example/items` | yes |
 | `azure-double example item delete` | `DELETE /api/management/example/items/{name}` | yes |
+| `azure-double time show` | `GET /api/management/time` | no |
+| `azure-double time set` | `PUT /api/management/time` | yes |
+| `azure-double time stop` | `POST /api/management/time/stop` | yes |
+| `azure-double time run` | `POST /api/management/time/run` | yes |
+| `azure-double time synchronize` | `POST /api/management/time/synchronize` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
 
 ## `azure-double example item list`
@@ -102,6 +107,84 @@ Delete an example item at the version you read.
 
 Returns nothing (`204 No Content`).
 
+## `azure-double time show`
+
+Show the service time and whether it follows the host, runs from a set instant, or is stopped.
+
+- Request: `GET /api/management/time`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time set`
+
+Set the service time, earlier or later, and keep the clock running or stopped.
+
+- Request: `PUT /api/management/time`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time stop`
+
+Stop the service time at its current instant.
+
+- Request: `POST /api/management/time/stop`
+- Changes state: yes
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time run`
+
+Resume a stopped service time from where it stopped.
+
+- Request: `POST /api/management/time/run`
+- Changes state: yes
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double time synchronize`
+
+Make the service time follow the host's time again, running.
+
+- Request: `POST /api/management/time/synchronize`
+- Changes state: yes
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
+| `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
 ## `azure-double request list`
 
 List the requests the listeners answered, oldest first, with what answered each.
@@ -111,7 +194,7 @@ List the requests the listeners answered, oldest first, with what answered each.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--host <text>` | `host` | query | string | no | Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. |
+| `--host <text>` | `host` | query | string | no | Only requests to this listener, using its endpoint name from azure-double start. |
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
 | `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |
@@ -127,4 +210,4 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `query` | string | The request's query string, with every value but api-version shown as REDACTED, or empty. |
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
-| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, or unrouted when nothing serves the path. |
+| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |

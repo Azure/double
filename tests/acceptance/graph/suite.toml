@@ -1,0 +1,51 @@
+name = "graph"
+version = "1.0.0"
+pack = "pack.json"
+tools = "sha256:f13e9c03cdea553a652207829fe782e1670c0a37f321a30fd73b794b19f6bb78"
+hosts = ["localhost"]
+ready_seconds = 60
+required = [
+    "read-directory-resources",
+    "lookup-groups",
+    "lookup-absent-group",
+    "lookup-member-and-guest-users",
+    "read-direct-and-transitive-memberships",
+    "check-transitive-group-subset",
+    "check-no-matching-memberships",
+    "get-transitive-group-ids",
+    "read-own-group-memberships",
+    "follow-collection-continuations",
+    "read-own-profile-over-trusted-https",
+    "reject-invalid-authentication",
+    "read-missing-user-error",
+    "read-missing-membership-target",
+    "read-default-user-properties",
+    "reject-single-user-properties-on-user-list",
+    "reject-app-only-own-profile",
+    "app-only-own-profile-exact-error",
+    "injected-throttling-envelope",
+    "retry-throttling-and-recover",
+    "exhaust-throttling-retries",
+    "reflect-shared-tenant-edits",
+]
+
+[excluded]
+"check-more-than-twenty-groups" = "Discovery read https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0, which permits up to 20 groups but does not determine the response above 20. The pinned specification and released-client analysis provide no missing wire expectation. No Azure check is authorized."
+"get-member-groups-over-result-limit" = "Discovery records conflicting spellings: https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0 gives Directory_ResultSizeLimitExceeded, while the pinned OpenAPI description gives DirectoryResultSizeLimitExceeded. No qualifying recording or authorized reference result resolves the conflict."
+"continue-membership-post-results" = "Discovery records x-ms-pageable annotations in the pinned OpenAPI description, but https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0 do not establish the continuation request's method, body or token rules."
+"membership-target-missing-exact-error" = "No published contract or recorded result gives the status, code and message for checkMemberGroups or getMemberGroups on a target that does not exist, or for transitiveMemberOf on an absent user or memberOf and transitiveMemberOf on an absent group. https://community.powerplatform.com/forums/thread/details/?threadid=63866d0d-e239-4b05-b968-854add296573 shows only the message for a checkMemberGroups target, and https://learn.microsoft.com/en-us/graph/errors gives only general 404 guidance. The emulator reports the actions as not modeled with 501 NotImplemented."
+"check-duplicate-and-invalid-group-ids" = "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0 warns that invalid IDs can fail the request, but discovery did not establish duplicate handling or exact malformed-ID responses. The released request-body model establishes serialization only."
+"principal-filter-collation-and-malformation" = "Discovery read https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/aad-advanced-queries. They establish supported filtering forms but do not determine the selected property's collation or exact malformed-filter response."
+"supplied-seed-route-permissions" = "Discovery records Directory.Read.All in generic directory-object action tables and user direct-memberOf application permissions, while the seed has User.Read.All and GroupMember.Read.All. Sources: https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0, https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0 and https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0. Full route-specific enforcement and exact wire errors remain unresolved."
+"conditional-access-challenge-selection" = "Discovery read https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge, which specifies 401 with a Bearer challenge, and https://learn.microsoft.com/en-us/graph/errors, which also describes 403 insufficient_claims. The conditions selecting these outcomes remain unresolved."
+
+[product]
+ready = 8443
+args = ["start", "--portal-port", "8080", "--resource-manager-port", "0", "--authority-port", "0", "--graph-origin", "https://localhost:8443", "--key-vault-port", "0", "--trust-root", "/fixture/root.pem", "--output", "json"]
+
+[[client]]
+name = "graph-client"
+image = "b7fb27736c74a7d9157a73c9a703b71fa162cc51d3b58be80bd1c1df7dbe86e1"
+results = "/results.json"
+env = { GRAPH_SEED = "0842ae668364e9da", GRAPH_RESULTS = "/results.json", GRAPH_GENERATED = "/generated.json" }
+versions = { "Microsoft.Graph" = "5.99.0", "Microsoft.Kiota.Http.HttpClientLibrary" = "1.17.1" }

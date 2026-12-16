@@ -76,7 +76,7 @@ cargo test --locked -p azure-double --features trust-store --test trust_store --
 
 Each target prints its test totals. Check that the run reports no failed or ignored tests.
 
-See the [local portal guide](portal/README.md) to build the static assets and check them in a browser.
+See the [local portal guide](portal/README.md) to build the static assets, check them in a browser, and [check accessibility with AI-Scan](portal/README.md#check-accessibility-with-ai-scan).
 
 The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
 
@@ -101,6 +101,8 @@ The check prints `ok` for each of its 12 checks and exits with status 0. [Develo
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
 ```
+
+After a change to the [getting-started guide](docs/getting-started.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
 
 ## Use the dev container
 

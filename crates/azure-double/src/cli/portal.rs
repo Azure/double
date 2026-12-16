@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::net::{IpAddr, Ipv4Addr};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -83,22 +84,33 @@ fn start(
         }
     }
 
+    // The portal serves the management API, which has no authentication, so it listens only on
+    // 127.0.0.1.
     let listener = Listener {
-        host: Host::Portal,
         port,
-        transport: Transport::Http,
+        addresses: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        ipv6_loopback: false,
+        localhost_name: false,
+        transport: Transport::Http(Host::Portal),
     };
-    let reported = server::run(vec![listener], providers, catalog, requests, |origins| {
-        let url = origins.get(Host::Portal).unwrap_or_default();
-        let line = if json {
-            format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
-        } else {
-            format!("Portal ready at {url} (press Ctrl+C to stop)\n")
-        };
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(line.as_bytes())?;
-        stdout.flush()
-    });
+    let reported = server::run(
+        vec![listener],
+        providers,
+        catalog,
+        requests,
+        None,
+        |origins, _| {
+            let url = origins.get(Host::Portal).unwrap_or_default();
+            let line = if json {
+                format!("{{\"url\":\"{url}\",\"ready\":true}}\n")
+            } else {
+                format!("Portal ready at {url} (press Ctrl+C to stop)\n")
+            };
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(line.as_bytes())?;
+            stdout.flush()
+        },
+    );
     match reported {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(Failure::Bind { source, .. }) if source.kind() == io::ErrorKind::AddrInUse => {

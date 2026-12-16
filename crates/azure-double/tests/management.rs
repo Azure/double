@@ -8,8 +8,8 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: the directory's, then the built-in fault rules'.
-const DECLARED: [(&str, &str, &str); 13] = [
+/// produces: directory, Key Vault, fault provider, DevOps, service time, and request log.
+const DECLARED: [(&str, &str, &str); 24] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -38,10 +38,49 @@ const DECLARED: [(&str, &str, &str); 13] = [
         "/api/management/tenants/{tenant}/{collection}/{id}",
         "tenant resource delete",
     ),
+    (
+        "PUT",
+        "/api/management/key-vault/configuration",
+        "key vault configure",
+    ),
+    (
+        "GET",
+        "/api/management/key-vault/configuration",
+        "key vault show",
+    ),
     ("GET", "/api/management/faults", "fault list"),
     ("GET", "/api/management/faults/{name}", "fault show"),
     ("PUT", "/api/management/faults/{name}", "fault set"),
     ("DELETE", "/api/management/faults/{name}", "fault delete"),
+    (
+        "POST",
+        "/api/management/devops/scenarios/{organization}/{projectId}",
+        "devops scenario import",
+    ),
+    (
+        "GET",
+        "/api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        "devops scenario show",
+    ),
+    (
+        "POST",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension install",
+    ),
+    (
+        "GET",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension list",
+    ),
+    ("GET", "/api/management/time", "time show"),
+    ("PUT", "/api/management/time", "time set"),
+    ("POST", "/api/management/time/stop", "time stop"),
+    ("POST", "/api/management/time/run", "time run"),
+    (
+        "POST",
+        "/api/management/time/synchronize",
+        "time synchronize",
+    ),
     ("GET", "/api/management/requests", "request list"),
 ];
 
@@ -103,6 +142,79 @@ fn reference_page() {
             "the reference page shows {command}"
         );
     }
+}
+
+/// A loopback address where nothing listens, so a command that gets past its options fails to
+/// connect instead of reaching an instance that happens to run on the default port.
+const UNREACHABLE: &str = "http://127.0.0.1:1/";
+
+/// Each listed input says whether its option repeats, and the command line agrees with the
+/// listing: given twice, an option that repeats is parsed both times and the command goes on to
+/// send, and every other option is a usage error that sends nothing. `fault set --header` is the
+/// one option this build lets repeat, so a client that reads the listing, such as the portal or an
+/// agent, can write one `--header name=value` for each header.
+#[test]
+fn the_listing_says_which_options_repeat() {
+    let output = run(&["management", "reference", "--output", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let listing: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let mut repeating = Vec::new();
+    for operation in listing["operations"]
+        .as_array()
+        .expect("an operations array")
+    {
+        let command = operation["command"].as_str().expect("a command");
+        let words: Vec<&str> = command.split(' ').skip(1).collect();
+        let inputs = operation["input"].as_array().expect("an input array");
+        for input in inputs {
+            let option = input["option"].as_str().expect("an option");
+            let Some(repeats) = input["repeats"].as_bool() else {
+                panic!("{command} {option}: the listing has no Boolean repeats in {input}");
+            };
+            let (first, second) = match (input["kind"].as_str(), repeats) {
+                (Some("object"), true) => ("x-ms-a=1", "x-ms-b=2"),
+                (Some("object"), false) => ("{}", "{}"),
+                (Some("integer"), _) => ("1", "1"),
+                (Some("boolean"), _) => ("true", "true"),
+                _ => ("a", "a"),
+            };
+            let mut args = words.clone();
+            args.extend([option, first, option, second]);
+            // The path names the resource, so a command without it stops before it sends.
+            for other in inputs {
+                let other_option = other["option"].as_str().expect("an option");
+                if other["in"] == "path" && other_option != option {
+                    args.extend([other_option, "a"]);
+                }
+            }
+            args.extend(["--portal", UNREACHABLE]);
+            let output = run(&args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if repeats {
+                repeating.push(format!("{command} {option}"));
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{command} {option}: {stderr}"
+                );
+                assert!(
+                    stderr.starts_with("Unreachable:"),
+                    "{command} {option} given twice didn't go on to send: {stderr}"
+                );
+            } else {
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{command} {option}: {stderr}"
+                );
+                assert!(
+                    stderr.starts_with(&format!("Repeated option \"{option}\"")),
+                    "{command} {option}: {stderr}"
+                );
+            }
+        }
+    }
+    assert_eq!(repeating, ["azure-double fault set --header"]);
 }
 
 /// The group explains itself and rejects what it doesn't know, the way every group does.

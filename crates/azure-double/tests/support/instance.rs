@@ -1,0 +1,211 @@
+//! An `azure-double start` process on free loopback ports, and the ways a test reaches it: the
+//! management API, the generated commands, and a listener's routes.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// Bounds every wait, so a hung server fails the test instead of stalling the run.
+pub const HANG_LIMIT: Duration = Duration::from_secs(10);
+
+/// A running instance, stopped when dropped.
+pub struct Instance {
+    bin: &'static str,
+    child: Child,
+    pub ready: Value,
+}
+
+impl Instance {
+    /// Starts `bin` with every listener on a free port, then `extra`.
+    pub fn start(bin: &'static str, extra: &[&str]) -> Self {
+        let mut args = vec!["start"];
+        for option in [
+            "--portal-port",
+            "--resource-manager-port",
+            "--authority-port",
+            "--graph-port",
+            "--key-vault-port",
+        ] {
+            args.extend([option, "0"]);
+        }
+        args.extend(extra);
+        args.extend(["--output", "json"]);
+        let mut child = Command::new(bin)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("azure-double starts");
+        let stdout = child.stdout.take().expect("standard output is piped");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+            let _ = sender.send(read);
+        });
+        let line = match receiver.recv_timeout(HANG_LIMIT) {
+            Ok(Ok(line)) if !line.is_empty() => line,
+            other => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
+            }
+        };
+        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
+        Self { bin, child, ready }
+    }
+
+    /// The endpoint `azure-double start` reports for `host`.
+    pub fn endpoint(&self, host: &str) -> &str {
+        self.ready["endpoints"][host]
+            .as_str()
+            .unwrap_or_else(|| panic!("an endpoint for {host}: {}", self.ready))
+    }
+
+    /// The port of the plain HTTP listener for `host`.
+    pub fn port(&self, host: &str) -> u16 {
+        let endpoint = self.endpoint(host);
+        let address = if matches!(host, "portal" | "managedIdentity") {
+            "127.0.0.1"
+        } else {
+            "localhost"
+        };
+        endpoint
+            .strip_prefix(&format!("http://{address}:"))
+            .and_then(|rest| rest.strip_suffix('/'))
+            .and_then(|port| port.parse().ok())
+            .unwrap_or_else(|| panic!("{endpoint} is http://{address}:<port>/"))
+    }
+
+    /// Calls the management API the way a script does.
+    pub fn call(
+        &self,
+        method: &str,
+        path: &str,
+        if_match: Option<&str>,
+        body: Option<&str>,
+    ) -> Answer {
+        let mut headers = vec![("Accept", "application/json")];
+        if body.is_some() {
+            headers.push(("Content-Type", "application/json"));
+        }
+        if let Some(version) = if_match {
+            headers.push(("If-Match", version));
+        }
+        send(
+            self.port("portal"),
+            method,
+            path,
+            &headers,
+            body.unwrap_or_default().as_bytes(),
+        )
+    }
+
+    /// Runs a generated command against this instance.
+    pub fn run(&self, args: &[&str]) -> Output {
+        Command::new(self.bin)
+            .args(args)
+            .args(["--portal", self.endpoint("portal")])
+            .stdin(Stdio::null())
+            .output()
+            .expect("azure-double runs")
+    }
+
+    /// Runs a generated command with `--output json`, checks it succeeded, and returns its JSON.
+    pub fn run_json(&self, args: &[&str]) -> Value {
+        let output = self.run(&[args, &["--output", "json"]].concat());
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A response: the status code, the header block, and the body.
+pub struct Answer {
+    pub status: u16,
+    pub head: String,
+    pub body: Vec<u8>,
+}
+
+impl Answer {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|error| panic!("{error}: {}", self.text()))
+    }
+
+    pub fn text(&self) -> String {
+        format!("{}\n\n{}", self.head, String::from_utf8_lossy(&self.body))
+    }
+
+    /// The value of the header `name`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|line| {
+            let (field, value) = line.split_once(':')?;
+            field.eq_ignore_ascii_case(name).then_some(value.trim())
+        })
+    }
+}
+
+/// Sends one HTTP/1.1 request with these headers and a `Host` header.
+pub fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let mut lines = vec![
+        format!("{method} {path} HTTP/1.1"),
+        format!("Host: 127.0.0.1:{port}"),
+    ];
+    lines.extend(
+        headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}")),
+    );
+    lines.push(format!("Content-Length: {}", body.len()));
+    lines.push("Connection: close\r\n\r\n".to_owned());
+    stream
+        .write_all(lines.join("\r\n").as_bytes())
+        .expect("the head is sent");
+    stream.write_all(body).expect("the body is sent");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .expect("the listener answers");
+    let end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a header block");
+    let head = String::from_utf8(response[..end].to_vec()).expect("text");
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("a status code");
+    Answer {
+        status,
+        head,
+        body: response[end + 4..].to_vec(),
+    }
+}

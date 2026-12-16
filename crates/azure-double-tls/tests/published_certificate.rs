@@ -1,16 +1,22 @@
 //! Publishes the installation root's certificate where programs that read `SSL_CERT_DIR` or
-//! `NODE_EXTRA_CA_CERTS` find it. Only Unix systems keep a root, so these tests run only there.
-
-#![cfg(unix)]
+//! `NODE_EXTRA_CA_CERTS` find it, on Unix and on Windows.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_tls::{
     CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, InstallationRoot, ROOT_FILE_NAME, RootError,
 };
+
+#[path = "support/access.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests grant access and check it; they write no file of their own"
+)]
+mod access;
+
+use access::{Grant, assert_private, grant, make_private, symlink};
 
 fn now() -> SystemTime {
     UNIX_EPOCH + Duration::from_hours(500_000)
@@ -58,14 +64,6 @@ fn only_hash_name(directory: &Path) -> String {
     name.clone()
 }
 
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path)
-        .expect("the path exists")
-        .permissions()
-        .mode()
-        & 0o777
-}
-
 #[test]
 fn publishing_writes_the_certificate_and_never_the_key() {
     let directory = state_directory("contents");
@@ -102,9 +100,9 @@ fn only_the_owner_can_open_the_published_files() {
     let root = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let published = root.publish_certificate(&directory).unwrap();
     let name = only_hash_name(published.directory());
-    assert_eq!(mode(published.directory()), 0o700);
-    assert_eq!(mode(&published.directory().join(name)), 0o600);
-    assert_eq!(mode(published.file()), 0o600);
+    assert_private(published.directory());
+    assert_private(&published.directory().join(name));
+    assert_private(published.file());
 }
 
 #[test]
@@ -156,7 +154,7 @@ fn publishing_removes_other_files_from_the_certificate_directory() {
     let root = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let certificates = directory.join(CERTIFICATE_DIRECTORY_NAME);
     fs::create_dir(&certificates).unwrap();
-    fs::set_permissions(&certificates, fs::Permissions::from_mode(0o700)).unwrap();
+    make_private(&certificates);
     fs::write(certificates.join("0badc0de.0"), "stale").unwrap();
     fs::write(certificates.join("notes.txt"), "stale").unwrap();
 
@@ -170,7 +168,7 @@ fn publishing_refuses_a_certificate_directory_other_users_can_change() {
     let root = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let certificates = directory.join(CERTIFICATE_DIRECTORY_NAME);
     fs::create_dir(&certificates).unwrap();
-    fs::set_permissions(&certificates, fs::Permissions::from_mode(0o777)).unwrap();
+    grant(&certificates, Grant::EveryoneChange);
 
     let refused = root.publish_certificate(&directory);
     assert!(
@@ -184,11 +182,11 @@ fn publishing_refuses_a_certificate_directory_other_users_can_change() {
 fn publishing_refuses_a_certificate_directory_that_is_a_symbolic_link() {
     let elsewhere = state_directory("linked-target");
     fs::create_dir_all(&elsewhere).unwrap();
-    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+    make_private(&elsewhere);
     let directory = state_directory("linked");
     let root = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let certificates = directory.join(CERTIFICATE_DIRECTORY_NAME);
-    std::os::unix::fs::symlink(&elsewhere, &certificates).unwrap();
+    symlink(&elsewhere, &certificates);
 
     let refused = root.publish_certificate(&directory);
     assert!(
@@ -203,7 +201,7 @@ fn publishing_refuses_a_certificate_directory_that_is_a_symbolic_link() {
 fn publishing_refuses_a_state_directory_other_users_can_change() {
     let directory = state_directory("shared-state");
     let root = InstallationRoot::load_or_create(&directory, now()).unwrap();
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o777)).unwrap();
+    grant(&directory, Grant::EveryoneChange);
     let refused = root.publish_certificate(&directory);
     assert!(
         matches!(&refused, Err(RootError::NotPrivate { path, .. }) if *path == directory),

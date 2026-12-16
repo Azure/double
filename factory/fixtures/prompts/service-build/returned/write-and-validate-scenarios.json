@@ -1,7 +1,13 @@
 {
   "service": "Azure Resource Manager resource groups",
   "awaiting_reference": false,
-  "unsupported": [],
+  "unsupported": [
+    {
+      "item": "bearer-token-after-claims-challenge",
+      "reason": "This build never sends a claims challenge. Resource Manager sends one when continuous access evaluation revokes the caller's session, and the use case puts no session revocation in scope, so no scenario can make the double send the 401 that starts this form.",
+      "sources": ["https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py#L49-L68"]
+    }
+  ],
   "scenarios": [
     {
       "case": {
@@ -21,6 +27,7 @@
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
       "covers": ["ResourceGroups_CreateOrUpdate", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
+      "credential_form": "bearer-token",
       "required": true,
       "validation": {
         "kind": "contract",
@@ -79,6 +86,7 @@
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
       "covers": ["ResourceGroups_CheckExistence", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
+      "credential_form": "bearer-token",
       "required": true,
       "validation": {
         "kind": "contract",
@@ -109,6 +117,7 @@
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
       "covers": ["ResourceGroups_CheckExistence", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
+      "credential_form": "bearer-token",
       "required": true,
       "validation": {
         "kind": "contract",
@@ -139,6 +148,7 @@
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
       "covers": ["ResourceGroups_List", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-create-check-list"],
+      "credential_form": "bearer-token",
       "required": true,
       "validation": {
         "kind": "contract",
@@ -170,6 +180,7 @@
         "client": { "name": "azure-mgmt-resource", "version": "23.1.1" }
       },
       "covers": ["ResourceGroups_Delete", "A Python application creates a resource group, checks that it exists, lists the subscription's resource groups, and deletes it, through azure-mgmt-resource 23.1.1.", "rg-delete"],
+      "credential_form": "bearer-token",
       "required": true,
       "validation": {
         "kind": "contract",

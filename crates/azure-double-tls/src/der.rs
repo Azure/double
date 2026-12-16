@@ -40,7 +40,7 @@ pub(crate) fn sequence(input: &[u8]) -> Option<Vec<Element<'_>>> {
 }
 
 /// Encodes one element with `tag` and `contents`, using the shortest definite length.
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 pub(crate) fn encode(tag: u8, contents: &[u8]) -> Vec<u8> {
     let length = contents.len().to_be_bytes();
     let first = length

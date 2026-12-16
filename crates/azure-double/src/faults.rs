@@ -28,7 +28,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use azure_double_ambient::{Clock, Guid, Randomness, SystemClock};
+use azure_double_ambient::{Clock, Guid, Randomness, ServiceClock, SystemClock};
 use azure_double_provider::http::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
@@ -42,7 +42,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_PAD_INDIFFERENT;
 use serde_json::{Map, Value, json};
 
-use crate::utc;
+use crate::{management::host_names, utc};
 
 const LIST: &str = "fault-list";
 const SHOW: &str = "fault-show";
@@ -82,7 +82,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "The listener whose requests the rule answers, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault. Without it, graph.",
+    summary: "The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph.",
 };
 
 const METHOD: Field = Field {
@@ -167,8 +167,7 @@ const RULE: &[Field] = &[
 #[derive(Debug)]
 pub struct Faults {
     rules: Store<Rule>,
-    host: SystemClock,
-    clock: Clock,
+    clock: ServiceClock,
     initial_randomness: Randomness,
     randomness: Store<Randomness>,
 }
@@ -245,9 +244,14 @@ impl Faults {
     /// built-in Graph body advances `randomness` once.
     #[must_use]
     pub fn new(host: SystemClock, clock: Clock, randomness: Randomness) -> Self {
+        Self::with_service_clock(ServiceClock::with_initial(host, clock), randomness)
+    }
+
+    /// Creates empty fault rules sharing the instance service clock.
+    #[must_use]
+    pub fn with_service_clock(clock: ServiceClock, randomness: Randomness) -> Self {
         Self {
             rules: Store::new(),
-            host,
             clock,
             initial_randomness: randomness,
             randomness: Store::new(),
@@ -272,7 +276,7 @@ impl Faults {
         let caller = caller(headers);
         rules.iter().find_map(|(name, _)| {
             let rule = self.take(name, host, method, path, caller.as_deref())?;
-            let now = self.clock.read(self.host.now()).instant;
+            let now = self.clock.now();
             Some((
                 name.to_string(),
                 rule.answer(now, || self.next_request_id()),
@@ -548,17 +552,6 @@ fn rule(name: &str, call: &Manage<'_>) -> Result<Rule, ManagementError> {
         remaining: count,
         retry_after,
     })
-}
-
-/// The hosts' names, as the error for an unknown host lists them: `portal, resourceManager,
-/// authority, graph, or keyVault`.
-pub(crate) fn host_names() -> String {
-    let names: Vec<&str> = Host::ALL.iter().map(|host| host.name()).collect();
-    match names.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
-        None => String::new(),
-    }
 }
 
 /// The status for `code` when it's an error status, from 400 to 599.
@@ -898,6 +891,7 @@ mod tests {
                 operation: SET,
                 input: &input,
                 if_match: None,
+                origins: &azure_double_provider::Origins::default(),
             })
             .expect("the rule is created");
     }
@@ -929,19 +923,6 @@ mod tests {
             answered,
             ["one"],
             "one request gets the answer, with the rule's name"
-        );
-    }
-
-    #[test]
-    fn the_host_help_and_errors_name_every_host() {
-        let names = host_names();
-        for host in Host::ALL {
-            assert!(HOST.summary.contains(host.name()), "{}", host.name());
-            assert!(names.contains(host.name()), "{}", host.name());
-        }
-        assert_eq!(
-            names,
-            "portal, resourceManager, authority, graph, or keyVault"
         );
     }
 

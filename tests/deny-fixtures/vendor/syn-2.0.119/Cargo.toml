@@ -1,0 +1,6 @@
+[package]
+name = "syn"
+version = "2.0.119"
+description = "Stands in for the older crates.io release that zeroize_derive requires"
+edition = "2024"
+license = "MIT"

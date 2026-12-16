@@ -195,7 +195,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        let contract = if step == "build-the-fake" { "3" } else { "4" };
+        let contract = if step == "build-the-fake" { "3" } else { "5" };
         self.check_under(Some(contract), step, output, inputs)
     }
 
@@ -209,6 +209,7 @@ impl Tree {
         self.check_under(None, step, output, inputs)
     }
 
+    /// Checks `output` as a run that started under `contract` does; `None` passes no version.
     pub(crate) fn check_under(
         &self,
         contract: Option<&str>,

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The candidate client prepared against the packaged product",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["commit", "api", "clients", "package", "scenarios"],
+  "properties": {
+    "commit": {
+      "description": "The service worktree commit the package was built from.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "api": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/api_version" } },
+    "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } },
+    "package": {
+      "description": "The packaged product and the acceptance suite that runs the candidate client against it.",
+      "$ref": "evaluation.schema.json#/properties/package"
+    },
+    "scenarios": {
+      "description": "The required scenarios the suite runs: every one the tested run required, and every affected one.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/id" }
+    }
+  }
+}

@@ -1,0 +1,277 @@
+//! Experimental Azure DevOps project, Git and local PR-extension workflows.
+//!
+//! The provider serves only the operations in `docs/azure-devops.md`. It does not establish
+//! compatibility with the live service, implement Git transport, or implement real authorization.
+
+use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_provider::http::{HeaderValue, Method, StatusCode};
+use azure_double_provider::{
+    Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
+};
+use serde_json::json;
+
+mod commits;
+mod extensions;
+mod git;
+mod projects;
+mod protocol;
+mod pull_requests;
+mod scenarios;
+
+use projects::Projects;
+use protocol::{error, json_response, organization_url};
+
+/// The Azure DevOps project provider. All state belongs to this provider instance.
+#[derive(Debug)]
+pub struct DevOps {
+    projects: Projects,
+    scenarios: scenarios::Scenarios,
+    extensions: extensions::Extensions,
+    git: git::Git,
+}
+
+impl DevOps {
+    /// Starts with no projects and a test-controlled source of identifiers.
+    #[must_use]
+    pub fn new(randomness: Randomness) -> Self {
+        Self::with_clock(randomness, ServiceClock::new())
+    }
+
+    /// Uses the instance's test-controlled clock for comment timestamps.
+    #[must_use]
+    pub fn with_clock(randomness: Randomness, clock: ServiceClock) -> Self {
+        Self {
+            git: git::Git::new(&randomness, clock.clone()),
+            projects: Projects::new(randomness),
+            scenarios: scenarios::Scenarios::new(clock),
+            extensions: extensions::Extensions::new(),
+        }
+    }
+}
+
+impl Provider for DevOps {
+    fn routes(&self) -> Vec<Route> {
+        let mut routes: Vec<_> = [
+            (
+                "devops.locations",
+                Method::OPTIONS,
+                "/{organization}/_apis/Location",
+            ),
+            (
+                "devops.coreLocations",
+                Method::OPTIONS,
+                "/{organization}/_apis/core",
+            ),
+            ("devops.gitLocations", Method::OPTIONS, "/{organization}/_apis/git"),
+            (
+                "devops.resourceAreas",
+                Method::GET,
+                "/{organization}/_apis/resourceAreas",
+            ),
+            (
+                "devops.projects.create",
+                Method::POST,
+                "/{organization}/_apis/projects",
+            ),
+            (
+                "devops.projects.get",
+                Method::GET,
+                "/{organization}/_apis/projects/{projectId}",
+            ),
+            (
+                "devops.operations.get",
+                Method::GET,
+                "/{organization}/_apis/operations/{operationId}",
+            ),
+            ("devops.pullRequest.get", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
+            ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
+            ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
+            ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),
+            ("devops.refs.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
+            ("devops.refs.update", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
+            ("devops.pushes.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes"),
+            ("devops.pushes.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"),
+            ("devops.commits.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}"),
+            ("devops.items.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items"),
+            ("devops.pullRequests.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
+            ("devops.pullRequests.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
+            ("devops.reviewers.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewers.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewer.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.reviewer.put", Method::PUT, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.reviewer.delete", Method::DELETE, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.threads.get", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
+            ("devops.threads.create", Method::POST,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
+            ("devops.reviewers.reset", Method::PATCH,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewer.flag", Method::PATCH,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.extension.asset", Method::GET,
+                "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}"),
+            ("devops.extension.rootAsset", Method::GET,
+                "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}"),
+        ]
+        .into_iter()
+        .map(|(id, method, path)| Route {
+            id,
+            method,
+            path,
+            host: Host::DevOps,
+        })
+        .collect();
+        routes.extend([Route {
+            id: "devops.local.context",
+            method: Method::GET,
+            host: Host::Portal,
+            path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        }]);
+        routes
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        match call.route {
+            "devops.extension.asset" | "devops.extension.rootAsset" => {
+                return self.extensions.asset(call);
+            }
+            "devops.local.context" => {
+                return match self.scenarios.context(call) {
+                    Some(mut context) => {
+                        context["extensions"] = self.extensions.list(call);
+                        json_response(StatusCode::OK, &context)
+                    }
+                    None => error(
+                        StatusCode::NOT_FOUND,
+                        "LocalScenarioNotFound",
+                        "Create a local PR through the Git API, or import a fixture with 'azure-double devops scenario import'.",
+                    ),
+                };
+            }
+            _ => {}
+        }
+        if call
+            .request
+            .headers()
+            .get("authorization")
+            .map(HeaderValue::as_bytes)
+            != Some(b"Bearer azure-double-local")
+        {
+            return error(
+                StatusCode::UNAUTHORIZED,
+                "LocalMarkerRequired",
+                "Use the fictional bearer marker 'azure-double-local', never real credentials.",
+            );
+        }
+        if let Err(response) = protocol::check_version(call) {
+            return response;
+        }
+        match call.route {
+            "devops.locations" => protocol::locations(false),
+            "devops.coreLocations" => protocol::locations(true),
+            "devops.gitLocations" => protocol::git_locations(),
+            "devops.resourceAreas" => json_response(
+                StatusCode::OK,
+                &json!({
+                    "count": 2,
+                    "value": [{
+                        "id": "79134c72-4a58-4b42-976c-04e7115f32bf",
+                        "name": "core",
+                        "locationUrl": organization_url(call),
+                    }, {
+                        "id": "4e080c62-fa21-4fbc-8fef-2a10a2b38049",
+                        "name": "git",
+                        "locationUrl": organization_url(call),
+                    }],
+                }),
+            ),
+            "devops.projects.create" => self.projects.create(call),
+            "devops.projects.get" => self.projects.get(call),
+            "devops.operations.get" => self.projects.operation(call),
+            "devops.repositories.create"
+            | "devops.repositories.list"
+            | "devops.repositories.get"
+            | "devops.refs.list"
+            | "devops.refs.update"
+            | "devops.pushes.create"
+            | "devops.pushes.get"
+            | "devops.commits.get"
+            | "devops.items.get" => self.git.handle(&self.projects, call),
+            "devops.pullRequests.create" => match self.git.repository(call) {
+                Ok(repository) => self.scenarios.create(&repository, call),
+                Err(response) => response,
+            },
+            "devops.pullRequests.list" => match self.git.repository(call) {
+                Ok(_repository) => self.scenarios.list(call),
+                Err(response) => response,
+            },
+            "devops.pullRequest.get"
+            | "devops.threads.get"
+            | "devops.threads.create"
+            | "devops.reviewers.reset"
+            | "devops.reviewer.flag"
+            | "devops.reviewers.list"
+            | "devops.reviewers.create"
+            | "devops.reviewer.get"
+            | "devops.reviewer.put"
+            | "devops.reviewer.delete" => self.scenarios.handle(call),
+            _ => error(
+                StatusCode::NOT_IMPLEMENTED,
+                "UnsupportedOperation",
+                call.route,
+            ),
+        }
+    }
+
+    fn management(&self) -> Vec<Operation> {
+        vec![
+            scenarios::operation(),
+            scenarios::show_operation(),
+            extensions::operation(),
+            extensions::list_operation(),
+        ]
+    }
+
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        match call.operation {
+            "devops.extension.install" => self.extensions.install(call),
+            "devops.extension.list" => Ok(self.extensions.list_managed(call)),
+            "devops.scenario.show" => self.scenarios.show(call),
+            "devops.scenario.import" => self.scenarios.import(&self.projects, call),
+            _ => Err(ManagementError::new(
+                StatusCode::NOT_FOUND,
+                "UnknownOperation",
+                format!("Unknown DevOps management operation '{}'.", call.operation),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_ambient::Randomness;
+    use azure_double_provider::http::StatusCode;
+    use azure_double_provider::{Manage, Origins, Provider};
+    use serde_json::Map;
+
+    use super::DevOps;
+
+    #[test]
+    fn unknown_management_operation_does_not_dispatch_to_import() {
+        let provider = DevOps::new(Randomness::new());
+        let input = Map::new();
+        let origins = Origins::new(Vec::new());
+        let result = provider.manage(&Manage {
+            operation: "devops.scenario.typo",
+            input: &input,
+            if_match: None,
+            origins: &origins,
+        });
+        let Err(error) = result else {
+            panic!("an unknown operation must fail");
+        };
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        assert_eq!(error.code, "UnknownOperation");
+    }
+}

@@ -1,0 +1,870 @@
+//! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
+
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use azure_double_ambient::ServiceClock;
+use azure_double_directory::{Collection, Directory, Resource, Tenant};
+use azure_double_provider::http::{self, Method, StatusCode};
+use azure_double_provider::{Call, Host, Provider, Response, Route};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Map, Value, json};
+
+mod auth;
+mod membership;
+mod query;
+
+pub struct Graph {
+    directory: Arc<Directory>,
+    clock: ServiceClock,
+}
+
+impl Graph {
+    /// Serves the directory on the instance's service clock, which checks token lifetimes and
+    /// dates error bodies.
+    pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
+        Self { directory, clock }
+    }
+
+    fn serve(&self, call: &Call<'_>) -> Result<Value, Failure> {
+        let identity = auth::authenticate(call, &self.directory, &self.clock)?;
+        answer(call, &identity)
+    }
+}
+/// Answers an authenticated call from the caller's tenant.
+fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> {
+    let tenant = &identity.tenant;
+    let scope = match call.route {
+        "me" | "user" | "group" | "object" => query::Scope::Single,
+        "users" | "groups" => query::Scope::Collection,
+        route if route.ends_with("-member") || route.ends_with("-transitive") => {
+            query::Scope::Collection
+        }
+        _ => query::Scope::None,
+    };
+    let query =
+        query::Query::parse(call.request, scope).map_err(|message| unsupported(call, message))?;
+    let id = query::decode(call.param("id").unwrap_or_default())
+        .map_err(|message| unsupported(call, message))?;
+    match call.route {
+        "users" | "groups" => {
+            let collection = if call.route == "users" {
+                Collection::Users
+            } else {
+                Collection::Groups
+            };
+            if collection == Collection::Users
+                && query.select.iter().flatten().any(|name| {
+                    SINGLE_USER_ONLY
+                        .iter()
+                        .any(|only| only.eq_ignore_ascii_case(name))
+                })
+            {
+                return Err(unsupported(
+                    call,
+                    "This property can't be returned within a user collection. Get the user by ID to select it.",
+                ));
+            }
+            let values = tenant
+                .resources(collection)
+                .filter(|r| query.matches(r.graph()))
+                .map(|r| project(r, collection, &query))
+                .collect();
+            collection_page(call, &query, values)
+        }
+        "me" => Ok(project(
+            signed_in(call, identity)?,
+            Collection::Users,
+            &query,
+        )),
+        "me-member" => membership::read(call, tenant, signed_in(call, identity)?.id(), &query),
+        "me-check" | "me-get" => membership::action(call, tenant, signed_in(call, identity)?.id()),
+        "user" | "group" | "object" => {
+            let found = match call.route {
+                "user" => tenant
+                    .user(&id)
+                    .or_else(|| tenant.user_by_principal_name(&id))
+                    .map(|r| (r, Collection::Users)),
+                "group" => tenant
+                    .resource(Collection::Groups, &id)
+                    .map(|r| (r, Collection::Groups)),
+                _ => object(tenant, &id),
+            };
+            let (resource, kind) = found.ok_or_else(|| not_found(call, &id))?;
+            Ok(project(resource, kind, &query))
+        }
+        route if route.ends_with("-member") || route.ends_with("-transitive") => {
+            membership::read(call, tenant, &id, &query)
+        }
+        route if route.ends_with("-check") || route.ends_with("-get") => {
+            membership::action(call, tenant, &id)
+        }
+        _ => Err(unsupported(call, "This Graph operation is not modeled.")),
+    }
+}
+
+/// The signed-in user of a `/me` request. Learn's `/me` forms take delegated
+/// permissions only, so an app-only token gets Graph's observed `400 BadRequest`
+/// (msgraph-sdk-php#1163, msgraph-sdk-dotnet#1681), and a delegated token whose
+/// `oid` isn't a tenant user is unauthorized.
+fn signed_in<'a>(call: &Call<'_>, identity: &'a auth::Identity) -> Result<&'a Resource, Failure> {
+    if !identity.delegated {
+        return Err(error(
+            call,
+            StatusCode::BAD_REQUEST,
+            "BadRequest",
+            "/me request is only valid with delegated authentication flow.",
+        ));
+    }
+    identity
+        .tenant
+        .user(&identity.oid)
+        .ok_or_else(|| auth::unauthorized(call))
+}
+
+fn object<'a>(tenant: &'a Tenant, id: &str) -> Option<(&'a Resource, Collection)> {
+    tenant.user(id).map(|r| (r, Collection::Users)).or_else(|| {
+        tenant
+            .resource(Collection::Groups, id)
+            .map(|r| (r, Collection::Groups))
+    })
+}
+
+/// The properties that List users, Get user and `/me` return without `$select`:
+/// <https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#optional-query-parameters>.
+const USER_DEFAULTS: [&str; 11] = [
+    "businessPhones",
+    "displayName",
+    "givenName",
+    "id",
+    "jobTitle",
+    "mail",
+    "mobilePhone",
+    "officeLocation",
+    "preferredLanguage",
+    "surname",
+    "userPrincipalName",
+];
+
+/// The group properties marked "Returned by default" on the group resource page:
+/// <https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0#properties>.
+const GROUP_DEFAULTS: [&str; 29] = [
+    "classification",
+    "createdDateTime",
+    "description",
+    "displayName",
+    "expirationDateTime",
+    "groupTypes",
+    "id",
+    "isAssignableToRole",
+    "mail",
+    "mailEnabled",
+    "mailNickname",
+    "membershipRule",
+    "membershipRuleProcessingState",
+    "onPremisesDomainName",
+    "onPremisesLastSyncDateTime",
+    "onPremisesNetBiosName",
+    "onPremisesProvisioningErrors",
+    "onPremisesSamAccountName",
+    "onPremisesSecurityIdentifier",
+    "onPremisesSyncEnabled",
+    "preferredDataLocation",
+    "preferredLanguage",
+    "proxyAddresses",
+    "renewedDateTime",
+    "resourceProvisioningOptions",
+    "securityEnabled",
+    "securityIdentifier",
+    "theme",
+    "visibility",
+];
+
+/// The user properties that List users can't return, which `$select` on `/users` answers with
+/// `501 Not Implemented`
+/// (<https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#response>).
+const SINGLE_USER_ONLY: [&str; 11] = [
+    "aboutMe",
+    "birthday",
+    "hireDate",
+    "interests",
+    "mySite",
+    "pastProjects",
+    "preferredName",
+    "responsibilities",
+    "schools",
+    "skills",
+    "mailboxSettings",
+];
+
+/// Graph's error for a user, group or directory object in the path that doesn't exist. Microsoft
+/// Learn shows this code and message for `GET /v1.0/users/{upn}`
+/// (<https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user>),
+/// and a maintainer reproduced them for a missing user's `memberOf`
+/// (<https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435>), with status 404 in
+/// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290>. Groups and other directory
+/// objects get the same answer by inference.
+fn not_found(call: &Call<'_>, id: &str) -> Failure {
+    error(
+        call,
+        StatusCode::NOT_FOUND,
+        "Request_ResourceNotFound",
+        &format!(
+            "Resource '{id}' does not exist or one of its queried reference-property objects are not present."
+        ),
+    )
+}
+
+fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value {
+    let mut value = resource.graph().clone();
+    if let Some(fields) = &query.select {
+        value.retain(|name, _| fields.contains(name) || name == "id");
+    } else {
+        let defaults: &[&str] = match kind {
+            Collection::Users => &USER_DEFAULTS,
+            _ => &GROUP_DEFAULTS,
+        };
+        value.retain(|name, _| defaults.contains(&name.as_str()));
+    }
+    value.insert(
+        "@odata.type".into(),
+        match kind {
+            Collection::Users => "#microsoft.graph.user",
+            _ => "#microsoft.graph.group",
+        }
+        .into(),
+    );
+    Value::Object(value)
+}
+
+fn context(call: &Call<'_>, suffix: &str) -> String {
+    format!(
+        "{}v1.0/$metadata#{suffix}",
+        call.origins
+            .get(Host::Graph)
+            .expect("Graph listener is running")
+    )
+}
+
+fn collection_page(
+    call: &Call<'_>,
+    query: &query::Query,
+    values: Vec<Value>,
+) -> Result<Value, Failure> {
+    let count = values.len();
+    let start = query.offset;
+    let top = query.top.unwrap_or(100);
+    if start > count {
+        return Err(unsupported(
+            call,
+            "The continuation is outside this collection.",
+        ));
+    }
+    let more = count - start > top;
+    let mut body = Map::from_iter([
+        (
+            "@odata.context".into(),
+            context(call, "directoryObjects").into(),
+        ),
+        (
+            "value".into(),
+            Value::Array(values.into_iter().skip(start).take(top).collect()),
+        ),
+    ]);
+    if query.count {
+        body.insert("@odata.count".into(), count.into());
+    }
+    if more {
+        let cursor = URL_SAFE_NO_PAD.encode((start + top).to_string());
+        let parameters = query.continuation(&cursor);
+        body.insert(
+            "@odata.nextLink".into(),
+            format!(
+                "{}{}?{parameters}",
+                call.origins
+                    .get(Host::Graph)
+                    .expect("Graph listener is running")
+                    .trim_end_matches('/'),
+                call.request.uri().path()
+            )
+            .into(),
+        );
+    }
+    Ok(Value::Object(body))
+}
+
+fn response(status: StatusCode, body: &Value) -> Response {
+    http::Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .body(body.to_string().into())
+        .expect("static response headers are valid")
+}
+
+/// A Graph error answer, dated with the service time when it is sent.
+pub(super) struct Failure {
+    status: StatusCode,
+    code: String,
+    message: String,
+    client: Option<String>,
+}
+
+impl Failure {
+    fn render(&self, now: SystemTime) -> Response {
+        let mut bytes = [0_u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+            .expect("OS randomness supplies request identifiers");
+        let mut id = String::new();
+        for byte in bytes {
+            use std::fmt::Write;
+            write!(id, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        let date = time::OffsetDateTime::from(now)
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("UTC time is representable");
+        let mut result = response(
+            self.status,
+            &json!({"error":{"code":self.code,"message":self.message,
+            "innerError":{"request-id":id,"date":date,"client-request-id":self.client}}}),
+        );
+        result.headers_mut().insert(
+            "request-id",
+            id.parse().expect("hex request ID is a valid header"),
+        );
+        result
+    }
+}
+
+fn error(call: &Call<'_>, status: StatusCode, code: &str, message: &str) -> Failure {
+    Failure {
+        status,
+        code: code.to_owned(),
+        message: message.to_owned(),
+        client: call
+            .request
+            .headers()
+            .get("client-request-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned),
+    }
+}
+fn unsupported(call: &Call<'_>, message: &str) -> Failure {
+    error(call, StatusCode::NOT_IMPLEMENTED, "NotImplemented", message)
+}
+
+impl Provider for Graph {
+    fn routes(&self) -> Vec<Route> {
+        [
+            ("users", Method::GET, "/v1.0/users"),
+            ("groups", Method::GET, "/v1.0/groups"),
+            ("user", Method::GET, "/v1.0/users/{id}"),
+            ("group", Method::GET, "/v1.0/groups/{id}"),
+            ("object", Method::GET, "/v1.0/directoryObjects/{id}"),
+            ("me", Method::GET, "/v1.0/me"),
+            ("me-member", Method::GET, "/v1.0/me/memberOf"),
+            ("me-check", Method::POST, "/v1.0/me/checkMemberGroups"),
+            ("me-get", Method::POST, "/v1.0/me/getMemberGroups"),
+            ("user-member", Method::GET, "/v1.0/users/{id}/memberOf"),
+            (
+                "user-transitive",
+                Method::GET,
+                "/v1.0/users/{id}/transitiveMemberOf",
+            ),
+            ("group-member", Method::GET, "/v1.0/groups/{id}/memberOf"),
+            (
+                "group-transitive",
+                Method::GET,
+                "/v1.0/groups/{id}/transitiveMemberOf",
+            ),
+            (
+                "user-check",
+                Method::POST,
+                "/v1.0/users/{id}/checkMemberGroups",
+            ),
+            (
+                "group-check",
+                Method::POST,
+                "/v1.0/groups/{id}/checkMemberGroups",
+            ),
+            (
+                "object-check",
+                Method::POST,
+                "/v1.0/directoryObjects/{id}/checkMemberGroups",
+            ),
+            ("user-get", Method::POST, "/v1.0/users/{id}/getMemberGroups"),
+            (
+                "group-get",
+                Method::POST,
+                "/v1.0/groups/{id}/getMemberGroups",
+            ),
+            (
+                "object-get",
+                Method::POST,
+                "/v1.0/directoryObjects/{id}/getMemberGroups",
+            ),
+        ]
+        .into_iter()
+        .map(|(id, method, path)| Route {
+            id,
+            host: Host::Graph,
+            method,
+            path,
+        })
+        .collect()
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        match self.serve(call) {
+            Ok(value) => response(StatusCode::OK, &value),
+            Err(failure) => failure.render(self.clock.now()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The answers after authentication, read from the offline harness seed.
+
+    use azure_double_directory::Directory;
+    use azure_double_provider::http::{Method, StatusCode};
+    use azure_double_provider::{Call, Host, Origins, Request};
+    use serde_json::{Map, Value};
+    use std::time::SystemTime;
+
+    use super::{USER_DEFAULTS, answer, auth::Identity};
+
+    const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
+    const ALEX: &str = "4d743db0-1f43-4957-a6f2-97959524a0d9";
+    const ADMINS: &str = "7c5f1bf7-8021-4327-b7fa-3e9bb7f71241";
+    const ABSENT: &str = "0b7d5e4f-3a6e-4c1d-9f2a-6c3b8e1d2f40";
+
+    fn identity() -> Identity {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../azure-double-directory/tests/seed/contoso.json");
+        let text = std::fs::read_to_string(path).expect("the seed is readable");
+        let seed: Map<String, Value> = serde_json::from_str(&text).expect("the seed is JSON");
+        let directory = Directory::new();
+        directory.import(&seed, None).expect("the seed imports");
+        Identity {
+            tenant: directory.tenant(TENANT).expect("the seed's tenant"),
+            oid: ALEX.to_owned(),
+            delegated: true,
+        }
+    }
+
+    /// Answers `method path` for route `route`, with `id` captured from the path, for Alex's
+    /// delegated token.
+    fn call(
+        route: &'static str,
+        method: Method,
+        path: &str,
+        id: Option<&str>,
+    ) -> (StatusCode, Value) {
+        call_as(&identity(), route, method, path, id)
+    }
+
+    /// Answers `method path` for route `route` as `identity`.
+    fn call_as(
+        identity: &Identity,
+        route: &'static str,
+        method: Method,
+        path: &str,
+        id: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let request: Request = azure_double_provider::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(if route.ends_with("-check") {
+                format!(r#"{{"groupIds":["{ADMINS}"]}}"#).into()
+            } else if route.ends_with("-get") {
+                r#"{"securityEnabledOnly":false}"#.into()
+            } else {
+                Vec::new().into()
+            })
+            .expect("a valid request");
+        let params: Vec<(&'static str, String)> =
+            id.map(|id| vec![("id", id.to_owned())]).unwrap_or_default();
+        let origins = Origins::new(vec![(Host::Graph, "https://localhost/".into())]);
+        let call = Call {
+            route,
+            params: &params,
+            request: &request,
+            origins: &origins,
+        };
+        match answer(&call, identity) {
+            Ok(value) => (StatusCode::OK, value),
+            Err(failure) => {
+                let response = failure.render(SystemTime::UNIX_EPOCH);
+                (
+                    response.status(),
+                    serde_json::from_slice(response.body()).expect("a JSON error body"),
+                )
+            }
+        }
+    }
+
+    fn keys(value: &Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .expect("a JSON object")
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !key.starts_with('@'))
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    fn assert_user_defaults(user: &Value) {
+        for key in keys(user) {
+            assert!(
+                USER_DEFAULTS.contains(&key),
+                "{key} is not a default property: {user}"
+            );
+        }
+        assert_eq!(user["id"].as_str().map(str::len), Some(36), "{user}");
+    }
+
+    /// The not-found error that Microsoft Learn shows for `GET /v1.0/users/{upn}` on a user that
+    /// doesn't exist:
+    /// <https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user>.
+    fn assert_not_found(status: StatusCode, body: &Value, id: &str) {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "Request_ResourceNotFound", "{body}");
+        assert_eq!(
+            body["error"]["message"],
+            format!(
+                "Resource '{id}' does not exist or one of its queried reference-property objects are not present."
+            ),
+            "{body}"
+        );
+        assert!(
+            body["error"]["innerError"]["request-id"].is_string(),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_missing_user_gets_graphs_documented_not_found_error() {
+        let (status, body) = call(
+            "user",
+            Method::GET,
+            &format!("/v1.0/users/{ABSENT}"),
+            Some(ABSENT),
+        );
+        assert_not_found(status, &body, ABSENT);
+        let upn = "nobody@contoso.example";
+        let (status, body) = call(
+            "user",
+            Method::GET,
+            &format!("/v1.0/users/{upn}"),
+            Some(upn),
+        );
+        assert_not_found(status, &body, upn);
+    }
+
+    #[test]
+    fn a_missing_users_memberof_gets_graphs_documented_not_found_error() {
+        let path = format!("/v1.0/users/{ABSENT}/memberOf");
+        let (status, body) = call("user-member", Method::GET, &path, Some(ABSENT));
+        assert_not_found(status, &body, ABSENT);
+    }
+
+    #[test]
+    fn users_without_select_return_only_the_default_properties() {
+        let (status, list) = call("users", Method::GET, "/v1.0/users", None);
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let users = list["value"].as_array().expect("a user collection");
+        assert_ne!(users.len(), 0);
+        users.iter().for_each(assert_user_defaults);
+        let (_, user) = call(
+            "user",
+            Method::GET,
+            &format!("/v1.0/users/{ALEX}"),
+            Some(ALEX),
+        );
+        assert_user_defaults(&user);
+        assert_eq!(user["userPrincipalName"], "alex.admin@contoso.example");
+        let (_, me) = call("me", Method::GET, "/v1.0/me", None);
+        assert_user_defaults(&me);
+    }
+
+    #[test]
+    fn select_still_returns_a_non_default_user_property() {
+        let path = format!("/v1.0/users/{ALEX}?$select=id,accountEnabled,userType");
+        let (status, user) = call("user", Method::GET, &path, Some(ALEX));
+        assert_eq!(status, StatusCode::OK, "{user}");
+        assert_eq!(keys(&user), ["accountEnabled", "id", "userType"]);
+    }
+
+    #[test]
+    fn single_reads_and_membership_actions_reject_unmodeled_query_options() {
+        let identity = identity();
+        let cases = [
+            ("me", Method::GET, "/v1.0/me".to_owned(), None),
+            (
+                "user",
+                Method::GET,
+                format!("/v1.0/users/{ALEX}"),
+                Some(ALEX),
+            ),
+            (
+                "group",
+                Method::GET,
+                format!("/v1.0/groups/{ADMINS}"),
+                Some(ADMINS),
+            ),
+            (
+                "object",
+                Method::GET,
+                format!("/v1.0/directoryObjects/{ALEX}"),
+                Some(ALEX),
+            ),
+            (
+                "me-get",
+                Method::POST,
+                "/v1.0/me/getMemberGroups".to_owned(),
+                None,
+            ),
+            (
+                "object-check",
+                Method::POST,
+                format!("/v1.0/directoryObjects/{ALEX}/checkMemberGroups"),
+                Some(ALEX),
+            ),
+        ];
+        let collection_options = [
+            "%24filter=displayName%20eq%20%27Nobody%27",
+            "$top=1",
+            "$count=false",
+            "$skiptoken=MA",
+        ];
+        for (route, method, path, id) in cases {
+            let select = (method == Method::POST).then_some("$select=id");
+            for option in collection_options.into_iter().chain(select) {
+                let path = format!("{path}?{option}");
+                let (status, body) = call_as(&identity, route, method.clone(), &path, id);
+                assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}: {body}");
+                assert_eq!(body["error"]["code"], "NotImplemented", "{path}: {body}");
+            }
+        }
+    }
+
+    #[test]
+    fn collection_queries_still_filter_project_count_and_page() {
+        let options = concat!(
+            "$filter=userPrincipalName%20eq%20%27alex.admin%40contoso.example%27",
+            "%20or%20userPrincipalName%20eq%20%27nora.nested%40contoso.example%27",
+            "&$select=id,userPrincipalName&$top=1&$count=true",
+        );
+        let path = format!("/v1.0/users?{options}");
+        let (status, first) = call("users", Method::GET, &path, None);
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(first["@odata.count"], 2, "{first}");
+        assert_eq!(first["value"].as_array().expect("a user page").len(), 1);
+        assert_eq!(keys(&first["value"][0]), ["id", "userPrincipalName"]);
+        let next = first["@odata.nextLink"].as_str().expect("a continuation");
+        let (status, last) = call("users", Method::GET, next, None);
+        assert_eq!(status, StatusCode::OK, "{last}");
+        assert_eq!(last["@odata.count"], 2, "{last}");
+        assert_eq!(last["value"].as_array().expect("a user page").len(), 1);
+        assert_eq!(keys(&last["value"][0]), ["id", "userPrincipalName"]);
+        assert!(last.get("@odata.nextLink").is_none(), "{last}");
+        let mut names = [
+            first["value"][0]["userPrincipalName"]
+                .as_str()
+                .expect("a principal name on the first page"),
+            last["value"][0]["userPrincipalName"]
+                .as_str()
+                .expect("a principal name on the last page"),
+        ];
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["alex.admin@contoso.example", "nora.nested@contoso.example"]
+        );
+    }
+
+    /// "Attempting to use `$select` on the `/users` collection to retrieve properties that can't
+    /// be returned within a user collection ... returns a `501 Not Implemented` error code."
+    /// (List users, Response.)
+    #[test]
+    fn the_users_list_refuses_single_user_properties_with_501() {
+        for property in [
+            "aboutMe",
+            "birthday",
+            "hireDate",
+            "interests",
+            "mySite",
+            "pastProjects",
+            "preferredName",
+            "responsibilities",
+            "schools",
+            "skills",
+            "mailboxSettings",
+        ] {
+            let path = format!("/v1.0/users?$select=id,{property}");
+            let (status, body) = call("users", Method::GET, &path, None);
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{property}: {body}");
+        }
+        let path = format!("/v1.0/users/{ALEX}?$select=id,aboutMe");
+        let (status, body) = call("user", Method::GET, &path, Some(ALEX));
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// No published contract or recorded result shows what Graph returns for a membership action
+    /// on an object that doesn't exist, so the emulator reports it as not modeled.
+    #[test]
+    fn membership_actions_on_a_missing_object_are_not_modeled() {
+        for (route, path) in [
+            ("user-check", "users/{id}/checkMemberGroups"),
+            ("group-check", "groups/{id}/checkMemberGroups"),
+            ("object-check", "directoryObjects/{id}/checkMemberGroups"),
+            ("user-get", "users/{id}/getMemberGroups"),
+            ("group-get", "groups/{id}/getMemberGroups"),
+            ("object-get", "directoryObjects/{id}/getMemberGroups"),
+        ] {
+            let path = format!("/v1.0/{}", path.replace("{id}", ABSENT));
+            let (status, body) = call(route, Method::POST, &path, Some(ABSENT));
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
+            assert_eq!(body["error"]["code"], "NotImplemented", "{route}: {body}");
+        }
+    }
+
+    /// The `/me` forms of the membership operations Learn documents for the signed-in user:
+    /// `GET /me/memberOf` (user-list-memberof), `POST /me/checkMemberGroups`
+    /// (directoryobject-checkmembergroups) and `POST /me/getMemberGroups`
+    /// (directoryobject-getmembergroups). Each answers exactly as the `/users/{id}` form does for
+    /// the user the delegated token's `oid` names.
+    const ME_FORMS: [(&str, &str, &str); 3] = [
+        ("me-member", "user-member", "memberOf"),
+        ("me-check", "user-check", "checkMemberGroups"),
+        ("me-get", "user-get", "getMemberGroups"),
+    ];
+
+    fn method_of(route: &str) -> Method {
+        if route.ends_with("-member") {
+            Method::GET
+        } else {
+            Method::POST
+        }
+    }
+
+    #[test]
+    fn me_membership_forms_are_routed() {
+        use azure_double_provider::Provider;
+        let graph = super::Graph::with_clock(
+            std::sync::Arc::new(Directory::new()),
+            azure_double_ambient::ServiceClock::new(),
+        );
+        let routes = graph.routes();
+        for (me, _, suffix) in ME_FORMS {
+            let path = format!("/v1.0/me/{suffix}");
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| r.id == me && r.method == method_of(me) && r.path == path),
+                "{me}: {path} is not routed"
+            );
+        }
+    }
+
+    #[test]
+    fn me_membership_forms_answer_for_the_signed_in_user() {
+        for (me, user, suffix) in ME_FORMS {
+            let (status, mine) = call(me, method_of(me), &format!("/v1.0/me/{suffix}"), None);
+            assert_eq!(status, StatusCode::OK, "{me}: {mine}");
+            let path = format!("/v1.0/users/{ALEX}/{suffix}");
+            let (_, theirs) = call(user, method_of(user), &path, Some(ALEX));
+            assert_eq!(mine, theirs, "{me}");
+        }
+        let (_, groups) = call("me-get", Method::POST, "/v1.0/me/getMemberGroups", None);
+        assert!(
+            groups["value"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == ADMINS)),
+            "{groups}"
+        );
+    }
+
+    /// Learn: "Calling the `/me` endpoint requires a signed-in user and therefore a delegated
+    /// permission. Application permissions aren't supported when using the `/me` endpoint." An
+    /// app-only token gets the same refusal as `GET /me`.
+    #[test]
+    fn me_membership_forms_refuse_application_tokens() {
+        let mut app = identity();
+        app.delegated = false;
+        let (me_status, me_body) = call_as(&app, "me", Method::GET, "/v1.0/me", None);
+        assert_ne!(me_status, StatusCode::OK, "{me_body}");
+        for (route, _, suffix) in ME_FORMS {
+            let path = format!("/v1.0/me/{suffix}");
+            let (status, body) = call_as(&app, route, method_of(route), &path, None);
+            assert_eq!(status, me_status, "{route}: {body}");
+            assert_eq!(body["error"]["code"], me_body["error"]["code"], "{route}");
+            assert_eq!(
+                body["error"]["message"], me_body["error"]["message"],
+                "{route}"
+            );
+        }
+    }
+
+    /// Graph answers an app-only `GET https://graph.microsoft.com/v1.0/me` with `400 Bad Request`
+    /// and `{"error":{"code":"BadRequest","message":"/me request is only valid with delegated
+    /// authentication flow.",...}}`, as quoted in
+    /// <https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163>, and Microsoft.Graph v5
+    /// reads the same code and message in
+    /// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1681>. The `/me` membership
+    /// forms give the same answer (inferred: the message names `/me`, not one path).
+    #[test]
+    fn application_tokens_on_me_get_the_documented_bad_request() {
+        let mut app = identity();
+        app.delegated = false;
+        let forms =
+            std::iter::once(("me", Method::GET, "/v1.0/me".to_owned())).chain(ME_FORMS.iter().map(
+                |(route, _, suffix)| (*route, method_of(route), format!("/v1.0/me/{suffix}")),
+            ));
+        for (route, method, path) in forms {
+            let (status, body) = call_as(&app, route, method, &path, None);
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {body}");
+            assert_eq!(body["error"]["code"], "BadRequest", "{route}");
+            assert_eq!(
+                body["error"]["message"],
+                "/me request is only valid with delegated authentication flow.",
+                "{route}"
+            );
+        }
+    }
+
+    /// Graph dates its error bodies with the instance's service clock, the same clock that checks
+    /// token lifetimes, so `azure-double time set` moves both.
+    #[test]
+    fn errors_carry_the_service_time() {
+        use azure_double_ambient::ServiceClock;
+        use azure_double_provider::Provider;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let clock = ServiceClock::new();
+        clock.stop(None).expect("a fresh clock");
+        clock
+            .set(SystemTime::UNIX_EPOCH + Duration::from_hours(500_000), None)
+            .expect("a fresh clock");
+        let graph = super::Graph::with_clock(Arc::new(Directory::new()), clock);
+        let request: Request = azure_double_provider::http::Request::builder()
+            .uri("/v1.0/me")
+            .body(Vec::new().into())
+            .expect("a valid request");
+        let origins = Origins::new(vec![(Host::Graph, "https://localhost/".into())]);
+        let call = Call {
+            route: "me",
+            params: &[],
+            request: &request,
+            origins: &origins,
+        };
+        let response = graph.handle(&call);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body: Value = serde_json::from_slice(response.body()).expect("a JSON error body");
+        assert_eq!(body["error"]["innerError"]["date"], "2027-01-15T08:00:00Z");
+    }
+}

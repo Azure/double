@@ -211,12 +211,16 @@ fn record(name: &str, value: &str, version: Version) -> Record {
     }
 }
 
-fn check_name(name: &str) -> Result<(), ManagementError> {
-    let valid = (1..=63).contains(&name.len())
+/// Whether `name` is a valid item name: 1 to 63 letters, digits, and hyphens.
+pub(crate) fn valid_name(name: &str) -> bool {
+    (1..=63).contains(&name.len())
         && name
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-    if valid {
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn check_name(name: &str) -> Result<(), ManagementError> {
+    if valid_name(name) {
         Ok(())
     } else {
         Err(ManagementError::invalid_input(format!(
@@ -245,16 +249,21 @@ mod tests {
 
     use super::*;
 
-    fn call<'a>(
+    fn invoke(
+        items: &Store<String>,
         operation: &'static str,
-        input: &'a Map<String, Value>,
+        input: &Map<String, Value>,
         if_match: Option<u64>,
-    ) -> Manage<'a> {
-        Manage {
-            operation,
-            input,
-            if_match,
-        }
+    ) -> Result<Reply, ManagementError> {
+        run(
+            items,
+            &Manage {
+                operation,
+                input,
+                if_match,
+                origins: &azure_double_provider::Origins::default(),
+            },
+        )
     }
 
     fn input(value: Value) -> Map<String, Value> {
@@ -268,19 +277,19 @@ mod tests {
     fn a_set_without_a_version_only_creates() {
         let items = Store::new();
         let alpha = input(json!({ "name": "alpha", "value": "blue" }));
-        let created = run(&items, &call(SET, &alpha, None)).expect("the set creates");
+        let created = invoke(&items, SET, &alpha, None).expect("the set creates");
         assert_eq!(
             created,
             Reply::Item(record("alpha", "blue", Version::new(1)))
         );
-        let again = run(&items, &call(SET, &alpha, None)).expect_err("the item exists");
+        let again = invoke(&items, SET, &alpha, None).expect_err("the item exists");
         assert_eq!(again.code, "VersionRequired");
-        let changed = run(&items, &call(SET, &alpha, Some(1))).expect("version 1 is current");
+        let changed = invoke(&items, SET, &alpha, Some(1)).expect("version 1 is current");
         assert_eq!(
             changed,
             Reply::Item(record("alpha", "blue", Version::new(2)))
         );
-        let stale = run(&items, &call(SET, &alpha, Some(1))).expect_err("version 1 is stale");
+        let stale = invoke(&items, SET, &alpha, Some(1)).expect_err("version 1 is stale");
         assert_eq!(
             (stale.code, stale.status.as_u16()),
             ("PreconditionFailed", 412)
@@ -291,32 +300,27 @@ mod tests {
     fn a_delete_needs_the_current_version() {
         let items = Store::new();
         let alpha = input(json!({ "name": "alpha", "value": "blue" }));
-        run(&items, &call(SET, &alpha, None)).expect("the set creates");
+        invoke(&items, SET, &alpha, None).expect("the set creates");
         let name = input(json!({ "name": "alpha" }));
         assert_eq!(
-            run(&items, &call(DELETE, &name, None))
+            invoke(&items, DELETE, &name, None)
                 .expect_err("no version")
                 .code,
             "VersionRequired"
         );
         assert_eq!(
-            run(&items, &call(DELETE, &name, Some(2)))
+            invoke(&items, DELETE, &name, Some(2))
                 .expect_err("stale")
                 .code,
             "PreconditionFailed"
         );
+        assert_eq!(invoke(&items, DELETE, &name, Some(1)), Ok(Reply::Nothing));
         assert_eq!(
-            run(&items, &call(DELETE, &name, Some(1))),
-            Ok(Reply::Nothing)
-        );
-        assert_eq!(
-            run(&items, &call(DELETE, &name, None))
-                .expect_err("gone")
-                .code,
+            invoke(&items, DELETE, &name, None).expect_err("gone").code,
             "NotFound"
         );
         assert_eq!(
-            run(&items, &call(LIST, &Map::new(), None)),
+            invoke(&items, LIST, &Map::new(), None),
             Ok(Reply::List(Vec::new()))
         );
     }
@@ -325,9 +329,9 @@ mod tests {
     fn an_import_creates_every_item_or_none() {
         let items = Store::new();
         let alpha = input(json!({ "name": "alpha", "value": "blue" }));
-        run(&items, &call(SET, &alpha, None)).expect("the set creates");
+        invoke(&items, SET, &alpha, None).expect("the set creates");
         let taken = input(json!({ "items": { "beta": "red", "alpha": "x" } }));
-        let error = run(&items, &call(IMPORT, &taken, None)).expect_err("alpha exists");
+        let error = invoke(&items, IMPORT, &taken, None).expect_err("alpha exists");
         assert_eq!((error.code, error.status.as_u16()), ("AlreadyExists", 409));
         assert!(
             error.message.contains("created nothing"),
@@ -336,13 +340,13 @@ mod tests {
         );
         assert!(items.get("beta").is_none());
         let bad = input(json!({ "items": { "gamma": 5 } }));
-        let error = run(&items, &call(IMPORT, &bad, None)).expect_err("not text");
+        let error = invoke(&items, IMPORT, &bad, None).expect_err("not text");
         assert_eq!(error.code, "InvalidInput");
-        let error = run(&items, &call(IMPORT, &bad, Some(1))).expect_err("no If-Match");
+        let error = invoke(&items, IMPORT, &bad, Some(1)).expect_err("no If-Match");
         assert_eq!(error.code, "InvalidInput");
         let fresh = input(json!({ "items": { "beta": "red", "gamma": "gold" } }));
         assert_eq!(
-            run(&items, &call(IMPORT, &fresh, None)),
+            invoke(&items, IMPORT, &fresh, None),
             Ok(Reply::List(vec![
                 record("beta", "red", Version::new(2)),
                 record("gamma", "gold", Version::new(3)),
@@ -355,13 +359,10 @@ mod tests {
         let items = Store::new();
         for name in ["", "a b", &"a".repeat(64)] {
             let bad = input(json!({ "name": name }));
-            let error = run(&items, &call(SHOW, &bad, None)).expect_err("the name is invalid");
+            let error = invoke(&items, SHOW, &bad, None).expect_err("the name is invalid");
             assert_eq!(error.code, "InvalidInput", "{name:?}");
         }
-        let missing = run(
-            &items,
-            &call(SHOW, &input(json!({ "name": "ghost" })), None),
-        );
+        let missing = invoke(&items, SHOW, &input(json!({ "name": "ghost" })), None);
         assert_eq!(missing.expect_err("no such item").code, "NotFound");
     }
 }

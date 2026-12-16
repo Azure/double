@@ -28,7 +28,7 @@ use azure_double_provider::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::faults::host_names;
+use crate::management::host_names;
 use crate::utc;
 
 /// How many entries the ring keeps by default. A new entry replaces the oldest once the ring is
@@ -44,7 +44,7 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "Only requests to this listener, named as azure-double start names its endpoint: portal, resourceManager, authority, graph, or keyVault.",
+    summary: "Only requests to this listener, using its endpoint name from azure-double start.",
 };
 
 const STATUS: Field = Field {
@@ -115,7 +115,7 @@ const ENTRY: &[Field] = &[
         name: "answeredBy",
         kind: Kind::Text,
         required: true,
-        summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, or unrouted when nothing serves the path.",
+        summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request.",
     },
 ];
 
@@ -132,8 +132,15 @@ pub(crate) enum Answerer {
     Management,
     /// The portal's own pages and status.
     Portal,
+    /// The managed identity listener's App Service secret check, which refused the request.
+    IdentityHeader,
+    /// The managed identity listener's IMDS `Metadata` header check, which refused the request.
+    MetadataHeader,
     /// Nothing serves the path, or not with the request's method.
     Unrouted,
+    /// The listener has no host by the name the request names, or the name differs from the TLS
+    /// handshake's, so it answered 421 (Misdirected Request).
+    Misdirected,
 }
 
 impl fmt::Display for Answerer {
@@ -144,7 +151,10 @@ impl fmt::Display for Answerer {
             Self::Interceptor => f.write_str("interceptor"),
             Self::Management => f.write_str("management"),
             Self::Portal => f.write_str("portal"),
+            Self::IdentityHeader => f.write_str("identity-header"),
+            Self::MetadataHeader => f.write_str("metadata-header"),
             Self::Unrouted => f.write_str("unrouted"),
+            Self::Misdirected => f.write_str("misdirected"),
         }
     }
 }
@@ -494,6 +504,7 @@ mod tests {
             operation: LIST,
             input,
             if_match: None,
+            origins: &azure_double_provider::Origins::default(),
         }) {
             Ok(Reply::List(records)) => records.into_iter().map(|record| record.fields).collect(),
             other => panic!("a list: {other:?}"),
@@ -583,5 +594,6 @@ mod tests {
         assert_eq!(Answerer::Management.to_string(), "management");
         assert_eq!(Answerer::Portal.to_string(), "portal");
         assert_eq!(Answerer::Unrouted.to_string(), "unrouted");
+        assert_eq!(Answerer::IdentityHeader.to_string(), "identity-header");
     }
 }

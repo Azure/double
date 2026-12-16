@@ -11,7 +11,10 @@ publish.workspace = true
 [dependencies]
 arc-swap = "1.9.5"
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-devops = { version = "0.1.0", path = "../azure-double-devops" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
+azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
+azure-double-keyvault = { version = "0.1.0", path = "../azure-double-keyvault" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }
@@ -19,7 +22,12 @@ base64 = "0.23.1"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "tokio"] }
+# Draws the App Service secret's 16 random bytes from the operating system. azure-double-tls and
+# rustls already build ring, so it adds no crate, and it saves writing a random source per platform.
+ring = "0.17.14"
 serde_json = "1.0.157"
+socket2 = "0.6.5"
+time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.54.1", features = ["net", "rt", "signal", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false }
 
@@ -27,6 +35,8 @@ tokio-rustls = { version = "0.26.4", default-features = false }
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "process", "std"] }
 
 [dev-dependencies]
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 
 [features]
@@ -34,6 +44,10 @@ rustls = { version = "0.23.48", default-features = false, features = ["ring", "s
 engine = []
 # Enables the test target that changes the system trust store. Run it only in a container.
 trust-store = []
+
+[[test]]
+name = "devops_node"
+required-features = ["engine"]
 
 [[test]]
 name = "certificate_env_curl"

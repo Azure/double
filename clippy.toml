@@ -1,6 +1,10 @@
 upper-case-acronyms-aggressive = true
 avoid-breaking-exported-api = false
 allow-unwrap-in-tests = true
+# ring requires getrandom 0.2 while zip requires 0.4. cargo-deny checks the exact
+# allowed older version, so newer, unlisted duplicates still fail the policy.
+# zip requires zeroize_derive, which requires syn 2, while serde_derive requires syn 3.
+allowed-duplicate-crates = ["getrandom", "syn"]
 
 disallowed-types = [
     { path = "std::sync::Mutex", reason = "P9 No locks: use ownership, a channel, or an atomic version check" },

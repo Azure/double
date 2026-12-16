@@ -1,0 +1,19 @@
+{
+  "description": "The plan fails once, its repair task goes to the plan's agent, and the second attempt passes.",
+  "budget": 10,
+  "inputs": {"scope": "files/scope.txt", "style": "files/style-plain.txt"},
+  "actions": [
+    {"run": {"argv": ["git", "init", "--quiet"]}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 1}}},
+    {"submit": {"step": "plan", "output": "files/wrong-plan.json", "spent": 2, "passed": false}},
+    {"next": {"dispatch": {"step": "plan", "attempt": 2}}},
+    {"submit": {"step": "plan", "output": "workdir/plan.json", "spent": 2, "passed": true}},
+    {"next": {"dispatch": {"step": "write", "attempt": 1}}},
+    {"submit": {"step": "write", "output": "files/change-plain.json", "spent": 3, "passed": true}},
+    {"next": "complete"},
+    {"budget": {"spent": 8, "reserved": 0}},
+    {"run": {"argv": ["git", "rev-list", "--count", "HEAD"], "stdout": "1"}}
+  ],
+  "transitions": ["plan -> plan (failed)", "plan -> write", "write -> publish", "publish -> complete"],
+  "repairs": ["plan#1 -> Sage"]
+}

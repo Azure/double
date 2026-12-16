@@ -12,7 +12,7 @@
       "type": "boolean"
     },
     "unsupported": {
-      "description": "Each in-scope operation, experience, or use-case requirement the build doesn't serve, with why and the sources discovery read that show it. Every other in-scope item is covered by a scenario.",
+      "description": "Each in-scope operation, experience, use-case requirement, or credential form the build doesn't serve, with why and the sources discovery read that show it. Every other in-scope item is covered by a scenario.",
       "type": "array",
       "items": {
         "type": "object",
@@ -20,7 +20,7 @@
         "required": ["item", "reason", "sources"],
         "properties": {
           "item": {
-            "description": "The scope operation's name, experience text, or requirement ID, exactly as select-scope writes it.",
+            "description": "The scope operation's name, experience text, or requirement ID, exactly as select-scope writes it, or a credential form's ID exactly as discovery writes it.",
             "$ref": "common.schema.json#/$defs/text"
           },
           "names": {
@@ -45,6 +45,10 @@
           "covers": {
             "description": "The scope operations, experiences, and use-case requirements this scenario exercises, each written exactly as select-scope writes its name, experience text, or requirement ID.",
             "$ref": "common.schema.json#/$defs/cited"
+          },
+          "credential_form": {
+            "description": "The ID of the discovered credential form this scenario's client sends, for a scenario that covers an operation receiving one.",
+            "$ref": "common.schema.json#/$defs/text"
           },
           "required": { "type": "boolean" },
           "locked": { "type": "boolean" },

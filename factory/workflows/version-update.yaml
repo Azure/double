@@ -1,0 +1,88 @@
+# Checks an SDK or API version: docs/design/workflows/version-update.md.
+# The runner resolves programs on PATH from the service worktree root. `prompts` is the
+# factory/checks/prompts binary and `acceptance` is the factory/checks/acceptance binary.
+# Each agent step's prompt is factory/prompts/version-update/<step id>.md.
+#
+# Inputs: `service` names the service; `candidate` is the released versions to check, with
+# their pinned sources (schemas/version.schema.json); `tested` is the last published
+# service-build result (schemas/service-result.schema.json); `references` and `target-base`
+# pass through to the service build when a behavior change needs resolving.
+name: version-update
+inputs: [service, candidate, tested, references, target-base]
+required_checks: [candidate, coverage]
+start: compare-versions
+steps:
+  # 1. Compare versions: the pinned contracts and released client source on each side,
+  # including dependencies, errors, polling, and authentication. Select the affected scenarios.
+  # A behavior change goes to the service build. A failed candidate run comes back here.
+  - id: compare-versions
+    kind: agent
+    agent: Quinn
+    inputs: [service, candidate, tested]
+    output_schema: schemas/comparison.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, compare-versions, --output, "{output}", --contract, "3", --input, candidate, "{input:candidate}", --input, tested, "{input:tested}"]
+    transitions:
+      success: prepare-candidate
+      failure: compare-versions
+      branches:
+        - when: /behavior_changed
+          to: resolve-difference
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  # 2. Prepare the candidate client against the packaged product: the image and the suite that
+  # runs every required scenario with the candidate client.
+  - id: prepare-candidate
+    kind: agent
+    agent: Harper
+    inputs: [compare-versions, tested]
+    output_schema: schemas/candidate.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, prepare-candidate, --output, "{output}", --contract, "3", --input, compare-versions, "{input:compare-versions}", --input, tested, "{input:tested}"]
+    transitions: { success: exercise-candidate, failure: prepare-candidate }
+    limits: { attempts: 3, minutes: 120, spending: 30 }
+    after_interruption: { mode: rerun }
+
+  # 3. Exercise the candidate: run the required scenarios offline with the released candidate
+  # client on the prepared image, then on a control product that answers nothing. Matching
+  # schemas don't substitute for this run. A failure returns to the comparison.
+  - id: exercise-candidate
+    kind: command
+    command: [prompts, --run-acceptance, --evaluation, "{input:prepare-candidate}"]
+    inputs: [prepare-candidate, compare-versions]
+    output_schema: schemas/acceptance.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, exercise-candidate, --output, "{output}", --contract, "3", --input, prepare-candidate, "{input:prepare-candidate}", --input, compare-versions, "{input:compare-versions}"]
+    checks: [candidate]
+    transitions: { success: record-coverage, failure: compare-versions }
+    limits: { attempts: 3, minutes: 90, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  # 4. Resolve a difference: the service build, with the affected scope and the candidate
+  # versions, validates changed expectations against Azure evidence and returns its tested
+  # change or a gap. A gap holds the run.
+  - id: resolve-difference
+    kind: workflow
+    workflow: service-build
+    inputs: [service, compare-versions, target-base, references]
+    output_schema: schemas/service-result.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, resolve-difference, --output, "{output}", --contract, "3", --input, compare-versions, "{input:compare-versions}"]
+    transitions:
+      success: prepare-candidate
+      failure: blocked
+      branches:
+        - when: /gap
+          to: blocked
+    limits: { attempts: 1, minutes: 480, spending: 60 }
+    after_interruption: { mode: rerun }
+
+  # 5. Record coverage: support for the candidate only after every required released-client
+  # scenario passed, with the comparison, exact versions, and results; prior results intact.
+  - id: record-coverage
+    kind: agent
+    agent: Ainsley
+    inputs: [compare-versions, prepare-candidate, exercise-candidate, tested]
+    output_schema: schemas/support.schema.json
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, record-coverage, --output, "{output}", --contract, "3", --input, compare-versions, "{input:compare-versions}", --input, prepare-candidate, "{input:prepare-candidate}", --input, exercise-candidate, "{input:exercise-candidate}", --input, tested, "{input:tested}"]
+    checks: [coverage]
+    transitions: { success: complete, failure: record-coverage }
+    limits: { attempts: 3, minutes: 60, spending: 15 }
+    after_interruption: { mode: rerun }

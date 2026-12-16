@@ -41,7 +41,8 @@ allow = [
     # and idna.
     "Unicode-3.0",
     # Required by foldhash, the default hasher of hashbrown, which the factory
-    # runner's YAML reader, yaml-rust2, uses through hashlink.
+    # runner's YAML reader, yaml-rust2, uses through hashlink, and by zlib-rs,
+    # the DEFLATE backend that zip uses to read local VSIX archives.
     "Zlib",
     # Required by borrow-or-share, which boon, the JSON Schema validator of the
     # factory's prompts check, uses through fluent-uri. MIT-0 is MIT without the
@@ -64,6 +65,7 @@ skip = [
     "hashbrown@0.14.5",
     "windows-sys@0.52.0",
     "base64@0.22.1",
+    "syn@2.0.119",
 ]
 # A version requirement of `*` accepts any future release. Path dependencies
 # between unpublished crates have no version and are allowed.

@@ -339,7 +339,7 @@ fn bad_rules_are_refused_with_what_to_do() {
         (
             "storage",
             json!({ "host": "storage", "path": "/subscriptions", "count": 1, "retryAfter": 1 }),
-            "portal, resourceManager, authority, graph, or keyVault",
+            "portal, resourceManager, authority, graph, keyVault, devOps, or managedIdentity",
         ),
         (
             "relative",
@@ -599,6 +599,62 @@ fn a_rule_for_one_listener_never_answers_another() {
     assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
 }
 
+/// A rule can name the managed identity listener as `managedIdentity`, the name `start` gives its
+/// endpoint. It answers the IMDS token path there and nowhere else. The body is IMDS's documented
+/// `500` token error, whose `error` is `unknown`:
+/// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>.
+#[test]
+fn a_rule_can_answer_the_managed_identity_listener() {
+    let server = Server::start_with(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "imds",
+        "--host",
+        "managedIdentity",
+        "--path",
+        "/metadata/identity/oauth2/token",
+        "--status",
+        "500",
+        "--body",
+        r#"{"error":"unknown","error_description":"Failed to retrieve token from the Active directory."}"#,
+        "--count",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let shown = server.call("GET", "/api/management/faults/imds", None, None);
+    assert_eq!(shown.json()["host"], "managedIdentity", "{}", shown.text());
+
+    let path = "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
+    for host in [
+        "portal",
+        "resourceManager",
+        "authority",
+        "graph",
+        "keyVault",
+    ] {
+        let answer = server.send(host, "GET", path, &[("Metadata", "true")]);
+        assert_ne!(answer.status, 500, "{host}: {}", answer.text());
+    }
+    let answer = server.send("managedIdentity", "GET", path, &[("Metadata", "true")]);
+    assert_eq!(answer.status, 500, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({ "error": "unknown", "error_description": "Failed to retrieve token from the Active directory." })
+    );
+    // Once the count runs out, the listener gives its usual answer. This build has no managed
+    // identity provider, so that is the unrouted 501 with a JSON error body.
+    let after = server.send("managedIdentity", "GET", path, &[("Metadata", "true")]);
+    assert_eq!(after.status, 501, "{}", after.text());
+    assert_eq!(
+        after.json()["error"]["code"],
+        "NotImplemented",
+        "{}",
+        after.text()
+    );
+}
+
 /// Every answer is JSON unless the rule's headers say otherwise: a `content-type` header replaces
 /// `application/json`. The problem-details type and body are the test's own.
 #[test]
@@ -812,6 +868,95 @@ fn the_command_and_the_api_set_the_same_rule() {
     assert_eq!(answers[1], answers[2]);
 }
 
+/// The running instance's listing marks `fault set`'s header input as repeating. A command
+/// written from the listing, with the input's option once for each of two headers, and an API
+/// call with the same two headers, set the same rule, which answers with both headers.
+#[test]
+fn two_headers_from_the_listing_set_the_same_rule_both_ways() {
+    let server = Server::start();
+    let listing = server.call("GET", "/api/management", None, None);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    let listing = listing.json();
+    let set = listing["operations"]
+        .as_array()
+        .expect("an operations array")
+        .iter()
+        .find(|operation| operation["command"] == "azure-double fault set")
+        .unwrap_or_else(|| panic!("the listing has fault set: {listing}"));
+    let repeating: Vec<&Value> = set["input"]
+        .as_array()
+        .expect("an input array")
+        .iter()
+        .filter(|input| input["repeats"] == true)
+        .collect();
+    assert_eq!(repeating.len(), 1, "{set}");
+    let header = repeating[0];
+    assert_eq!(header["name"], "header", "{header}");
+    assert_eq!(header["kind"], "object", "{header}");
+    let option = header["option"].as_str().expect("an option");
+
+    let headers = [("x-ms-b", "2"), ("x-ms-a", "1")];
+    let mut args: Vec<String> = [
+        "fault",
+        "set",
+        "--name",
+        "by-command",
+        "--path",
+        "/v1.0/me",
+        "--count",
+        "1",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for (name, value) in headers {
+        args.extend([option.to_owned(), format!("{name}={value}")]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = server.run(&args);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let pairs: serde_json::Map<String, Value> = headers
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), Value::from(*value)))
+        .collect();
+    let request = json!({
+        "path": "/v1.0/me",
+        "count": 1,
+        "header": pairs,
+    });
+    let set = server.call(
+        "PUT",
+        "/api/management/faults/by-api",
+        None,
+        Some(&request.to_string()),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+
+    let rules: Vec<Value> = ["by-command", "by-api"]
+        .iter()
+        .map(|name| {
+            let shown = server.call("GET", &format!("/api/management/faults/{name}"), None, None);
+            assert_eq!(shown.status, 200, "{}", shown.text());
+            let mut rule = without_etag(shown.json());
+            rule.as_object_mut().expect("an object").remove("name");
+            rule
+        })
+        .collect();
+    assert_eq!(rules[0], rules[1]);
+    assert_eq!(
+        rules[0]["header"],
+        json!({ "x-ms-a": "1", "x-ms-b": "2" }),
+        "{}",
+        rules[0]
+    );
+    for _ in 0..2 {
+        let answer = server.graph("GET", "/v1.0/me", None);
+        assert_eq!(answer.status, 429, "{}", answer.text());
+        assert_eq!(answer.header("x-ms-a"), Some("1"));
+        assert_eq!(answer.header("x-ms-b"), Some("2"));
+    }
+}
+
 /// `--header` takes `name=value` and repeats, once for each header; anything else is a usage
 /// error that sends nothing.
 #[test]
@@ -861,6 +1006,11 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    /// Starts with `extra` after the port options, such as an origin for an optional listener.
+    fn start_with(extra: &[&str]) -> Self {
         let mut args = vec!["start"];
         for option in [
             "--portal-port",
@@ -871,6 +1021,7 @@ impl Server {
         ] {
             args.extend([option, "0"]);
         }
+        args.extend(extra);
         args.extend(["--output", "json"]);
         let mut child = Command::new(BIN)
             .args(&args)
@@ -915,7 +1066,7 @@ impl Server {
     /// Reads the advertised HTTP port; the raw client still connects to IPv4 loopback.
     fn port(&self, host: &str) -> u16 {
         let endpoint = self.endpoint(host);
-        let prefix = if host == "portal" {
+        let prefix = if matches!(host, "portal" | "managedIdentity") {
             "http://127.0.0.1:"
         } else {
             "http://localhost:"

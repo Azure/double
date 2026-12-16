@@ -20,5 +20,7 @@ windows-sys-old = { package = "windows-sys", version = "=0.59.0" }
 windows-sys-ring = { package = "windows-sys", version = "=0.52.0" }
 hashbrown = "=0.17.2"
 hashbrown-old = { package = "hashbrown", version = "=0.14.5" }
+syn = "=3.0.10"
+syn-old = { package = "syn", version = "=2.0.119" }
 
 [workspace]

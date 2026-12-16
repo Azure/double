@@ -3,7 +3,8 @@
   "title": "Discovered behavior for one service",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "contract", "clients", "observations", "behavior", "experiences", "ambient", "gaps"],
+  "required": ["service", "contract", "clients", "observations", "behavior", "experiences", "ambient", "gaps", "credential_forms"],
+  "x-required-from-contract": { "5": ["credential_forms"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "contract": {
@@ -185,6 +186,37 @@
       "additionalProperties": { "$ref": "common.schema.json#/$defs/condition" }
     },
     "gaps": { "$ref": "common.schema.json#/$defs/texts" },
+    "credential_forms": {
+      "description": "Every form of a credential, token, assertion, or other client-generated input that the pinned released clients send to an in-scope operation, one entry per form and client release. A form differs from another when a service could accept one and reject the other: a client secret against a certificate assertion, a different signing algorithm or key-identifier header, a claim encoded another way, or a request resent after a challenge. Empty when no in-scope operation receives one.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "client", "operations", "form", "sources"],
+        "properties": {
+          "id": {
+            "description": "A name for the form, unique in this list. Scenarios name it in `credential_form`, and an `unsupported` entry names it as its item.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "client": {
+            "description": "The released client that sends the form, as one of `clients` names it.",
+            "$ref": "common.schema.json#/$defs/client"
+          },
+          "operations": {
+            "description": "The scope operations that receive the form, each written exactly as select-scope writes its name.",
+            "$ref": "common.schema.json#/$defs/cited"
+          },
+          "form": {
+            "description": "What goes on the wire and when the client chooses it: the header or parameter, the algorithm and key-identifier headers, each claim's encoding, and the setting, authority type, or response that selects it.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sources": {
+            "description": "The client files that build the form, each as <repository>/blob/<commit>/<path> with a line fragment, for a client this discovery analyzed at its pinned commit.",
+            "$ref": "common.schema.json#/$defs/cited"
+          }
+        }
+      }
+    },
     "external_operations": {
       "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
       "type": "array",

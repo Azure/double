@@ -1,0 +1,20 @@
+[package]
+name = "factory-workflows-check"
+version = "0.1.0"
+description = "Runs workflow fixture cases against the Azure Double factory runner"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "workflows"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

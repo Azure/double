@@ -1,0 +1,73 @@
+[package]
+name = "azure-double-windows-security"
+version = "0.1.0"
+description = "Reads and sets who can open a file on Windows, for Azure Double's installation root"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+# The workspace forbids unsafe code, and a member that inherits the workspace lints can't change
+# one, so this crate, the only one that calls Win32 directly, lists the workspace lints without
+# that one. It denies the lints that keep each unsafe operation small and explained instead.
+# tests/lints.rs checks that the list stays the same as the workspace's.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+nonstandard_style = { level = "warn", priority = -1 }
+ambiguous_negative_literals = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+disallowed_methods = "warn"
+disallowed_types = "warn"
+upper_case_acronyms = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+as_pointer_underscore = "warn"
+assertions_on_result_states = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+deref_by_slicing = "warn"
+disallowed_script_idents = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+fn_to_numeric_cast_any = "warn"
+if_then_some_else_none = "warn"
+map_err_ignore = "warn"
+mod_module_files = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+semicolon_outside_block = "warn"
+todo = "warn"
+unimplemented = "warn"
+unneeded_field_pattern = "warn"
+unused_result_ok = "warn"
+unwrap_used = "warn"
+too_long_first_doc_paragraph = "warn"

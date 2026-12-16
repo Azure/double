@@ -6,32 +6,153 @@ The [portal README](../portal/README.md) explains how to build the embedded asse
 
 ## Pages, navigation, and status
 
-The portal has two pages, **Overview** and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page opens it, and direct requests to `/` and `/about` open the matching page.
+The portal has six pages: **Overview**, **Management**, **Directory**, **Faults**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](providers/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
 The portal's origin also serves the [management API](management.md) under `/api/management`. `GET /api/management` lists every management operation with its HTTP request, its `azure-double` command, and its inputs. A portal page that reads or changes Azure Double's data sends the same request as the matching command, so a change made in the portal can also be made from the command line or a script, and each sees the result of the other. The API refuses a change sent from any other origin, as [who can call it](management.md#who-can-call-it) describes.
 
-The screenshots show a 1280-pixel-wide window in the light theme after the live status request succeeds.
+The screenshots show a 1280-pixel-wide window after the live status request succeeds. The port in each portal address is an example; each run picks a free port.
 
-To reproduce them, run `azure-double portal start --port 0`, open its reported URL, and wait for **Local runtime** to show **Ready**. Capture Overview, select **About** and capture it, then return to Overview, press Tab once, and capture the focused skip link. The running executable supplies both the pages and `/api/status`.
+To reproduce them, run `azure-double portal start --port 0`, open its reported URL, and wait for **Local runtime** to show **Ready**. Capture Overview, select **About** and capture it, then return to Overview, press Tab once, and capture the focused skip link. For the [Appearance](#appearance) screenshots, set the operating system to dark mode or a contrast theme, or start Microsoft Edge with `--force-dark-mode` or `--force-high-contrast`, and capture Overview again. The running executable supplies both the pages and `/api/status`.
 
-![Portal Overview page, 1280 px light theme, with callouts on the top bar link, navigation, test-double notice, heading, and live runtime status.](images/portal-overview-light-1280.png)
+![Portal Overview page in the light theme, with callouts on the top bar link, navigation, notice, heading, Services, and runtime status.](images/portal-overview-light-1280.png)
 
 1. **Azure Double** in the top bar returns to **Overview** from any page.
 2. **Workspace** labels the navigation, which lists every page.
 3. The current page has a tinted background and a bar on its left edge. Screen readers announce it as the current page.
 4. The **Test double** notice appears on every page. Screen readers announce it as a note named Test double.
 5. The heading names the page.
-6. **Local runtime** shows the responding version, loopback address, and available CLI capability.
+6. **Services** lists the areas of the management operations the running instance declares, such as **Tenant** and **Fault**, each with its number of operations, and links to the [Management](#management) page. It says **No services installed** only when the instance declares no operation.
+7. **Local runtime** shows the responding version, loopback address, and available CLI capability.
 
 Select **About** to open the About page. The navigation marks **About** as the current page.
 
-![Portal About page, 1280 px light theme, with callouts on the current About link, heading, and live runtime status.](images/portal-about-light-1280.png)
+![Portal About page in the light theme, with callouts on the current About link, heading, and live runtime status.](images/portal-about-light-1280.png)
 
 1. **About** is now the current page.
 2. The heading and the sentence under it describe Azure Double.
 3. **Local runtime** displays the same status as Overview.
+
+## Manage the emulated services
+
+Three pages work with what the emulated services hold: **Management**, **Directory**, and **Faults**. Every action on them sends the same management request as an `azure-double` command, and the page shows that command as you fill in the form, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
+
+Changes are conditional. An edit sends the version it opened, the `etag` that a list or show returned, as `If-Match`. If something else changed the resource since then, Azure Double refuses the change with 412 Precondition Failed, and the page shows the message, which names the current version. Open the resource again and repeat the edit.
+
+### Management
+
+The **Management** page lists every management operation the running instance declares. The **Management operations** table shows each operation's command, its request, and whether it changes state. Below the table, each service has a heading with one form per operation:
+
+- Each input has a field named after it. A JSON document input has a text area and a file picker.
+- An operation that changes state also has **Version (if-match)**. Leave it empty to create something new.
+- **Command** shows the command line that sends the same request, and updates as you type.
+- **Run** sends the request and shows the answer: a table for a list, and names and values for one item. An operation that only reads sends the fields you fill in as query parameters, in the order the operation declares them, as its command does. For example, **Run** on `azure-double request list` with **status** `404` and **limit** `5` sends `GET /api/management/requests?status=404&limit=5`.
+
+The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. **Command** shows each header as its own `--header name=value`, which is what `azure-double fault set` takes, and **Run** refuses text that isn't such an object before sending anything.
+
+A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count.
+
+To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**.
+
+![The Request section of the Management page in the light theme: the azure-double request list form after Run with status 404 and limit 5, with callouts on the form's command, its request, the status field, the Command line, the Run button, and the result table, which holds the request for /missing.html.](images/portal-management-light-1280.png)
+
+1. The form's heading is the command it runs.
+2. The request the form sends, `GET /api/management/requests`.
+3. Each input has a field named after it. **status** holds `404`.
+4. **Command** shows `azure-double request list --status 404 --limit 5`, which sends the same request.
+5. **Run** sends the request.
+6. **Result** lists the answer, one row per matching request, here the request for `/missing.html`.
+
+The dark theme keeps the same layout.
+
+![The same Request section of the Management page in the dark theme, with the same form, command, and result.](images/portal-management-dark-1280.png)
+
+### Directory
+
+The **Directory** page manages the Microsoft Entra ID directory that Azure Double emulates: tenants, and the users, groups, applications, service principals, app role assignments, and permission grants in them. It also manages the Azure Resource Manager subscriptions whose home is each tenant. It shows each directory resource in its Microsoft Graph shape: [user](https://learn.microsoft.com/en-us/graph/api/resources/user), [group](https://learn.microsoft.com/en-us/graph/api/resources/group), [application](https://learn.microsoft.com/en-us/graph/api/resources/application), [servicePrincipal](https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal), [appRoleAssignment](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), [oAuth2PermissionGrant](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), and [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization). It shows each subscription in its Azure Resource Manager [subscription](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) shape, which [Subscriptions](management.md#subscriptions) describes.
+
+1. Under **Import a tenant**, choose a tenant document file and select **Import**. A tenant document is the JSON object that `azure-double tenant import` takes, with `organization`, `users`, `groups`, `applications`, `servicePrincipals`, `appRoleAssignments`, `oauth2PermissionGrants`, and `subscriptions`. The page selects the tenant it imported.
+2. Choose a **Tenant**. Its panel shows the tenant's name, its ID, and how many resources of each kind it holds.
+3. Choose a **Collection**. The table lists its resources. Select **Edit** on a row, or **New** above the table, to open the editor below it.
+4. Change the fields and select **Save**. **Resource file** shows the JSON that Save sends, and **Command** shows the command that sends the same file.
+
+![Directory page in the light theme, showing the Users collection of the Contoso tenant, with callouts on the tenant picker, tenant panel, collection picker, New user button, and user table.](images/portal-directory-light-1280.png)
+
+1. **Tenant** chooses the tenant to manage.
+2. The tenant panel shows the tenant's name, ID, and resource counts, and **Delete tenant**.
+3. **Collection** chooses the kind of resource to list.
+4. **New user** opens an empty editor. Its label names the chosen collection's kind of resource.
+5. The table lists the collection's resources, each with an **Edit** button. In the Users table, each user principal name is also a link to the user's address.
+
+Every resource has an address that opens the page on it: `directory.html?tenant=<tenant>&collection=<collection>&id=<id>`, where `<collection>` is one of the names `azure-double tenant resource list` takes, such as `users`. Opening the address, from the Users table or from a bookmark, chooses that tenant and collection and opens the resource's editor; a user's editor starts with **Display name**, and **Save** sends the change. If the tenant doesn't hold a resource with that ID, the page says so and opens no editor.
+
+The editor changes these fields. It keeps everything else in the resource as it was, such as a user's `jobTitle`.
+
+| Collection | What the editor changes |
+|---|---|
+| Users | Display name, user principal name, mail nickname, member or guest, a guest's home tenant, whether the account is enabled, and the password. Leave **Password** empty to keep the current one. |
+| Groups | Display name, mail nickname, description, kind, and **Direct members**: users, groups, and service principals. A group can be a direct member of another group. Groups can share a display name, so each member choice also shows its ID. |
+| Applications | Display name, application (client) ID, supported account types, redirect URIs for the web, single-page applications, and mobile and desktop apps, one per line, and certificates. |
+| Service principals | Display name, application ID, whether it's enabled, and whether callers need an app role assignment. The editor lists the service principal's app roles. |
+| App role assignments | The principal, and the app role, chosen from each service principal's roles. |
+| Permission grants | The client, the resource, consent for all users or for one user, and the scopes, separated by spaces. |
+| Subscriptions | Display name and state. A new subscription's **Subscription ID** names it, in place of **Id**; Azure Double fills in its resource ID, `/subscriptions/<subscriptionId>`, and its tenant ID. A subscription ID belongs to one tenant, so saving a subscription whose ID another tenant holds is refused. |
+| Tenant settings | The tenant's display name and verified domains, one per line. |
+
+To add a certificate to an application, choose a PEM or DER certificate file under **Add a certificate**. The editor gives it a new key ID and shows it; **Save** uploads it, and Azure Double computes its thumbprint. A file that holds a private key is refused before anything is sent.
+
+**Resource file** shows a user's password as the tenant document holds it, so use only test passwords.
+
+![Directory page in the light theme, showing the Subscriptions collection of the Contoso Harness tenant with two subscriptions, one enabled and one disabled, and the editor open on Contoso Test with its Subscription ID, Display name, State, and command.](images/portal-directory-subscriptions-light-1280.png)
+
+The Subscriptions collection lists each subscription's display name, state, and subscription ID. Its editor shows the same `azure-double tenant resource set` command as every other collection, with `--collection subscriptions` and `subscription.json`.
+
+**Delete** in the editor deletes the resource. Azure Double refuses to delete a resource that another one still refers to, such as a service principal with app role assignments, and the editor shows its message. **Delete tenant** deletes the tenant and everything in it. After either, **Undo** puts back what was deleted.
+
+### Faults
+
+The **Faults** page sets rules that make a listener answer the next matching requests with an error, so a test can check how an application backs off and retries. Without more, a rule makes the Microsoft Graph listener answer with 429 Too Many Requests and the body that [Microsoft Graph throttling](https://learn.microsoft.com/en-us/graph/throttling) documents. Add a `Retry-After` header with **Retry after (seconds)**.
+
+1. Under **Set a rule**, enter a **Name**, the **Path** to answer, such as `/v1.0/users/*`, and the **Requests to refuse**. To narrow the rule, choose a **Method** or enter a **Caller object ID**.
+2. To answer another service's requests, choose its **Service**. To answer with another error, enter an **Answer status** from 400 to 599. A rule for anything other than Microsoft Graph's 429 needs an **Answer body (JSON)**. **Answer headers (JSON)** adds headers, as a JSON object of names and text values.
+3. Select **Save rule**. The rule appears under **Rules**.
+
+![Faults page in the light theme with one rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
+
+1. **Set a rule** holds the rule's fields.
+2. **Command** shows the `azure-double fault set` command that saves the same rule.
+3. **Save rule** creates the rule, or replaces it when **Version (if-match)** is filled in.
+4. **Requests left** counts down as the listener refuses matching requests.
+
+Each refused request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
+
+**Command** shows each answer header as its own `--header name=value`, which is what `azure-double fault set` takes.
+
+### Portal actions and their commands
+
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, and `<count>` stand for the values the page fills in; the page shows the exact command.
+
+| Page | Portal action | Request | Command |
+|---|---|---|---|
+| Management | **Run** on an operation's form | The operation's request, as the **Management operations** table lists it | The command under **Command** |
+| Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count>` |
+| Directory | Open the page, or choose a **Tenant** | `GET /api/management/tenants`, then the collection lists in the next row | `azure-double tenant list`, then the next row's command |
+| Directory | Choose a **Collection** | `GET /api/management/tenants/{tenant}/{collection}`, for the chosen collection and for the users, groups, and service principals that the editors offer | `azure-double tenant resource list --tenant <tenant> --collection users` |
+| Directory | Open a resource's address, such as a user principal name link | `GET /api/management/tenants`, then `GET /api/management/tenants/{tenant}/{collection}` for the address's tenant and collection; the editor starts from the listed item | `azure-double tenant list`, then `azure-double tenant resource list --tenant <tenant> --collection users` |
+| Directory | **Import** | `POST /api/management/tenants` | `azure-double tenant import --document tenant.json` |
+| Directory | **New**, then **Save** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json` |
+| Directory | **Edit**, then **Save** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` with `If-Match` | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json --if-match <version>` |
+| Directory | **Delete** in the editor | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` with `If-Match` | `azure-double tenant resource delete --tenant <tenant> --collection users --id <id> --if-match <version>` |
+| Directory | **Undo** after **Delete** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` with the deleted resource | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json` |
+| Directory | **Delete tenant** | `GET /api/management/tenants/{tenant}`, then `DELETE /api/management/tenants/{tenant}` with `If-Match` | `azure-double tenant show --tenant <tenant>`, then `azure-double tenant delete --tenant <tenant> --if-match <version>` |
+| Directory | **Undo** after **Delete tenant** | `POST /api/management/tenants` with the deleted tenant's document | `azure-double tenant import --document tenant.json` |
+| Faults | Open the page, or **Refresh** | `GET /api/management/faults` | `azure-double fault list` |
+| Faults | **Save rule** | `PUT /api/management/faults/{name}`, with `If-Match` when **Version (if-match)** is filled in | `azure-double fault set --name <name> --path '/v1.0/users/*' --count 3 --retry-after 2`, with `--header <header>=<value>` for each answer header and `--if-match <version>` to replace a rule |
+| Faults | **Edit** | `GET /api/management/faults/{name}` | `azure-double fault show --name <name>` |
+| Faults | **Delete** | `GET /api/management/faults/{name}`, then `DELETE /api/management/faults/{name}` with `If-Match` | `azure-double fault show --name <name>`, then `azure-double fault delete --name <name> --if-match <version>` |
+
+The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Services**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
 
 ## Use the keyboard
 
@@ -41,16 +162,43 @@ The skip link spares keyboard users the top bar and navigation on every page.
 2. Press Enter. Focus moves to the page content, which is outlined inside its edge.
 3. Press Tab to move to the next link, or Shift+Tab to move back.
 
-![Portal Overview page with keyboard focus on Skip to content, marked by callout 1. The live runtime status is visible below the page description.](images/portal-skip-link-focus.png)
+![Portal Overview page in the light theme, with keyboard focus on Skip to content, marked by callout 1.](images/portal-skip-link-focus.png)
 
 1. **Skip to content** appears only while it has keyboard focus.
 
-Every focus outline has at least 3:1 contrast with the color behind it.
+Every focus outline has at least 3:1 contrast with the color behind it. The browser check composites a translucent outline over the background at each edge before calculating its contrast.
+
+A table wider than the window, such as a request list result in a narrow window, scrolls sideways within the page. Tab reaches the table, and the arrow keys scroll it.
 
 ## Appearance
 
-The portal has one light theme. A browser set to prefer a dark theme shows the same light page. When the window is narrower than 38rem, the Workspace links sit in a row above the page content.
+The portal follows the operating system's light or dark setting and has no theme switch of its own. When the setting changes, the open page changes with it, without a reload. Both themes use [Fluent 2](https://fluent2.microsoft.design/) design tokens, the named colors, strokes, and sizes that Microsoft's Fluent design system defines.
 
-In a forced-colors mode, such as a Windows contrast theme, the browser draws the portal in the theme's colors. The top bar, the navigation, the current page, and the notice lose their background tints. The current page keeps the bar on its left edge and the notice keeps its left border, so both still stand out, and focus outlines stay 3 pixels wide in a color the theme sets.
+| Operating system setting | Portal theme |
+|---|---|
+| Light | Fluent light theme |
+| Dark | Fluent dark theme |
+| A contrast theme, such as a Windows contrast theme | The contrast theme's colors, which the browser applies in its forced-colors mode |
+
+In the dark theme, the page keeps the light theme's layout and markers on darker backgrounds.
+
+![Portal Overview page in the dark theme, with callouts on the current page, the test-double notice, and the Services section.](images/portal-overview-dark-1280.png)
+
+1. The current page keeps its tinted background and the bar on its left edge.
+2. The **Test double** notice has a dark blue background and a bright left border.
+3. **Services** lists the declared areas, and **Open Management** is underlined in the dark theme's link color.
+
+In a contrast theme, the browser's forced-colors mode replaces every color with one the theme sets and removes the background tints. Borders take the tints' place, so each part still stands out.
+
+![Portal Overview page in a light contrast theme, with callouts on the top bar line, current page, notice, and Services section.](images/portal-overview-high-contrast-1280.png)
+
+1. A line separates the top bar from the page.
+2. The bar on the current page's left edge uses the theme's highlight color.
+3. The **Test double** notice keeps its left border.
+4. **Services** lists the same areas, and **Open Management** is underlined in the theme's link color.
+
+Focus outlines are 2 pixels wide in every theme. In a contrast theme, the browser chooses their color.
+
+When the window is narrower than 38rem, 608 pixels at the browser's default text size, the Workspace links sit in a row above the page content.
 
 The Workspace links use the [Fluent UI](https://github.com/microsoft/fluentui) link component, which `navigation.js` defines before the page draws. The local `portal.js` shows the runtime status. If `navigation.js` is missing, rebuild the portal as the [portal README](../portal/README.md) describes and check that `dist/navigation.js` exists.

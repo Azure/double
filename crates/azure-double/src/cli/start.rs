@@ -1,26 +1,36 @@
 //! The `azure-double start` command. It runs the portal and each emulated Azure service, each on
-//! its own listener, and prints what a client needs to reach them.
+//! its own listener unless HTTPS services share a port, and the managed identity listener when
+//! asked to, and prints what a client needs to reach them.
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
+use std::fmt::Display;
 use std::io::{self, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use azure_double_provider::{Host, Origins, Provider, usage_error};
+use azure_double_provider::{Host, Provider, usage_error};
 use azure_double_tls::{
-    HostCertificate, HostResolver, InstallationRoot, authority_leaf_covers, is_local_dns_name,
+    HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, load_trust_roots,
     server_config,
 };
-use serde_json::{Map, Value, json};
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::management::Catalog;
 use crate::requests::{self, Requests};
 use crate::server::{self, Failure, Listener, Transport};
+
+mod managed_identity;
+mod origin;
+mod plan;
+mod report;
+
+use managed_identity::HttpOrigin;
+use origin::{HostCertificateFiles, HttpsOrigin};
+use plan::{Plan, plan};
+use report::{ManagedIdentity, Reach, banner, help, ready_json};
 
 /// One listener that `start` runs.
 struct Service {
@@ -40,7 +50,7 @@ struct Service {
 }
 
 /// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 5] = [
+const SERVICES: [Service; 6] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -81,42 +91,15 @@ const SERVICES: [Service; 5] = [
         origin: Some("--key-vault-origin"),
         port: 7404,
     },
+    Service {
+        host: Host::DevOps,
+        label: "Azure DevOps",
+        listener: "Azure DevOps",
+        option: "--devops-port",
+        origin: Some("--devops-origin"),
+        port: 7405,
+    },
 ];
-
-/// The name the printed Azure CLI commands register the endpoints under.
-const CLOUD: &str = "AzureDouble";
-
-/// The audience of the Resource Manager tokens that the printed command makes the Azure CLI ask
-/// for: the public cloud's `active_directory_resource_id`
-/// (<https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L371>).
-/// The Azure CLI asks for every Resource Manager token for that value followed by `/.default`
-/// (<https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py#L141>),
-/// so its tokens carry the audience that Resource Manager accepts, not the listener's address.
-const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
-
-const HELP_HEAD: &str = "\
-Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
-                          [--host-certificate <name>=<certificate>,<key>]... [--request-log <path>]
-                          [--output json]
-
-Runs Azure Double on 127.0.0.1 in the foreground: the portal and each emulated Azure service,
-each on its own listener. The portal serves plain HTTP, and each other listener does too unless
-its origin option makes it serve HTTPS. Plain HTTP service URLs use localhost. Once every
-listener accepts connections, standard output lists each endpoint and the 'az cloud register'
-command. Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits with status 0.
-
-Options:
-";
-
-const HELP_TAIL: &str = "\
-With a port of 0, the operating system picks a free port.
-
-An origin is https://<host> or https://<host>:<port>, and its port defaults to 443. The host
-must be localhost, a concrete .localhost subdomain, or 127.0.0.1, where every listener binds.
-The installation root certifies localhost, 127.0.0.1, and <vault>.vault.localhost.
-'azure-double certificate --help' shows how clients can trust it. For a local DNS name,
---host-certificate supplies an explicit PEM certificate and key. Public names are not accepted.
-";
 
 const HELP_COMMAND: &str = "azure-double start --help";
 
@@ -127,8 +110,12 @@ enum StartOption {
     /// A listener's origin option, by its index in [`SERVICES`], and the option's name.
     Origin(usize, &'static str),
     HostCertificate,
+    TrustRoot,
+    ManagedIdentityOrigin,
+    ManagedIdentityHeader,
     Output,
     RequestLog,
+    Bind,
 }
 
 impl StartOption {
@@ -148,75 +135,22 @@ impl StartOption {
         if arg == "--host-certificate" {
             return Some(Self::HostCertificate);
         }
+        if arg == "--trust-root" {
+            return Some(Self::TrustRoot);
+        }
         if arg == "--request-log" {
             return Some(Self::RequestLog);
         }
+        if arg == managed_identity::ORIGIN_OPTION {
+            return Some(Self::ManagedIdentityOrigin);
+        }
+        if arg == managed_identity::HEADER_OPTION {
+            return Some(Self::ManagedIdentityHeader);
+        }
+        if arg == "--bind" {
+            return Some(Self::Bind);
+        }
         (arg == "--output").then_some(Self::Output)
-    }
-}
-
-/// An HTTPS origin given on the command line.
-struct HttpsOrigin {
-    /// The value as given, for messages.
-    given: String,
-    /// The host, in lowercase.
-    host: String,
-    port: u16,
-}
-
-impl HttpsOrigin {
-    /// Parses `https://<host>` or `https://<host>:<port>`, with an optional trailing `/`. The
-    /// host is a DNS name or an IPv4 address, since every listener listens on `127.0.0.1`.
-    fn parse(given: &str) -> Option<Self> {
-        let scheme = given.get(..8)?;
-        if !scheme.eq_ignore_ascii_case("https://") {
-            return None;
-        }
-        let rest = &given[8..];
-        let authority = rest.strip_suffix('/').unwrap_or(rest);
-        if authority.contains(['/', '?', '#', '@', '[', ']']) {
-            return None;
-        }
-        let (host, port) = match authority.split_once(':') {
-            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
-                (host, port.parse().ok()?)
-            }
-            Some(_) => return None,
-            None => (authority, 443),
-        };
-        match ServerName::try_from(host).ok()? {
-            ServerName::DnsName(_) if !host.ends_with('.') => {}
-            ServerName::IpAddress(IpAddr::V4(_)) => {}
-            _ => return None,
-        }
-        Some(Self {
-            given: given.to_owned(),
-            host: host.to_ascii_lowercase(),
-            port,
-        })
-    }
-}
-
-/// A `--host-certificate <name>=<certificate>,<key>` value.
-struct HostCertificateFiles {
-    name: String,
-    certificate: PathBuf,
-    key: PathBuf,
-}
-
-impl HostCertificateFiles {
-    /// Splits the value at its first `=` and then at the first `,` after it.
-    fn parse(value: &str) -> Option<Self> {
-        let (name, files) = value.split_once('=')?;
-        let (certificate, key) = files.split_once(',')?;
-        if name.is_empty() || certificate.is_empty() || key.is_empty() {
-            return None;
-        }
-        Some(Self {
-            name: name.to_ascii_lowercase(),
-            certificate: PathBuf::from(certificate),
-            key: PathBuf::from(key),
-        })
     }
 }
 
@@ -226,20 +160,15 @@ struct Arguments {
     /// Each listener's origin and the option that gave it.
     origins: [Option<(&'static str, HttpsOrigin)>; SERVICES.len()],
     host_certificates: Vec<HostCertificateFiles>,
+    /// The files `--trust-root` names, in order.
+    trust_roots: Vec<PathBuf>,
+    managed_identity: Option<HttpOrigin>,
+    identity_header: Option<String>,
     json: bool,
     /// The file `--request-log` names, if any.
     request_log: Option<PathBuf>,
-}
-
-/// The listeners to run, once the arguments pass every check.
-struct Plan {
-    /// Each listener's port and, for an HTTPS listener, its origin, in [`SERVICES`] order.
-    listeners: Vec<(u16, Option<HttpsOrigin>)>,
-    /// The option that chose each listener's port, for messages, in [`SERVICES`] order.
-    chosen_by: Vec<&'static str>,
-    host_certificates: Vec<HostCertificateFiles>,
-    json: bool,
-    request_log: Option<PathBuf>,
+    /// The addresses `--bind` names, in order.
+    binds: Vec<IpAddr>,
 }
 
 pub(super) fn run(
@@ -265,68 +194,220 @@ pub(super) fn run(
             }
         }
     }
-    let tls = if plan.listeners.iter().any(|(_, origin)| origin.is_some()) {
-        match tls_acceptor(&plan.host_certificates) {
-            Ok(tls) => Some(tls),
-            Err(message) => {
-                writeln!(io::stderr().lock(), "{message}")?;
-                return Ok(ExitCode::FAILURE);
-            }
+    let mut listeners = match listeners(&plan) {
+        Ok(listeners) => listeners,
+        Err(message) => {
+            writeln!(io::stderr().lock(), "{message}")?;
+            return Ok(ExitCode::FAILURE);
         }
-    } else {
-        None
     };
-    let listeners: Vec<Listener> = SERVICES
-        .iter()
-        .zip(plan.listeners)
-        .map(|(service, (port, origin))| Listener {
-            host: service.host,
-            port,
-            transport: match origin.zip(tls.clone()) {
-                Some((origin, tls)) => Transport::Https {
-                    name: origin.host,
-                    tls,
-                },
-                None => Transport::Http,
+    let Ok(secret) = app_service_secret(&plan) else {
+        writeln!(
+            io::stderr().lock(),
+            "Azure Double could not read the operating system's random source to make the App \
+             Service secret. Give one with {}.",
+            managed_identity::HEADER_OPTION
+        )?;
+        return Ok(ExitCode::FAILURE);
+    };
+    if let Some(origin) = &plan.managed_identity {
+        // Released clients look for the managed identity endpoints only at the address the origin
+        // names, so --bind doesn't move this listener.
+        listeners.push(Listener {
+            port: origin.port,
+            addresses: vec![IpAddr::V4(origin.address)],
+            ipv6_loopback: false,
+            localhost_name: false,
+            transport: Transport::Http(Host::ManagedIdentity),
+        });
+    }
+    let reported =
+        server::run(
+            listeners,
+            providers,
+            catalog,
+            requests,
+            secret.clone(),
+            |origins, bound| {
+                warn_beyond_loopback(&plan.binds)?;
+                let managed_identity = plan.managed_identity.as_ref().zip(secret.as_deref()).map(
+                    |(origin, secret)| {
+                        let sockets = &bound[plan.listeners.len()];
+                        ManagedIdentity {
+                            reach: Reach {
+                                scheme: "http",
+                                host: origin.address.to_string(),
+                                port: sockets.first().map_or(0, SocketAddr::port),
+                                bind: sockets.iter().map(SocketAddr::ip).collect(),
+                            },
+                            secret,
+                        }
+                    },
+                );
+                let text = if plan.json {
+                    ready_json(origins, &reach(&plan, bound), managed_identity.as_ref())
+                } else {
+                    banner(origins, managed_identity.as_ref())
+                };
+                let mut stdout = io::stdout().lock();
+                stdout.write_all(text.as_bytes())?;
+                stdout.flush()
             },
-        })
-        .collect();
-    let json = plan.json;
-    let reported = server::run(listeners, providers, catalog, requests, |origins| {
-        let text = if json {
-            ready_json(origins)
-        } else {
-            banner(origins)
-        };
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(text.as_bytes())?;
-        stdout.flush()
-    });
+        );
     let message = match reported {
         Ok(()) => return Ok(ExitCode::SUCCESS),
-        Err(Failure::Bind { host, port, source }) => {
-            let index = SERVICES
-                .iter()
-                .position(|service| service.host == host)
-                .expect("start runs only these hosts");
-            let listener = SERVICES[index].listener;
-            let option = plan.chosen_by[index];
-            if source.kind() == io::ErrorKind::AddrInUse {
-                format!(
-                    "Port {port} is already in use, so the {listener} listener can't start. Stop \
-                     the program that uses it, or choose another port with {option}."
-                )
-            } else {
-                format!(
-                    "The {listener} listener can't listen on port {port}: {source}. Choose \
-                     another port with {option}."
-                )
-            }
-        }
-        Err(Failure::Io(error)) => format!("Azure Double could not run: {error}"),
+        Err(failure) => failure_message(&plan, failure),
     };
     writeln!(io::stderr().lock(), "{message}")?;
     Ok(ExitCode::FAILURE)
+}
+
+/// The App Service secret when the managed identity listener runs: the one the operator chose, or
+/// a new random one, or `None` when the listener doesn't run.
+fn app_service_secret(plan: &Plan) -> Result<Option<String>, NoRandomSource> {
+    if plan.managed_identity.is_none() {
+        return Ok(None);
+    }
+    plan.identity_header
+        .clone()
+        .or_else(managed_identity::new_secret)
+        .map(Some)
+        .ok_or(NoRandomSource)
+}
+
+/// The operating system's random source couldn't be read.
+struct NoRandomSource;
+
+/// Explains why the servers in `plan` stopped with `failure`.
+fn failure_message(plan: &Plan, failure: Failure) -> String {
+    match failure {
+        Failure::Bind {
+            listener,
+            port,
+            source,
+            ..
+        } if listener == plan.listeners.len() => {
+            managed_identity_bind_failure(plan.managed_identity.as_ref(), port, &source)
+        }
+        Failure::Bind {
+            listener,
+            address,
+            port,
+            source,
+        } => {
+            let services = &plan.listeners[listener].services;
+            let options = in_words(services.iter().map(|&index| plan.chosen_by[index]));
+            let listener = match services.as_slice() {
+                [index] => format!("the {} listener", SERVICES[*index].listener),
+                _ => format!(
+                    "the listener that {} share",
+                    in_words(services.iter().map(|&index| SERVICES[index].listener))
+                ),
+            };
+            let place = if address == IpAddr::V4(Ipv4Addr::LOCALHOST) {
+                String::new()
+            } else {
+                format!(" on {address}")
+            };
+            if source.kind() == io::ErrorKind::AddrInUse {
+                format!(
+                    "Port {port}{place} is already in use, so {listener} can't start. Stop the \
+                     program that uses it, or choose another port with {options}."
+                )
+            } else if plan.binds.contains(&address) {
+                format!(
+                    "{} can't listen on {address}: {source}. Choose an address this machine has \
+                     with --bind.",
+                    capitalized(&listener)
+                )
+            } else {
+                format!(
+                    "{} can't listen on port {port}{place}: {source}. Choose another port with \
+                     {options}.",
+                    capitalized(&listener)
+                )
+            }
+        }
+        Failure::Io(error) => format!("Azure Double could not run: {error}"),
+    }
+}
+
+/// Explains why the managed identity listener at `origin` couldn't listen on `port`.
+fn managed_identity_bind_failure(
+    origin: Option<&HttpOrigin>,
+    port: u16,
+    source: &io::Error,
+) -> String {
+    let listener = managed_identity::LISTENER;
+    let option = managed_identity::ORIGIN_OPTION;
+    match source.kind() {
+        io::ErrorKind::AddrNotAvailable => {
+            let address = origin.map_or(Ipv4Addr::UNSPECIFIED, |origin| origin.address);
+            format!(
+                "The {listener} listener can't listen on {address}, because no network interface \
+                 here has that address. Add the address first, as '{HELP_COMMAND}' describes, or \
+                 choose a loopback origin with {option}."
+            )
+        }
+        io::ErrorKind::AddrInUse => format!(
+            "Port {port} is already in use, so the {listener} listener can't start. Stop the \
+             program that uses it, or choose another port with {option}."
+        ),
+        _ => format!(
+            "The {listener} listener can't listen on port {port}: {source}. Choose another port \
+             with {option}."
+        ),
+    }
+}
+
+/// Writes a warning for each address in `binds` beyond loopback, which other machines may reach.
+/// The management API has no authentication, so only the portal's listener serves it, and that
+/// listener stays on 127.0.0.1 (CWE-306, missing authentication for critical functionality).
+fn warn_beyond_loopback(binds: &[IpAddr]) -> io::Result<()> {
+    let mut stderr = io::stderr().lock();
+    for address in binds.iter().filter(|address| !address.is_loopback()) {
+        writeln!(
+            stderr,
+            "Warning: --bind {address} lets any machine that reaches this address call the \
+             emulated services. The portal and the management API stay on 127.0.0.1."
+        )?;
+    }
+    stderr.flush()
+}
+
+/// Where clients reach each service, in [`SERVICES`] order, given the sockets each listener in the
+/// plan is bound to.
+fn reach(plan: &Plan, bound: &[Vec<SocketAddr>]) -> Vec<Option<Reach>> {
+    plan.origins
+        .iter()
+        .zip(&plan.listener_of)
+        .zip(&SERVICES)
+        .map(|((origin, &listener), service)| {
+            let sockets = &bound[listener?];
+            let first = sockets.first();
+            let (scheme, host) = match origin {
+                Some(origin) => ("https", origin.host.clone()),
+                None => (
+                    "http",
+                    first.map_or_else(
+                        || Ipv4Addr::LOCALHOST.to_string(),
+                        |socket| {
+                            server::advertised_http_name(
+                                socket.ip(),
+                                advertises_localhost(service.host, &plan.binds),
+                            )
+                        },
+                    ),
+                ),
+            };
+            Some(Reach {
+                scheme,
+                host,
+                port: first.map_or(0, SocketAddr::port),
+                bind: sockets.iter().map(SocketAddr::ip).collect(),
+            })
+        })
+        .collect()
 }
 
 /// Reads the command line. An `Err` holds the outcome of a request for help, or of a usage error
@@ -336,8 +417,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         ports: [None; SERVICES.len()],
         origins: Default::default(),
         host_certificates: Vec::new(),
+        trust_roots: Vec::new(),
+        managed_identity: None,
+        identity_header: None,
         json: false,
         request_log: None,
+        binds: Vec::new(),
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
@@ -373,6 +458,27 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 }
                 None => "Invalid host certificate",
             },
+            StartOption::TrustRoot if value.is_empty() => "Invalid trust root",
+            StartOption::TrustRoot => {
+                arguments.trust_roots.push(PathBuf::from(value));
+                continue;
+            }
+            StartOption::ManagedIdentityOrigin => match text.and_then(HttpOrigin::parse) {
+                Some(origin) => {
+                    arguments.managed_identity = Some(origin);
+                    continue;
+                }
+                None => "Invalid HTTP origin",
+            },
+            StartOption::ManagedIdentityHeader => {
+                match text.filter(|text| managed_identity::valid_secret(text)) {
+                    Some(secret) => {
+                        arguments.identity_header = Some(secret.to_owned());
+                        continue;
+                    }
+                    None => "Invalid identity header",
+                }
+            }
             StartOption::Output if value == "json" => {
                 arguments.json = true;
                 continue;
@@ -382,94 +488,43 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
                 arguments.request_log = Some(PathBuf::from(value));
                 continue;
             }
+            StartOption::Bind => match text.and_then(|text| text.parse().ok()) {
+                // An IPv4-mapped address names an IPv4 address (RFC 4291, section 2.5.5.2), and
+                // an IPv6-only socket can't bind it.
+                Some(IpAddr::V6(address)) if address.to_ipv4_mapped().is_some() => {
+                    "Give --bind the IPv4 form of the IPv4-mapped address"
+                }
+                Some(address) => {
+                    arguments.binds.push(address);
+                    continue;
+                }
+                None => "Invalid bind address",
+            },
         };
         return Err(usage_error(problem, &value, HELP_COMMAND));
     }
     Ok(arguments)
 }
 
-/// Checks that the arguments name one port for each listener, a certificate for each HTTPS
-/// host, and a different port for each listener.
-fn plan(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
-    let Arguments {
-        ports,
-        origins,
-        host_certificates,
-        json,
-        request_log,
-    } = arguments;
-    for (service, (port, origin)) in SERVICES.iter().zip(ports.iter().zip(&origins)) {
-        if let (Some(_), Some((option, _))) = (port, origin) {
-            return Err(usage_problem(&format!(
-                "{} and {option} both set the {} listener. Use one of them.",
-                service.option, service.listener
-            )));
-        }
+/// Joins `items` as a list in a sentence: "a", "a and b", or "a, b, and c".
+fn in_words<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let items: Vec<&str> = items.collect();
+    match items.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     }
-    if !host_certificates.is_empty() && origins.iter().all(Option::is_none) {
-        return Err(usage_problem(
-            "--host-certificate needs an HTTPS listener to serve it on. Choose one with an origin \
-             option, such as --graph-origin.",
-        ));
-    }
-    for (service, origin) in SERVICES.iter().zip(&origins) {
-        let Some((_, origin)) = origin else { continue };
-        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) {
-            return Err(usage_problem(&format!(
-                "The {} origin {} must use localhost, a .localhost subdomain, or 127.0.0.1.",
-                service.listener, origin.given
-            )));
-        }
-        let certified = authority_leaf_covers(&origin.host)
-            || host_certificates
-                .iter()
-                .any(|files| files.name == origin.host);
-        if !certified {
-            return Err(usage_problem(&format!(
-                "The {} origin {} names a host Azure Double has no certificate for. Give its \
-                 certificate with --host-certificate {}=<certificate>,<key>, or use localhost or \
-                 127.0.0.1.",
-                service.listener, origin.given, origin.host
-            )));
-        }
-    }
-    if let Some(files) = host_certificates
-        .iter()
-        .find(|files| !is_local_dns_name(&files.name))
-    {
-        return Err(usage_problem(&format!(
-            "--host-certificate name {} must use localhost or a .localhost subdomain.",
-            files.name
-        )));
-    }
-    let mut listeners = Vec::with_capacity(SERVICES.len());
-    let mut chosen_by = Vec::with_capacity(SERVICES.len());
-    for ((service, port), origin) in SERVICES.iter().zip(ports).zip(origins) {
-        if let Some((option, origin)) = origin {
-            listeners.push((origin.port, Some(origin)));
-            chosen_by.push(option);
-        } else {
-            listeners.push((port.unwrap_or(service.port), None));
-            chosen_by.push(service.option);
-        }
-    }
-    let chosen_ports: Vec<u16> = listeners.iter().map(|(port, _)| *port).collect();
-    if let Some((first, second)) = shared_port(&chosen_ports) {
-        let problem = format!(
-            "{} and {} both choose port",
-            chosen_by[first], chosen_by[second]
-        );
-        let port = OsString::from(chosen_ports[first].to_string());
-        return Err(usage_error(&problem, &port, HELP_COMMAND));
-    }
-    Ok(Plan {
-        listeners,
-        chosen_by,
-        host_certificates,
-        json,
-        request_log,
+}
+
+/// `text` with its first letter in uppercase.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
     })
 }
+
 /// Writes a usage problem that isn't about one argument, and returns exit status 2, as
 /// [`usage_error`] does.
 fn usage_problem(problem: &str) -> io::Result<ExitCode> {
@@ -480,23 +535,106 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
     Ok(ExitCode::from(2))
 }
 
-/// The TLS acceptor every HTTPS listener shares. It presents an operator's certificate to a
-/// client that asks for that certificate's host, and a new leaf from the installation root to
-/// every other client. The first HTTPS listener creates the installation root. An `Err` holds
-/// the message that explains why HTTPS can't start.
-fn tls_acceptor(host_certificates: &[HostCertificateFiles]) -> Result<TlsAcceptor, String> {
-    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
-    https_acceptor(&state, host_certificates)
-        .map_err(|error| format!("Azure Double can't serve HTTPS: {error}"))
+/// The listeners to run, in the plan's order, each HTTPS listener with a TLS acceptor for its own
+/// hosts. An `Err` holds the message that explains why HTTPS can't start.
+///
+/// Each listener listens on the addresses `--bind` names, or on 127.0.0.1 without it. The
+/// portal's listener always listens on 127.0.0.1, since the management API it serves has no
+/// authentication. A listener on 127.0.0.1 whose HTTPS hosts include a name under `localhost`
+/// also listens on `::1` when this machine has it, since clients can resolve `localhost` to either
+/// address, and some, such as those on Debian, try `::1` first.
+fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
+    let resolver = if plan.origins.iter().any(Option::is_some) {
+        Some(host_resolver(&plan.host_certificates, &plan.trust_roots)?)
+    } else {
+        None
+    };
+    plan.listeners
+        .iter()
+        .map(|listener| {
+            let first = listener.services[0];
+            let transport = match (&plan.origins[first], &resolver) {
+                (Some(_), Some((resolver, roots, certificates))) => {
+                    let hosts = https_hosts(plan, &listener.services);
+                    let names = hosts.iter().map(|(_, name)| name.clone());
+                    let config = server_config(Arc::new(resolver.for_names(names)))
+                        .map_err(https_problem)?;
+                    Transport::Https {
+                        hosts,
+                        tls: server::tls_acceptor(config),
+                        roots: roots.clone(),
+                        certificates: certificates.clone(),
+                    }
+                }
+                _ => Transport::Http(SERVICES[first].host),
+            };
+            let portal = listener
+                .services
+                .iter()
+                .any(|&index| SERVICES[index].host == Host::Portal);
+            let (addresses, ipv6_loopback) = if plan.binds.is_empty() || portal {
+                let local = match &transport {
+                    Transport::Https { hosts, .. } => {
+                        hosts.iter().any(|(_, name)| is_local_dns_name(name))
+                    }
+                    Transport::Http(_) => false,
+                };
+                (vec![IpAddr::V4(Ipv4Addr::LOCALHOST)], local)
+            } else {
+                (plan.binds.clone(), false)
+            };
+            Ok(Listener {
+                port: listener.port,
+                addresses,
+                ipv6_loopback,
+                localhost_name: advertises_localhost(SERVICES[first].host, &plan.binds),
+                transport,
+            })
+        })
+        .collect()
 }
 
-fn https_acceptor(
+/// The portal and DevOps report their bound address instead of a DNS name.
+fn advertises_localhost(host: Host, binds: &[IpAddr]) -> bool {
+    binds.is_empty() && !matches!(host, Host::Portal | Host::DevOps)
+}
+
+/// The HTTPS services on the listener and their configured origin names.
+fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
+    let mut hosts = Vec::with_capacity(services.len());
+    for &index in services {
+        let Some(origin) = &plan.origins[index] else {
+            continue;
+        };
+        let host = SERVICES[index].host;
+        hosts.push((host, origin.host.clone()));
+    }
+    hosts
+}
+
+/// A resolver, the DER of each root to trust, and each operator's name and certificate DER.
+type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
+
+/// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
+/// root, and each operator's certificate, with the roots every provider trusts and each operator's
+/// name and certificate DER, which a provider trusts for the names it lists. The roots are the
+/// installation root and each certificate in a file `--trust-root` names. A certificate that
+/// follows the first in an operator's file is only part of the chain the listener presents. The
+/// first HTTPS listener creates the installation root. An `Err` holds the message that explains
+/// why HTTPS can't start.
+fn host_resolver(
+    host_certificates: &[HostCertificateFiles],
+    trust_roots: &[PathBuf],
+) -> Result<Resolver, String> {
+    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
+    load_resolver(&state, host_certificates, trust_roots).map_err(https_problem)
+}
+
+fn load_resolver(
     state: &Path,
     host_certificates: &[HostCertificateFiles],
-) -> Result<TlsAcceptor, Box<dyn Error>> {
-    let now = now();
-    let root = InstallationRoot::load_or_create(state, now)?;
-    let leaf = root.issue_authority_leaf(now)?;
+    trust_roots: &[PathBuf],
+) -> Result<Resolver, Box<dyn Error>> {
     let hosts = host_certificates
         .iter()
         .map(|files| {
@@ -504,235 +642,26 @@ fn https_acceptor(
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let resolver = HostResolver::new(leaf, hosts)?;
-    Ok(server::tls_acceptor(server_config(Arc::new(resolver))?))
-}
-
-/// Finds the first two listeners given the same port, other than 0, which lets the operating
-/// system pick a different free port for each.
-fn shared_port(ports: &[u16]) -> Option<(usize, usize)> {
-    ports.iter().enumerate().find_map(|(first, port)| {
-        let second = ports[first + 1..]
-            .iter()
-            .position(|other| *port != 0 && other == port)?;
-        Some((first, first + 1 + second))
-    })
-}
-
-/// The help, with lines for each listener's port and origin options.
-fn help() -> String {
-    let options: Vec<(String, String)> = SERVICES
+    HostResolver::check_distinct(&hosts)?;
+    let now = now();
+    let root = InstallationRoot::load_or_create(state, now)?;
+    let leaf = root.issue_authority_leaf(now)?;
+    let certificates = hosts
         .iter()
-        .flat_map(|service| {
-            let port = (
-                format!("{} <port>", service.option),
-                format!(
-                    "The {} listener's plain-HTTP port. Default: {}.",
-                    service.listener, service.port
-                ),
-            );
-            let origin = service.origin.map(|origin| {
-                (
-                    format!("{origin} <origin>"),
-                    format!(
-                        "Serve the {} listener over HTTPS at <origin>.",
-                        service.listener
-                    ),
-                )
-            });
-            [Some(port), origin].into_iter().flatten()
-        })
-        .chain([
-            (
-                "--host-certificate <name>=<certificate>,<key>".to_owned(),
-                "Present this PEM certificate and key to HTTPS".to_owned(),
-            ),
-            (
-                String::new(),
-                "clients that ask for <name>. Repeatable.".to_owned(),
-            ),
-            (
-                "--output json".to_owned(),
-                "Report readiness as one JSON object:".to_owned(),
-            ),
-            (
-                String::new(),
-                "{\"ready\":true,\"endpoints\":{\"portal\":\"<url>\", ...}}".to_owned(),
-            ),
-            (
-                "--request-log <path>".to_owned(),
-                "Also append each request to this file as JSON Lines.".to_owned(),
-            ),
-            ("--help".to_owned(), "Show this help.".to_owned()),
-        ])
+        .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
         .collect();
-    let width = options
-        .iter()
-        .map(|(option, _)| option.len())
-        .max()
-        .unwrap_or_default();
-    let mut text = String::from(HELP_HEAD);
-    for (option, summary) in &options {
-        let padding = " ".repeat(width - option.len());
-        text.extend(["  ", option, &padding, "  ", summary, "\n"]);
-    }
-    text.extend(["\n", HELP_TAIL]);
-    text
-}
-
-/// The origin of `host`, which every listener `start` runs has.
-fn endpoint(origins: &Origins, host: Host) -> &str {
-    origins.get(host).unwrap_or_default()
-}
-
-/// Readiness as one JSON object, such as
-/// `{"endpoints":{"authority":"http://localhost:7402/",...},"ready":true}`.
-fn ready_json(origins: &Origins) -> String {
-    let endpoints: Map<String, Value> = SERVICES
-        .iter()
-        .map(|service| {
-            (
-                service.host.name().to_owned(),
-                Value::from(endpoint(origins, service.host)),
-            )
-        })
-        .collect();
-    format!("{}\n", json!({ "ready": true, "endpoints": endpoints }))
-}
-
-/// The startup banner: each endpoint, then the Azure CLI commands that register and select them.
-///
-/// The option names, and the endpoints the Azure CLI reads, come from azure-cli 2.94.1:
-/// `azure/cli/core/cloud.py` and `azure/cli/command_modules/cloud/custom.py`. `az cloud register`
-/// requires the Resource Manager endpoint, the sign-in authority, and the audience of Resource
-/// Manager tokens. The Azure CLI also reads the Microsoft Graph endpoint for its `az ad` and
-/// `az role` commands. The Key Vault listener has an address, not a DNS suffix to append to
-/// vault names, so the registration leaves that suffix unset.
-fn banner(origins: &Origins) -> String {
-    let width = SERVICES
-        .iter()
-        .map(|service| service.label.len())
-        .max()
-        .unwrap_or_default();
-    let mut endpoints = String::new();
-    for service in &SERVICES {
-        let padding = " ".repeat(width - service.label.len());
-        let url = endpoint(origins, service.host);
-        endpoints.extend(["  ", service.label, &padding, "  ", url, "\n"]);
-    }
-    let resource_manager = endpoint(origins, Host::ResourceManager);
-    // The Azure CLI writes the public cloud's sign-in authority without a trailing slash and
-    // its other endpoints with one, so the commands do the same.
-    let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
-    let graph = endpoint(origins, Host::Graph);
-    format!(
-        "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
-         {endpoints}\nTo use the Azure CLI with Azure Double, register it as a cloud and select \
-         it:\n\n  az cloud register --name {CLOUD} --endpoint-resource-manager {resource_manager} \
-         --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
-         {ARM_AUDIENCE} --endpoint-microsoft-graph-resource-id {graph} \
-         --skip-endpoint-discovery\n  \
-         az cloud set --name {CLOUD}\n\nPress Ctrl+C to stop.\n"
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use azure_double_provider::{Host, Origins};
-
-    use super::{HostCertificateFiles, HttpsOrigin, banner};
-
-    fn parsed(origin: &str) -> Option<(String, u16)> {
-        HttpsOrigin::parse(origin).map(|origin| (origin.host, origin.port))
-    }
-
-    #[test]
-    fn an_origin_without_a_port_uses_443() {
-        assert_eq!(
-            parsed("https://graph.microsoft.com"),
-            Some(("graph.microsoft.com".to_owned(), 443))
-        );
-        assert_eq!(
-            parsed("https://graph.microsoft.com/"),
-            Some(("graph.microsoft.com".to_owned(), 443))
-        );
-    }
-
-    #[test]
-    fn an_origin_keeps_its_port_and_lowercases_its_host() {
-        assert_eq!(
-            parsed("HTTPS://LocalHost:18443"),
-            Some(("localhost".to_owned(), 18443))
-        );
-        assert_eq!(
-            parsed("https://127.0.0.1:0/"),
-            Some(("127.0.0.1".to_owned(), 0))
-        );
-    }
-
-    #[test]
-    fn an_origin_with_a_malformed_port_or_host_is_refused() {
-        for origin in [
-            "https://localhost:",
-            "https://localhost:+1",
-            "https://localhost:65536",
-            "https://:443",
-            "https://",
-            "https://localhost.:443",
-            "https://::1",
-            "https://local host",
-        ] {
-            assert!(HttpsOrigin::parse(origin).is_none(), "{origin}");
+    let mut roots = vec![root.certificate_der().to_vec()];
+    for path in trust_roots {
+        for added in load_trust_roots(path)? {
+            if !roots.iter().any(|known| known.as_slice() == added.as_ref()) {
+                roots.push(added.to_vec());
+            }
         }
     }
+    Ok((HostResolver::new(leaf, hosts)?, roots, certificates))
+}
 
-    #[test]
-    fn a_host_certificate_splits_at_the_first_equals_sign_and_comma() {
-        let files =
-            HostCertificateFiles::parse("Graph.Microsoft.com=/certs/a=b.pem,/certs/key,1.pem")
-                .expect("a valid value");
-        assert_eq!(files.name, "graph.microsoft.com");
-        assert_eq!(files.certificate.to_str(), Some("/certs/a=b.pem"));
-        assert_eq!(files.key.to_str(), Some("/certs/key,1.pem"));
-        for value in [
-            "graph.microsoft.com",
-            "graph.microsoft.com=cert",
-            "=cert,key",
-            "name=,key",
-        ] {
-            assert!(HostCertificateFiles::parse(value).is_none(), "{value}");
-        }
-    }
-
-    fn origins(key_vault: &str) -> Origins {
-        Origins::new(vec![
-            (Host::Portal, "http://127.0.0.1:7400/".to_owned()),
-            (Host::ResourceManager, "http://localhost:7401/".to_owned()),
-            (Host::Authority, "http://localhost:7402/".to_owned()),
-            (Host::Graph, "http://localhost:7403/".to_owned()),
-            (Host::KeyVault, key_vault.to_owned()),
-        ])
-    }
-
-    #[test]
-    fn the_key_vault_address_includes_the_listener_port_without_registering_a_dns_suffix() {
-        let text = banner(&origins("http://localhost:7404/"));
-        assert!(
-            text.contains("Key Vault          http://localhost:7404/"),
-            "{text}"
-        );
-        assert!(!text.contains("--suffix-keyvault-dns"), "{text}");
-    }
-
-    // Port 80 stays implicit in the service's HTTP address; registration must not turn it
-    // into an HTTPS vault suffix.
-    #[test]
-    fn the_key_vault_address_omits_port_80_without_registering_a_dns_suffix() {
-        let text = banner(&origins("http://localhost/"));
-        assert!(
-            text.contains("Key Vault          http://localhost/\n"),
-            "{text}"
-        );
-        assert!(!text.contains("--suffix-keyvault-dns"), "{text}");
-    }
+/// The message that explains why HTTPS can't start.
+fn https_problem(error: impl Display) -> String {
+    format!("Azure Double can't serve HTTPS: {error}")
 }

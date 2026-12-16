@@ -302,5 +302,27 @@
     "The specification declares no response headers for the Delete 202 response, so the polling header Azure returns is undocumented in this contract.",
     "The specification describes the CreateOrUpdate 200 and 201 responses identically and doesn't state when each is returned.",
     "Microsoft Learn doesn't list api-version 2022-09-01 for resource groups; the 2022-09-01 view redirects to 2021-04-01 (retrieved 2026-12-11)."
+  ],
+  "credential_forms": [
+    {
+      "id": "bearer-token",
+      "client": { "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" },
+      "operations": ["ResourceGroups_CreateOrUpdate", "ResourceGroups_CheckExistence", "ResourceGroups_List", "ResourceGroups_Delete"],
+      "form": "An Authorization header of `Bearer <access token>`, with the token the application's TokenCredential returns for https://management.azure.com/.default. The client refuses to send it to a URL that isn't https.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/19bac3b570fbd55754b3c8e6f873663f1b5cf6e0/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/v2022_09_01/_configuration.py#L47",
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py#L55-L68"
+      ]
+    },
+    {
+      "id": "bearer-token-after-claims-challenge",
+      "client": { "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" },
+      "operations": ["ResourceGroups_CreateOrUpdate", "ResourceGroups_CheckExistence", "ResourceGroups_List", "ResourceGroups_Delete"],
+      "form": "After a 401 whose WWW-Authenticate header carries a claims challenge, the same request sent once more with a new bearer token that the client requested with those claims.",
+      "sources": [
+        "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/policies/_authentication.py#L132-L142",
+        "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py#L49-L68"
+      ]
+    }
   ]
 }

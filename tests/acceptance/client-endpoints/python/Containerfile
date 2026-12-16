@@ -1,0 +1,18 @@
+# Builds the image that runs the plain-HTTP stand-in and the Python client
+# probes.
+#
+# PIP_INDEX_URL names one Python package index. When it's set, pip installs
+# from that index only. When it's empty, pip uses its default index.
+# requirements.txt pins every package, including dependencies, to one
+# released version, and pip installs exactly that set.
+
+FROM mcr.microsoft.com/azurelinux/base/python:3.12
+ARG PIP_INDEX_URL=
+WORKDIR /probes
+COPY requirements.txt ./
+RUN if [ -z "$PIP_INDEX_URL" ]; then unset PIP_INDEX_URL; fi \
+ && python3 -m venv /venv \
+ && /venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps -r requirements.txt \
+ && /venv/bin/pip check
+COPY stand_in.py cloud-metadata.json probes.py ./
+ENV PATH=/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1

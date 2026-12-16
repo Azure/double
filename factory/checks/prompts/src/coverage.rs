@@ -1,7 +1,7 @@
 //! Every operation and experience the scope puts in scope has a scenario, or an `unsupported`
 //! entry that says why with sources discovery read.
 use crate::{
-    Defect, defect, external,
+    Defect, defect, external, forms,
     registry::Registry,
     scope::{DISCOVERED, items, matching, text},
     sources::{self, normalize},
@@ -67,7 +67,8 @@ fn named(scope: &Value) -> BTreeSet<&str> {
 
 /// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`
 /// entry, each `covers` entry refers to something the scope or discovery has, and no scenario tests
-/// only operations another service provides.
+/// only operations another service provides. An `unsupported` entry may also name a credential
+/// form discovery records, with the same sources.
 pub(crate) fn check(
     scenarios: &Value,
     scope: &Value,
@@ -79,6 +80,8 @@ pub(crate) fn check(
     let mut known = named(scope);
     known.extend(external::recorded(discovery));
     let mut covered = BTreeSet::new();
+    let mut declarable = known.clone();
+    declarable.extend(forms::ids(discovery));
     for entry in items(scenarios, "scenarios") {
         let id = text(&entry["case"], "id");
         let covers: Vec<&str> = items(entry, "covers")
@@ -106,7 +109,7 @@ pub(crate) fn check(
     let mut declared = BTreeSet::new();
     for entry in items(scenarios, "unsupported") {
         let item = text(entry, "item");
-        if !known.contains(item) {
+        if !declarable.contains(item) {
             defects.push(defect("unknown-scope-item", format!("unsupported: {item}")));
             continue;
         }

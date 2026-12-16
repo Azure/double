@@ -1,10 +1,6 @@
-//! Stores the installation root in a state directory and loads it back. Only Unix systems keep a
-//! root, so these tests run only there.
-
-#![cfg(unix)]
+//! Stores the installation root in a state directory and loads it back, on Unix and on Windows.
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,22 +11,15 @@ use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::ServerCertVerifier as _;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
+#[path = "support/access.rs"]
+mod access;
+
+use access::{Grant, assert_private, grant, make_private, symlink, write_private};
+
 const NOW_SECONDS: u64 = 1_800_000_000;
 
 fn now() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(NOW_SECONDS)
-}
-
-/// Writes a new file that only its owner can read, as Azure Double writes the root file.
-fn write_private(path: &Path, contents: &str) {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(path)
-        .expect("a new file")
-        .write_all(contents.as_bytes())
-        .expect("a writable file");
 }
 
 /// An empty directory for one test under Cargo's temporary directory for integration tests.
@@ -107,29 +96,20 @@ fn the_root_file_holds_the_key_and_then_the_certificate_without_carriage_returns
 
 #[test]
 fn only_the_owner_can_read_the_root_file() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let directory = state_directory("file-mode");
     InstallationRoot::load_or_create(&directory, now()).unwrap();
-    let mode = fs::metadata(directory.join(ROOT_FILE_NAME))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    assert_private(&directory.join(ROOT_FILE_NAME));
 }
 
 /// The state directory and any parent it creates are private to the owner, so another account
 /// can't add or replace a root file.
 #[test]
 fn only_the_owner_can_open_the_directories_it_creates() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let parent = state_directory("directory-mode");
     let directory = parent.join("state");
     InstallationRoot::load_or_create(&directory, now()).unwrap();
     for created in [&parent, &directory] {
-        let mode = fs::metadata(created).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700, "{}: {mode:o}", created.display());
+        assert_private(created);
     }
 }
 
@@ -148,6 +128,7 @@ fn creating_the_root_leaves_no_other_files() {
 fn a_root_file_without_a_root_is_reported() {
     let directory = state_directory("malformed");
     fs::create_dir_all(&directory).unwrap();
+    make_private(&directory);
     write_private(&directory.join(ROOT_FILE_NAME), "not a root\n");
     let refused = InstallationRoot::load_or_create(&directory, now());
     assert!(
@@ -208,10 +189,8 @@ fn assert_refused(directory: &Path, path: &Path, reason: &str) {
     assert_eq!(before, after, "{} changed", path.display());
 }
 
-/// The type, mode, and contents of a path, without following a symbolic link at the path.
-fn snapshot(path: &Path) -> (String, u32, Vec<u8>) {
-    use std::os::unix::fs::PermissionsExt as _;
-
+/// The type, access, and contents of a path, without following a symbolic link at the path.
+fn snapshot(path: &Path) -> (String, String, Vec<u8>) {
     let metadata = fs::symlink_metadata(path).expect("the path exists");
     let contents = if metadata.is_file() {
         fs::read(path).expect("a readable file")
@@ -225,28 +204,23 @@ fn snapshot(path: &Path) -> (String, u32, Vec<u8>) {
     };
     (
         format!("{:?}", metadata.file_type()),
-        metadata.permissions().mode(),
+        access::access(path),
         contents,
     )
-}
-
-fn set_mode(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("a mode the owner can set");
 }
 
 /// Another user who can change the state directory could replace the root file, so the root is
 /// neither read from nor written to such a directory.
 #[test]
 fn a_state_directory_other_users_can_change_is_refused() {
-    for (test, mode) in [
-        ("directory-group-writable", 0o770),
-        ("directory-world-writable", 0o1777),
+    for (test, access) in [
+        ("directory-group-writable", Grant::GroupChange),
+        ("directory-world-writable", Grant::EveryoneChange),
     ] {
         let directory = state_directory(test);
         fs::create_dir_all(&directory).unwrap();
-        set_mode(&directory, mode);
+        make_private(&directory);
+        grant(&directory, access);
         assert_refused(
             &directory,
             &directory,
@@ -260,9 +234,9 @@ fn a_state_directory_other_users_can_change_is_refused() {
 fn a_state_directory_that_is_a_symbolic_link_is_refused() {
     let target = state_directory("linked-target");
     fs::create_dir_all(&target).unwrap();
-    set_mode(&target, 0o700);
+    make_private(&target);
     let link = state_directory("linked-directory");
-    std::os::unix::fs::symlink(&target, &link).unwrap();
+    symlink(&target, &link);
     assert_refused(&link, &link, "symbolic link");
     assert!(!target.join(ROOT_FILE_NAME).exists());
 }
@@ -270,14 +244,14 @@ fn a_state_directory_that_is_a_symbolic_link_is_refused() {
 /// Another user who can read the root file has the root's private key.
 #[test]
 fn a_root_file_other_users_can_read_or_change_is_refused() {
-    for (test, mode) in [
-        ("file-group-readable", 0o640),
-        ("file-world-writable", 0o602),
+    for (test, access) in [
+        ("file-group-readable", Grant::GroupRead),
+        ("file-world-writable", Grant::EveryoneChange),
     ] {
         let directory = state_directory(test);
         InstallationRoot::load_or_create(&directory, now()).unwrap();
         let path = directory.join(ROOT_FILE_NAME);
-        set_mode(&path, mode);
+        grant(&path, access);
         assert_refused(&directory, &path, "other users can read or change it");
     }
 }
@@ -288,8 +262,9 @@ fn a_root_file_that_is_a_symbolic_link_is_refused() {
     InstallationRoot::load_or_create(&elsewhere, now()).unwrap();
     let directory = state_directory("linked-file");
     fs::create_dir_all(&directory).unwrap();
+    make_private(&directory);
     let path = directory.join(ROOT_FILE_NAME);
-    std::os::unix::fs::symlink(elsewhere.join(ROOT_FILE_NAME), &path).unwrap();
+    symlink(&elsewhere.join(ROOT_FILE_NAME), &path);
     assert_refused(&directory, &path, "symbolic link");
 }
 
@@ -298,9 +273,14 @@ fn a_root_file_that_is_not_a_regular_file_is_refused() {
     let directory = state_directory("not-a-file");
     let path = directory.join(ROOT_FILE_NAME);
     fs::create_dir_all(&path).unwrap();
-    set_mode(&path, 0o700);
+    make_private(&directory);
+    make_private(&path);
     assert_refused(&directory, &path, "a directory");
+}
 
+#[cfg(unix)]
+#[test]
+fn a_root_file_that_is_a_named_pipe_is_refused() {
     // Opening a named pipe for reading would wait for a writer, so the check must not stall.
     let directory = state_directory("named-pipe");
     fs::create_dir_all(&directory).unwrap();
@@ -364,7 +344,7 @@ fn load_finds_no_root_and_creates_nothing() {
     );
 
     fs::create_dir_all(&directory).unwrap();
-    set_mode(&directory, 0o700);
+    make_private(&directory);
     let loaded = InstallationRoot::load(&directory).unwrap();
     assert!(loaded.is_none(), "{loaded:?}");
     assert_eq!(file_names(&directory), Vec::<String>::new());
@@ -385,7 +365,7 @@ fn load_refuses_a_root_file_other_users_can_read() {
     let directory = state_directory("load-readable");
     InstallationRoot::load_or_create(&directory, now()).unwrap();
     let path = directory.join(ROOT_FILE_NAME);
-    set_mode(&path, 0o644);
+    grant(&path, Grant::EveryoneRead);
     let refused = InstallationRoot::load(&directory);
     assert!(
         matches!(&refused, Err(RootError::NotPrivate { path: named, .. }) if *named == path),
@@ -397,8 +377,6 @@ fn load_refuses_a_root_file_other_users_can_read() {
 /// never a partly written file.
 #[test]
 fn replace_stores_a_new_root_in_place_of_the_old_one() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let directory = state_directory("replace");
     let old = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let new = InstallationRoot::replace(&directory, now()).unwrap();
@@ -408,11 +386,7 @@ fn replace_stores_a_new_root_in_place_of_the_old_one() {
         .expect("a stored root");
     assert_eq!(loaded.fingerprint(), new.fingerprint());
     assert_eq!(file_names(&directory), [ROOT_FILE_NAME]);
-    let mode = fs::metadata(directory.join(ROOT_FILE_NAME))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    assert_private(&directory.join(ROOT_FILE_NAME));
 }
 
 #[test]
@@ -429,7 +403,7 @@ fn replace_creates_a_root_when_there_is_none() {
 fn replace_refuses_a_state_directory_other_users_can_change() {
     let directory = state_directory("replace-shared");
     fs::create_dir_all(&directory).unwrap();
-    set_mode(&directory, 0o777);
+    grant(&directory, Grant::EveryoneChange);
     let refused = InstallationRoot::replace(&directory, now());
     assert!(
         matches!(&refused, Err(RootError::NotPrivate { path, .. }) if *path == directory),
