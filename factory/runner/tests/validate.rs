@@ -634,12 +634,32 @@ const CASES: &[(&str, &str, Edit)] = &[
         },
     ),
     (
-        "placeholder for an input the step doesn't list",
+        "validation placeholder for an input the step doesn't list",
         "step `build-the-fake`: `{input:scenarios}` names no input of the step",
         |w| {
             push(
                 &mut step(w, "build-the-fake")["validation"],
                 "{input:scenarios}",
+            );
+        },
+    ),
+    (
+        "command placeholder for an input the step doesn't list",
+        "step `publish-results`: `{input:acceptance}` names no input of the step",
+        |w| {
+            push(
+                &mut step(w, "publish-results")["command"],
+                "{input:acceptance}",
+            );
+        },
+    ),
+    (
+        "interruption check placeholder for an input the step doesn't list",
+        "step `publish-results`: `{input:results}` names no input of the step",
+        |w| {
+            push(
+                &mut step(w, "publish-results")["after_interruption"]["command"],
+                "{input:results}",
             );
         },
     ),
@@ -921,7 +941,9 @@ const CHECKER_ONLY: &[&str] = &[
     "required check that no step passes",
     "unknown input",
     "step that lists itself as an input",
-    "placeholder for an input the step doesn't list",
+    "validation placeholder for an input the step doesn't list",
+    "command placeholder for an input the step doesn't list",
+    "interruption check placeholder for an input the step doesn't list",
     "absent output schema file",
     "undeclared check",
     "unknown success target",
