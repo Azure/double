@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_state::{Precondition, Store, Versioned};
+use azure_double_state::{Precondition, Snapshot, Store, Versioned};
 
 use crate::message::{HIGHEST_ID, can_hold};
 use crate::{Draft, MailError, Message, address};
@@ -47,6 +47,28 @@ pub struct Delivery {
     pub address: String,
     /// The copy's id in that inbox.
     pub id: u64,
+}
+
+/// One page of an inbox, newest message first.
+#[derive(Clone, Debug)]
+pub struct Page {
+    /// The messages on this page.
+    pub messages: Vec<Arc<Message>>,
+    /// Whether the inbox has older messages than this page holds. It is true only for a page that
+    /// holds at least one message, and the last message's id, passed as `before`, asks for the
+    /// next page.
+    pub more: bool,
+}
+
+/// An inbox's address and how many messages it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddressSummary {
+    /// The inbox's key: the address in lowercase.
+    pub address: String,
+    /// How many messages the inbox holds.
+    pub messages: usize,
+    /// How many of them are unread.
+    pub unread: usize,
 }
 
 impl Mailbox {
@@ -183,6 +205,55 @@ impl Mailbox {
         }
     }
 
+    /// Returns up to `limit` messages of the inbox `address`, newest first, whose id is less than
+    /// `before`, or the newest messages if `before` is `None`.
+    ///
+    /// The order is by id, which is the order of delivery, not by received time: a clock that
+    /// moves back between two deliveries gives the later delivery the earlier time and the
+    /// higher id, and it lists first. `before` leaves out its own id and every higher id, whether
+    /// or not a message still has that id, so a reader that holds the id of a deleted message
+    /// continues from that place. An id of 0 or 1 leaves nothing older, and an id above the
+    /// highest one leaves out nothing. To read the next page, pass the id of the last message of
+    /// this page, which is why `limit` is at least 1.
+    ///
+    /// An address that has no inbox has no messages.
+    ///
+    /// A page scans from the newest message down to `before`, so a page deep in a large inbox
+    /// takes longer than the first page. No time budget for it exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MailError::InvalidAddress`] if `address` isn't an email address, and
+    /// [`MailError::ZeroLimit`] if `limit` is 0.
+    pub fn list(
+        &self,
+        address: &str,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<Page, MailError> {
+        let key = address::key("address", address)?;
+        if limit == 0 {
+            return Err(MailError::ZeroLimit);
+        }
+        let Some(inbox) = self.inboxes.get(&key) else {
+            return Ok(Page {
+                messages: Vec::new(),
+                more: false,
+            });
+        };
+        let mut older = inbox
+            .value
+            .messages
+            .iter()
+            .rev()
+            .filter(|message| before.is_none_or(|before| message.id < before));
+        let messages = older.by_ref().take(limit).map(Arc::clone).collect();
+        Ok(Page {
+            messages,
+            more: older.next().is_some(),
+        })
+    }
+
     /// Returns message `id` of the inbox `address`.
     ///
     /// # Errors
@@ -200,6 +271,37 @@ impl Mailbox {
             .ok_or(MailError::NoMessage { address: key, id })
     }
 
+    /// Marks message `id` of the inbox `address` as read, and returns it. Reading a message that
+    /// is already read changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MailError::NoMessage`] if the inbox has no such message, and
+    /// [`MailError::InvalidAddress`] if `address` isn't an email address.
+    pub fn mark_read(&self, address: &str, id: u64) -> Result<Arc<Message>, MailError> {
+        let key = address::key("address", address)?;
+        loop {
+            let (current, index) = self.find(&key, id)?;
+            let message = &current.value.messages[index];
+            if message.read {
+                return Ok(Arc::clone(message));
+            }
+            let read = Arc::new(Message {
+                read: true,
+                ..Message::clone(message)
+            });
+            let mut inbox = Inbox::clone(&current.value);
+            inbox.messages[index] = Arc::clone(&read);
+            if self
+                .inboxes
+                .put(&key, inbox, Precondition::Matches(current.version))
+                .is_ok()
+            {
+                return Ok(read);
+            }
+        }
+    }
+
     /// Reads the inbox under `key` and the position of message `id` in it.
     fn find(&self, key: &str, id: u64) -> Result<(Versioned<Inbox>, usize), MailError> {
         let missing = || MailError::NoMessage {
@@ -209,6 +311,18 @@ impl Mailbox {
         let current = self.inboxes.get(key).ok_or_else(missing)?;
         let index = position(&current.value, id).ok_or_else(missing)?;
         Ok((current, index))
+    }
+
+    /// Deletes message `id` from the inbox `address`. The inbox keeps its other messages and
+    /// never gives the id to another message.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MailError::NoMessage`] if the inbox has no such message, and
+    /// [`MailError::InvalidAddress`] if `address` isn't an email address.
+    pub fn delete(&self, address: &str, id: u64) -> Result<(), MailError> {
+        let key = address::key("address", address)?;
+        self.remove(&key, id)
     }
 
     /// Deletes message `id` from the inbox under `key`.
@@ -225,6 +339,29 @@ impl Mailbox {
                 return Ok(());
             }
         }
+    }
+
+    /// Returns every address that has an inbox, in address order, with its message counts.
+    #[must_use]
+    pub fn addresses(&self) -> Vec<AddressSummary> {
+        self.snapshot()
+            .iter()
+            .map(|(address, entry)| AddressSummary {
+                address: address.to_owned(),
+                messages: entry.value.messages.len(),
+                unread: entry
+                    .value
+                    .messages
+                    .iter()
+                    .filter(|message| !message.read)
+                    .count(),
+            })
+            .collect()
+    }
+
+    /// Every inbox as it is now, in address order.
+    pub(crate) fn snapshot(&self) -> Snapshot<Inbox> {
+        self.inboxes.snapshot()
     }
 }
 
@@ -387,6 +524,84 @@ mod tests {
                 assert_eq!(inbox(&mailbox, ALEX), expected, "{context}");
                 assert_eq!(ours[0].id, expected[0].0, "{context}");
             }
+        }
+    }
+
+    #[test]
+    fn a_read_mark_that_loses_a_write_to_another_write_retries_and_keeps_both() {
+        for point in POINTS {
+            let mailbox = racing_mailbox();
+            alex_with(&mailbox, &["First", "Second"]);
+            let rival = mailbox.clone();
+            let ran = race_at(point, move || {
+                rival.deliver(note(ALEX, "Third")).expect("delivered");
+            });
+            mailbox.mark_read(ALEX, 1).expect("the message is read");
+            assert!(ran.get(), "point {point}: the rival wrote first");
+            assert_eq!(
+                inbox(&mailbox, ALEX),
+                expect(&[
+                    (3, "Third", false),
+                    (2, "Second", false),
+                    (1, "First", true)
+                ]),
+                "a delivery during a read, at point {point}"
+            );
+
+            let mailbox = racing_mailbox();
+            alex_with(&mailbox, &["First", "Second"]);
+            let rival = mailbox.clone();
+            let ran = race_at(point, move || {
+                rival.mark_read(ALEX, 2).expect("the rival reads");
+            });
+            mailbox.mark_read(ALEX, 1).expect("the message is read");
+            assert!(ran.get(), "point {point}: the rival wrote first");
+            assert_eq!(
+                inbox(&mailbox, ALEX),
+                expect(&[(2, "Second", true), (1, "First", true)]),
+                "a read during a read, at point {point}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_delete_that_loses_a_write_to_another_write_retries_and_keeps_both() {
+        for point in POINTS {
+            let mailbox = racing_mailbox();
+            alex_with(&mailbox, &["First", "Second", "Third"]);
+            let rival = mailbox.clone();
+            let ran = race_at(point, move || {
+                rival.mark_read(ALEX, 3).expect("the rival reads");
+            });
+            mailbox.delete(ALEX, 1).expect("the message is deleted");
+            assert!(ran.get(), "point {point}: the rival wrote first");
+            assert_eq!(
+                inbox(&mailbox, ALEX),
+                expect(&[(3, "Third", true), (2, "Second", false)]),
+                "a read during a delete, at point {point}"
+            );
+
+            let mailbox = racing_mailbox();
+            alex_with(&mailbox, &["First", "Second", "Third"]);
+            let rival = mailbox.clone();
+            let ran = race_at(point, move || {
+                rival.delete(ALEX, 1).expect("the rival deletes");
+            });
+            let lost = mailbox.delete(ALEX, 1);
+            assert!(ran.get(), "point {point}: the rival wrote first");
+            assert_eq!(
+                lost,
+                Err(MailError::NoMessage {
+                    address: ALEX.to_owned(),
+                    id: 1
+                }),
+                "the message the rival deleted first isn't there to delete again"
+            );
+            assert_eq!(
+                inbox(&mailbox, ALEX),
+                expect(&[(3, "Third", false), (2, "Second", false)]),
+                "a delete during a delete, at point {point}: no other message went"
+            );
         }
     }
 }

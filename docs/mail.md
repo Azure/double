@@ -1,6 +1,6 @@
 # Mail
 
-Azure Double has a fake email system. Code that has something to tell a person, such as an alert that fired, sends a message to the *mailbox*, and the message lands in the *inbox* of each recipient's email address. A test or a provider delivers messages through the Rust `Mailbox` and reads a message back by its ID. Nothing leaves the machine: the mailbox speaks no Simple Mail Transfer Protocol (SMTP), opens no connection, and sends no real mail.
+Azure Double has a fake email system. Code that has something to tell a person, such as an alert that fired, sends a message to the *mailbox*, and the message lands in the *inbox* of each recipient's email address. A test or a provider reads the inboxes through the Rust `Mailbox`: it lists an inbox in pages and reads, marks, and deletes messages the way a mail client does. Nothing leaves the machine: the mailbox speaks no Simple Mail Transfer Protocol (SMTP), opens no connection, and sends no real mail.
 
 This page describes the Rust contract of the [`azure-double-mail` crate](../crates/azure-double-mail), which is a library. The `azure-double` program doesn't create a mailbox yet, and no emulator sends mail through one yet, so every example here is Rust code that creates its own mailbox.
 
@@ -19,7 +19,7 @@ graph LR
     clock["Service clock"]
     sender -- "delivers messages to" --> mailbox
     clock -- "gives each message its received time" --> mailbox
-    reader -- "reads messages in" --> mailbox
+    reader -- "lists, reads, and deletes messages in" --> mailbox
     mailbox -- "keeps each inbox in" --> state
 ```
 
@@ -31,39 +31,60 @@ The mailbox keeps what a test checks: the sender, the recipients, the subject, t
 
 A side effect that can't happen on the machine, such as an email that a real service sends when an alert fires, gets a review surface instead of a delivery. The provider that emulates the service puts the message it would have sent into the inbox of each recipient, and the test reviews it there.
 
-## Read a message
+## Read an inbox
 
-A `Mailbox` delivers a message with `deliver` and reads it back with `get`. The example creates a mailbox on the service clock and delivers a message to one address.
+A `Mailbox` reads an inbox with `list`, `get`, and `addresses`. The examples create a mailbox on the service clock and deliver two messages to one address.
 
 ```rust
 use azure_double_ambient::ServiceClock;
 use azure_double_mail::{Draft, Mailbox};
 
 let mailbox = Mailbox::with_clock(ServiceClock::new());
-let draft = Draft::new("monitor", "azure-noreply@contoso.example", "Alert fired: high-cpu", "See the portal.")
-    .to("alex.lee@contoso.example");
-let deliveries = mailbox.deliver(draft).expect("the addresses are email addresses");
-
-let message = mailbox
-    .get(&deliveries[0].address, deliveries[0].id)
-    .expect("the delivery put the message in the inbox");
-assert_eq!(message.subject, "Alert fired: high-cpu");
-assert!(!message.read);
+for subject in ["Welcome to Contoso", "Alert fired: high-cpu"] {
+    let draft = Draft::new("monitor", "azure-noreply@contoso.example", subject, "See the portal.")
+        .to("alex.lee@contoso.example");
+    mailbox.deliver(draft).expect("the addresses are email addresses");
+}
 ```
 
-An inbox appears when a message is delivered to its address, and a mailbox starts with no inboxes. A message that isn't in the inbox returns `MailError::NoMessage`, and `get` returns `MailError::InvalidAddress` when the address isn't an email address.
+An inbox appears when a message is delivered to its address, and a mailbox starts with no inboxes.
+
+`addresses` returns every address that has an inbox, in address order, with how many messages it holds and how many of them are unread.
+
+### Page through an inbox
+
+`list(address, before, limit)` returns the newest messages first, by ID: the message delivered last has the highest ID and comes first, even when the service clock moved back before it, so a list isn't in the order of `received_at`. `limit` is how many, and it must be at least 1. The `before` ID is left out, and so is every higher ID, whether or not a message still has that ID, so a reader that holds the ID of a message that was deleted continues from the place it had. To read the next page, pass the smallest ID the last page returned as `before`. The `Page` has `messages` and `more`: `more` is true when the inbox holds older messages than the page does. A page has no count, so a reader stops at the first page whose `more` is false.
+
+```rust
+let first = mailbox.list("alex.lee@contoso.example", None, 1).expect("an email address");
+assert_eq!(first.messages[0].subject, "Alert fired: high-cpu");
+assert!(first.more);
+
+let before = first.messages.last().map(|message| message.id);
+let second = mailbox.list("alex.lee@contoso.example", before, 1).expect("an email address");
+assert_eq!(second.messages[0].subject, "Welcome to Contoso");
+assert!(!second.more);
+```
+
+A list for an address that has no inbox is empty. `list`, `get`, `mark_read`, and `delete` return `MailError::InvalidAddress` when the address isn't an email address, and `list` returns `MailError::ZeroLimit` when `limit` is 0.
+
+### Read and delete a message
+
+`get(address, id)` returns one message. `mark_read(address, id)` marks it read and returns it, and marking a message that is already read changes nothing. `delete(address, id)` removes it, and the inbox stays listed after its last message is deleted. A message that isn't in the inbox returns `MailError::NoMessage`: `get`, `mark_read`, and `delete` all answer the same way for an ID that was never delivered and for one that was deleted.
 
 ## Messages and inboxes
 
-An email address identifies one inbox, whatever its letter case or the space around it, and the inbox appears under the address in lowercase. The mailbox checks the address as it reads in lowercase with the surrounding space removed, because lowercasing can make an address longer: some characters, such as `İ`, become two. An address is at most 254 characters in lowercase and has one `@` with a name before it and a domain after it, with no empty label in the domain. The limit counts Unicode characters. It is the mailbox's own limit, not the octet length that SMTP allows a path. An address has no space, control character, or any of `( ) < > [ ] : ; , \ "`. The address that a delivery returns is the inbox's key, and the key finds its inbox again. A message keeps its `from`, `to`, and `cc` addresses in the letter case the sender wrote them, with the space around each address removed, so the inbox's key is lowercase and the message's own addresses are not.
+An email address identifies one inbox, whatever its letter case or the space around it, and the inbox appears under the address in lowercase. The mailbox checks the address as it reads in lowercase with the surrounding space removed, because lowercasing can make an address longer: some characters, such as `İ`, become two. An address is at most 254 characters in lowercase and has one `@` with a name before it and a domain after it, with no empty label in the domain. The limit counts Unicode characters. It is the mailbox's own limit, not the octet length that SMTP allows a path. An address has no space, control character, or any of `( ) < > [ ] : ; , \ "`. The address that a delivery returns and that `addresses` lists is the inbox's key, and the key finds its inbox again. A message keeps its `from`, `to`, and `cc` addresses in the letter case the sender wrote them, with the space around each address removed, so the inbox's key is lowercase and the message's own addresses are not.
 
-A message to several recipients puts one copy in each recipient's inbox, with an `id` of that inbox's own. A recipient in both `to` and `cc`, or listed twice in any letter case, gets one copy. A message ID is a whole number that starts at 1 in each inbox and grows with each message, up to 9007199254740991, the highest whole number that every JSON reader reads exactly. A delivery to an inbox that has used every ID returns `MailError::NoIdLeft`, and a delivery to several recipients that includes such an inbox reaches none of them. Within one mailbox, a later delivery to an inbox never gets an ID that an earlier delivery gave it, so a reader that holds an ID from a delivery never finds a different message under it.
+A message to several recipients puts one copy in each recipient's inbox, with an `id` of that inbox's own. A recipient in both `to` and `cc`, or listed twice in any letter case, gets one copy. A message ID is a whole number that starts at 1 in each inbox and grows with each message, up to 9007199254740991, the highest whole number that every JSON reader reads exactly. A delivery to an inbox that has used every ID returns `MailError::NoIdLeft`, and a delivery to several recipients that includes such an inbox reaches none of them. Within one mailbox, a later delivery to an inbox never gets an ID that an earlier delivery gave it, even after that message is deleted, so a reader that holds an ID from a delivery never finds a different message under it.
 
-The mailbox keeps every message in memory until the process stops, so a new mailbox starts with no mail, as [State store design](design/state-store.md) describes for every environment's state.
+Reading a message marks that copy read and no other: the same message in another recipient's inbox stays unread.
+
+The mailbox keeps every message in memory until a test deletes it or the process stops, so a new mailbox starts with no mail, as [State store design](design/state-store.md) describes for every environment's state.
 
 ### Writes to several inboxes
 
-The mailbox checks a delivery in full before it writes, so a refused one changes no inbox. The writes that follow go one inbox at a time, and each inbox is published against the version that the write read: a write that finds the inbox changed reads it again and tries once more, so two deliveries to one inbox each get their own ID and neither is lost. A delivery to several recipients isn't one transaction across inboxes: a reader can see the new message in one inbox before the others. A delivery that can't finish, because an inbox lost its last ID to another delivery while it ran, takes its copies back, and the ID of a copy taken back stays used. An inbox's next ID never moves back. The mailbox offers no cross-inbox transaction, because nothing in its contract needs one.
+The mailbox checks a delivery in full before it writes, so a refused one changes no inbox. The writes that follow go one inbox at a time, and each inbox is published against the version that the write read: a write that finds the inbox changed reads it again and tries once more, so two deliveries to one inbox each get their own ID and neither is lost, and a read mark or a delete keeps the delivery that came between its read and its write. A delivery to several recipients isn't one transaction across inboxes: a reader can see the new message in one inbox before the others. An inbox's next ID never moves back. The mailbox offers no cross-inbox transaction, because nothing in its contract needs one.
 
 ### Time
 
@@ -75,8 +96,9 @@ A received time is from 1970-01-01T00:00:00Z through the end of 9999 in UTC, the
 
 The mailbox sets no cap on the number of messages, the number of inboxes, or the size of a message, and no time budget or production scale exists for it, so no duration is a pass or a fail. What the mailbox does as the numbers grow follows from how it stores mail:
 
-- A delivery copies the list of references to the messages in that inbox, so the time of one write grows with the size of its inbox.
+- A delivery or a change to a message copies the list of references to the messages in that inbox, so the time of one write grows with the size of its inbox.
 - Every write also copies the shared state store's map of inboxes, so the time of one write grows with the number of inboxes.
+- A page scans the inbox from its newest message down to the cursor, so a page deep in a large inbox takes more time than the first page.
 
 These costs come from reading the storage code. This page doesn't measure them.
 
@@ -134,7 +156,7 @@ Azure Communication Services email has a control plane that Azure Double doesn't
 
 ### Data plane
 
-The data-plane operations on an inbox are Azure Double's own, and they are fully emulated in Rust: deliver and get through the `Mailbox`. No Azure data-plane request reaches the mailbox.
+The data-plane operations on an inbox are Azure Double's own, and they are fully emulated in Rust: deliver, list with paging, get, mark read, delete, and list addresses, all through the `Mailbox`. No Azure data-plane request reaches the mailbox.
 
 The Azure operations that send or read mail aren't covered. Microsoft Graph [`sendMail`](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0) takes `POST /me/sendMail` or `POST /users/{id | userPrincipalName}/sendMail`, answers `202 Accepted`, and saves the message in the sender's Sent Items. The Graph emulator has no `sendMail` operation, and the Azure Communication Services email SDK and its SMTP interface reach nothing, because the mailbox speaks neither. A provider that emulates one of these APIs delivers to the mailbox through its own `Mailbox` handle, and the mailbox needs no change for it.
 

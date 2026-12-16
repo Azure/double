@@ -29,7 +29,9 @@ pub enum MailError {
     /// The service clock is before 1970 or after 9999, the years a message's received time can
     /// hold, so a delivery has no received time to give.
     ClockOutOfRange,
-    /// The inbox has no message with this id: it never had one.
+    /// A list asked for zero messages, so its page couldn't say where the next page starts.
+    ZeroLimit,
+    /// The inbox has no message with this id: it never had one, or the message was deleted.
     NoMessage {
         /// The inbox's address.
         address: String,
@@ -69,9 +71,12 @@ impl fmt::Display for MailError {
             Self::ClockOutOfRange => f.write_str(
                 "The service clock is before 1970 or after 9999, the years a message's received time can hold, so the message can't be delivered. Set the service clock to a time from 1970 through 9999.",
             ),
+            Self::ZeroLimit => f.write_str(
+                "A list of 0 messages is empty, so it can't say where the next page starts. Ask for at least 1 message.",
+            ),
             Self::NoMessage { address, id } => write!(
                 f,
-                "The inbox '{address}' has no message {id}: it was never delivered. Use an ID that a delivery returned."
+                "The inbox '{address}' has no message {id}: it was never delivered or was deleted. List the inbox to see its message ids."
             ),
         }
     }
