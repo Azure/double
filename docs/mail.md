@@ -155,7 +155,7 @@ The mailbox keeps every message in memory until a test deletes it or the process
 
 The mailbox checks a delivery or an import before it writes. If a check fails, no inbox changes. Writes happen one inbox at a time. If an inbox changes between a read and a write, the mailbox reads it again before retrying, so concurrent deliveries to the same inbox get separate IDs. A reader can see the new message in one inbox before the others, or see an imported inbox before the rest of the import finishes. An import replaces each inbox it lists, including any message delivered there just before. The inbox's next ID never moves back.
 
-If a concurrent delivery takes the last ID in an inbox after the checks, the failed delivery removes the copies it already wrote, even if a reader marked one read. Any IDs those copies used stay used, and a newly created inbox can remain empty. Messages an import puts in a replacement inbox stay in place.
+If a recipient's inbox runs out of IDs after the checks, the delivery returns `MailError::NoIdLeft` and removes any copies it already wrote, even if a reader marked one read. Any IDs those copies used stay used, and a newly created inbox can remain empty. Messages an import puts in a replacement inbox stay in place.
 
 ### Time
 
