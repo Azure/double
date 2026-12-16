@@ -109,3 +109,75 @@ fn authorization_code_expires_after_one_minute() {
         }
     }
 }
+
+#[test]
+fn a_tenant_takes_the_waiting_spare_key_and_keeps_it() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    entra
+        .spare
+        .fill()
+        .expect("an empty spare starts a fill")
+        .join()
+        .expect("the fill finishes");
+    let waiting = entra.spare.kid().expect("a spare key waits");
+
+    let first = entra.key("tenant-a").expect("a signing key");
+    let again = entra.key("tenant-a").expect("a signing key");
+    let other = entra.key("tenant-b").expect("a signing key");
+
+    assert_eq!(first.jwk()["kid"], waiting);
+    assert_eq!(again.jwk()["kid"], waiting);
+    assert_ne!(other.jwk()["kid"], waiting);
+}
+
+#[test]
+fn serving_the_authority_starts_generating_a_spare_key() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+
+    entra.serving(&[Host::Portal, Host::Authority]);
+
+    assert!(!entra.spare.is_empty());
+}
+
+#[test]
+fn creating_the_authority_or_serving_other_hosts_starts_no_spare_key() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    assert!(entra.spare.is_empty());
+
+    entra.serving(&[Host::Portal, Host::Graph]);
+
+    assert!(entra.spare.is_empty());
+}
+
+#[test]
+fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    let (release, fill) = spare::tests::held(&entra.spare);
+
+    // The fill can't finish until the release below, so this returns only if it doesn't wait.
+    let own = entra.key("tenant-a").expect("a signing key");
+
+    release.send(()).expect("the fill waits for the release");
+    fill.join().expect("the fill finishes");
+    let waiting = entra.spare.kid().expect("the fill left a spare key");
+    assert_ne!(own.jwk()["kid"], waiting);
+    assert_eq!(
+        entra.key("tenant-b").expect("a signing key").jwk()["kid"],
+        waiting
+    );
+}
+
+#[test]
+fn a_tenant_that_takes_the_spare_key_starts_the_next_one() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    entra
+        .spare
+        .fill()
+        .expect("an empty spare starts a fill")
+        .join()
+        .expect("the fill finishes");
+
+    entra.key("tenant-a").expect("a signing key");
+
+    assert!(!entra.spare.is_empty(), "no next spare key was started");
+}
