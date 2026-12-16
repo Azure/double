@@ -278,9 +278,30 @@ $ echo "exit $?"
 exit 1
 ```
 
+The tests of the [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) check the run's containers, exit status, and cleanup, so they run only some steps. They set `DOUBLE_TEST_CI_STEPS` to step names separated by commas and run `cargo xtask ci --runtime podman`. The isolated run checks the names before it starts and passes them to the acceptance container as `cargo xtask ci --steps`, which runs only those steps, in suite order. Spaces around a name are ignored. It first prints how many it runs, and when one step passes it ends with `the 1 step passed`. A name that isn't a step or an empty name fails the task before it runs a step, and the error lists the step names. A value that isn't Unicode fails with `DOUBLE_TEST_CI_STEPS takes step names, and its value isn't Unicode`. Plain `cargo xtask ci` ignores the variable and runs the whole suite, so a shell that still has it set can't shorten an ordinary run. This output is shortened inside the `doc` step:
+
+```console
+$ cargo xtask ci --steps fmt,doc
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running `target/debug/xtask ci --steps fmt,doc`
+Runs 2 of 11 steps.
+==> fmt: cargo fmt --all -- --check
+ok fmt
+==> doc: cargo doc --workspace --no-deps --locked
+...
+ok doc
+all 2 steps passed
+$ DOUBLE_TEST_CI_STEPS=docs cargo xtask ci --runtime podman
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask ci --runtime podman`
+DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, deny, portal-assets, notices; not 'docs'
+$ echo "exit $?"
+exit 1
+```
+
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
-To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`, with `DOUBLE_TEST_CI_STEPS` unset so that it runs the whole suite. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
 ## cargo xtask deny
 
 This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it. The task runs cargo-deny with `--color never`, because it reads cargo-deny's log. The output has no colors, even when `CARGO_TERM_COLOR` asks for them.

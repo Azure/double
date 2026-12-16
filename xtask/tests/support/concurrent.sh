@@ -83,7 +83,8 @@ for side in a b; do
     git worktree add --quiet --detach "$dir/$side" "$rev"
     (cd "$dir/$side"; [[ $(git rev-parse HEAD) == "$rev" ]]
      export PATH="$dir/bin:$PATH" OBS="$dir" SIDE="$side" REAL_ENGINE="$engine"
-     exec timeout 35m cargo xtask ci --runtime "$runtime") >"$dir/$side.log" 2>&1 &
+     # The doc step runs long enough for both acceptance containers to overlap.
+     DOUBLE_TEST_CI_STEPS=fmt,doc exec timeout 35m cargo xtask ci --runtime "$runtime") >"$dir/$side.log" 2>&1 &
     pid[$side]=$!
 done
 while [[ ! -s $dir/a.ready || ! -s $dir/b.ready ]]; do
@@ -116,6 +117,11 @@ for side in a b; do
     sort -u "$dir/$side.inspected" > "$dir/$side.seen"
     echo "=== $side inspected ==="; cat "$dir/$side.seen"; diff -u "$dir/$side.containers" "$dir/$side.seen"
     awk -v owner="$id" '$1=="Run" && $2=="inspection:" {print; if($(NF-1)!=owner) exit 1; n++} END {if(n!=2) exit 1}' "$dir/$side.log"
+    # The run must reach the container with its step list: exactly fmt, then doc.
+    grep -E '^(Runs [0-9]+ of |==> [a-z-]+: |all [0-9]+ steps passed$)' "$dir/$side.log" |
+        sed -E 's/^(==> [a-z-]+):.*/\1/' > "$dir/$side.steps"
+    printf '%s\n' 'Runs 2 of 11 steps.' '==> fmt' '==> doc' 'all 2 steps passed' |
+        diff -u - "$dir/$side.steps"
     for kind in container network volume image; do
         args=(ls -q); if [[ $kind == container || $kind == image ]]; then args+=(-a); fi
         leftovers=$("$engine" "$kind" "${args[@]}" --filter "label=org.azure.double.run=$id")

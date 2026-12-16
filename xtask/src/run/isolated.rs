@@ -6,6 +6,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use crate::ci;
+
 use super::{Kind, Manifest, Resource, Result, Runtime, begin, cleanup, create, created, engine};
 
 const BASE: &str = include_str!("../../ci/azure-linux-image");
@@ -191,8 +193,8 @@ fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Re
     Ok(image)
 }
 
-/// How many compiler jobs Cargo runs at once in the acceptance container. One job keeps two
-/// concurrent checks within 8 GB of memory, so a host with more sets `DOUBLE_CI_BUILD_JOBS`.
+/// How many compiler jobs Cargo runs at once in the acceptance container. One job uses the least
+/// memory; a host with memory to spare sets `DOUBLE_CI_BUILD_JOBS`.
 fn build_jobs(requested: Option<&str>) -> Result<u32> {
     match requested.map(str::parse) {
         None => Ok(1),
@@ -208,49 +210,54 @@ fn build_jobs(requested: Option<&str>) -> Result<u32> {
 fn check(root: &Path, run: &Manifest) -> Result<ExitCode> {
     let requested = env::var("DOUBLE_CI_BUILD_JOBS").ok();
     let jobs = format!("CARGO_BUILD_JOBS={}", build_jobs(requested.as_deref())?);
+    let steps = ci::requested()?;
     let commit = revision(root, "HEAD")?;
     let tree = revision(root, "HEAD^{tree}")?;
     let image = provision(root, run, &commit, &tree)?;
     let container = reserve(root, run, Kind::Container, "accept")?;
     let name = &container.name;
     let runtime = run.runtime;
-    execute(
-        runtime,
-        &[
-            "run",
-            "--detach",
-            "--pull=never",
-            "--network",
-            "none",
-            "--user",
-            "dev",
-            "--env",
-            "HOME=/home/dev",
-            "--env",
-            "PATH=/home/dev/.cargo/bin:/usr/bin:/bin",
-            "--env",
-            "CARGO_NET_OFFLINE=true",
-            "--env",
-            &jobs,
-            "--env",
-            "CARGO_INCREMENTAL=0",
-            "--env",
-            "CARGO_PROFILE_DEV_DEBUG=0",
-            "--workdir",
-            "/build",
-            "--name",
-            name,
-            "--label",
-            &format!("{LABEL}={}", run.id),
-            &image.name,
-            "bash",
-            "-ec",
-            "test \"$(git rev-parse HEAD)\" = \"$1\" && test \"$(git rev-parse 'HEAD^{tree}')\" = \"$2\" && exec cargo xtask ci",
-            "ci",
-            &commit,
-            &tree,
-        ],
-    )?;
+    let label = format!("{LABEL}={}", run.id);
+    let mut args = vec![
+        "run",
+        "--detach",
+        "--pull=never",
+        "--network",
+        "none",
+        "--user",
+        "dev",
+        "--env",
+        "HOME=/home/dev",
+        "--env",
+        "PATH=/home/dev/.cargo/bin:/usr/bin:/bin",
+        "--env",
+        "CARGO_NET_OFFLINE=true",
+        "--env",
+        &jobs,
+        "--env",
+        "CARGO_INCREMENTAL=0",
+        "--env",
+        "CARGO_PROFILE_DEV_DEBUG=0",
+    ];
+    args.extend([
+        "--workdir",
+        "/build",
+        "--name",
+        name,
+        "--label",
+        &label,
+        &image.name,
+        "bash",
+        "-ec",
+        "test \"$(git rev-parse HEAD)\" = \"$1\" && test \"$(git rev-parse 'HEAD^{tree}')\" = \"$2\" && exec cargo xtask ci \"${@:3}\"",
+        "ci",
+        &commit,
+        &tree,
+    ]);
+    if let Some(steps) = &steps {
+        args.extend([ci::STEPS_ARGUMENT, steps.as_str()]);
+    }
+    execute(runtime, &args)?;
     mark_created(root, run, &container)?;
     inspect(run, &container)?;
     execute(runtime, &["logs", "--follow", name])?;
@@ -263,6 +270,8 @@ fn check(root: &Path, run: &Manifest) -> Result<ExitCode> {
 
 pub(crate) fn acceptance(runtime: &str) -> Result<ExitCode> {
     let runtime = Runtime::parse(runtime)?;
+    // Step names are checked before the run starts, so a mistyped name creates nothing.
+    ci::requested()?;
     let root = crate::workspace_root().canonicalize()?;
     let run = Manifest::start(&root, runtime)?;
     writeln!(io::stdout(), "Run ID: {}", run.id)?;

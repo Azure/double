@@ -54,6 +54,7 @@ fn single_runtime_acceptance() {
     let runtime = runtime();
     let result = Command::new(env!("CARGO"))
         .args(["xtask", "ci", "--runtime", &runtime])
+        .env_remove("DOUBLE_TEST_CI_STEPS")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .output()
         .unwrap();
@@ -130,6 +131,8 @@ fn failed_acceptance(failure: &str) -> (Output, String) {
         )
         .env("DOUBLE_TEST_REAL_PODMAN", engine)
         .env("DOUBLE_TEST_ENGINE_FAILURE", failure)
+        // These tests check the run's failure and cleanup, which one quick step exercises.
+        .env("DOUBLE_TEST_CI_STEPS", "fmt")
         .output()
         .expect("run the isolated CI command");
     fs::remove_dir_all(scratch).expect("remove the engine proxy directory");
@@ -155,7 +158,7 @@ fn failed_check_preserves_failure_and_removes_resources() {
     assert_eq!(result.status.code(), Some(1));
     assert_no_resources(&runtime(), &id);
     let output = String::from_utf8_lossy(&result.stdout);
-    assert!(output.contains("FAILED doc:"), "{output}");
+    assert!(output.contains("FAILED fmt:"), "{output}");
     assert!(!String::from_utf8_lossy(&result.stderr).contains("Cleanup failed"));
 }
 
@@ -170,7 +173,7 @@ fn failed_cleanup_makes_a_passing_check_fail() {
     assert_no_resources(&runtime(), &id);
     assert_eq!(result.status.code(), Some(1));
     let output = String::from_utf8_lossy(&result.stdout);
-    assert!(output.contains("all 11 steps passed"), "{output}");
+    assert!(output.contains("the 1 step passed"), "{output}");
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(error.contains("Cleanup failed"), "{error}");
     assert!(error.contains("engine cleanup unavailable"), "{error}");
