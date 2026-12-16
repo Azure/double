@@ -150,6 +150,10 @@ static partial class Tests
         await test_version_two_access_token(client); break;
       case "test_dotnet_refuses_http_authentication":
         await test_dotnet_refuses_http_authentication(server, credential, http); break;
+      case "test_dotnet_certificate_client_credentials":
+        await test_dotnet_certificate_client_credentials(server, http); break;
+      case "test_dotnet_unregistered_certificate":
+        await test_dotnet_unregistered_certificate(server, http); break;
       default: throw new ArgumentException($"Unknown test: {test}");
     }
     Console.WriteLine($"{test}: passed");
@@ -383,6 +387,7 @@ sealed class Product : IDisposable
   readonly string state = Path.Combine(Environment.CurrentDirectory, "target", $"key-vault-{Guid.NewGuid():N}");
   internal string Vault { get; }
   internal string Portal { get; }
+  internal string AuthorityOrigin { get; }
   internal string HttpVault => Portal;
   internal string Root { get; }
   internal string GrantPrincipal { get; set; } = Authority.Principal;
@@ -403,6 +408,7 @@ sealed class Product : IDisposable
     var ready = JsonNode.Parse(line)!;
     Vault = ready["endpoints"]!["keyVault"]!.GetValue<string>();
     Portal = ready["endpoints"]!["portal"]!.GetValue<string>();
+    AuthorityOrigin = ready["endpoints"]!["authority"]!.GetValue<string>();
     var export = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
     export.ArgumentList.Add("certificate");
     export.ArgumentList.Add("export");
