@@ -39,7 +39,8 @@ mod respond;
 mod routes;
 mod stop;
 
-use hosts::{choose, normalize, refused_by, target_name};
+use azure_double_provider::authority::{normalize_name, target_name};
+use hosts::{choose, refused_by};
 pub(crate) use respond::BODY_LIMIT;
 use respond::Served;
 use routes::Routes;
@@ -509,7 +510,7 @@ async fn serve_tls(
     let Ok(Ok(stream)) = time::timeout(HANDSHAKE_LIMIT, tls.accept(stream)).await else {
         return;
     };
-    let server_name = stream.get_ref().1.server_name().map(normalize);
+    let server_name = stream.get_ref().1.server_name().map(normalize_name);
     serve_connection(TokioIo::new(stream), hosts, server_name, served, watcher).await;
 }
 

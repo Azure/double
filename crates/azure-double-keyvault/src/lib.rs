@@ -59,7 +59,6 @@ struct Secret {
 #[derive(Debug, Clone)]
 struct DeletedSecret {
     secret: Secret,
-    recovery_id: String,
     deleted_date: i64,
     scheduled_purge_date: i64,
 }

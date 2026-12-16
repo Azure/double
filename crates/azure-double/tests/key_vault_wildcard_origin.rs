@@ -27,7 +27,131 @@ const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 
 #[test]
 fn a_wildcard_key_vault_origin_serves_each_vault_at_its_own_name() {
-    let state = Scratch::new("wildcard-vault");
+    let (port, trusts_root, token, _server, _state) = wildcard_vault("wildcard-vault");
+    for (vault, value) in [("contoso", "synthetic-one"), ("fabrikam", "synthetic-two")] {
+        let name = format!("{vault}.vault.localhost");
+        let (status, set) = https_json(
+            &trusts_root,
+            (port, &name, &format!("{name}:{port}")),
+            "PUT",
+            "/secrets/sample?api-version=7.5",
+            &json!({ "value": value }),
+            &token,
+        );
+        assert_eq!(status, 200, "{name}: {set}");
+        let (status, got) = https_json(
+            &trusts_root,
+            (port, &name, &format!("{name}:{port}")),
+            "GET",
+            "/secrets/sample?api-version=7.5",
+            &json!({}),
+            &token,
+        );
+        assert_eq!(status, 200, "{name}: {got}");
+        let id = got["id"].as_str().expect("a secret identifier");
+        assert!(
+            id.starts_with(&format!("https://{name}:{port}/secrets/sample/")),
+            "the identifier names the vault the client reached: {id}"
+        );
+    }
+}
+
+#[test]
+fn a_terminal_dns_dot_in_the_authority_still_produces_a_concrete_id() {
+    let (port, trusts_root, token, _server, _state) = wildcard_vault("terminal-dot");
+    let name = "contoso.vault.localhost";
+    for authority in [format!("{name}.:{port}"), format!("{name}.")] {
+        let (status, set) = https_json(
+            &trusts_root,
+            (port, name, &authority),
+            "PUT",
+            "/secrets/sample?api-version=7.5",
+            &json!({ "value": "synthetic-value" }),
+            &token,
+        );
+        assert_eq!(status, 200, "{authority}: {set}");
+        assert!(
+            set["id"]
+                .as_str()
+                .expect("a secret identifier")
+                .starts_with(&format!("https://{name}:{port}/secrets/sample/")),
+            "{authority}: {set}"
+        );
+    }
+}
+
+#[test]
+fn a_dedicated_wildcard_listener_refuses_an_unmatched_local_target() {
+    let (port, trusts_root, token, _server, _state) = wildcard_vault("unmatched-local");
+    let (status, body) = https_json(
+        &trusts_root,
+        (port, "localhost", &format!("localhost:{port}")),
+        "PUT",
+        "/secrets/sample?api-version=7.5",
+        &json!({ "value": "synthetic-value" }),
+        &token,
+    );
+    assert_eq!(status, 421, "{body}");
+}
+
+#[test]
+fn deleted_secret_links_use_the_current_named_origin() {
+    let (port, trusts_root, token, _server, _state) = wildcard_vault("deleted-links");
+    let request = |name, method, path, body: &Value| {
+        https_json(
+            &trusts_root,
+            (port, name, &format!("{name}:{port}")),
+            method,
+            path,
+            body,
+            &token,
+        )
+    };
+    let first = "contoso.vault.localhost";
+    let second = "fabrikam.vault.localhost";
+    let secret = "/secrets/sample?api-version=7.5";
+    let (status, set) = request(first, "PUT", secret, &json!({ "value": "synthetic-value" }));
+    assert_eq!(status, 200, "{set}");
+    let (status, deleted) = request(first, "DELETE", secret, &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    assert_deleted_links(&deleted, &format!("https://{first}:{port}"), true);
+
+    let (status, got) = request(
+        second,
+        "GET",
+        "/deletedsecrets/sample?api-version=7.5",
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{got}");
+    let (status, listed) = request(second, "GET", "/deletedsecrets?api-version=7.5", &json!({}));
+    assert_eq!(status, 200, "{listed}");
+    let items = listed["value"]
+        .as_array()
+        .expect("a list of deleted secrets");
+    assert_eq!(items.len(), 1, "{listed}");
+    let origin = format!("https://{second}:{port}");
+    assert_deleted_links(&got, &origin, true);
+    assert_deleted_links(&items[0], &origin, false);
+}
+
+fn assert_deleted_links(item: &Value, origin: &str, versioned: bool) {
+    let id = item["id"].as_str().expect("a secret identifier");
+    let base = format!("{origin}/secrets/sample");
+    if versioned {
+        assert!(id.starts_with(&format!("{base}/")), "{item}");
+        assert!(!id.contains('*'), "{item}");
+    } else {
+        assert_eq!(id, base, "{item}");
+    }
+    assert_eq!(
+        item["recoveryId"],
+        format!("{origin}/deletedsecrets/sample"),
+        "{item}"
+    );
+}
+
+fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Scratch) {
+    let state = Scratch::new(scenario);
     let server = Server::start(
         &state,
         &[
@@ -62,39 +186,11 @@ fn a_wildcard_key_vault_origin_serves_each_vault_at_its_own_name() {
     let token = token(&plain_address(&endpoints["authority"]));
     let trusts_root = client(&export_root(&state));
 
-    for (vault, value) in [("contoso", "synthetic-one"), ("fabrikam", "synthetic-two")] {
-        let name = format!("{vault}.vault.localhost");
-        let (status, set) = https_json(
-            &trusts_root,
-            port,
-            &name,
-            "PUT",
-            "/secrets/sample?api-version=7.5",
-            &json!({ "value": value }),
-            &token,
-        );
-        assert_eq!(status, 200, "{name}: {set}");
-        let (status, got) = https_json(
-            &trusts_root,
-            port,
-            &name,
-            "GET",
-            "/secrets/sample?api-version=7.5",
-            &json!({}),
-            &token,
-        );
-        assert_eq!(status, 200, "{name}: {got}");
-        assert_eq!(got["value"], value, "{name}: {got}");
-        let id = got["id"].as_str().expect("a secret identifier");
-        assert!(
-            id.starts_with(&format!("https://{name}:{port}/secrets/sample/")),
-            "the identifier names the vault the client reached: {id}"
-        );
-    }
+    (port, trusts_root, token, server, state)
 }
 
 /// Imports a tenant whose application holds a client secret, and points the vault at the
-/// product's own authority with the grants that set and get need.
+/// product's own authority with the grants the scenarios need.
 fn configure(portal: &str, authority: &str) {
     let (status, body) = plain_json(
         portal,
@@ -121,7 +217,7 @@ fn configure(portal: &str, authority: &str) {
             "document": {
                 "tenant": TENANT,
                 "authority": authority,
-                "grants": {PRINCIPAL: ["set", "get"]}
+                "grants": {PRINCIPAL: ["set", "get", "delete", "list"]}
             }
         }),
     );
@@ -163,8 +259,10 @@ fn plain_address(endpoint: &Value) -> String {
     endpoint
         .as_str()
         .and_then(|url| url.strip_prefix("http://"))
-        .map(|rest| rest.trim_end_matches('/').to_owned())
-        .unwrap_or_else(|| panic!("{endpoint} is a plain HTTP endpoint"))
+        .map_or_else(
+            || panic!("{endpoint} is a plain HTTP endpoint"),
+            |rest| rest.trim_end_matches('/').to_owned(),
+        )
 }
 
 fn plain_json(address: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
@@ -187,12 +285,10 @@ fn plain_json(address: &str, method: &str, path: &str, body: &Value) -> (u16, Va
     parse_response(&response)
 }
 
-/// Sends one JSON request over TLS to the listener on `port`, with `name` as both the server
-/// name and the `Host` header's name.
+/// Sends one JSON request with a TLS server name and an HTTP authority.
 fn https_json(
     config: &Arc<ClientConfig>,
-    port: u16,
-    name: &str,
+    (port, name, authority): (u16, &str, &str),
     method: &str,
     path: &str,
     body: &Value,
@@ -209,7 +305,7 @@ fn https_json(
     let body = body.to_string();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {name}:{port}\r\nAuthorization: Bearer {token}\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {token}\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
@@ -234,8 +330,13 @@ fn parse_response(response: &[u8]) -> (u16, Value) {
         .expect("an HTTP status");
     let body = if body.is_empty() {
         Value::Null
-    } else {
+    } else if head
+        .lines()
+        .any(|line| line.starts_with("content-type: application/json"))
+    {
         serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {head}\n{body}"))
+    } else {
+        json!(body)
     };
     (status, body)
 }

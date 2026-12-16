@@ -18,6 +18,7 @@ pub use http;
 pub use rustls;
 pub use serde_json;
 
+pub mod authority;
 mod authorization;
 mod fetch;
 mod management;

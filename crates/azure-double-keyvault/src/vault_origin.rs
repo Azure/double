@@ -3,7 +3,8 @@
 use std::borrow::Cow;
 
 use azure_double_provider::Call;
-use azure_double_provider::http::header::HOST;
+use azure_double_provider::authority::{target_name, wildcard_target_matches};
+use azure_double_provider::http::Request;
 
 /// The origin of the vault that `call` reaches, given the Key Vault listener's `origin`. A
 /// wildcard origin such as `https://*.vault.localhost:7404/` serves every vault, each at its own
@@ -12,39 +13,39 @@ use azure_double_provider::http::header::HOST;
 /// links name the vault the client reached. Any other origin, or a target that the wildcard
 /// doesn't match, leaves the origin as it is.
 pub(crate) fn vault_origin<'a>(origin: &'a str, call: &Call<'_>) -> Cow<'a, str> {
-    let target = call.request.uri().host().or_else(|| {
-        call.request
-            .headers()
-            .get(HOST)
-            .and_then(|host| host.to_str().ok())
-    });
-    with_vault(origin, target)
+    with_vault(origin, call.request)
 }
 
-fn with_vault<'a>(origin: &'a str, target: Option<&str>) -> Cow<'a, str> {
-    let Some((scheme, rest)) = origin.split_once("://*.") else {
+fn with_vault<'a, B>(origin: &'a str, request: &Request<B>) -> Cow<'a, str> {
+    let Some((scheme, rest)) = origin.split_once("://") else {
         return Cow::Borrowed(origin);
     };
-    let suffix = rest.split([':', '/']).next().unwrap_or_default();
-    let vault = target.and_then(|target| {
-        let name = target.split(':').next()?;
-        let (vault, under) = name.split_once('.')?;
-        let valid = !vault.is_empty()
-            && vault
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-        (valid && under.eq_ignore_ascii_case(suffix)).then_some(vault)
-    });
-    vault.map_or(Cow::Borrowed(origin), |vault| {
-        Cow::Owned(format!("{scheme}://{}.{rest}", vault.to_ascii_lowercase()))
-    })
+    let (pattern, tail) = rest.split_at(rest.find([':', '/']).unwrap_or(rest.len()));
+    if pattern.starts_with("*.")
+        && let Some(name) = target_name(request)
+        && wildcard_target_matches(pattern, &name)
+    {
+        return Cow::Owned(format!("{scheme}://{name}{tail}"));
+    }
+    Cow::Borrowed(origin)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::with_vault;
+    use azure_double_provider::http::Request;
+
+    use super::with_vault as render;
 
     const WILDCARD: &str = "https://*.vault.localhost:7404/";
+
+    fn with_vault<'a>(origin: &'a str, target: Option<&str>) -> std::borrow::Cow<'a, str> {
+        let mut request = Request::get("/");
+        if let Some(target) = target {
+            request = request.header("host", target);
+        }
+        let request = request.body(()).expect("a request");
+        render(origin, &request)
+    }
 
     #[test]
     fn a_wildcard_origin_names_the_vault_the_request_reaches() {
