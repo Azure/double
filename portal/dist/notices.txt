@@ -562,7 +562,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-aws-lc-rs 1.19.0
+aws-lc-rs 1.20.0
 License: ISC AND (Apache-2.0 OR ISC)
 Repository: https://github.com/aws/aws-lc-rs
 
@@ -772,7 +772,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-aws-lc-sys 0.47.0
+aws-lc-sys 0.48.0
 License: ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)
 Repository: https://github.com/aws/aws-lc-rs
 
@@ -4822,7 +4822,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-httpdate 1.0.3
+httpdate 1.0.4
 License: MIT OR Apache-2.0
 Repository: https://github.com/pyfisch/httpdate
 
@@ -6784,7 +6784,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-pem 4.0.0
+pem 4.0.1
 License: MIT
 Repository: https://github.com/jcreekmore/pem-rs.git
 

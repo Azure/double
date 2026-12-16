@@ -7,7 +7,7 @@
 //! through these transitions.
 #![expect(
     clippy::multiple_crate_versions,
-    reason = "stateright depends on two getrandom versions through rand and ahash, and serde_derive on a newer syn than its other dependents; no single version satisfies both"
+    reason = "stateright depends on two getrandom and two r-efi versions through rand and ahash, and serde_derive on a newer syn than its other dependents; no single version satisfies both"
 )]
 
 mod check;
