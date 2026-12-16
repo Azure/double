@@ -35,7 +35,16 @@ impl Graph {
 /// Answers an authenticated call from the caller's tenant.
 fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> {
     let tenant = &identity.tenant;
-    let query = query::Query::parse(call.request).map_err(|message| unsupported(call, message))?;
+    let scope = match call.route {
+        "me" | "user" | "group" | "object" => query::Scope::Single,
+        "users" | "groups" => query::Scope::Collection,
+        route if route.ends_with("-member") || route.ends_with("-transitive") => {
+            query::Scope::Collection
+        }
+        _ => query::Scope::None,
+    };
+    let query =
+        query::Query::parse(call.request, scope).map_err(|message| unsupported(call, message))?;
     let id = query::decode(call.param("id").unwrap_or_default())
         .map_err(|message| unsupported(call, message))?;
     match call.route {
@@ -587,6 +596,94 @@ mod tests {
         let (status, user) = call("user", Method::GET, &path, Some(ALEX));
         assert_eq!(status, StatusCode::OK, "{user}");
         assert_eq!(keys(&user), ["accountEnabled", "id", "userType"]);
+    }
+
+    #[test]
+    fn single_reads_and_membership_actions_reject_unmodeled_query_options() {
+        let identity = identity();
+        let cases = [
+            ("me", Method::GET, "/v1.0/me".to_owned(), None),
+            (
+                "user",
+                Method::GET,
+                format!("/v1.0/users/{ALEX}"),
+                Some(ALEX),
+            ),
+            (
+                "group",
+                Method::GET,
+                format!("/v1.0/groups/{ADMINS}"),
+                Some(ADMINS),
+            ),
+            (
+                "object",
+                Method::GET,
+                format!("/v1.0/directoryObjects/{ALEX}"),
+                Some(ALEX),
+            ),
+            (
+                "me-get",
+                Method::POST,
+                "/v1.0/me/getMemberGroups".to_owned(),
+                None,
+            ),
+            (
+                "object-check",
+                Method::POST,
+                format!("/v1.0/directoryObjects/{ALEX}/checkMemberGroups"),
+                Some(ALEX),
+            ),
+        ];
+        let collection_options = [
+            "%24filter=displayName%20eq%20%27Nobody%27",
+            "$top=1",
+            "$count=false",
+            "$skiptoken=MA",
+        ];
+        for (route, method, path, id) in cases {
+            let select = (method == Method::POST).then_some("$select=id");
+            for option in collection_options.into_iter().chain(select) {
+                let path = format!("{path}?{option}");
+                let (status, body) = call_as(&identity, route, method.clone(), &path, id);
+                assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}: {body}");
+                assert_eq!(body["error"]["code"], "NotImplemented", "{path}: {body}");
+            }
+        }
+    }
+
+    #[test]
+    fn collection_queries_still_filter_project_count_and_page() {
+        let options = concat!(
+            "$filter=userPrincipalName%20eq%20%27alex.admin%40contoso.example%27",
+            "%20or%20userPrincipalName%20eq%20%27nora.nested%40contoso.example%27",
+            "&$select=id,userPrincipalName&$top=1&$count=true",
+        );
+        let path = format!("/v1.0/users?{options}");
+        let (status, first) = call("users", Method::GET, &path, None);
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(first["@odata.count"], 2, "{first}");
+        assert_eq!(first["value"].as_array().expect("a user page").len(), 1);
+        assert_eq!(keys(&first["value"][0]), ["id", "userPrincipalName"]);
+        let next = first["@odata.nextLink"].as_str().expect("a continuation");
+        let (status, last) = call("users", Method::GET, next, None);
+        assert_eq!(status, StatusCode::OK, "{last}");
+        assert_eq!(last["@odata.count"], 2, "{last}");
+        assert_eq!(last["value"].as_array().expect("a user page").len(), 1);
+        assert_eq!(keys(&last["value"][0]), ["id", "userPrincipalName"]);
+        assert!(last.get("@odata.nextLink").is_none(), "{last}");
+        let mut names = [
+            first["value"][0]["userPrincipalName"]
+                .as_str()
+                .expect("a principal name on the first page"),
+            last["value"][0]["userPrincipalName"]
+                .as_str()
+                .expect("a principal name on the last page"),
+        ];
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["alex.admin@contoso.example", "nora.nested@contoso.example"]
+        );
     }
 
     /// "Attempting to use `$select` on the `/users` collection to retrieve properties that can't

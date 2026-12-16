@@ -5,6 +5,12 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
+pub(super) enum Scope {
+    Collection,
+    Single,
+    None,
+}
+
 pub(super) struct Query {
     pub select: Option<Vec<String>>,
     pub top: Option<usize>,
@@ -15,7 +21,7 @@ pub(super) struct Query {
 }
 
 impl Query {
-    pub fn parse(request: &Request) -> Result<Self, &'static str> {
+    pub fn parse(request: &Request, scope: Scope) -> Result<Self, &'static str> {
         let mut query = Self {
             select: None,
             top: None,
@@ -35,6 +41,13 @@ impl Query {
                 .split_once('=')
                 .ok_or("Query parameters require values.")?;
             let name = decode(name)?;
+            match scope {
+                Scope::None => return Err("This Graph operation does not model query options."),
+                Scope::Single if name != "$select" => {
+                    return Err("Single-resource reads only model the $select query option.");
+                }
+                Scope::Single | Scope::Collection => {}
+            }
             let value = decode(value)?;
             match name.as_str() {
                 "$select" => query.select = Some(value.split(',').map(str::to_owned).collect()),
