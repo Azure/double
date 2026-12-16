@@ -111,17 +111,6 @@ impl Record {
         Some(inputs)
     }
 
-    /// The attempt number the runner gives the next attempt at `step`: one more than the
-    /// attempts on the inputs the step reads now.
-    pub(crate) fn next_attempt(&self, step: &str) -> usize {
-        let inputs = self.resolve(step);
-        1 + self
-            .results
-            .iter()
-            .filter(|result| result.step == step && Some(&result.inputs) == inputs.as_ref())
-            .count()
-    }
-
     /// The passing result of `step` that matches the inputs the step reads now.
     pub(crate) fn reused(&self, step: &str) -> Option<Reuse> {
         let inputs = self.resolve(step)?;

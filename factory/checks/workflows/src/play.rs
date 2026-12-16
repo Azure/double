@@ -239,8 +239,9 @@ impl Play<'_> {
     }
 
     /// Stops the runner after `step`'s command takes effect and before the runner keeps its
-    /// output. A directory placed at the attempt's output location makes the runner's write
-    /// fail, so `next` exits with an error while the attempt is still recorded as pending.
+    /// output. A file placed where the runner keeps the step's outputs makes the runner's write
+    /// fail, whichever attempt number it would use, so `next` exits with an error while the
+    /// attempt is still recorded as pending.
     fn interrupt(&mut self, step: &str) -> Result<(), String> {
         self.observe()?;
         let record = self.current()?;
@@ -249,19 +250,16 @@ impl Play<'_> {
                 "cannot interrupt `{step}`: the run is not about to start it"
             ));
         }
-        let attempt = record.next_attempt(step);
-        let location = self
-            .state
-            .join(format!("runs/{RUN}/steps/{step}/{attempt}"));
+        let location = self.state.join(format!("runs/{RUN}/steps/{step}"));
         if location.exists() {
             return Err(format!(
                 "cannot interrupt `{step}`: its output location `{}` already exists",
                 location.display()
             ));
         }
-        fs::create_dir_all(&location).map_err(|error| error.to_string())?;
+        fs::write(&location, b"").map_err(|error| error.to_string())?;
         let out = self.invoke("next", &[]);
-        let removed = fs::remove_dir_all(&location);
+        let removed = fs::remove_file(&location);
         let out = out?;
         removed.map_err(|error| error.to_string())?;
         if out.status.success() {
@@ -421,7 +419,10 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
             fs::create_dir_all(&target)?;
             copy(&entry.path(), &target)?;
         } else {
-            fs::copy(entry.path(), &target)?;
+            // Copies the content only. A file system that reports every file as executable would
+            // otherwise give the copy a mode that Git reports when it diffs the copy with a
+            // retained output.
+            fs::write(&target, fs::read(entry.path())?)?;
         }
     }
     Ok(())
