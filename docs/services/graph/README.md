@@ -6,6 +6,8 @@ The Microsoft Graph emulator in Azure Double answers the directory reads that a 
 
 The emulator serves Microsoft Graph API version `v1.0` on the listener that `azure-double start` reports as `graph`. The last six operations in the table are sign-in authority requests that the application makes before it calls Microsoft Graph. The emulator doesn't serve them.
 
+For the signed-in user's memberships, see [Routes and queries](routes.md#routes-and-queries) for `GET /v1.0/me/memberOf`, `POST /v1.0/me/checkMemberGroups`, and `POST /v1.0/me/getMemberGroups`. Like `GET /v1.0/me`, all three require a delegated token.
+
 | Operation | Request | In Azure Double | Microsoft documentation |
 |---|---|---|---|
 | `users.user.ListUser` | `GET /v1.0/users` | Served by the Microsoft Graph listener | [Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0) |
@@ -33,11 +35,13 @@ The emulator serves Microsoft Graph API version `v1.0` on the listener that `azu
 
 ## Point a client at the emulator
 
-The acceptance tests configure the released Microsoft.Graph 5.99.0 client with a localhost HTTPS base URL:
+Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [Getting Started group-membership walkthrough](../../getting-started.md#try-it-check-a-group-membership) gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
 
-1. Start Azure Double with an HTTPS listener at `localhost`, as [Serve a listener over HTTPS](../../cli.md#serve-a-listener-over-https) describes. The local listener uses the installation root, which the fixture reads with `azure-double certificate export`.
-2. Use the HTTPS URL that `start` reports for Graph, including the port, and append `/v1.0` for the SDK base URL. No hosts-file edit or transport override is needed.
-3. Configure the test client to trust only the exported installation root without changing system trust or disabling certificate validation. Give `azure-double start` the separate HTTPS issuer root with `--trust-root <issuer-root.pem>`. For external suite mode, provide the product's exported installation root file to the client as `GRAPH_PRODUCT_ROOT`. See [What Azure Double trusts](../../cli.md#what-azure-double-trusts).
+To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
+
+1. Start Azure Double with a Graph HTTPS listener at `localhost`, as [Serve a listener over HTTPS](../../cli.md#serve-a-listener-over-https) describes.
+2. Use the HTTPS URL that `start` reports for Graph, including the port, and append `/v1.0` for the SDK base URL.
+3. Configure the test client's `HttpClient` to trust the installation root from `azure-double certificate export` without changing system trust or disabling certificate validation.
 4. Pass the configured `HttpClient`, authentication provider, and `baseUrl` to the `GraphServiceClient` constructor. Each request carries a bearer token that the emulator validates, as [Local authentication](routes.md#local-authentication) describes.
 
 | Package | Version | Setting that reaches the emulator |
@@ -53,7 +57,9 @@ The acceptance tests configure the released Microsoft.Graph 5.99.0 client with a
 | Microsoft.Identity.Web.TokenCache | 4.16.1 | None. It caches tokens that a sign-in authority issued. |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.0 | None. It signs users in through a sign-in authority. |
 
-The Microsoft Entra authority listener issues tokens. The Graph acceptance suite uses a test issuer instead: a test signs its own tokens with a test issuer that serves OpenID Connect discovery and signing keys over HTTPS, and sets `AZURE_DOUBLE_GRAPH_AUTHORITY` to that issuer's origin. The [acceptance tests](../../../tests/acceptance/graph/Program.cs) do this without patching or wrapping any client.
+### Isolate Graph token validation
+
+Use a separate fixture issuer when the test needs to control token claims and signatures rather than exercise Entra sign-in. The [Graph acceptance suite](routes.md#coverage) signs its own tokens, serves discovery and signing keys over HTTPS, and points Graph at that issuer with `AZURE_DOUBLE_GRAPH_AUTHORITY`. The suite gives Azure Double the fixture issuer's root with `--trust-root <issuer-root.pem>`. The client still trusts the Azure Double installation root for Graph HTTPS; in external suite mode, `GRAPH_PRODUCT_ROOT` points to that exported root file.
 
 ## Coverage
 
@@ -165,7 +171,7 @@ A test seeds users, groups, and memberships with one tenant document through the
    902b6599-9375-4980-b410-a52ae1d34de9  Testers       "3"
    ```
 
-4. Read them through Microsoft Graph with a bearer token from the test issuer, such as `GET /v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/transitiveMemberOf`, which lists the Testers group. Without a valid token, the emulator answers `401` with a Graph error and no user data:
+4. With a valid Graph bearer token for the loaded tenant, call `GET /v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/transitiveMemberOf` on the Graph listener to list the Testers group. Without a valid token, the emulator answers `401` with a Graph error and no user data:
 
    ```console
    $ curl -sS -i http://127.0.0.1:62321/v1.0/users
@@ -182,9 +188,9 @@ A change made through the management API, such as `azure-double tenant resource 
 
 ## Differences from Azure
 
-- The emulator doesn't sign users in or issue tokens. Discovery, signing key, authorization, token, sign-out, and instance discovery requests go to a sign-in authority, which the Microsoft Entra authority listener serves. The Graph acceptance suite supplies its own test issuer.
+- The Graph listener doesn't sign users in or issue tokens. Send sign-in requests to the Microsoft Entra authority listener instead.
 - Token validation follows emulator-only rules. Microsoft states that real Microsoft Graph tokens use proprietary validation, so don't use these rules as production guidance.
-- Only the reads and membership actions in the operations table are served. Graph write requests aren't served; a test changes data through the management API.
+- Only the reads and membership actions in [Routes and queries](routes.md#routes-and-queries) are served. Graph write requests aren't served; a test changes data through the management API.
 - Collection filters accept string equality joined by `or` on `displayName`, `mailNickname`, `mail`, `userPrincipalName`, and `onPremisesUserPrincipalName`, with `$select`, `$top`, and `$count`. Filter case rules and malformed-filter errors aren't emulated.
 - `checkMemberGroups` accepts at most 20 distinct existing group IDs. More than 20 IDs, duplicate or invalid IDs, and `getMemberGroups` results above its documented limit get an emulator `NotImplemented` error instead of Azure's response.
 - `checkMemberGroups` and `getMemberGroups` return no continuation link.
