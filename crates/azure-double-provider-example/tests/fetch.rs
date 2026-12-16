@@ -188,7 +188,7 @@ fn a_provider_fetches_json_over_plain_http_and_only_from_azure_double() {
     let resource_manager = port("resourceManager");
     let authority = port("authority");
 
-    let url = format!("http://127.0.0.1:{authority}/contoso/discovery/instance");
+    let url = format!("http://localhost:{authority}/contoso/discovery/instance");
     let (status, body) = plain_get(resource_manager, &fetch_path(&url));
     assert_eq!(status, 200, "{body}");
     let document: Value = serde_json::from_str(&body).expect("the document is JSON");
@@ -196,7 +196,7 @@ fn a_provider_fetches_json_over_plain_http_and_only_from_azure_double() {
         document,
         json!({
             "service": "authority",
-            "host": format!("127.0.0.1:{authority}"),
+            "host": format!("localhost:{authority}"),
             "tenant": "contoso",
             "query": null,
         })
