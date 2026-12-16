@@ -10,6 +10,8 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -172,10 +174,7 @@ fn state_home(test: &str) -> PathBuf {
     }
     fs::create_dir_all(&state_home).expect("the state home is created");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&state_home, fs::Permissions::from_mode(0o700)).expect("mode 0700");
-    }
+    fs::set_permissions(&state_home, fs::Permissions::from_mode(0o700)).expect("mode 0700");
     state_home
 }
 
