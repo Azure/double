@@ -142,9 +142,9 @@ The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.
 | Inspect the same vault and secret state through the portal, CLI and API. | Unsupported | Secrets are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults |
 | Manage cryptographic keys or certificates. | Unsupported | The provider serves no keys or certificates routes, so those requests get `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios |
 | `Vaults_List` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `POST /{tenant}/oauth2/v2.0/token` | Provided by [Microsoft Entra ID](../../entra-authority.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../../entra-authority.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /{tenant}/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../../entra-authority.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
+| `POST /{tenant}/oauth2/v2.0/token` | Provided by [Microsoft Entra ID](../entra/README.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
+| `GET /{tenant}/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
 | `GET /metadata/endpoints` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
 | `ResourceGroups_CreateOrUpdate` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
 | `ResourceGroups_Get` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
@@ -160,7 +160,7 @@ A test seeds secrets through the data-plane operations themselves. These steps u
 1. Start Azure Double with `azure-double start`. The Key Vault listener answers at `http://127.0.0.1:7404/` and the Microsoft Entra ID authority at `http://127.0.0.1:7402/`.
 2. Import a fictional tenant with `azure-double tenant import --document tenant.json`, as [Manage Azure Double](../../management.md) describes. The tenant holds an application, `Inventory Worker`, with a fictional client secret and a service principal. It also holds a service principal whose `appId` is the Key Vault application ID `cfa8b339-82a2-471a-a3c9-0fc0be7a4093`.
 3. Configure the vault with `azure-double key vault configure --document vault.json`. The document sets the tenant, the authority `http://127.0.0.1:7402/`, and grants the `Inventory Worker` service principal `set`, `get` and `list`.
-4. Request a token from the local authority with the client credentials grant and scope `cfa8b339-82a2-471a-a3c9-0fc0be7a4093/.default`, as [Microsoft Entra ID authority](../../entra-authority.md) describes, and keep its `access_token` in `TOKEN`. The token's audience is the Key Vault application ID, which the vault accepts. Set `ENDPOINT` to `http://127.0.0.1:7404`.
+4. Request a token from the local authority with the client credentials grant and scope `cfa8b339-82a2-471a-a3c9-0fc0be7a4093/.default`, as [Microsoft Entra ID authority](../entra/README.md) describes, and keep its `access_token` in `TOKEN`. The token's audience is the Key Vault application ID, which the vault accepts. Set `ENDPOINT` to `http://127.0.0.1:7404`.
 
 Set a secret with SetSecret. The response returns the new version:
 

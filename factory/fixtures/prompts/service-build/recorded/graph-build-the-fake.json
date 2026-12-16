@@ -220,7 +220,7 @@
     "Writing checker — passed for changed documentation and commit text. Independent reader check did not run; no separate reader was available."
   ],
   "documentation": [
-    "docs/graph.md",
+    "docs/services/graph/routes.md",
     "docs/architecture.md",
     "docs/overview.md"
   ],

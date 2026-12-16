@@ -367,7 +367,7 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
    [..]  graph  POST    /v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups         200     [..]  route:user-check
    ```
 
-Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) secrets locally on its Key Vault listener, as the [Key Vault provider guide](providers/key-vault/README.md) describes. This guide doesn't use that provider.
+Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) secrets locally on its Key Vault listener, as the [Key Vault provider guide](services/key-vault/README.md) describes. This guide doesn't use that provider.
 
 ## Clean up
 
@@ -407,7 +407,7 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
 
 - [CLI guide](cli.md): every `azure-double` command, HTTPS listeners and the certificate that clients need for them, and registering Azure Double's local endpoints as a cloud in the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli).
 - [Manage Azure Double](management.md): read and change tenants, fault rules, and the service time, and read the request log, from the command line or a script.
-- [Microsoft Entra ID authority](entra-authority.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
-- [Microsoft Graph](services/graph.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.
+- [Microsoft Entra ID authority](services/entra/README.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
+- [Microsoft Graph](services/graph/README.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.
 - [Portal](portal.md): the web page at `http://127.0.0.1:7400/` while Azure Double runs.
 - [Overview](overview.md): every page of the documentation.

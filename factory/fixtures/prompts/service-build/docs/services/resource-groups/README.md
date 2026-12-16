@@ -1,6 +1,6 @@
 # Resource groups
 
-Azure Double emulates [resource groups](https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python) in the Azure Resource Manager control plane at api-version 2022-09-01. A test creates, checks, lists, and deletes resource groups in a subscription that exists only in the emulator. The [overview](../overview.md) describes the rest of Azure Double.
+Azure Double emulates [resource groups](https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python) in the Azure Resource Manager control plane at api-version 2022-09-01. A test creates, checks, lists, and deletes resource groups in a subscription that exists only in the emulator. The [overview](../../overview.md) describes the rest of Azure Double.
 
 ## Operations
 
@@ -36,9 +36,9 @@ The table lists each scenario the emulator supports, each it doesn't implement y
 
 Open the **Resource groups** page in the Portal to see the subscription's groups. The screenshots show the page with two fictional groups.
 
-![The Resource groups page in the light theme, listing two fictional resource groups](../images/services/resource-groups/resource-groups-light.png)
+![The Resource groups page in the light theme, listing two fictional resource groups](images/resource-groups-light.png)
 
-![The Resource groups page in the dark theme, listing two fictional resource groups](../images/services/resource-groups/resource-groups-dark.png)
+![The Resource groups page in the dark theme, listing two fictional resource groups](images/resource-groups-dark.png)
 
 With the emulator's address in `ENDPOINT`, this command seeds a group:
 

@@ -2,6 +2,19 @@
 
 A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes, an optional command group for the `azure-double` command line, and the management operations that read or change its data. The `azure-double` executable lists its providers in one function, and the server and the command line serve every provider in that list the same way. Adding a provider changes neither the server nor the command line.
 
+## Providers in the executable
+
+Each provider's pages for test authors are its [service guide](overview.md#services), in its folder under `docs/services/`.
+
+| Service | Code | In the `azure-double` executable | What it does |
+|---|---|---|---|
+| [Azure DevOps](services/azure-devops/README.md) | [azure-double-devops](../crates/azure-double-devops) | Yes; listener off by default | Runs local project, Git, and PR-extension workflows |
+| [Azure Key Vault](services/key-vault/README.md) | [azure-double-keyvault](../crates/azure-double-keyvault) | Yes | Emulates the Azure Key Vault secrets data plane |
+| [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
+| [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |
+| Managed identity listener | None | Listener only | Refuses requests without the App Service secret or the IMDS `Metadata` header; otherwise answers `501`, because no provider serves its token routes |
+| Resource Manager listener | None | Listener only | Answers every request with `501` `unrouted`, because no provider serves Azure Resource Manager |
+
 ## Add a provider
 
 The steps for adding a provider to the `azure-double` executable are:
@@ -26,7 +39,7 @@ A *host* is one service that `azure-double start` serves. Every host but the man
 | `Host::Authority` | Sign-in authority |
 | `Host::Graph` | Microsoft Graph |
 | `Host::KeyVault` | Key Vault |
-| `Host::DevOps` | [Azure DevOps](providers/azure-devops/README.md), off unless selected |
+| `Host::DevOps` | [Azure DevOps](services/azure-devops/README.md), off unless selected |
 | `Host::ManagedIdentity` | Managed identity: IMDS's `/metadata/identity/oauth2/token` (`IMDS_TOKEN_PATH`) and App Service's `/MSI/token` (`APP_SERVICE_TOKEN_PATH`) |
 
 `azure-double start` runs `Host::DevOps` only with `--devops-port` or `--devops-origin`. It runs `Host::ManagedIdentity` only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.

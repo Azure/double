@@ -8,7 +8,7 @@
     "doc": {
       "description": "The service's root page, relative to the repository root.",
       "type": "string",
-      "pattern": "^docs/services/[a-z0-9]+(-[a-z0-9]+)*\\.md$"
+      "pattern": "^docs/services/[a-z0-9]+(-[a-z0-9]+)*/README\\.md$"
     },
     "matrix_sha256": {
       "description": "The SHA-256 of the coverage matrix exactly as `prompts --coverage-matrix` prints it from the step's inputs.",
@@ -26,9 +26,9 @@
             "required": ["path", "page", "theme", "sha256", "alt"],
             "properties": {
               "path": {
-                "description": "The PNG image, relative to the repository root, under `docs/images/services/<service>/`.",
+                "description": "The PNG image, relative to the repository root, in the `images` folder beside the service's root page, `docs/services/<service>/images/`.",
                 "type": "string",
-                "pattern": "^docs/images/services/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.png$"
+                "pattern": "^docs/services/[a-z0-9]+(-[a-z0-9]+)*/images/[a-z0-9]+(-[a-z0-9]+)*\\.png$"
               },
               "page": { "$ref": "common.schema.json#/$defs/text" },
               "theme": { "enum": ["light", "dark"] },

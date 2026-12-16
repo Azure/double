@@ -56,7 +56,7 @@ pub(crate) fn operation() -> Operation {
                 name: "scenario",
                 kind: Kind::Document,
                 required: true,
-                summary: "A JSON fixture with actor, repository and pullRequest; see docs/azure-devops.md.",
+                summary: "A JSON fixture with actor, repository and pullRequest; see docs/services/azure-devops/fixtures.md.",
             },
         ],
         output: Output::Item(&[PROJECT, REPOSITORY, PULL_REQUEST]),

@@ -41,17 +41,21 @@ fn cell(value: &str) -> String {
         .replace('|', "\\|")
 }
 
-/// The directory that holds each service page, where the matrix's links must resolve.
+/// The directory that holds each service's folder. A service's root page is
+/// `docs/services/<short>/README.md`, and the matrix's links must resolve from that folder.
 const PAGES: &str = "docs/services";
 
+/// The file name of a service's root page in its folder.
+const ROOT_PAGE: &str = "README.md";
+
 /// Text copied from a step output into one matrix cell. The outputs link repository files from
-/// the repository root, so each such link is rewritten to resolve from [`PAGES`].
+/// the repository root, so each such link is rewritten to resolve from a folder in [`PAGES`].
 fn copied(value: &str) -> String {
     cell(&from_pages(value))
 }
 
 /// `text` with the target of each inline link or image that names a repository file rewritten
-/// from the repository root to [`PAGES`]. An absolute URL, a `#anchor`, and a target that
+/// from the repository root to a service's folder in [`PAGES`]. An absolute URL, a `#anchor`, and a target that
 /// climbs out of the repository stay as they are.
 fn from_pages(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -67,7 +71,9 @@ fn from_pages(text: &str) -> String {
     out
 }
 
-/// A repository-root `target` as a path from [`PAGES`], keeping its fragment.
+/// A repository-root `target` as a path from a service's folder in [`PAGES`], keeping its
+/// fragment. The path is the same from every service's folder: it reaches another file under
+/// [`PAGES`] through `../`, including a file in the service's own folder.
 fn page_relative(target: &str) -> String {
     if target.is_empty() || target.starts_with('#') || external(target) {
         return target.to_owned();
@@ -86,7 +92,8 @@ fn page_relative(target: &str) -> String {
         .zip(&parts[..parts.len() - 1])
         .take_while(|(a, b)| a == b)
         .count();
-    let mut relative = "../".repeat(page.len() - shared);
+    // One more step up leaves the service's own folder.
+    let mut relative = "../".repeat(page.len() - shared + 1);
     relative.push_str(&parts[shared..].join("/"));
     if let Some(fragment) = fragment {
         relative.push('#');
@@ -164,12 +171,15 @@ pub(crate) fn matrix(
     (out, defects)
 }
 
-/// The status cell of a Provided by row for the provider `given`, `Provided by [Name](short.md)`,
-/// and the provider's display name, or `None` when the registry doesn't list it.
+/// The status cell of a Provided by row for the provider `given`,
+/// `Provided by [Name](../short/README.md)`, and the provider's display name, or `None` when the registry doesn't list it.
 fn provider_cell(registry: &Registry, given: &str) -> Option<(String, String)> {
     let short = registry.resolve(given)?;
     let name = cell(registry.name(short)?);
-    Some((format!("Provided by [{name}]({short}.md)"), name))
+    Some((
+        format!("Provided by [{name}](../{short}/{ROOT_PAGE})"),
+        name,
+    ))
 }
 
 /// The operations another service provides, as (operation, service) cells: each scope operation
@@ -636,12 +646,7 @@ fn screenshots(
         }
     }
     let base = directory(doc);
-    let stem = doc
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(".md");
-    let folder = format!("docs/images/services/{stem}/");
+    let folder = format!("{base}/images/");
     let shown: Vec<(String, &str)> = page_links
         .iter()
         .filter(|link| link.image)
@@ -869,7 +874,7 @@ fn commands(docs: &Value, page: &str, scope: &Value, root: &Path) -> Vec<Defect>
 /// Every relative link in the page resolves inside the repository, and the output records every
 /// link the page holds.
 ///
-/// A link to a registered service's page in `docs/services/` is left to the stack-top check,
+/// A link to a registered service's root page in `docs/services/` is left to the stack-top check,
 /// `prompts --service-links`: services provide operations to each other in a cycle, so a
 /// provider's page can be added in a later pull request of the same stack.
 fn link_rules(
@@ -902,48 +907,122 @@ fn link_rules(
     defects
 }
 
-/// Whether the repository-relative `path` is a registered service's page,
-/// `docs/services/<short>.md`.
+/// Whether the repository-relative `path` is a registered service's root page,
+/// `docs/services/<short>/README.md`.
 fn service_page(registry: &Registry, path: &str) -> bool {
-    path.strip_prefix("docs/services/")
-        .and_then(|name| name.strip_suffix(".md"))
+    path.strip_prefix(PAGES)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.strip_suffix(ROOT_PAGE))
+        .and_then(|folder| folder.strip_suffix('/'))
         .is_some_and(|short| registry.has_short(short))
 }
-/// The stack-top check of the service pages in `dir`, normally `docs/services`: the registry
-/// beside them names no service twice, each page is a registered service's, and every relative
-/// link in each page resolves.
+/// The stack-top check of the service folders in `dir`, normally `docs/services`: the registry
+/// beside them names no service twice, each folder is a registered service's and holds its root
+/// page, no page lies outside a folder, and every relative link in each of the folder's pages
+/// resolves, to a file and, in a Markdown page, to the heading its fragment names.
 pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
     let registry = Registry::read(&dir.join("services.yaml"))?;
     let mut defects = registry.duplicates();
-    let listing =
-        fs::read_dir(dir).map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
-    let mut pages: Vec<String> = listing
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| {
-            Path::new(name)
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-        })
-        .collect();
-    pages.sort();
-    for page in pages {
-        let short = Path::new(&page).file_stem().and_then(|stem| stem.to_str());
-        if !short.is_some_and(|short| registry.has_short(short)) {
-            defects.push(defect("page-unregistered", page.clone()));
+    let mut pages = Vec::new();
+    // A page beside the folders is a leftover of a service that has a folder, or of none.
+    for page in listing(dir, markdown)? {
+        defects.push(defect("page-misplaced", page));
+    }
+    for folder in listing(dir, Path::is_dir)? {
+        if !registry.has_short(&folder) {
+            defects.push(defect("page-unregistered", folder.clone()));
         }
+        let found = listing(&dir.join(&folder), markdown)?;
+        if !found.iter().any(|page| page == ROOT_PAGE) {
+            defects.push(defect("page-missing", format!("{folder}/{ROOT_PAGE}")));
+        }
+        pages.extend(found.into_iter().map(|page| (folder.clone(), page)));
+    }
+    for (folder, page) in pages {
+        let page = format!("{folder}/{page}");
         let text = fs::read_to_string(dir.join(&page))
             .map_err(|error| format!("cannot read {page}: {error}"))?;
         for link in links(&text) {
             let target = link.target.as_str();
-            let path = target.split('#').next().unwrap_or_default();
-            if path.is_empty() || external(target) {
+            if external(target) {
                 continue;
             }
-            if !dir.join(path).exists() {
+            let (path, fragment) = target.split_once('#').unwrap_or((target, ""));
+            let file = if path.is_empty() {
+                dir.join(&page)
+            } else {
+                dir.join(&folder).join(path)
+            };
+            if !file.exists() {
                 defects.push(defect("link-broken", format!("{page}: {target}")));
+            } else if !fragment.is_empty() && fragment != "top" && markdown(&file) {
+                let linked = fs::read_to_string(&file)
+                    .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+                if !anchors(&linked).contains(fragment) {
+                    defects.push(defect("heading-missing", format!("{page}: {target}")));
+                }
             }
         }
     }
     Ok(defects)
+}
+
+/// Whether `path` names a Markdown page.
+fn markdown(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// The fragment GitHub gives each heading in `page`: the heading's text in lowercase, without
+/// code marks, a link's target, or punctuation other than `-` and `_`, with each space as `-`.
+/// A heading that repeats an earlier one gets `-1`, `-2`, and so on.
+fn anchors(page: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut fenced = false;
+    for line in page.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let text = line.trim_start_matches('#');
+        if fenced || text.len() == line.len() || !text.starts_with(' ') {
+            continue;
+        }
+        let mut slug = String::new();
+        let mut rest = text.trim();
+        while let Some(c) = rest.chars().next() {
+            rest = &rest[c.len_utf8()..];
+            // A link keeps its text and drops its target.
+            if c == ']' && rest.starts_with('(') {
+                rest = rest.find(')').map_or("", |end| &rest[end + 1..]);
+            } else if c.is_alphanumeric() || c == '-' || c == '_' {
+                slug.extend(c.to_lowercase());
+            } else if c == ' ' {
+                slug.push('-');
+            }
+        }
+        let count = seen.entry(slug.clone()).or_default();
+        found.insert(if *count == 0 {
+            slug
+        } else {
+            format!("{slug}-{count}")
+        });
+        *count += 1;
+    }
+    found
+}
+
+/// The names in `dir` whose paths `keep` accepts, in order.
+fn listing(dir: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<String>, String> {
+    let entries =
+        fs::read_dir(dir).map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| keep(&entry.path()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    Ok(names)
 }
