@@ -24,6 +24,12 @@ pub(crate) fn minutes(minutes: u64) -> Result<Duration, String> {
     Ok(Duration::from_secs(minutes.saturating_mul(seconds)))
 }
 
+/// Checks `FACTORY_RUNNER_MINUTE` before a command reads or changes anything, so a value outside
+/// the range fails the command and leaves every run as it was.
+pub(crate) fn check_minute() -> Result<(), String> {
+    minute(env::var_os(MINUTE).as_deref()).map(drop)
+}
+
 /// The seconds one minute of a time limit lasts when `FACTORY_RUNNER_MINUTE` holds `set`.
 fn minute(set: Option<&OsStr>) -> Result<u64, String> {
     let Some(set) = set else { return Ok(60) };
@@ -119,6 +125,7 @@ mod tests {
     #[test]
     fn a_minute_lasts_sixty_seconds_unless_the_host_shortens_it() {
         assert_eq!(minute(None), Ok(60));
+        assert_eq!(minute(Some(OsStr::new("1"))), Ok(1));
         assert_eq!(minute(Some(OsStr::new("10"))), Ok(10));
         assert_eq!(minute(Some(OsStr::new("60"))), Ok(60));
     }

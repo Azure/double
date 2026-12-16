@@ -60,6 +60,7 @@ fn check(runner: &Path, cases: &Path) -> (Output, Value) {
         .arg(cases)
         .arg("--runner")
         .arg(runner)
+        .env_remove("FACTORY_RUNNER_MINUTE")
         .output()
         .unwrap();
     let report = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);

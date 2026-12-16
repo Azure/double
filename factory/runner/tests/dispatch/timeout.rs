@@ -1,8 +1,18 @@
 //! A dispatch program that outlives its step's time limit is stopped together with every
 //! process it started, so no agent host keeps working, or spending, after the runner moved on.
-use crate::support::Scratch;
-use serde_json::json;
-use std::{fs, thread, time::Duration};
+use crate::{
+    run::kill_during_build,
+    support::{BUILD, PLAN, Scratch, start_args, text},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Output,
+    thread,
+    time::Duration,
+};
 
 /// One agent step with the shortest time limit a workflow allows.
 const LIMITED: &str = r#"
@@ -52,4 +62,113 @@ pub(crate) fn time_limit_stops_the_whole_process_tree() {
         before, after,
         "the grandchild still runs after the time limit"
     );
+}
+
+/// The settings outside the range, each with the run it is tried on.
+const INVALID: [(&str, &str); 2] = [("0", "zero"), ("61", "sixty-one")];
+
+/// Every file under `dir` with its content, by path.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            found.insert(path, bytes);
+        }
+    }
+    found
+}
+
+/// Checks that the runner refused the setting `invalid` with the diagnostic that gives the
+/// range.
+fn assert_refused(output: &Output, invalid: &str) {
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    let diagnostic = format!(
+        "`FACTORY_RUNNER_MINUTE` is `{invalid}`, which isn't a whole number of seconds from 1 \
+         to 60"
+    );
+    assert!(stderr.contains(&diagnostic), "{stderr}");
+}
+
+/// `runner run` with a setting outside the range refuses a new run before it creates the run's
+/// folder or starts the dispatch program. The same command with the same run ID then starts
+/// the run once the setting is valid.
+pub(crate) fn invalid_time_limit_leaves_a_new_run_id_free() {
+    let scratch = Scratch::new("invalid-limit-new");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    for (invalid, run) in INVALID {
+        scratch.minute(invalid);
+        assert_refused(&scratch.start(run, "20"), invalid);
+        let folder = scratch.state.join("runs").join(run);
+        assert!(!folder.exists(), "`{invalid}` created the run's folder");
+    }
+    assert_eq!(scratch.dispatches(), [] as [Value; 0]);
+
+    scratch.minute("60");
+    for (_, run) in INVALID {
+        let out = scratch.start(run, "20");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(scratch.status(run)["status"], "complete");
+    }
+}
+
+/// `runner run` with a setting outside the range refuses to resume a run before it records the
+/// command, so every file of a run that waits at its first step stays as it was, and no
+/// dispatch program starts. `runner status` refuses the setting too.
+pub(crate) fn invalid_time_limit_leaves_a_waiting_run_unchanged() {
+    let scratch = Scratch::new("invalid-limit-waiting");
+    scratch.answers(&json!({ "plan": [{ "output": PLAN, "spent": 1 }] }));
+    let output = scratch.invoke("waiting", "start", &start_args("5"));
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let folder = scratch.state.join("runs").join("waiting");
+    let before = files(&folder);
+
+    for (invalid, _) in INVALID {
+        scratch.minute(invalid);
+        assert_refused(&scratch.resume("waiting"), invalid);
+        assert_refused(&scratch.invoke("waiting", "status", &[]), invalid);
+        assert_eq!(files(&folder), before, "`{invalid}` changed the run");
+    }
+    assert_eq!(scratch.dispatches(), [] as [Value; 0]);
+
+    scratch.minute("60");
+    let status = scratch.status("waiting");
+    assert_eq!(status["budget"]["reserved"], 0);
+    assert!(status["pending"].is_null());
+}
+
+/// `runner run` with a setting outside the range refuses to resume an interrupted run before
+/// it recovers the pending work, so every file of the run stays as it was. Once the setting is
+/// valid, the same command recovers the work and completes the run.
+pub(crate) fn invalid_time_limit_leaves_an_interrupted_run_unchanged() {
+    let scratch = Scratch::new("invalid-limit-interrupted");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "hang": true }, { "output": BUILD, "spent": 4 }],
+    }));
+    kill_during_build(&scratch, "interrupted", "20");
+    let folder = scratch.state.join("runs").join("interrupted");
+    let before = files(&folder);
+
+    for (invalid, _) in INVALID {
+        scratch.minute(invalid);
+        assert_refused(&scratch.resume("interrupted"), invalid);
+        assert_eq!(files(&folder), before, "`{invalid}` changed the run");
+    }
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build"]);
+
+    scratch.minute("60");
+    let out = scratch.resume("interrupted");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["plan", "build", "build"]);
+    let status = scratch.status("interrupted");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(status["budget"]["spent"], 11);
 }
