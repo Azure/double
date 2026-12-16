@@ -36,16 +36,16 @@ pub(super) fn dispatch(
         .iter()
         .map_while(|arg| arg.to_str().filter(|word| !word.starts_with('-')))
         .collect();
-    for operation in catalog.operations() {
+    for (operation, versioned) in catalog.operations() {
         if let Some(length) = noun_length(operation, &words)
             && words.get(length) == Some(&operation.verb)
         {
-            return Some(run(operation, &args[length + 1..]));
+            return Some(run(operation, versioned, &args[length + 1..]));
         }
     }
-    if let Some(operation) = catalog
+    if let Some((operation, _)) = catalog
         .operations()
-        .find(|operation| noun_length(operation, &words).is_some())
+        .find(|(operation, _)| noun_length(operation, &words).is_some())
     {
         let length = noun_length(operation, &words)?;
         let help = format!("azure-double {} --help", operation.noun);
@@ -61,7 +61,7 @@ pub(super) fn dispatch(
     let prefix = words.join(" ");
     catalog
         .operations()
-        .any(|operation| starts_with_words(operation.noun, &words))
+        .any(|(operation, _)| starts_with_words(operation.noun, &words))
         .then(|| {
             let help = format!("azure-double {prefix} --help");
             noun_help(catalog, &prefix, &args[words.len()..], &help)
@@ -88,8 +88,8 @@ fn noun_help(catalog: &Catalog, noun: &str, rest: &[OsString], help: &str) -> io
     let words: Vec<&str> = noun.split(' ').collect();
     let commands: Vec<(String, &str)> = catalog
         .operations()
-        .filter(|operation| starts_with_words(operation.noun, &words))
-        .map(|operation| (operation.command(), operation.summary))
+        .filter(|(operation, _)| starts_with_words(operation.noun, &words))
+        .map(|(operation, _)| (operation.command(), operation.summary))
         .collect();
     let text = format!(
         "Usage: azure-double {noun} <command> [options]\n\nCommands:\n{}\nRun 'azure-double {noun} <command> --help' for a command's options.\n",
@@ -103,7 +103,7 @@ fn noun_help(catalog: &Catalog, noun: &str, rest: &[OsString], help: &str) -> io
 pub(super) fn help_section(catalog: &Catalog) -> String {
     let commands: Vec<(String, &str)> = catalog
         .operations()
-        .map(|operation| {
+        .map(|(operation, _)| {
             (
                 format!("{} {}", operation.noun, operation.verb),
                 operation.summary,
@@ -151,13 +151,13 @@ struct Invocation {
 }
 
 /// Runs one operation's command with the arguments after its verb.
-fn run(operation: &Operation, args: &[OsString]) -> io::Result<ExitCode> {
+fn run(operation: &Operation, versioned: bool, args: &[OsString]) -> io::Result<ExitCode> {
     let help = format!("{} --help", operation.command());
-    let invocation = match parse(operation, args, &help)? {
+    let invocation = match parse(operation, versioned, args, &help)? {
         Parsed::Help => {
             io::stdout()
                 .lock()
-                .write_all(command_help(operation).as_bytes())?;
+                .write_all(command_help(operation, versioned).as_bytes())?;
             return Ok(ExitCode::SUCCESS);
         }
         Parsed::Refused(code) => return Ok(code),
@@ -226,7 +226,12 @@ fn run(operation: &Operation, args: &[OsString]) -> io::Result<ExitCode> {
 }
 
 /// Reads the options after an operation's verb.
-fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Parsed> {
+fn parse(
+    operation: &Operation,
+    versioned: bool,
+    args: &[OsString],
+    help: &str,
+) -> io::Result<Parsed> {
     let mut values: Vec<(Field, String)> = Vec::new();
     let mut if_match = None;
     let mut portal = None;
@@ -241,7 +246,7 @@ fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Par
         let known = field.is_some()
             || arg == "--portal"
             || arg == "--output"
-            || (arg == "--if-match" && operation.changes_state());
+            || (arg == "--if-match" && operation.takes_if_match(versioned));
         if !known {
             return refuse("Unexpected argument", arg, help);
         }
@@ -417,7 +422,7 @@ fn kebab(name: &str) -> String {
 }
 
 /// The help for one operation's command.
-fn command_help(operation: &Operation) -> String {
+fn command_help(operation: &Operation, versioned: bool) -> String {
     let mut usage_line = vec![format!("Usage: {}", operation.command())];
     let mut options: Vec<(String, String)> = Vec::new();
     for field in operation.input {
@@ -443,7 +448,7 @@ fn command_help(operation: &Operation) -> String {
         }
         options.push((option, description));
     }
-    if operation.changes_state() {
+    if operation.takes_if_match(versioned) {
         usage_line.push("[--if-match <etag>]".to_owned());
         options.push((
             "--if-match <etag>".to_owned(),

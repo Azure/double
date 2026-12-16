@@ -105,6 +105,7 @@ async fn answer(
     }
     if operation.changes_state() {
         check_content_type(&parts.headers)?;
+        refuse_unversioned_if_match(operation, entry.versioned, &parts.headers)?;
         let body = read(&parts.headers, body).await?;
         add_body(operation, &body, &mut input)?;
         if_match = version(&parts.headers)?;
@@ -310,6 +311,23 @@ fn check_required(
         ))),
         None => Ok(()),
     }
+}
+
+/// Refuses a request that sends `If-Match`, whatever it holds, to an operation that keeps no
+/// versions, so the sender never believes a check protects a change that it doesn't. The request
+/// changes nothing, and the answer carries no `ETag`.
+fn refuse_unversioned_if_match(
+    operation: &Operation,
+    versioned: bool,
+    headers: &HeaderMap,
+) -> Result<(), ManagementError> {
+    if operation.takes_if_match(versioned) || !headers.contains_key(IF_MATCH) {
+        return Ok(());
+    }
+    Err(ManagementError::invalid_input(format!(
+        "'{}' keeps no versions, so it takes no If-Match. Send the request without it.",
+        operation.command()
+    )))
 }
 
 /// Reads the version in `If-Match`, sent as an entity tag such as `"3"`, or as a bare number.

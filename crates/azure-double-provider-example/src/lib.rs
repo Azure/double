@@ -265,6 +265,11 @@ impl Provider for Example {
         manage::operations()
     }
 
+    /// Importing only creates items, so it keeps no version worth sending back in `If-Match`.
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[manage::IMPORT]
+    }
+
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         manage::run(&self.items, call)
     }

@@ -67,6 +67,19 @@ pub trait Provider: Send + Sync {
         Vec::new()
     }
 
+    /// The [`Operation::id`] of each of this provider's management operations that keeps no
+    /// version, such as one that only creates or one whose store has no version to read. Azure
+    /// Double reads this once, with [`Provider::management`], when it starts. The server, the
+    /// command line, and the portal all leave `If-Match` out for a named operation's command and
+    /// form, and the server answers `400 InvalidInput` to a request that sends the header to it
+    /// anyway, so no caller believes a check protects a write that it doesn't. A provider whose
+    /// writes all keep versions needs no declaration: the default list is empty, and an
+    /// [`Operation`] has no field for this, so a declaration that names the eight fields of an
+    /// `Operation` compiles as it is.
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Runs one of this provider's management operations, whose input the server has checked
     /// against the declaration.
     ///

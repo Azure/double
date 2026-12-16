@@ -717,6 +717,89 @@ fn conditional_write() {
     assert_eq!(read.json()["etag"], "\"6\"");
 }
 
+/// An operation that keeps no versions says so, and offers no check it can't honor: the listing
+/// marks it, its command and its help leave `--if-match` out, and a request that sends
+/// `If-Match` to it, even `*`, gets `400 InvalidInput` that names the operation and changes
+/// nothing. An operation that does keep versions, and each read, are marked the other way.
+#[test]
+fn an_operation_without_versions_takes_no_if_match() {
+    let server = Server::start();
+    let listed = operations(&server);
+    for operation in &listed {
+        let command = operation["command"].as_str().expect("a command");
+        let versioned = operation["versioned"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{command} says whether it keeps versions"));
+        if operation["changesState"] == false {
+            assert!(!versioned, "{command} reads, so it takes no If-Match");
+        }
+    }
+    let without_versions: Vec<&str> = listed
+        .iter()
+        .filter(|operation| operation["changesState"] == true && operation["versioned"] == false)
+        .map(|operation| operation["command"].as_str().expect("a command"))
+        .collect();
+    assert_eq!(without_versions, ["azure-double example item import"]);
+    let versioned: Vec<&str> = listed
+        .iter()
+        .filter(|operation| operation["versioned"] == true)
+        .map(|operation| operation["command"].as_str().expect("a command"))
+        .collect();
+    assert!(versioned.contains(&"azure-double example item set"));
+    assert!(versioned.contains(&"azure-double example item delete"));
+
+    // The help of the command that keeps no versions leaves the option out; the help of one
+    // that keeps them offers it.
+    let help =
+        String::from_utf8(run(&["example", "item", "import", "--help"]).stdout).expect("UTF-8");
+    assert!(!help.contains("--if-match"), "{help}");
+    let help = String::from_utf8(run(&["example", "item", "set", "--help"]).stdout).expect("UTF-8");
+    assert!(help.contains("--if-match <etag>"), "{help}");
+
+    // The command refuses the option as it refuses any option it doesn't have.
+    let output = server.run(&[
+        "example",
+        "item",
+        "import",
+        "--items",
+        r#"{"zeta":"ash"}"#,
+        "--if-match",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        stderr.starts_with("Unexpected argument \"--if-match\". "),
+        "{stderr}"
+    );
+
+    // The API refuses the header, whatever it holds, before it creates anything.
+    let items = "/api/management/example/items";
+    for header in ["\"1\"", "1", "*"] {
+        let answer = server.call(
+            "POST",
+            items,
+            Some(header),
+            Some(r#"{"items":{"zeta":"ash"}}"#),
+        );
+        assert_eq!(answer.status, 400, "{header}: {}", answer.text());
+        assert_eq!(answer.header("etag"), None, "{header}");
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{header}");
+        let message = answer.json()["error"]["message"].clone();
+        assert!(
+            message.as_str().is_some_and(|text| text
+                .starts_with("'azure-double example item import' keeps no versions")
+                && text.contains("takes no If-Match")),
+            "{header}: {message}"
+        );
+    }
+    let read = server.call("GET", items, None, None);
+    assert_eq!(read.json(), json!([]), "a refused request changed nothing");
+    let created = server.call("POST", items, None, Some(r#"{"items":{"zeta":"ash"}}"#));
+    assert_eq!(created.status, 200, "{}", created.text());
+}
+
 /// Runs `azure-double example item set` from the version `if_match`.
 fn set(server: &Server, name: &str, value: &str, if_match: &str) -> Output {
     let args = [

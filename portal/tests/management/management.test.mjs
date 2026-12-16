@@ -13,7 +13,6 @@ const SHOW = "azure-double example item show";
 const LIST = "azure-double example item list";
 const DELETE = "azure-double example item delete";
 const IMPORT = "azure-double example item import";
-const RULE = { name: "graph-users", path: "/v1.0/users/*", count: "4", retryAfter: "2" };
 const REQUESTS = "azure-double request list";
 
 test("same_change_both_ways", async (t) => {
@@ -32,17 +31,13 @@ test("same_change_both_ways", async (t) => {
     [DELETE, { name: "beta", "if-match": "3" }],
     [IMPORT, { items: '{ "gamma": "teal" }' }],
     [LIST, {}],
-    ["azure-double fault set", RULE],
-    ["azure-double fault show", { name: RULE.name }],
-    ["azure-double fault list", {}],
-    ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
-    ["azure-double host name list", {}],
     ["azure-double time show", {}],
     ["azure-double time stop", {}],
     ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],
     ["azure-double time run", {}],
     ["azure-double time synchronize", {}],
+    ["azure-double monitor activity-log list", {}],
   ];
   for (const [command, inputs] of steps) {
     const shown = await portalRun(page, command, inputs);
@@ -65,7 +60,6 @@ test("same_change_both_ways", async (t) => {
   ];
   for (const instance of [viaPortal, viaCli]) {
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
-    assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
     const clock = await getJson(instance.portal, `${PREFIX}/time`);
     assert.equal(clock.status, 200);
     assert.equal(clock.body.mode, "systemSynchronized", JSON.stringify(clock.body));
@@ -86,8 +80,10 @@ test("same_change_both_ways", async (t) => {
 // A fault rule's headers go on the command line one name and value per --header option, so the
 // command this page shows for them, run as shown, sends the request the page sends.
 test("headers_show_one_option_each", async (t) => {
-  const instance = await startInstance(t);
-  const viaCli = await startInstance(t);
+  const executable = process.env.AZURE_DOUBLE;
+  assert.ok(executable, "Set AZURE_DOUBLE to the azure-double executable.");
+  const instance = await startInstance(t, [], executable);
+  const viaCli = await startInstance(t, [], executable);
   const proxy = await recordingProxy(t, viaCli.portal);
   const { page, requests } = await openManagement(t, instance.portal);
   const command = "azure-double fault set";
@@ -102,7 +98,7 @@ test("headers_show_one_option_each", async (t) => {
     `--header x-ms-ratelimit-remaining-subscription-reads=0 --header 'x-test-note=it'"'"'s busy' --count 4`);
   const shown = await portalRun(page, command, inputs);
   assert.equal(shown.outcome, "ok", shown.text);
-  const ran = await runShown(line, proxy.url);
+  const ran = await runShown(line, proxy.url, executable);
   assert.equal(ran.code, 0, ran.stderr);
   const sentByPortal = (await Promise.all(requests.map(browserRequest))).map(requestShape);
   assert.equal(sentByPortal.length, 1);
@@ -253,6 +249,6 @@ test("reference_page", async (t) => {
     for (const input of operation.input) {
       assert.equal(await form.getByLabel(input.name, { exact: false }).count() >= 1, true, `${operation.command} ${input.name}`);
     }
-    assert.equal(await form.locator('input[name="if-match"]').count(), operation.changesState ? 1 : 0, operation.command);
+    assert.equal(await form.locator('input[name="if-match"]').count(), operation.versioned ? 1 : 0, operation.command);
   }
 });

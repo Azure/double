@@ -7,8 +7,11 @@ COPY crates crates
 COPY xtask xtask
 COPY portal/dist portal/dist
 ARG CARGO_REGISTRY
+# The default index needs no mirror entry: cargo refuses a mirror that names the index it replaces.
 RUN test -n "$CARGO_REGISTRY" && \
-    printf '[source.mirror]\nregistry = "%s"\n[source.crates-io]\nreplace-with = "mirror"\n' "$CARGO_REGISTRY" > "$CARGO_HOME/config.toml" && \
+    if [ "$CARGO_REGISTRY" != "sparse+https://index.crates.io/" ]; then \
+        printf '[source.mirror]\nregistry = "%s"\n[source.crates-io]\nreplace-with = "mirror"\n' "$CARGO_REGISTRY" > "$CARGO_HOME/config.toml"; \
+    fi && \
     cargo build --locked --release -p azure-double -p azure-double-provider-example
 
 FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
@@ -39,4 +42,8 @@ COPY --chown=dev:dev portal/pages ./pages
 COPY --chown=dev:dev portal/tests ./tests
 COPY --chown=dev:dev tests/clients/azure-devops/review-scenario.json ../tests/clients/azure-devops/
 COPY --chown=dev:dev tests/clients/azure-devops/fixtures/review-tab.vsix ../tests/clients/azure-devops/fixtures/
+COPY --chown=dev:dev portal/extensions ./extensions
+COPY --chown=dev:dev crates ../crates
+COPY --chown=dev:dev docs ../docs
+COPY --chown=dev:dev tests/acceptance ../tests/acceptance
 CMD ["sh", "-ec", "npm run build && npm test && npm run test:management"]

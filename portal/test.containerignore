@@ -6,6 +6,8 @@
 !crates
 !xtask
 !THIRD-PARTY-NOTICES.txt
+!docs
+!docs/**
 !portal
 portal/*
 !portal/package*.json
@@ -13,6 +15,8 @@ portal/*
 !portal/portal.js
 !portal/shell.*
 !portal/dist
+!portal/extensions
+!portal/extensions/**
 !portal/tests
 !portal/tests/*.mjs
 !portal/pages
@@ -20,6 +24,8 @@ portal/*
 !portal/tests/management/*.mjs
 !portal/tests/management/fixtures
 !tests
+!tests/acceptance
+!tests/acceptance/**
 tests/*
 !tests/clients
 tests/clients/*
