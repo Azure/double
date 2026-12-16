@@ -114,6 +114,10 @@ A provider that issues or checks anything with a lifetime, such as a token, an a
 
 In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), `main` creates the clock, `providers(&clock)` gives each provider that takes one a clone, such as `Box::new(Issuer::with_clock(clock.clone()))`, and `azure_double::run(clock, providers)` gives that clock to the `azure-double time` commands; the main binary also passes it to its fault provider. The example provider's [`Example::with_clock`](../crates/azure-double-provider-example/src/lib.rs) and its [token module](../crates/azure-double-provider-example/src/token.rs) show the pattern: its managed identity tokens carry `iat`, `nbf`, and `exp` in service time, and a route refuses a token whose lifetime the service time is outside, and a token whose `nbf` or `exp` is missing or later than the service clock can hold, with `401` and an `invalid_token` challenge. A provider created without a clock, such as with `Default`, gets its own, which follows the host.
 
+### Send mail
+
+A provider that tells a person something, such as an alert that fired, can send it to a [mailbox](mail.md) instead of to a real mail system. The provider takes an `azure_double_mail::Mailbox` in its constructor, keeps it, and calls `mailbox.deliver(draft)` where it has the message to send. A `Mailbox` is a cheap handle: each clone delivers to the same inboxes. The contract needs no change for a provider to send mail, and [Send mail from an emulator](mail.md#send-mail-from-an-emulator) shows the code. No provider sends mail yet.
+
 ## Command groups
 
 A provider adds one command group to the `azure-double` command line by returning a `CommandGroup` from `command_group`. The following table lists its fields.

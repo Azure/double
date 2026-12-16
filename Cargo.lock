@@ -194,6 +194,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-mail"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-state",
+]
+
+[[package]]
 name = "azure-double-monitor"
 version = "0.1.0"
 dependencies = [
