@@ -62,6 +62,12 @@
   "unregistered-certificate-refused": [
     "tests/acceptance/key-vault/dotnet/Certificates.cs::test_dotnet_unregistered_certificate"
   ],
+  "python-certificate-client-credentials": [
+    "tests/acceptance/key-vault/run.py::test_python_certificate_client_credentials"
+  ],
+  "python-unregistered-certificate-refused": [
+    "tests/acceptance/key-vault/run.py::test_python_unregistered_certificate"
+  ],
   "advanced-authorization-evidence": [],
   "api-version-rejection-details": [],
   "authority-key-selection-and-audience-alias": []

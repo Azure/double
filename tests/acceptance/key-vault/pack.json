@@ -449,6 +449,50 @@
     },
     {
       "case": {
+        "id": "python-certificate-client-credentials",
+        "kind": "positive",
+        "initial_state": "A fictional tenant imported through the management surface. Its application registers the public part of a throwaway self-signed RSA certificate generated at test time, and its service principal has set and get. The vault's configured authority is the product's own HTTPS sign-in listener.",
+        "action": "Sign in with CertificateCredential holding the registered certificate as PEM, then set and get a secret through SecretClient.",
+        "expected_result": "The tenant's v2.0 discovery document and token endpoint return 200. The vault accepts the issued token for its /.default scope, and SET and GET return 200 with the stored value.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-16",
+          "content": "A confidential client authenticates with a JWT client assertion signed by a certificate registered on its application; the header names the certificate by its thumbprint, and iss and sub carry the client ID."
+        },
+        "comparison_rules": "Compare statuses, request paths and the secret value exactly. Prescribe no token contents, lifetime or request IDs.",
+        "api_version": "2026-04-01",
+        "conditions": "Run in direct mode against the released binary with the network off. Use fresh credential caches, instance discovery off, the product's sign-in origin as the authority host and HTTPS certificate checks on. Use no secret, wrapped credential or patched SDK. Retain no tokens or key material.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-unregistered-certificate-refused",
+        "kind": "negative",
+        "initial_state": "A fictional tenant imported through the management surface. Its application registers the public part of a throwaway self-signed RSA certificate generated at test time, and its service principal has set and get. The vault's configured authority is the product's own HTTPS sign-in listener.",
+        "action": "Sign in with CertificateCredential holding a second throwaway certificate that isn't registered, then attempt get_secret.",
+        "expected_result": "Every token request returns 401 invalid_client with error_codes [700027]. The client raises ClientAuthenticationError, and no authenticated request reaches the vault.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-16",
+          "content": "The invalid_client error means client authentication failed, and AADSTS700027 means the client assertion failed signature validation."
+        },
+        "comparison_rules": "Compare the status, error and error_codes exactly. Prescribe no error_description wording, trace or correlation IDs.",
+        "api_version": "2026-04-01",
+        "conditions": "Run in direct mode against the released binary with the network off. Use fresh credential caches, instance discovery off, the product's sign-in origin as the authority host and HTTPS certificate checks on. Use no secret, wrapped credential or patched SDK. Retain no tokens or key material.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "advanced-authorization-evidence",
         "kind": "state-transition",
         "initial_state": "Independent synthetic nested-group, group-overage and inherited-RBAC fixtures, without a direct secret permission grant.",

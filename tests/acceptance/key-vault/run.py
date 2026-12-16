@@ -1,6 +1,7 @@
 """Public HTTPS behavior tests with released Azure clients and an in-memory issuer."""
 
 import base64
+import datetime
 import ipaddress
 import json
 import os
@@ -13,11 +14,15 @@ import unittest
 from urllib.parse import urlparse, parse_qs
 import uuid
 
-from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
+from azure.core.exceptions import ClientAuthenticationError, HttpResponseError, ResourceNotFoundError
 from azure.core.pipeline.transport import RequestsTransport
-from azure.identity import ClientSecretCredential
+from azure.identity import CertificateCredential, ClientSecretCredential
 from azure.keyvault.secrets import SecretClient
 from azure.keyvault.secrets import __version__ as secrets_version
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3 import PoolManager
@@ -32,6 +37,26 @@ USER = "44444444-4444-4444-8444-444444444444"
 GROUP = "55555555-5555-4555-8555-555555555555"
 TIME = int(time.time())
 PERMISSIONS = ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]
+CERTIFICATE_TENANT = "88888888-8888-4888-8888-888888888888"
+CERTIFICATE_CLIENT = "99999999-9999-4999-8999-999999999999"
+CERTIFICATE_PRINCIPAL = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+def throwaway_certificate():
+    """A self-signed RSA certificate made for one test: its PEM key and certificate, and its DER."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic Certificate Client")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                   .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                   .not_valid_before(now - datetime.timedelta(minutes=5))
+                   .not_valid_after(now + datetime.timedelta(hours=1))
+                   .sign(key, hashes.SHA256()))
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    return (pem + certificate.public_bytes(serialization.Encoding.PEM),
+            certificate.public_bytes(serialization.Encoding.DER))
+
 
 class LocalConnection(HTTPSConnection):
     """Keep the original TLS/SNI hostname; only socket connection selection is local."""
@@ -87,6 +112,8 @@ class Observe(RequestsTransport):
         if response.body():
             document = json.loads(response.text())
             call["error_body"] = isinstance(document.get("error"), dict)
+            if isinstance(document.get("error"), str):
+                call["oauth_error"] = (document["error"], document.get("error_codes"))
             call["secret_value"] = "value" in document and isinstance(document["value"], str)
             items = document.get("value")
             if isinstance(items, list):
@@ -121,8 +148,10 @@ class Cases(unittest.TestCase):
         self.addCleanup(self.stop, self.product)
         endpoints = json.loads(self.product.stdout.readline())["endpoints"]
         self.vault, self.portal = endpoints["keyVault"], endpoints["portal"]
+        self.sign_in = endpoints["authority"]
         self.audience = f"https://azure-double.localhost:{urlparse(self.vault).port}"
-        root = subprocess.check_output([binary, "certificate", "export"], env=env, text=True)
+        root = self.root = subprocess.check_output(
+            [binary, "certificate", "export"], env=env, text=True)
         self.trust = str(Path(self.scratch.name) / "public-roots.pem")
         Path(self.trust).write_text(root + authority["root"], encoding="ascii")
         self.http = local_session()
@@ -713,6 +742,71 @@ class Cases(unittest.TestCase):
         self.client.begin_recover_deleted_secret(secret.name).wait()
         self.assertEqual(self.client.get_secret(secret.name, secret.properties.version).value,
                          "synthetic-protected")
+
+    def register_certificate_client(self, certificate):
+        """Import a fictional tenant whose application registers only the public `certificate`,
+        then point the vault at the product's own authority and grant the client set and get."""
+        document = {
+            "organization": {"id": CERTIFICATE_TENANT, "displayName": "Synthetic Certificate Tenant",
+                             "verifiedDomains": [{"name": "certificate.example", "isDefault": True}]},
+            "applications": [{
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "appId": CERTIFICATE_CLIENT,
+                "displayName": "Synthetic Certificate Client",
+                "keyCredentials": [{"keyId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                                    "type": "AsymmetricX509Cert", "usage": "Verify",
+                                    "key": base64.b64encode(certificate).decode("ascii")}]}],
+            "servicePrincipals": [
+                {"id": CERTIFICATE_PRINCIPAL, "appId": CERTIFICATE_CLIENT,
+                 "displayName": "Synthetic Certificate Client"},
+                {"id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                 "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "displayName": "Synthetic Key Vault",
+                 "servicePrincipalNames": [self.audience]}],
+        }
+        response = self.http.post(self.portal + "api/management/tenants", json={"document": document}, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        self.configuration = {
+            "tenant": CERTIFICATE_TENANT, "authority": self.sign_in,
+            "authorityCertificate": self.root, "grants": {CERTIFICATE_PRINCIPAL: ["set", "get"]},
+        }
+        self.configure()
+
+    def certificate_client(self, pem):
+        """A Secrets client whose released certificate credential signs in at the product."""
+        sign_in = Observe(self.trust)
+        credential = CertificateCredential(
+            CERTIFICATE_TENANT, CERTIFICATE_CLIENT, certificate_data=pem, authority=self.sign_in,
+            disable_instance_discovery=True, transport=sign_in, connection_verify=self.trust)
+        self.addCleanup(credential.close)
+        vault = Observe(self.trust)
+        client = SecretClient(self.vault, credential, connection_verify=self.trust, transport=vault)
+        self.addCleanup(client.close)
+        return client, sign_in, vault
+
+    def test_python_certificate_client_credentials(self):
+        pem, der = throwaway_certificate()
+        self.register_certificate_client(der)
+        client, sign_in, vault = self.certificate_client(pem)
+        written = client.set_secret("certificate-secret", "synthetic-certificate")
+        self.assertEqual(written.value, "synthetic-certificate")
+        self.assertEqual(client.get_secret("certificate-secret").value, "synthetic-certificate")
+        tenant = f"/{CERTIFICATE_TENANT}"
+        self.assertEqual({call["path"] for call in sign_in.calls},
+                         {f"{tenant}/v2.0/.well-known/openid-configuration", f"{tenant}/oauth2/v2.0/token"})
+        self.assertTrue(all(call["status"] == 200 for call in sign_in.calls))
+        self.assertTrue(any(call["authenticated"] and call["status"] == 200 for call in vault.calls))
+
+    def test_python_unregistered_certificate(self):
+        _, registered = throwaway_certificate()
+        unregistered, _ = throwaway_certificate()
+        self.register_certificate_client(registered)
+        client, sign_in, vault = self.certificate_client(unregistered)
+        with self.assertRaises(ClientAuthenticationError):
+            client.get_secret("certificate-secret")
+        refusals = [call for call in sign_in.calls if call["path"].endswith("/oauth2/v2.0/token")]
+        self.assertTrue(refusals)
+        self.assertTrue(all((call["status"], call.get("oauth_error")) == (401, ("invalid_client", [700027]))
+                            for call in refusals))
+        self.assertFalse(any(call["authenticated"] for call in vault.calls))
 
 
 if __name__ == "__main__":

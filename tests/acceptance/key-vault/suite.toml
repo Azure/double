@@ -26,6 +26,8 @@ required = [
     "purge-protection-preserves-recovery",
     "certificate-client-credentials",
     "unregistered-certificate-refused",
+    "python-certificate-client-credentials",
+    "python-unregistered-certificate-refused",
 ]
 
 [excluded]
