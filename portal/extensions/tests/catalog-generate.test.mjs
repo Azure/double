@@ -98,6 +98,8 @@ describe("generating the files", () => {
     await mkdir(join(root, "docs/services"), { recursive: true });
     await mkdir(join(root, "tests/acceptance/fictional"), { recursive: true });
     await writeFile(join(root, "docs/services/fictional.md"), DOC);
+    await mkdir(join(root, "docs/providers/fictional"), { recursive: true });
+    await writeFile(join(root, "docs/providers/fictional/README.md"), "# Fictional\n\nSee the service page for coverage.\n");
     await writeFile(join(root, "docs/services/bare.md"), "# Bare\n");
     await writeFile(join(root, "tests/acceptance/fictional/suite.toml"), SUITE);
     await mkdir(join(root, "docs/providers/absent"), { recursive: true });
@@ -127,6 +129,7 @@ describe("generating the files", () => {
     const out = join(root, "out");
     await generate({ root, surfaces: join(root, "surfaces.json"), out });
     const catalog = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.fictional;
+    assert.equal(catalog.generatedFrom[0], "docs/services/fictional.md");
     assert.deepEqual(catalog.acceptance, { requiredScenarios: 3, passedRecorded: 1, clients: ["Fictional.Sdk 2.0.0"] });
     assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 3);
   });

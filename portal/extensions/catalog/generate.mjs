@@ -267,8 +267,8 @@ const titleOf = (markdown, id) => markdown?.match(/^#\s+(.+?)\s*$/m)?.[1] ?? `${
  *   - a page under docs/services
  *   - a provider crate, crates/azure-double-<name>, that has a page docs/<name>.md; the two names
  *     match when hyphens and case are ignored, so the crate keyvault finds docs/key-vault.md
- * The service's page is the first of docs/providers/<id>/README.md, docs/services/<id>.md,
- * docs/<id>.md, then the one page docs/<id>-*.md. Returns `{ id, short, doc, suite }` for each.
+ * The service's candidate pages, in order, are its provider README, service page, topic page,
+ * and the first matching topic with a suffix. Returns `{ id, short, docs, suite }` for each.
  */
 export async function discoverServices(root) {
   const found = new Map();
@@ -288,15 +288,12 @@ export async function discoverServices(root) {
     if (page) add(page);
   }
   for (const service of found.values()) {
-    const candidates = [
+    service.docs = [
       `docs/providers/${service.id}/README.md`,
       `docs/services/${service.id}.md`,
       `docs/${service.id}.md`,
       ...pages.filter((name) => name.startsWith(`${service.id}-`)).slice(0, 1).map((name) => `docs/${name}.md`),
     ];
-    for (const candidate of candidates) {
-      if ((await readIfPresent(join(root, candidate))) !== null) { service.doc = candidate; break; }
-    }
   }
   return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -323,8 +320,6 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
   const report = { services: {}, problems: [] };
   for (const service of registry) {
     const short = service.short ?? service.id;
-    const markdown = service.doc ? await readIfPresent(join(root, service.doc)) : null;
-    service.title ??= titleOf(markdown, service.id);
     let record = null;
     const coverageText = await readIfPresent(join(root, `docs/providers/${short}/coverage.json`));
     if (coverageText !== null) {
@@ -335,6 +330,21 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
         report.problems.push(`${short}: ${error.message}`);
       }
     }
+    let firstPage = null;
+    let matrix = null;
+    for (const path of service.docs ?? []) {
+      const markdown = await readIfPresent(join(root, path));
+      if (markdown === null) continue;
+      firstPage ??= markdown;
+      if (record) break;
+      const parsed = parseDocument(markdown, rules[service.id]);
+      for (const problem of parsed.problems) report.problems.push(`${short}: ${problem}`);
+      if (parsed.entries.length > 0) {
+        matrix = { path, entries: parsed.entries };
+        break;
+      }
+    }
+    service.title ??= titleOf(firstPage, service.id);
     let catalog;
     if (record) {
       const entries = record.entries.map((entry) => ({ service: service.id, ...entry }));
@@ -353,22 +363,20 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
         entries,
       };
     } else {
-      const parsed = markdown ? parseDocument(markdown, rules[service.id]) : { entries: [], apiVersion: null, problems: [] };
-      for (const problem of parsed.problems) report.problems.push(`${short}: ${problem}`);
-      if (parsed.entries.length === 0) {
+      if (!matrix) {
         index.push({ id: service.id, title: service.title });
         continue;
       }
       const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
       const suite = suiteText ? parseSuite(suiteText) : { required: [], clients: [] };
-      const entries = parsed.entries.map((entry) => ({ service: service.id, ...entry }));
+      const entries = matrix.entries.map((entry) => ({ service: service.id, ...entry }));
       const named = [...new Set(entries.flatMap((entry) => entry.acceptance.clients))];
       catalog = {
         schema: 1,
         service: service.id,
         title: service.title,
         classifiedBy: "hand",
-        generatedFrom: [service.doc, service.suite].filter(Boolean),
+        generatedFrom: [matrix.path, service.suite].filter(Boolean),
         acceptance: {
           requiredScenarios: suite.required.length,
           passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
