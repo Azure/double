@@ -16,6 +16,9 @@ pub(crate) mod race;
 /// order of their ids.
 #[derive(Clone, Debug)]
 pub(crate) struct Inbox {
+    /// Identifies this inbox across edits. An import constructs a fresh inbox, since it can
+    /// assign a visible id to a different message.
+    generation: Arc<()>,
     /// The id the next message gets: one more than the highest id the inbox has used.
     pub(crate) next_id: u64,
     pub(crate) messages: Vec<Arc<Message>>,
@@ -25,6 +28,7 @@ impl Inbox {
     /// An inbox with no messages, whose first message gets id 1.
     pub(crate) fn new() -> Self {
         Self {
+            generation: Arc::new(()),
             next_id: 1,
             messages: Vec::new(),
         }
@@ -102,7 +106,8 @@ impl Mailbox {
     /// time a message can hold, or if a recipient's inbox has used every message id up to
     /// 9,007,199,254,740,991. No inbox keeps a copy of a refused delivery: the checks come before
     /// the first write, and a copy that a delivery wrote before it lost the last id of another
-    /// inbox to a concurrent delivery is deleted again, though its id stays used.
+    /// inbox to a concurrent delivery is deleted again, even if marked read, though its id
+    /// stays used. A replacement installed by an import is not deleted by rollback.
     pub fn deliver(&self, draft: Draft) -> Result<Vec<Delivery>, MailError> {
         if draft.source.trim().is_empty() {
             return Err(MailError::MissingSource);
@@ -149,20 +154,22 @@ impl Mailbox {
                 address: key.clone(),
             });
         }
-        let mut deliveries: Vec<Delivery> = Vec::new();
+        let mut deliveries = Vec::new();
         for address in recipients {
             match self.append(&address, &copy) {
-                Ok(id) => deliveries.push(Delivery { address, id }),
+                Ok((id, generation)) => deliveries.push((Delivery { address, id }, generation)),
                 Err(refused) => {
-                    for Delivery { address, id } in deliveries {
-                        // A copy that a reader already deleted needs no removal.
-                        let _ = self.remove(&address, id);
+                    for (Delivery { address, id }, generation) in deliveries {
+                        let _ = self.remove(&address, id, Some(&generation));
                     }
                     return Err(refused);
                 }
             }
         }
-        Ok(deliveries)
+        Ok(deliveries
+            .into_iter()
+            .map(|(delivery, _)| delivery)
+            .collect())
     }
 
     /// The id the inbox under `key` gives its next message, which is 1 for an inbox that doesn't
@@ -172,7 +179,7 @@ impl Mailbox {
     }
 
     /// Adds a copy of `message` to the inbox under `key`, with the inbox's next id, and returns
-    /// the id.
+    /// the id and the inbox generation that assigned it.
     ///
     /// The write takes no lock. It names the inbox version it read, and when another delivery
     /// published first, it reads the inbox again and retries, so each delivery gets its own id.
@@ -181,7 +188,7 @@ impl Mailbox {
     ///
     /// Returns [`MailError::NoIdLeft`] if the inbox has used every id up to [`HIGHEST_ID`]. The
     /// inbox is then unchanged.
-    fn append(&self, key: &str, message: &Message) -> Result<u64, MailError> {
+    fn append(&self, key: &str, message: &Message) -> Result<(u64, Arc<()>), MailError> {
         loop {
             let (precondition, mut inbox) = match self.inboxes.get(key) {
                 Some(current) => (
@@ -201,8 +208,9 @@ impl Mailbox {
                 id,
                 ..message.clone()
             }));
+            let generation = Arc::clone(&inbox.generation);
             if self.inboxes.put(key, inbox, precondition).is_ok() {
-                return Ok(id);
+                return Ok((id, generation));
             }
         }
     }
@@ -325,13 +333,18 @@ impl Mailbox {
     /// [`MailError::InvalidAddress`] if `address` isn't an email address.
     pub fn delete(&self, address: &str, id: u64) -> Result<(), MailError> {
         let key = address::key("address", address)?;
-        self.remove(&key, id)
+        self.remove(&key, id, None)
     }
 
-    /// Deletes message `id` from the inbox under `key`.
-    fn remove(&self, key: &str, id: u64) -> Result<(), MailError> {
+    /// Deletes message `id` from the inbox under `key` if it still belongs to the supplied
+    /// generation. Without a generation, deletes by visible id.
+    fn remove(&self, key: &str, id: u64, generation: Option<&Arc<()>>) -> Result<(), MailError> {
         loop {
             let (current, index) = self.find(key, id)?;
+            if generation.is_some_and(|expected| !Arc::ptr_eq(expected, &current.value.generation))
+            {
+                return Ok(());
+            }
             let mut inbox = Inbox::clone(&current.value);
             inbox.messages.remove(index);
             if self
@@ -405,8 +418,8 @@ fn position(inbox: &Inbox, id: u64) -> Option<usize> {
 mod tests {
     use super::Mailbox;
     use super::race::{
-        BEFORE_READ, POINTS, inbox, inbox_count, inbox_that_next_gives, note, race_at,
-        racing_mailbox,
+        BEFORE_PUBLISH, BEFORE_READ, POINTS, inbox, inbox_count, inbox_that_next_gives, note,
+        race_at, racing_mailbox,
     };
     use crate::{Draft, MailError};
 
@@ -473,7 +486,10 @@ mod tests {
         let mailbox = racing_mailbox();
         inbox_that_next_gives(&mailbox, BLAIR, CEILING);
         let rival = mailbox.clone();
-        let ran = race_at(BEFORE_READ, move || {
+        // The first append has two scheduling points; start at the second append.
+        let ran = race_at(2 + BEFORE_READ, move || {
+            let read = rival.mark_read(ALEX, 1).expect("the first copy arrived");
+            assert!(read.read);
             rival
                 .deliver(mail(BLAIR))
                 .expect("the rival takes the last id of Blair's inbox");
@@ -481,7 +497,10 @@ mod tests {
 
         let refused = mailbox.deliver(mail(ALEX).cc(BLAIR));
 
-        assert!(ran.get(), "the rival delivered during the first write");
+        assert!(
+            ran.get(),
+            "the rival read and delivered during the second write"
+        );
         assert_eq!(
             refused.map(|_| ()),
             Err(MailError::NoIdLeft {
@@ -491,7 +510,7 @@ mod tests {
         assert_eq!(
             ids(&mailbox, ALEX),
             Vec::<u64>::new(),
-            "Alex's copy is gone"
+            "Alex's copy is gone even though it was marked read"
         );
         assert_eq!(ids(&mailbox, BLAIR), [CEILING], "only the rival's message");
         assert_eq!(
@@ -501,6 +520,35 @@ mod tests {
                 .id,
             2,
             "the id the removed copy had isn't used again"
+        );
+    }
+
+    #[test]
+    fn rollback_keeps_an_imported_replacement_with_the_same_id() {
+        let seed = racing_mailbox();
+        seed.deliver(note(ALEX, "Welcome")).expect("seed mail");
+        let document = seed.document();
+        let mailbox = racing_mailbox();
+        inbox_that_next_gives(&mailbox, BLAIR, CEILING);
+        let rival = mailbox.clone();
+        let ran = race_at(2 + BEFORE_READ, move || {
+            rival.deliver(mail(BLAIR)).expect("last id");
+            // The stale append fails its precondition; the next write is rollback.
+            race_at(BEFORE_PUBLISH, move || {
+                rival.import(&document).expect("seed document imports");
+            });
+        });
+
+        assert_eq!(
+            mailbox.deliver(mail(ALEX).cc(BLAIR)),
+            Err(MailError::NoIdLeft {
+                address: BLAIR.to_owned()
+            })
+        );
+        assert!(ran.get(), "the rival took the last id during delivery");
+        assert_eq!(
+            mailbox.get(ALEX, 1).expect("imported mail remains").subject,
+            "Welcome"
         );
     }
 

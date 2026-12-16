@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_state::{Precondition, Store};
@@ -57,6 +58,7 @@ pub(crate) fn racing_mailbox() -> Mailbox {
     PENDING.with(|slot| slot.borrow_mut().take());
     let clock = ServiceClock::new();
     clock.stop(None).expect("the clock stops");
+    clock.set(UNIX_EPOCH, None).expect("the clock is set");
     Mailbox {
         inboxes: Arc::new(Store::with_yield_point(scheduling_point)),
         clock,
@@ -112,7 +114,7 @@ pub(crate) fn inbox_count(mailbox: &Mailbox) -> usize {
 pub(crate) fn inbox_that_next_gives(mailbox: &Mailbox, key: &str, next: u64) {
     let empty = Inbox {
         next_id: next,
-        messages: Vec::new(),
+        ..Inbox::new()
     };
     mailbox
         .inboxes
