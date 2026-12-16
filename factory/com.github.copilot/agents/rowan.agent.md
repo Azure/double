@@ -17,7 +17,7 @@ To build the fake, the selected operations and the locked scenarios. To repair a
 
 ## Outputs
 
-For a build, the implementation with its tests and documentation, and the package check output. For a repair, a change that fixes the defect, the check output before and after, and any test added for the defect. State what was checked and how, and say what could not be checked.
+For a build, the implementation with its tests and documentation, and the package check output. For a repair, a change that fixes the defect, the check output before and after, and any test added for the defect. When the [code instructions](../../../.github/instructions/code.instructions.md) require a `cargo xtask bench` comparison of the base and the change, also that comparison, with everything those instructions ask it to record. State what was checked and how, and say what could not be checked.
 
 ## Tools
 

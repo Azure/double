@@ -193,9 +193,22 @@ $ echo "exit $?"
 exit 0
 ```
 
-Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. To compare two revisions, run the task several times for each, alternating between them, on the same idle machine, and report how each row's median varies between the runs of each revision. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
+Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. [Compare two revisions](#compare-two-revisions) describes how to compare them. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
 
 The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end against a debug build and checks its 14 rows. Another reads the request log of the `azure-double` it times and checks that the tenant's signing keys were requested once, with status 200, before the first timed round. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
+
+### Compare two revisions
+
+This comparison shows whether a change makes a row slower than the base revision. The [code instructions](../.github/instructions/code.instructions.md) ask for it when a change touches startup, a provider's request path, or the state store, and only a slowdown that it flags calls for a fix.
+
+1. Use one idle machine, and keep it idle through every run. For a pull request, use an Azure Linux 4 environment with the pinned toolchain.
+2. Run the task in a checkout of each revision, because `--exe` changes only the startup and request rows. Use the same options in every run.
+3. Run the task five times in each checkout, alternating between them and starting with the base: base, change, base, change, and so on. Each run prints one median for each row.
+4. Compare a row only when both revisions measure the same workload for it. Each checkout defines its own workloads, so the same command and row name can measure different work, such as when the change edits a benchmark's fixture or requests. Mark such a row as not comparable, say what differs, and flag no slowdown for it.
+5. Flag a slowdown for a comparable row when each of the change's five medians is slower than each of the base's five medians. A single run of each revision, or the spread within one run, flags no slowdown.
+6. Report the ten outputs in the order they ran, with both commit SHAs and the commands that produced them. When no row exercises the changed path, say so.
+
+The comparison doesn't check a timing against a budget.
 
 ## cargo xtask ci
 
