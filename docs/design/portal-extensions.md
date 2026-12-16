@@ -1,6 +1,6 @@
 # Portal extensions design
 
-An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and draws the tabs and header actions it lists. Its tests use a fixture server; the Azure Double executable does not register these routes yet.
+An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and uses it to draw the extensions. Its tests use a fixture server; the Azure Double executable does not register these routes yet.
 
 The design follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface) and keeps the core closed and the extension open: a provider adds to the portal through the declarations on this page, and the shell, the server, and `main` change only by the registration lines listed under [Register extensions in the executable](#register-extensions-in-the-executable).
 

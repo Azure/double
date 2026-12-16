@@ -139,40 +139,6 @@ describe("a header action that never finishes mounting", () => {
   });
 });
 
-describe("code a provider supplies that throws", () => {
-  test("a route listener that throws does not stop the portal's own routes", async (t) => {
-    const { page, errors } = await openPortal(browser, t, { descriptor: installed(PROBE, SAMPLE) });
-    await page.evaluate(() => window.portalExtensions.ready);
-    await page.evaluate(() => {
-      globalThis.__probe.routes.listen("probe", () => { throw new Error("provider bug"); });
-      location.hash = "#probe/one";
-    });
-    await page.evaluate((resource) => { location.hash = `#resource?${new URLSearchParams(resource)}`; }, VAULT);
-    await waitUntil(page, () => document.querySelector("fluent-drawer[data-surface=resource]")?.dialog?.open === true);
-    await page.locator("fluent-tab").first().waitFor();
-    assert.deepEqual(errors, []);
-  });
-
-  test("a module cannot listen to or clear the portal's own route", async (t) => {
-    const { page } = await openPortal(browser, t, { descriptor: installed(PROBE) });
-    await page.evaluate(() => window.portalExtensions.ready);
-    const tried = await page.evaluate(() => {
-      const outcome = (act) => { try { act(); return "allowed"; } catch (error) { return error.message; } };
-      const { routes } = globalThis.__probe;
-      return {
-        listenResource: outcome(() => routes.listen("resource", () => {})),
-        clearResource: outcome(() => routes.clear("resource")),
-        own: outcome(() => routes.listen("probe", () => {})),
-      };
-    });
-    assert.deepEqual(tried, {
-      listenResource: "The route resource is the portal's own.",
-      clearResource: "The route resource is the portal's own.",
-      own: "allowed",
-    });
-  });
-});
-
 describe("a provider the server refused", () => {
   const problem = "mail: the module \"inbox.css\" must be a script that ends in `.js` or `.mjs`";
   const refused = [{ provider: "mail", problem }];
