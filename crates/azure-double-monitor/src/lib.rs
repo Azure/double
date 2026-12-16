@@ -2,8 +2,8 @@
 //!
 //! [`Monitor`] is a [`Provider`] that serves no routes and keeps no requests of its own. It reads
 //! the requests that a [`Capture`] holds, which is the server's request recorder, and shows them
-//! as a request view. A person reads them to review the side effects of a test that can't be
-//! hermetic: which requests arrived, on which listener, and how each ended.
+//! as a request view and as an Activity Log. A person reads them to review the side effects of a
+//! test that can't be hermetic: which requests arrived, on which listener, and how each ended.
 //!
 //! The monitor shows no header, no credential, no query string, and no body, because an
 //! [`Entry`] has no place for any of them.
@@ -16,11 +16,13 @@ use azure_double_provider::{
     Bytes, Call, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
 };
 
+mod activity_log;
 mod entry;
 mod filter;
 mod instant;
 mod manage;
 
+pub use activity_log::{ActivityFilter, ActivityListing};
 pub use entry::{ANSWERED_BY_LIMIT, Entry, METHOD_LIMIT, Outcome, PATH_LIMIT};
 pub use filter::{DEFAULT_PAGE_SIZE, Filter, Listing, Page, StatusClass};
 
@@ -35,7 +37,7 @@ pub trait Capture: Send + Sync + fmt::Debug {
     fn entries(&self) -> Vec<Entry>;
 }
 
-/// The mock Azure Monitor: the request view over a [`Capture`].
+/// The mock Azure Monitor: the request view and the Activity Log over a [`Capture`].
 #[derive(Debug)]
 pub struct Monitor {
     capture: Arc<dyn Capture>,
@@ -78,6 +80,13 @@ impl Monitor {
         self.entries()
             .into_iter()
             .find(|entry| entry.sequence() == sequence)
+    }
+
+    /// One page of the Activity Log: an event for each Resource Manager write that ended in a
+    /// status, oldest first.
+    #[must_use]
+    pub fn activity_log(&self, filter: &ActivityFilter, page: Page) -> ActivityListing {
+        activity_log::list(self.entries(), filter, page)
     }
 }
 
