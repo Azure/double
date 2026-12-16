@@ -26,6 +26,7 @@ mod redemption;
 mod respond;
 mod scopes;
 mod signing;
+mod spare;
 mod tenancy;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,7 @@ use protocol::form;
 use respond::{append, code_response, error, json_response, opaque, redirect, timestamp};
 use scopes::consented;
 use signing::SigningKey;
+use spare::Spare;
 
 #[derive(Clone, Debug)]
 struct Grant {
@@ -80,6 +82,7 @@ impl Grant {
 pub struct Entra<D: DirectoryRead = Directory> {
     directory: Arc<D>,
     keys: Store<Arc<SigningKey>>,
+    spare: Spare,
     codes: Store<Grant>,
     refresh: Store<Grant>,
     sessions: Store<Grant>,
@@ -102,11 +105,23 @@ impl<D: DirectoryRead> Entra<D> {
         Self {
             directory,
             keys: Store::new(),
+            spare: Spare::default(),
             codes: Store::new(),
             refresh: Store::new(),
             sessions: Store::new(),
             clock,
         }
+    }
+
+    /// Starts generating a signing key on a background thread for the next tenant that needs
+    /// one, so that tenant's first token or key request doesn't wait for RSA key generation.
+    ///
+    /// The server calls this through [`Provider::serving`] when it serves the authority, so a
+    /// command that serves nothing starts no thread. A host that calls [`Provider::handle`]
+    /// itself calls this once. The authority generates the next key the same way after each
+    /// tenant takes one.
+    pub fn prepare_signing_key(&self) {
+        self.spare.fill();
     }
 
     fn now(&self) -> u64 {
@@ -121,7 +136,11 @@ impl<D: DirectoryRead> Entra<D> {
         if let Some(key) = self.keys.get(tenant) {
             return Ok(Arc::clone(&key.value));
         }
-        let key = Arc::new(SigningKey::generate()?);
+        let key = match self.spare.take() {
+            Some(key) => key,
+            None => Arc::new(SigningKey::generate()?),
+        };
+        self.spare.fill();
         match self
             .keys
             .put(tenant, Arc::clone(&key), Precondition::Absent)
@@ -335,6 +354,12 @@ impl<D: DirectoryRead> Entra<D> {
 }
 
 impl<D: DirectoryRead> Provider for Entra<D> {
+    fn serving(&self, hosts: &[Host]) {
+        if hosts.contains(&Host::Authority) {
+            self.prepare_signing_key();
+        }
+    }
+
     fn routes(&self) -> Vec<Route> {
         [
             (
