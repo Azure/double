@@ -288,7 +288,7 @@ fn the_request_log_records_a_misdirected_request() {
 /// handshake named, and is no Activity Log event: nothing changed.
 #[test]
 fn a_misdirected_resource_manager_write_is_no_activity_log_event() {
-    const MANAGEMENT: &str = "management.azure.com";
+    const MANAGEMENT: &str = "resource-manager.localhost";
     let state = Scratch::new("shared-port-misdirected-write");
     let operator = OperatorAuthority::new();
     let certificates = [MANAGEMENT, GRAPH].map(|name| operator.issue_files(&state, name));
@@ -307,7 +307,8 @@ fn a_misdirected_resource_manager_write_is_no_activity_log_event() {
         }
         args.extend(strings(&["--output", "json"]));
         args
-    });
+    })
+    .expect("the test server serves HTTPS on Azure Linux");
     let client = client(&[operator.certificate()]);
 
     let path = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
