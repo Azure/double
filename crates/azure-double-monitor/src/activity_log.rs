@@ -1,6 +1,6 @@
 //! The Activity Log: a read-only projection of the Resource Manager writes the monitor observes.
 //!
-//! Each write that ended in a status becomes one `EventData` object in the shape that
+//! Each eligible write with a recorded outcome becomes one `EventData` object in the shape that
 //! `GET /subscriptions/{subscriptionId}/providers/Microsoft.Insights/eventtypes/management/values`
 //! returns (`specification/monitor/resource-manager/Microsoft.Insights/Insights/stable/2015-04-01/
 //! activityLogs_API.json`, operation `ActivityLogs_List`). The projection holds only what an
@@ -15,6 +15,10 @@ use serde_json::{Value, json};
 use crate::entry::Entry;
 use crate::filter::Page;
 use crate::instant::instant;
+
+// The platform request recorder assigns sequences to 1,000 fixed slots (see `Requests`
+// in azure-double). The monitor receives the entries but not the slots themselves.
+const REQUEST_RING_SIZE: u64 = 1000;
 
 /// Which events to keep. Each field that is set narrows the list; an event must match every one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -34,8 +38,8 @@ pub struct ActivityFilter {
 pub struct ActivityListing {
     /// The events on this page, oldest first, each an `EventData` object.
     pub events: Vec<Value>,
-    /// The cursor for the next page, or `None` when no matching event follows this page. It is a
-    /// request sequence, which `request list` entries share.
+    /// The cursor for the next page, or `None` when no matching event can be listed now. To poll
+    /// again after a publication gap, use the last event's sequence (or the same cursor if empty).
     pub next: Option<u64>,
 }
 
@@ -139,32 +143,54 @@ fn verb(method: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether `entry` is a Resource Manager write that ended in a status, was not refused for want
-/// of a route or a listener, and names a resource. A write that `unrouted` or `misdirected`
-/// answered reached no provider, so no resource changed and Azure would log no event for it.
-fn projects(entry: &Entry) -> bool {
-    verb(entry.method()).is_some()
-        && entry.host() == Host::ResourceManager
-        && entry.status().is_some()
-        && !matches!(entry.answered_by(), Some("unrouted" | "misdirected"))
-        && target(entry.path()).is_some()
+/// The first sequence after the cursor that the capture doesn't yet settle.
+fn first_unpublished(entries: &[Entry], after: u64) -> Option<u64> {
+    let slot = |sequence| usize::try_from(sequence % REQUEST_RING_SIZE).unwrap_or_default();
+    let mut published = [0; REQUEST_RING_SIZE as usize];
+    for entry in entries {
+        published[slot(entry.sequence())] = entry.sequence();
+    }
+
+    // Visit the first sequence after the cursor for each slot. A slot's observed entry settles
+    // its own sequence and every older sequence in that slot: a delayed writer cannot replace it.
+    // An entry in a different slot says nothing about whether an earlier reservation can publish.
+    (1..=REQUEST_RING_SIZE)
+        .filter_map(|step| after.checked_add(step))
+        .filter_map(|candidate| {
+            let seen = published[slot(candidate)];
+            if seen >= candidate {
+                seen.checked_add(REQUEST_RING_SIZE)
+            } else {
+                Some(candidate)
+            }
+        })
+        .min()
 }
 
-/// One page of events from `entries`, which are the captured requests, oldest first. A request
-/// that isn't a write that [`projects`] accepts is not an event.
+/// One page of events from the settled prefix of `entries`, oldest first.
 pub(crate) fn list(entries: Vec<Entry>, filter: &ActivityFilter, page: Page) -> ActivityListing {
     let limit = page.limit.max(1);
+    let pending = first_unpublished(&entries, page.after);
     let mut events = Vec::new();
     let mut last = None;
     let mut more = false;
     for entry in entries {
-        if entry.sequence() <= page.after || !projects(&entry) {
+        if pending.is_some_and(|sequence| entry.sequence() >= sequence) {
+            break;
+        }
+        // An accepted write has no recorded final result, so the request log keeps it but the
+        // Activity Log omits it.
+        if entry.sequence() <= page.after
+            || entry.host() != Host::ResourceManager
+            || verb(entry.method()).is_none()
+            || matches!(entry.answered_by(), Some("unrouted" | "misdirected"))
+        {
             continue;
         }
         let Some((target, status)) = target(entry.path()).zip(entry.status()) else {
             continue;
         };
-        if !matches(filter, &entry, &target) {
+        if status == StatusCode::ACCEPTED || !matches(filter, &entry, &target) {
             continue;
         }
         if events.len() == limit {

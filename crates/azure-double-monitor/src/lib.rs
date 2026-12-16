@@ -38,7 +38,9 @@ pub use filter::{DEFAULT_PAGE_SIZE, Filter, Listing, Page, StatusClass};
 pub trait Capture: Send + Sync + fmt::Debug {
     /// The requests the recorder holds, oldest first, with the sequences it numbered them with,
     /// which start at 1 and never repeat. The recorder drops older requests to keep its size, so
-    /// the sequences it returns can skip numbers.
+    /// the sequences it returns can skip numbers. The Activity Log uses the platform recorder's
+    /// 1,000-slot ring: a missing sequence is only known to be gone when its slot contains a
+    /// newer sequence.
     fn entries(&self) -> Vec<Entry>;
 }
 
@@ -88,8 +90,8 @@ impl Monitor {
             .find(|entry| entry.sequence() == sequence)
     }
 
-    /// One page of the Activity Log: an event for each Resource Manager write that ended in a
-    /// status, oldest first.
+    /// One page of the Activity Log: the recorded outcomes of Resource Manager writes, oldest
+    /// first, without advancing past a request that can still publish.
     #[must_use]
     pub fn activity_log(&self, filter: &ActivityFilter, page: Page) -> ActivityListing {
         activity_log::list(self.entries(), filter, page)

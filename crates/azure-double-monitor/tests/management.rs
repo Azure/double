@@ -409,7 +409,18 @@ fn the_command_lists_no_event_for_a_write_no_provider_answered_or_one_the_record
     }
     assert_eq!(sequences(&activity(&monitor, &json!({}))), vec![1, 3]);
 
-    // The recorder drops its oldest request to keep its size.
+    // A read wraps into the first request's slot. It isn't an Activity Log event either.
+    for _ in 0..998 {
+        observe(
+            &monitor,
+            Host::ResourceManager,
+            "GET",
+            &path,
+            status(200),
+            0,
+            None,
+        );
+    }
     monitor.forget_before(2);
 
     assert_eq!(sequences(&activity(&monitor, &json!({}))), vec![3]);

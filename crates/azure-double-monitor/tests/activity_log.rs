@@ -1,9 +1,11 @@
 //! The Activity Log is a projection of the Resource Manager writes a capture holds. These tests
 //! fill a capture directly, as the server's recorder does, and read the events back.
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use azure_double_monitor::{ActivityFilter, Filter, Outcome, Page};
+use arc_swap::ArcSwap;
+use azure_double_monitor::{ActivityFilter, Capture, Entry, Filter, Monitor, Outcome, Page};
 use azure_double_provider::Host;
 use azure_double_provider::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -383,13 +385,6 @@ fn a_write_that_did_not_succeed_is_a_failed_event_with_its_status() {
             "OK (HTTP Status Code: 200)",
         ),
         (
-            202,
-            "Succeeded",
-            "Informational",
-            "Accepted",
-            "Accepted (HTTP Status Code: 202)",
-        ),
-        (
             204,
             "Succeeded",
             "Informational",
@@ -445,6 +440,25 @@ fn a_write_that_did_not_succeed_is_a_failed_event_with_its_status() {
             "status {code}"
         );
     }
+}
+
+#[test]
+fn an_accepted_write_stays_in_the_request_log_without_a_terminal_event() {
+    let monitor = Watched::new();
+    Sent::arm("PUT", ACCOUNT, 200).observe_by(&monitor);
+    Sent::arm("PATCH", ACCOUNT, 202).observe_by(&monitor);
+    Sent::arm("DELETE", ACCOUNT, 204).observe_by(&monitor);
+
+    assert_eq!(
+        monitor.get(2).expect("the accepted request").status(),
+        Some(StatusCode::ACCEPTED)
+    );
+    let page = |after| {
+        let listing = monitor.activity_log(&ActivityFilter::default(), Page { after, limit: 1 });
+        (sequences(&listing.events), listing.next)
+    };
+    assert_eq!(page(0), (vec![1], Some(1)));
+    assert_eq!(page(1), (vec![3], None));
 }
 
 #[test]
@@ -640,16 +654,87 @@ fn an_event_keeps_its_request_sequence_after_the_recorder_drops_earlier_requests
     for _ in 0..4 {
         Sent::arm("PUT", ACCOUNT, 200).observe_by(&monitor);
     }
-
+    for _ in 0..997 {
+        Sent::arm("GET", ACCOUNT, 200).observe_by(&monitor);
+    }
+    Sent::arm("PUT", ACCOUNT, 200).observe_by(&monitor);
     monitor.forget_before(3);
 
-    assert_eq!(sequences(&events(&monitor)), vec![3, 4]);
-    let page = monitor.activity_log(
-        &ActivityFilter::default(),
-        Page {
-            after: 3,
-            limit: 10,
-        },
-    );
-    assert_eq!(sequences(&page.events), vec![4]);
+    assert_eq!(page_of(&monitor, 0, 1), (vec![3], Some(3)));
+    assert_eq!(page_of(&monitor, 3, 1), (vec![4], Some(4)));
+    assert_eq!(page_of(&monitor, 4, 1), (vec![1002], None));
+    assert_eq!(page_of(&monitor, 1002, 1), (vec![], None));
+}
+
+/// Snapshots of the recorder, including sequences reserved but not yet published. Updating the
+/// snapshot explicitly controls what the reader sees without threads, sleeps, or file I/O.
+#[derive(Debug, Default)]
+struct Snapshot(ArcSwap<Vec<Entry>>);
+
+impl Snapshot {
+    fn publish(&self, sequences: impl IntoIterator<Item = u64>) {
+        self.0.store(Arc::new(
+            sequences
+                .into_iter()
+                .map(|sequence| {
+                    Entry::new(
+                        sequence,
+                        stopped(),
+                        Host::ResourceManager,
+                        "PUT",
+                        ACCOUNT,
+                        status(200),
+                    )
+                })
+                .collect(),
+        ));
+    }
+}
+
+impl Capture for Snapshot {
+    fn entries(&self) -> Vec<Entry> {
+        Vec::clone(&self.0.load())
+    }
+}
+
+fn page_of(monitor: &Monitor, after: u64, limit: usize) -> (Vec<u64>, Option<u64>) {
+    let listing = monitor.activity_log(&ActivityFilter::default(), Page { after, limit });
+    (sequences(&listing.events), listing.next)
+}
+
+#[test]
+fn a_page_stops_before_a_pending_request_then_resumes_in_sequence() {
+    let capture = Arc::new(Snapshot::default());
+    let monitor = Monitor::new(Arc::clone(&capture) as Arc<dyn Capture>);
+    capture.publish([1, 2, 4, 5]);
+
+    assert_eq!(page_of(&monitor, 0, 1), (vec![1], Some(1)));
+    assert_eq!(page_of(&monitor, 1, 1), (vec![2], None));
+    assert_eq!(page_of(&monitor, 2, 1), (vec![], None));
+    assert_eq!(page_of(&monitor, 0, 10), (vec![1, 2], None));
+
+    capture.publish(1..=5);
+    assert_eq!(page_of(&monitor, 2, 1), (vec![3], Some(3)));
+    assert_eq!(page_of(&monitor, 3, 2), (vec![4, 5], None));
+}
+
+#[test]
+fn only_a_newer_entry_in_the_same_slot_closes_an_unpublished_gap() {
+    let capture = Arc::new(Snapshot::default());
+    let monitor = Monitor::new(Arc::clone(&capture) as Arc<dyn Capture>);
+    // Sequence 1 is already superseded, even though the rest of this first lap is pending.
+    capture.publish([2, 1001, 1004]);
+    assert_eq!(page_of(&monitor, 0, 2), (vec![2], None));
+    // Sequence 3 can still publish: a higher sequence by itself did not close that slot.
+    capture.publish([2, 3, 1001, 1004]);
+    assert_eq!(page_of(&monitor, 2, 2), (vec![3], None));
+}
+
+#[test]
+fn a_fresh_recorder_starts_paging_again_at_one() {
+    let monitor = Watched::new();
+    assert_eq!(page_of(&monitor, 0, 2), (vec![], None));
+    Sent::arm("PUT", ACCOUNT, 200).observe_by(&monitor);
+    assert_eq!(page_of(&monitor, 1002, 2), (vec![], None));
+    assert_eq!(page_of(&monitor, 0, 2), (vec![1], None));
 }
