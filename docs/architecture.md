@@ -106,7 +106,7 @@ Each executable's `main` creates one `ServiceClock` and passes it to `azure_doub
 
 The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). The example provider keeps its items in it, the tenant store keeps its tenants in it, the server keeps its fault rules in it, and the service clock keeps its one entry in it. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
 
-This section is the starting point for the state engine. The [state store design](design/state-store.md) covers the rest:
+The [simulation depth proposal](design/simulation-depth.md) explains how a test distinguishes a change in stored state from an operation that runs locally. The [state store design](design/state-store.md) describes the engine:
 
 - [Why the store keeps its state in memory](design/state-store.md#decision), measured against SQLite.
 - [Versions and preconditions](design/state-store.md#versions-and-preconditions), with the HTTP header each precondition matches.

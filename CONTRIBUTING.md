@@ -20,6 +20,7 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
+| [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
 | [Ambient sources](docs/ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](docs/design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
