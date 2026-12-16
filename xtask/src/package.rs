@@ -125,7 +125,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     fetch()?;
     // The notices come next, so stale notices stop the task before the build.
     let notices = notices::checked(&workspace_root().join("Cargo.toml"))?;
-    let binary = build()?;
+    let binary = build(&["--target", TARGET])?;
     let files = [
         File {
             path: "bin/azure-double",
@@ -185,39 +185,59 @@ fn fetch() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Builds the release executable and returns the path Cargo reports for it.
-fn build() -> Result<PathBuf, Box<dyn Error>> {
-    let mut child = Command::new(cargo())
+/// Builds the release executable with the extra `cargo build` arguments, such as a
+/// `--target`, and returns the path Cargo reports for it.
+pub(crate) fn build(extra: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
+    let mut command = Command::new(cargo());
+    command
         .args(["build", "--release", "--locked", "--package", PACKAGE])
-        .args([
-            "--target",
-            TARGET,
-            "--message-format",
-            "json-render-diagnostics",
-        ])
+        .args(extra);
+    built(command, PACKAGE)
+}
+
+/// Runs a Cargo command that builds the target named `target`, and returns the path Cargo
+/// reports for its executable. The Cargo process has ended when this returns.
+pub(crate) fn built(mut command: Command, target: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let mut child = command
+        .args(["--message-format", "json-render-diagnostics"])
         .current_dir(workspace_root())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("could not start cargo build: {error}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("cargo build has no standard output")?;
+        .map_err(|error| format!("could not start cargo to build {target}: {error}"))?;
+    let stdout = child.stdout.take().ok_or("cargo has no standard output")?;
     let mut executable = None;
+    let mut unread: Option<Box<dyn Error>> = None;
     for line in BufReader::new(stdout).lines() {
-        let message: Value = serde_json::from_str(&line?)?;
+        let message = match line
+            .map_err(Box::<dyn Error>::from)
+            .and_then(|line| Ok(serde_json::from_str::<Value>(&line)?))
+        {
+            Ok(message) => message,
+            Err(error) => {
+                unread = Some(error);
+                break;
+            }
+        };
         if message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == PACKAGE
+            && message["target"]["name"] == target
             && let Some(path) = message["executable"].as_str()
         {
             executable = Some(PathBuf::from(path));
         }
     }
+    if let Some(error) = unread {
+        // Cargo may still run, so end it before reporting the line that couldn't be read.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(
+            format!("could not read cargo's messages while building {target}: {error}").into(),
+        );
+    }
     let status = child.wait()?;
     if !status.success() {
-        return Err(format!("cargo build for {TARGET} failed: {status}").into());
+        return Err(format!("cargo build of {target} failed: {status}").into());
     }
-    executable.ok_or_else(|| format!("cargo build reported no {PACKAGE} executable").into())
+    executable.ok_or_else(|| format!("cargo build reported no {target} executable").into())
 }
 
 /// The installer: a shell script followed by each file's bytes. The script copies each file

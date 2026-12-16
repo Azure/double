@@ -2,6 +2,7 @@
 
 mod ai_scan;
 mod artifact_check;
+mod bench;
 mod ci;
 mod deny;
 mod dev_container;
@@ -31,6 +32,10 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
+  bench          Time the startup and requests of an optimized azure-double
+                 and the state store's operations, and print a summary.
+                 --exe <path> times another build, --samples <count> sets
+                 the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -67,6 +72,7 @@ fn main() -> ExitCode {
     let result = match task.as_ref().and_then(|task| task.to_str()) {
         Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
+        Some("bench") => bench::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }
