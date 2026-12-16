@@ -205,7 +205,13 @@ const SENT_TO_REPAIR: u8 = 5;
 
 /// Runs the command the process's arguments name, and returns the status it exits with.
 pub fn main() -> ExitCode {
-    let line: Vec<String> = env::args().collect();
+    // An argument that isn't Unicode names no command, option, or value the runner can use.
+    let Ok(line) = env::args_os()
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<String>, _>>()
+    else {
+        return usage(COMMANDS);
+    };
     let mut args = line.get(1..).unwrap_or_default().to_vec();
     let program = args
         .iter()
