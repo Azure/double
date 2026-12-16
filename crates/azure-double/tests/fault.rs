@@ -1066,7 +1066,7 @@ impl Server {
     /// Reads the advertised HTTP port; the raw client still connects to IPv4 loopback.
     fn port(&self, host: &str) -> u16 {
         let endpoint = self.endpoint(host);
-        let prefix = if host == "portal" {
+        let prefix = if matches!(host, "portal" | "managedIdentity") {
             "http://127.0.0.1:"
         } else {
             "http://localhost:"
