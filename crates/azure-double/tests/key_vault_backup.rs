@@ -825,6 +825,69 @@ fn update_secret_response_omits_value() {
     );
 }
 
+#[test]
+fn trailing_slash_get_and_patch_target_only_the_latest_version() {
+    let server = Server::start();
+    let name = "/secrets/sample-secret";
+    let (status, first) = server.request("PUT", name, &json!({"value": "first"}));
+    assert_eq!(status, 200, "{first}");
+    let (status, latest) = server.request("PUT", name, &json!({"value": "latest"}));
+    assert_eq!(status, 200, "{latest}");
+    assert_ne!(first["id"], latest["id"]);
+
+    let (status, read) = server.request("GET", &format!("{name}/"), &json!({}));
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["id"], latest["id"]);
+    assert_eq!(read["value"], "latest");
+
+    let (status, updated) = server.request(
+        "PATCH",
+        &format!("{name}/"),
+        &json!({"contentType": "text/plain"}),
+    );
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["id"], latest["id"]);
+    assert_eq!(updated["contentType"], "text/plain");
+    assert!(updated.get("value").is_none(), "{updated}");
+
+    let (status, read) = server.request("GET", &format!("{name}/"), &json!({}));
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["id"], latest["id"]);
+    assert_eq!(read["value"], "latest");
+    assert_eq!(read["contentType"], "text/plain");
+
+    let (status, read) =
+        server.request("GET", &format!("{name}/{}", version_of(&first)), &json!({}));
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["id"], first["id"]);
+    assert_eq!(read["value"], "first");
+    assert!(read.get("contentType").is_none(), "{read}");
+}
+
+#[test]
+fn purging_a_deleted_secret_removes_it_and_releases_the_name() {
+    let server = Server::start();
+    let name = "/secrets/sample-secret";
+    let deleted_name = "/deletedsecrets/sample-secret";
+    let (status, set) = server.request("PUT", name, &json!({"value": "before-purge"}));
+    assert_eq!(status, 200, "{set}");
+    let (status, deleted) = server.request("DELETE", name, &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(deleted["id"], set["id"]);
+
+    let (status, purged) = server.request("DELETE", deleted_name, &json!({}));
+    assert_eq!(status, 204, "{purged}");
+    assert!(purged.is_null(), "{purged}");
+
+    let (status, missing) = server.request("GET", deleted_name, &json!({}));
+    assert_eq!(status, 404, "{missing}");
+    assert_eq!(missing["error"]["code"], "SecretNotFound");
+    let (status, recreated) = server.request("PUT", name, &json!({"value": "after-purge"}));
+    assert_eq!(status, 200, "{recreated}");
+    assert_ne!(recreated["id"], set["id"]);
+    assert_eq!(recreated["value"], "after-purge");
+}
+
 /// Item 8: the disabled-secret error carries the real, sourced Key Vault service text (`Code:
 /// Forbidden`, `Message: "Operation get is not allowed on a disabled secret."`), confirmed via
 /// production reports of the real service's behavior, not an invented message.

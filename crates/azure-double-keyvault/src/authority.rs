@@ -43,8 +43,8 @@ pub(crate) fn local_uri(url: &str) -> Option<Uri> {
 }
 
 /// Returns the metadata at `url`, from `cache` when a prior fetch there is still within
-/// [`DEFAULT_TTL_SECONDS`] of `now` (the shared service clock, in seconds, the same clock every
-/// other ambient condition in this provider reads, per the no-ambient-wall-clock-reads rule).
+/// [`DEFAULT_TTL_SECONDS`] of `now`, the shared service clock in seconds. Using the shared clock
+/// lets tests control when cached metadata expires.
 pub(crate) fn fetch(
     cache: &Store<(Value, i64)>,
     url: &str,

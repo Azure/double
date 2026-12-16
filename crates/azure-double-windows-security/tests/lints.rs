@@ -1,6 +1,8 @@
 //! Checks that this crate's lints are the workspace lints, without `unsafe_code`, plus the three
 //! lints that keep each unsafe operation small and explained. The crate lists them itself
 //! because a member that inherits the workspace lints can't change one.
+//! This is a lint configuration guard, not access-control evidence. The Windows integration
+//! tests in `azure-double-tls/tests/windows_root_access.rs` exercise the shipped Win32 code.
 
 use toml::{Table, Value};
 

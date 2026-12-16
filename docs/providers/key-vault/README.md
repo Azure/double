@@ -99,30 +99,32 @@ A released client reaches the emulator through its vault URL, the Key Vault list
 
 ## Coverage
 
-The coverage matrix lists each required scenario's client result, each scenario the provider doesn't implement with its reason, each item outside this provider, and each operation another service provides. The .NET cases use Azure.Core 1.64.0, Azure.Identity 1.21.0 and Azure.Security.KeyVault.Secrets 4.12.0. The Python cases use azure-core 1.41.0, azure-identity 1.27.1, azure-keyvault-secrets 4.12.0, MSAL 1.40.0 and idna 3.21, with the local OpenID Connect authority described in [Client settings](configure.md#client-settings). The pack describes fifteen .NET cases and four Python cases. A fixture is not a verified result for this revision, and these checks do not establish Microsoft cloud instance validation.
+The coverage matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides. An Unverified row has no passing released-client result against the Key Vault data plane. The pack describes fifteen .NET cases and four Python cases. With the fixture's `https://localhost` endpoint, the .NET and Python Secrets clients reject the `localhost` bearer challenge resource before completing the HTTPS cases. The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener. See [Client settings](configure.md#client-settings) for the local authority and supported endpoint configuration. These checks do not establish live Azure parity.
+
+The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
 |---|---|---|
-| `secret-version-lifecycle` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `python-latest-property-update` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `enumerate-secret-pages` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `python-enumerate-secret-pages` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `delete-recover-purge` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `backup-restore-versions` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `disabled-secret-transition` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `read-outside-validity-window` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `permission-isolation` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `https-bearer-challenge` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `v1-v2-token-validation` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `key-vault-audience-alias` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `missing-secret-error-and-request-id` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `malformed-backup-error` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `retry-read-without-mutation` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `python-retry-read-without-mutation` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `dotnet-refuses-http-authentication` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `python-https-and-http-authentication` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
-| `purge-protection-preserves-recovery` | Supported | Required. Acceptance fixture present; result not verified on this revision. |
+| `secret-version-lifecycle` | Unverified | Required acceptance scenario. |
+| `python-latest-property-update` | Unverified | Required acceptance scenario. |
+| `enumerate-secret-pages` | Unverified | Required acceptance scenario. |
+| `python-enumerate-secret-pages` | Unverified | Required acceptance scenario. |
+| `delete-recover-purge` | Unverified | Required acceptance scenario. |
+| `backup-restore-versions` | Unverified | Required acceptance scenario. |
+| `disabled-secret-transition` | Unverified | Required acceptance scenario. |
+| `read-outside-validity-window` | Unverified | Required acceptance scenario. |
+| `permission-isolation` | Unverified | Required acceptance scenario. |
+| `https-bearer-challenge` | Unverified | Required acceptance scenario. |
+| `v1-v2-token-validation` | Unverified | Required acceptance scenario. |
+| `key-vault-audience-alias` | Unverified | Required acceptance scenario. |
+| `missing-secret-error-and-request-id` | Unverified | Required acceptance scenario. |
+| `malformed-backup-error` | Unverified | Required acceptance scenario. |
+| `retry-read-without-mutation` | Unverified | Required acceptance scenario. |
+| `python-retry-read-without-mutation` | Unverified | Required acceptance scenario. |
+| `dotnet-refuses-http-authentication` | Unverified | Required. The .NET client sends no authenticated request to the portal's plain-HTTP listener; this test does not reach the Key Vault data plane. |
+| `python-https-and-http-authentication` | Unverified | Required acceptance scenario. |
+| `purge-protection-preserves-recovery` | Unverified | Required acceptance scenario. |
 | `advanced-authorization-evidence` | Not implemented | Nested groups, group overage, inherited role-based access control and their propagation through the shared directory have no documented, testable contract for this provider to reproduce; the vault authorizes only the users, service principals and direct-member groups its grants list, as the "Differences from Azure" section below states. |
 | `api-version-rejection-details` | Unknown behavior | An omitted or unsupported `api-version` has no documented, testable error contract; the vault accepts the request instead of inventing an error, as the "Unknown behavior" section below states. |
 | `authority-key-selection-and-audience-alias` | Not implemented | General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias `cfa8b339-82a2-471a-a3c9-0fc0be7a4093` is tested in `key-vault-audience-alias`. |

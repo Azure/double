@@ -11,6 +11,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_tls::{InstallationRoot, ROOT_FILE_NAME, RootError};
+use azure_double_windows_security::{Sid, create_file, open_no_follow, security_of};
 
 #[path = "support/access.rs"]
 #[expect(
@@ -149,6 +150,35 @@ fn a_root_created_under_a_shared_parent_inherits_nothing() {
     assert_private(directory.parent().unwrap());
     assert_private(&directory);
     assert_private(&directory.join(ROOT_FILE_NAME));
+}
+
+#[test]
+fn private_file_creation_sets_the_owner_and_does_not_replace_an_existing_file() {
+    let shared = scratch("private-file");
+    inherit(&shared, "*S-1-1-0:(OI)(R)");
+    let path = shared.join("private.txt");
+    let owner = Sid::current_user().expect("the process has a user SID");
+    let system = Sid::local_system();
+    let admins = Sid::administrators();
+    let trustees = [&owner, &system, &admins];
+
+    let mut created = create_file(&path, &owner, &trustees).expect("create a new private file");
+    std::io::Write::write_all(&mut created, b"synthetic contents").expect("write fixture");
+    drop(created);
+
+    let opened = open_no_follow(&path).expect("reopen the file");
+    assert_eq!(security_of(&opened).expect("read the owner").owner, owner);
+    drop(opened);
+    assert_private(&path);
+
+    let error = create_file(&path, &owner, &trustees).expect_err("the file already exists");
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs::read(&path).expect("the file is still readable"),
+        b"synthetic contents"
+    );
+    assert_private(&path);
+    fs::remove_dir_all(shared).expect("remove the test directory");
 }
 
 fn junction(link: &Path, target: &Path) {
