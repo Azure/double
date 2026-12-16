@@ -12,7 +12,7 @@ export const binary = process.env.AZURE_DOUBLE_BIN ?? fileURLToPath(
   new URL("../../../target/debug/azure-double" + (process.platform === "win32" ? ".exe" : ""), import.meta.url),
 );
 
-export async function start(t) {
+export async function start(t, { clockInstant } = {}) {
   const child = spawn(binary, [
     "start", "--output", "json", "--portal-port", "0", "--resource-manager-port", "0",
     "--authority-port", "0", "--graph-port", "0", "--key-vault-port", "0", "--devops-port", "0",
@@ -28,8 +28,17 @@ export async function start(t) {
     exited.then(([code]) => { throw new Error(`Azure Double exited ${code}: ${errors}`); }),
   ]));
   assert.equal(ready.ready, true);
-  const clockUrl = new URL("api/management/time", ready.endpoints.portal);
+  const { devOps, portal } = ready.endpoints;
+  assert.equal(new URL(devOps).hostname, "127.0.0.1");
+  assert.equal(new URL(portal).hostname, "127.0.0.1");
+  if (clockInstant !== undefined) await setClock(portal, clockInstant);
+  return ready.endpoints;
+}
+
+async function setClock(portal, instant) {
+  const clockUrl = new URL("api/management/time", portal);
   const clock = await fetch(clockUrl);
+  assert.equal(clock.status, 200);
   const stopped = await fetch(new URL("stop", `${clockUrl}/`), {
     method: "POST", headers: { "content-type": "application/json", "if-match": clock.headers.get("etag") }, body: "{}",
   });
@@ -39,7 +48,6 @@ export async function start(t) {
     body: JSON.stringify({ instant }),
   });
   assert.equal(set.status, 200);
-  return ready.endpoints;
 }
 
 export function client(endpoint, organization = "fabrikam") {

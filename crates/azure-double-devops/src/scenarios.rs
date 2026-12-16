@@ -145,6 +145,7 @@ struct PullRequest {
 struct Reviewer {
     id: String,
     display_name: String,
+    unique_name: Option<String>,
     vote: i16,
     #[serde(default)]
     is_flagged: bool,
@@ -203,10 +204,14 @@ impl Scenarios {
             .reviewers
             .iter()
             .map(|reviewer| {
-                json!({
+                let mut value = json!({
                     "id": reviewer.id, "displayName": reviewer.display_name, "vote": reviewer.vote,
                     "isFlagged": reviewer.is_flagged, "isContainer": reviewer.is_container,
-                })
+                });
+                if let Some(unique_name) = &reviewer.unique_name {
+                    value["uniqueName"] = json!(unique_name);
+                }
+                value
             })
             .collect();
         let scenario = Scenario {

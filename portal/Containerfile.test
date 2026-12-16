@@ -37,4 +37,6 @@ COPY --chown=dev:dev portal/dist ./dist
 COPY --chown=dev:dev portal/*.mjs portal/portal.js portal/shell.css portal/shell.html ./
 COPY --chown=dev:dev portal/pages ./pages
 COPY --chown=dev:dev portal/tests ./tests
+COPY --chown=dev:dev tests/clients/azure-devops/review-scenario.json ../tests/clients/azure-devops/
+COPY --chown=dev:dev tests/clients/azure-devops/fixtures/review-tab.vsix ../tests/clients/azure-devops/fixtures/
 CMD ["sh", "-ec", "npm run build && npm test && npm run test:management"]

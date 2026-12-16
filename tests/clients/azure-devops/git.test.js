@@ -14,7 +14,7 @@ const commitHash = (tree, parents, comment) =>
   hash("commit", `tree ${tree}\n${parents.map(id => `parent ${id}\n`).join("")}author ${identity}\ncommitter ${identity}\n\n${comment}`);
 
 async function setup(t) {
-  const endpoints = await start(t);
+  const endpoints = await start(t, { clockInstant: instant });
   const api = client(endpoints.devOps);
   const core = await api.getCoreApi();
   const project = await createProject(core);

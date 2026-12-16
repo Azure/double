@@ -1,8 +1,8 @@
 //! The released client's discovery and API-version negotiation.
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
+use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{Bytes, Call, Host, Response};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -155,6 +155,12 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
                 .find_map(|part| part.trim().strip_prefix("api-version="))
         });
     let query_version = query(call, "api-version");
+    if call.request.method() == Method::OPTIONS
+        && query_version.is_none()
+        && header_version.is_none()
+    {
+        return Ok(());
+    }
     if query_version.or(header_version) != Some("7.1")
         || header_version.is_some_and(|version| version != "7.1")
     {

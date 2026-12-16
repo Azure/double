@@ -1,6 +1,6 @@
 # Azure DevOps operation coverage
 
-The [provider](../../../crates/azure-double-devops/src/lib.rs) registers the following routes on `Host::DevOps`. Non-OPTIONS routes accept API version `7.1` in the query string or `Accept` header and reject other explicit versions. The three discovery OPTIONS routes do not check the supplied version. Discovery advertises a maximum and released version of `7.1`, allowing the unmodified client to negotiate down from its generated `7.2-preview` requests.
+The [provider](../../../crates/azure-double-devops/src/lib.rs) registers the following routes on `Host::DevOps`. Ordinary operations require API version `7.1` in the query string or `Accept` header. The three discovery `OPTIONS` routes also accept an omitted version, as sent by the released client. An explicit unsupported version returns `501`. Discovery advertises a maximum and released version of `7.1`, allowing the unmodified client to negotiate down from its generated `7.2-preview` requests.
 
 The suites use `azure-devops-node-api` 17.0.2. Rows that refer to the extension suite identify the separate checks that require the Request Review VSIX; they do not imply those checks run in the default project and Git suites. A local client check is not a comparison with the live service; see [evidence and boundaries](evidence.md).
 

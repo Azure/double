@@ -164,16 +164,13 @@ impl Provider for DevOps {
                 "Use the fictional bearer marker 'azure-double-local', never real credentials.",
             );
         }
-        match call.route {
-            "devops.locations" => return protocol::locations(false),
-            "devops.coreLocations" => return protocol::locations(true),
-            "devops.gitLocations" => return protocol::git_locations(),
-            _ => {}
-        }
         if let Err(response) = protocol::check_version(call) {
             return response;
         }
         match call.route {
+            "devops.locations" => protocol::locations(false),
+            "devops.coreLocations" => protocol::locations(true),
+            "devops.gitLocations" => protocol::git_locations(),
             "devops.resourceAreas" => json_response(
                 StatusCode::OK,
                 &json!({
@@ -241,7 +238,40 @@ impl Provider for DevOps {
             "devops.extension.install" => self.extensions.install(call),
             "devops.extension.list" => Ok(self.extensions.list_managed(call)),
             "devops.scenario.show" => self.scenarios.show(call),
-            _ => self.scenarios.import(&self.projects, call),
+            "devops.scenario.import" => self.scenarios.import(&self.projects, call),
+            _ => Err(ManagementError::new(
+                StatusCode::NOT_FOUND,
+                "UnknownOperation",
+                format!("Unknown DevOps management operation '{}'.", call.operation),
+            )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use azure_double_ambient::Randomness;
+    use azure_double_provider::http::StatusCode;
+    use azure_double_provider::{Manage, Origins, Provider};
+    use serde_json::Map;
+
+    use super::DevOps;
+
+    #[test]
+    fn unknown_management_operation_does_not_dispatch_to_import() {
+        let provider = DevOps::new(Randomness::new());
+        let input = Map::new();
+        let origins = Origins::new(Vec::new());
+        let result = provider.manage(&Manage {
+            operation: "devops.scenario.typo",
+            input: &input,
+            if_match: None,
+            origins: &origins,
+        });
+        let Err(error) = result else {
+            panic!("an unknown operation must fail");
+        };
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        assert_eq!(error.code, "UnknownOperation");
     }
 }

@@ -19,3 +19,13 @@ portal/*
 !portal/tests/management
 !portal/tests/management/*.mjs
 !portal/tests/management/fixtures
+!tests
+tests/*
+!tests/clients
+tests/clients/*
+!tests/clients/azure-devops
+tests/clients/azure-devops/*
+!tests/clients/azure-devops/review-scenario.json
+!tests/clients/azure-devops/fixtures
+tests/clients/azure-devops/fixtures/*
+!tests/clients/azure-devops/fixtures/review-tab.vsix

@@ -22,9 +22,9 @@ const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-p
 
 // Starts an instance on free ports, with any other `start` options in `options`. It stops when the
 // test ends.
-export async function startInstance(t, options = []) {
-  assert.ok(binary, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example executable.");
-  const child = spawn(binary, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"], {
+export async function startInstance(t, options = [], executable = binary) {
+  assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example executable.");
+  const child = spawn(executable, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(() => child.kill());

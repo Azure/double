@@ -22,16 +22,16 @@ async function seed(portal, organization, projectId, scenario) {
   assert.equal(response.status, 200, await response.text());
 }
 
-function originalAssets(archive) {
+function originalAssets(archive, paths) {
   return new Promise((resolve, reject) => {
-    yauzl.open(archive, { lazyEntries: true }, (error, zip) => {
+    yauzl.fromBuffer(archive, { lazyEntries: true }, (error, zip) => {
       if (error) return reject(error);
       const assets = new Map();
-      const wanted = new Set(["dist/reviewers.html", "dist/reviewers.js", "dist/reviewers.css", "LICENSE", "extension.vsomanifest"]);
+      const wanted = new Set(paths);
       const fail = (why) => { zip.close(); reject(why); };
       zip.on("error", fail);
       zip.on("end", () => {
-        try { assert.equal(assets.size, wanted.size, "the genuine package includes its original UI and root metadata"); resolve(assets); }
+        try { assert.equal(assets.size, wanted.size, "the package includes all expected assets"); resolve(assets); }
         catch (why) { reject(why); }
       });
       zip.on("entry", (entry) => {
@@ -52,7 +52,7 @@ function originalAssets(archive) {
 
 async function setup(t, { importFixture = false } = {}) {
   const organization = "fabrikam";
-  const { portal, devOps } = await start(t);
+  const { portal, devOps } = await start(t, { clockInstant: instant });
   const api = client(devOps, organization);
   const core = await api.getCoreApi();
   const projectId = await createProject(core, "Review Sandbox");
@@ -138,8 +138,10 @@ test("reviewer writes are stateful, scoped and reject invalid batches without pa
   assert.deepEqual(await git.getPullRequest(repositoryId, 42, projectId), after, "other fixtures never overwrite the changed PR");
 });
 
-test("scenario show round-trips the current fixture and extension list is organization-scoped", { timeout: 30000 }, async (t) => {
+test("scenario show and import round-trip a reviewer assigned by the released SDK", { timeout: 30000 }, async (t) => {
   const { portal, projectId, core, git } = await setup(t, { importFixture: true });
+  const named = { id: reviewerIds[0], displayName: "Avery Green", uniqueName: "avery@example.test" };
+  await git.createPullRequestReviewer(named, repositoryId, 42, named.id, projectId);
   await git.updatePullRequestReviewer({ isFlagged: true }, repositoryId, 42, reviewerIds[0], projectId);
   await git.updatePullRequestReviewers([{ id: reviewerIds[0] }], repositoryId, 42, projectId);
   const args = ["--portal", portal, "--output", "json"];
@@ -149,6 +151,8 @@ test("scenario show round-trips the current fixture and extension list is organi
   ])).stdout);
   assert.equal(shown.scenario.pullRequest.reviewers[0].vote, 0);
   assert.equal(shown.scenario.pullRequest.reviewers[0].isFlagged, true);
+  assert.equal(shown.scenario.pullRequest.reviewers[0].uniqueName, named.uniqueName);
+  assert.equal(Object.hasOwn(shown.scenario.pullRequest.reviewers[1], "uniqueName"), false);
   const temporary = await mkdtemp(join(tmpdir(), "azure-double-scenario-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const document = join(temporary, "scenario.json");
@@ -175,10 +179,45 @@ test("scenario show round-trips the current fixture and extension list is organi
   assert.deepEqual(listed, []);
 });
 
-test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the full workflow", { timeout: 90000 }, async (t) => {
+test("a synthetic VSIX installs, serves unchanged assets and stays organization-scoped", { timeout: 30000 }, async (t) => {
+  const organization = "fabrikam";
+  const { portal, devOps } = await start(t);
+  const path = `api/management/devops/extensions/${organization}`;
+  const archive = await readFile(new URL("fixtures/review-tab.vsix", import.meta.url));
+  const install = (base64) => fetch(new URL(path, portal), {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ package: { base64 } }),
+  });
+  assert.equal((await install(Buffer.from("not a VSIX").toString("base64"))).status, 400);
+  const response = await install(archive.toString("base64"));
+  assert.equal(response.status, 200);
+  const installed = await response.json();
+  assert.equal(installed.displayName, "Synthetic Review");
+  assert.equal(installed.tabName, "Fixture tab");
+  assert.equal(new URL(installed.uri).origin, new URL(devOps).origin);
+  const originals = await originalAssets(archive, ["assets/tab.html", "assets/tab.js"]);
+  for (const [name, type] of [["tab.html", /text\/html/], ["tab.js", /javascript/]]) {
+    const asset = await fetch(new URL(name, installed.uri));
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get("content-type"), type);
+    assert.deepEqual(Buffer.from(await asset.arrayBuffer()), originals.get(`assets/${name}`));
+  }
+  assert.deepEqual(await (await fetch(new URL(path, portal))).json(), [installed]);
+  assert.deepEqual(await (await fetch(new URL("api/management/devops/extensions/contoso", portal))).json(), []);
+  assert.equal((await fetch(installed.uri.replace(`/${organization}/`, "/contoso/"))).status, 404);
+  assert.equal((await install(archive.toString("base64"))).status, 409);
+});
+
+test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the full workflow", {
+  timeout: 90000,
+  skip: process.env.ADO_EXTENSION_VSIX ? false : "Set ADO_EXTENSION_VSIX to run the external-package check",
+}, async (t) => {
   const archive = process.env.ADO_EXTENSION_VSIX;
   assert.ok(archive, "Set ADO_EXTENSION_VSIX to the genuine locally packaged Request Review VSIX.");
-  const originals = await originalAssets(archive);
+  const packageBytes = await readFile(archive);
+  const originals = await originalAssets(packageBytes, [
+    "dist/reviewers.html", "dist/reviewers.js", "dist/reviewers.css", "LICENSE", "extension.vsomanifest",
+  ]);
   const {
     portal, devOps, projectId, organization, root: prUrl, api, actor, repositoryId: actualRepositoryId, pullRequestId,
   } = await setup(t);
@@ -192,7 +231,7 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
   assert.deepEqual(source.parents, [prepared.lastMergeTargetCommit.commitId], "the feature branch contains an actual new commit");
   const target = await git.getCommit(prepared.lastMergeTargetCommit.commitId, prepared.repository.id, projectId);
   assert.notEqual(source.treeId, target.treeId, "the feature commit changes repository files");
-  const packageBody = JSON.stringify({ package: { base64: (await readFile(archive)).toString("base64") } });
+  const packageBody = JSON.stringify({ package: { base64: packageBytes.toString("base64") } });
   const temporary = await mkdtemp(join(tmpdir(), "azure-double-vsix-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const packageFile = join(temporary, "package.json");
