@@ -82,7 +82,9 @@ jobs:
               npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier
             fi'
           podman commit prepare double-ci
-          podman rm --force prepare
+          # sleep ignores SIGTERM as the container's first process, so the default stop
+          # timeout would wait 10 seconds before the kill.
+          podman rm --force --time 0 prepare
 
       - name: Run cargo xtask ${{ matrix.entry.task }} with external networking disabled
         env:
