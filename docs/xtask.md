@@ -18,6 +18,10 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
+  bench          Time the startup and requests of an optimized azure-double
+                 and the state store's operations, and print a summary.
+                 --exe <path> times another build, --samples <count> sets
+                 the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -130,6 +134,62 @@ The [artifact tests](../xtask/tests/artifact.rs) build a release and run this ta
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
 ```
+
+## cargo xtask bench
+
+This task measures how fast Azure Double starts, answers requests, and changes its state, for the [Fast](design/principles.md#p10-fast) principle. It builds `azure-double` with the release profile, the build that ships, then takes each measurement the number of times `--samples` sets, 100 by default. It prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. The task only reports: it exits with status 1 when a measurement can't be taken, such as when the executable doesn't start or a request gets an unexpected status, and never because a measurement is slow.
+
+| Measurement | What it times |
+|---|---|
+| `startup: ready line` | Starting `azure-double start --output json` with each default listener's port set to `0`, until it prints its ready line |
+| `startup: first response` | The same start, until the portal answers `GET /api/status` |
+| `request: portal status` | `GET /api/status` on the portal, which answers 200 |
+| `request: authority OpenID configuration` | `GET /<tenant>/v2.0/.well-known/openid-configuration` on the authority for a fictional tenant the task imports first, which answers 200 |
+| `request: authority signing keys` | `GET /<tenant>/discovery/v2.0/keys` on the authority for that tenant, whose signing key already exists, which answers 200 |
+| `request: Graph without a token` | `GET /v1.0/users` on Microsoft Graph without a token, which answers 401 |
+| `request: Key Vault without a token` | `GET /secrets/sample-secret?api-version=7.5` on Key Vault without a token, which answers 401 |
+| `request: Resource Manager without a route` | `GET /` on Azure Resource Manager, which no provider routes, so it answers 501 |
+| `request: authority signing keys, first for a tenant` | The first `GET /<tenant>/discovery/v2.0/keys` for a fictional tenant the task imports just before it, which creates the tenant's signing key |
+| `store: put` | One write to the [state store](design/state-store.md) holding 1,000 entries of 1 KiB |
+| `store: get` | One read from that store |
+| `store: snapshot` | Taking a snapshot of that store |
+| `store: restore after one write` | Restoring that snapshot after one write |
+| `store: reset` | Emptying the store of its 1,000 entries |
+
+Each request opens a new connection on loopback and sends `Connection: close`, and the task checks its status, so a row never times an error the request wasn't meant to get. A request that gets no complete response in 10 seconds fails the task. The startup rows start a new process for each sample. The request rows share one running process, which takes one sample of each request in turn, so warming up the process affects each row alike. Before the first sample, the task requests the tenant's signing keys once without timing it, so the `request: authority signing keys` row never includes creating the key. The last request row runs in a process of its own and imports a new tenant before each sample. The store rows come from the `store` benchmark in [crates/azure-double-state/benches/store.rs](../crates/azure-double-state/benches/store.rs), which `cargo bench --no-run` builds with optimizations and the task then runs itself, and use the entry count and size the [state-store design](design/state-store.md) measured. The task fails unless that benchmark prints each of its five rows once per sample. The task ends the processes it starts on every way out, also when it fails.
+
+To time another build, such as one from another branch, pass its executable with `--exe <path>`. Only the startup and request rows follow `--exe`. The store rows always come from the checkout the task runs in, whose store benchmark the task still builds. To compare the store rows of two revisions, run the task in a checkout of each.
+
+A run without `--exe`, in an Azure Linux 4 container, found both builds current and took about 9 seconds. A first run also compiles them:
+
+```console
+$ cargo xtask bench
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/xtask bench`
+    Finished `release` profile [optimized] target(s) in 0.03s
+    Finished `bench` profile [optimized] target(s) in 0.03s
+benchmark                                            samples     median        p90        min        max
+startup: ready line                                      100   469.9 µs   528.9 µs   408.8 µs   966.9 µs
+startup: first response                                  100   539.2 µs   618.3 µs   456.2 µs    1.05 ms
+request: portal status                                   100    28.6 µs    52.4 µs    25.7 µs   112.0 µs
+request: authority OpenID configuration                  100    50.9 µs    88.2 µs    40.0 µs   153.0 µs
+request: authority signing keys                          100    45.3 µs    64.3 µs    38.1 µs   541.7 µs
+request: Graph without a token                           100    46.2 µs    88.7 µs    39.4 µs   159.6 µs
+request: Key Vault without a token                       100    46.2 µs    86.2 µs    39.6 µs   189.4 µs
+request: Resource Manager without a route                100    29.3 µs    55.9 µs    26.2 µs    76.1 µs
+request: authority signing keys, first for a tenant      100   72.24 ms  143.97 ms   20.09 ms  327.91 ms
+store: put                                               100    12.9 µs    13.4 µs    12.2 µs    21.0 µs
+store: get                                               100     209 ns     459 ns     125 ns     625 ns
+store: snapshot                                          100      41 ns      42 ns       0 ns     333 ns
+store: restore after one write                           100     6.7 µs     8.1 µs     6.0 µs     8.6 µs
+store: reset                                             100    52.1 µs    70.5 µs    44.5 µs    90.5 µs
+$ echo "exit $?"
+exit 0
+```
+
+Timings depend on the machine and on what else it runs. To compare two changes, run the task for each on the same idle machine, one after the other, and compare the medians. A difference smaller than the spread between the minimum and the 90th percentile doesn't show a change. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
+
+The task's argument tests run with the other `xtask` tests. The tests that run the task end to end against a debug build run only with the `bench` feature. One checks the 14 rows. The other reads the request log of the `azure-double` it times and checks that the tenant's signing keys were requested once, with status 200, before the first timed round: `cargo test --locked -p xtask --features bench --test bench`.
 
 ## cargo xtask ci
 

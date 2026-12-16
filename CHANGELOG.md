@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- `cargo xtask bench` times how fast an optimized Azure Double starts, answers a request on each default listener, and writes, reads, snapshots, restores, and resets its state store, and prints the median, 90th percentile, minimum, and maximum of each. Continuous integration doesn't run it. ([#185](https://github.com/Azure/double/pull/185) by [@dblock](https://github.com/dblock))
 - `cargo xtask lint` runs the lint steps of the standard CI suite: rustfmt, Clippy, rustdoc, the lint fixtures, the lint map, and the dependency policy. CI runs it in its own job at the same time as `cargo xtask ci`, so the lint job reports its result without waiting for the whole suite. ([#180](https://github.com/Azure/double/pull/180) by [@dblock](https://github.com/dblock))
 - Azure DevOps Git REST experiments for SDK-created repositories, commits, branches, pushes, pull requests and reviewer votes, with repository-scoped state and shared immutable file contents. ([#161](https://github.com/Azure/double/pull/161) by [@dblock](https://github.com/dblock))
 - A local Azure DevOps extension host with importable PR fixtures, reviewer APIs, and inspectable mention notifications, exercised with a genuine Request Review package. ([#160](https://github.com/Azure/double/pull/160) by [@dblock](https://github.com/dblock))

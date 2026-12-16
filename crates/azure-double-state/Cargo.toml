@@ -18,3 +18,7 @@ workspace = true
 proptest = "1.12.0"
 proptest-state-machine = "0.9.0"
 shuttle = "0.9.11"
+
+[[bench]]
+name = "store"
+harness = false
