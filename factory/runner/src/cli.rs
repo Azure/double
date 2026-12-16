@@ -208,7 +208,13 @@ const SENT_TO_REPAIR: u8 = 5;
 /// well-formed command fails before it reads or changes anything when `FACTORY_RUNNER_MINUTE`
 /// is outside its range.
 pub fn main() -> ExitCode {
-    let line: Vec<String> = env::args().collect();
+    // An argument that isn't Unicode names no command, option, or value the runner can use.
+    let Ok(line) = env::args_os()
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<String>, _>>()
+    else {
+        return usage(COMMANDS);
+    };
     let mut args = line.get(1..).unwrap_or_default().to_vec();
     let program = args
         .iter()
