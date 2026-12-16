@@ -100,6 +100,10 @@ fn varied() -> Watched {
 struct Newest(Vec<Entry>);
 
 impl Capture for Newest {
+    fn capacity(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(self.0.len().max(1)).expect("nonzero test capacity")
+    }
+
     fn entries(&self) -> Vec<Entry> {
         self.0.iter().rev().cloned().collect()
     }

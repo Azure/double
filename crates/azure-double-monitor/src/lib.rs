@@ -12,6 +12,7 @@
 //! [`Entry`] has no place for any of them.
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use azure_double_provider::http::StatusCode;
@@ -38,10 +39,12 @@ pub use filter::{DEFAULT_PAGE_SIZE, Filter, Listing, Page, StatusClass};
 pub trait Capture: Send + Sync + fmt::Debug {
     /// The requests the recorder holds, oldest first, with the sequences it numbered them with,
     /// which start at 1 and never repeat. The recorder drops older requests to keep its size, so
-    /// the sequences it returns can skip numbers. The Activity Log uses the platform recorder's
-    /// 1,000-slot ring: a missing sequence is only known to be gone when its slot contains a
-    /// newer sequence.
+    /// the sequences it returns can skip numbers.
     fn entries(&self) -> Vec<Entry>;
+
+    /// The recorder's slot count. Sequences separated by a multiple of this count share a slot;
+    /// publishing a newer sequence in that slot prevents an older one from appearing again.
+    fn capacity(&self) -> NonZeroUsize;
 }
 
 /// The Activity Log over a [`Capture`]: Resource Manager writes as Microsoft.Insights events,
@@ -94,7 +97,7 @@ impl Monitor {
     /// first, without advancing past a request that can still publish.
     #[must_use]
     pub fn activity_log(&self, filter: &ActivityFilter, page: Page) -> ActivityListing {
-        activity_log::list(self.entries(), filter, page)
+        activity_log::list(self.entries(), self.capture.capacity(), filter, page)
     }
 }
 

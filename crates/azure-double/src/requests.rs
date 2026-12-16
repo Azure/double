@@ -16,6 +16,7 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -522,6 +523,10 @@ impl Provider for Requests {
 }
 
 impl Capture for Requests {
+    fn capacity(&self) -> NonZeroUsize {
+        NonZeroUsize::new(self.slots.len()).expect("a recorder has at least one slot")
+    }
+
     /// The answered requests as the monitor reads them, oldest first. The monitor numbers
     /// requests from 1, so each sequence is the log's plus one.
     fn entries(&self) -> Vec<monitor::Entry> {
@@ -741,6 +746,39 @@ mod tests {
             .collect();
 
         assert_eq!(seen, [(2, "/b".to_owned()), (3, "/c".to_owned())]);
+    }
+
+    #[test]
+    fn the_activity_log_reads_retained_writes_after_a_small_recorder_wraps() {
+        let requests = Arc::new(Requests::new(2));
+        let group = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
+        for _ in 0..3 {
+            let mut arrival = arrival(group, 0);
+            arrival.host = Host::ResourceManager;
+            arrival.method = Method::PUT;
+            requests.record(
+                arrival,
+                ending(at(1)),
+                StatusCode::CREATED,
+                &Answerer::Route("groups"),
+            );
+        }
+
+        let monitor = monitor::Monitor::new(requests);
+        let page = monitor.activity_log(
+            &monitor::ActivityFilter::default(),
+            monitor::Page { after: 0, limit: 1 },
+        );
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0]["properties"]["requestSequence"], "2");
+        assert_eq!(page.next, Some(2));
+        let page = monitor.activity_log(
+            &monitor::ActivityFilter::default(),
+            monitor::Page { after: 2, limit: 1 },
+        );
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0]["properties"]["requestSequence"], "3");
+        assert_eq!(page.next, None);
     }
 
     #[test]

@@ -30,6 +30,10 @@ struct Kept {
 }
 
 impl Capture for Kept {
+    fn capacity(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(1000).expect("nonzero test capacity")
+    }
+
     fn entries(&self) -> Vec<Entry> {
         Vec::clone(&self.entries.load())
     }

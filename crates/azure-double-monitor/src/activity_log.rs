@@ -8,6 +8,8 @@
 
 use std::time::SystemTime;
 
+use std::num::NonZeroUsize;
+
 use azure_double_provider::Host;
 use azure_double_provider::http::StatusCode;
 use serde_json::{Value, json};
@@ -15,10 +17,6 @@ use serde_json::{Value, json};
 use crate::entry::Entry;
 use crate::filter::Page;
 use crate::instant::instant;
-
-// The platform request recorder assigns sequences to 1,000 fixed slots (see `Requests`
-// in azure-double). The monitor receives the entries but not the slots themselves.
-const REQUEST_RING_SIZE: u64 = 1000;
 
 /// Which events to keep. Each field that is set narrows the list; an event must match every one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -144,9 +142,10 @@ fn verb(method: &str) -> Option<&'static str> {
 }
 
 /// The first sequence after the cursor that the capture doesn't yet settle.
-fn first_unpublished(entries: &[Entry], after: u64) -> Option<u64> {
-    let slot = |sequence| usize::try_from(sequence % REQUEST_RING_SIZE).unwrap_or_default();
-    let mut published = [0; REQUEST_RING_SIZE as usize];
+fn first_unpublished(entries: &[Entry], capacity: NonZeroUsize, after: u64) -> Option<u64> {
+    let span = capacity.get() as u64;
+    let slot = |sequence| usize::try_from(sequence % span).unwrap_or_default();
+    let mut published = vec![0; capacity.get()];
     for entry in entries {
         published[slot(entry.sequence())] = entry.sequence();
     }
@@ -154,12 +153,12 @@ fn first_unpublished(entries: &[Entry], after: u64) -> Option<u64> {
     // Visit the first sequence after the cursor for each slot. A slot's observed entry settles
     // its own sequence and every older sequence in that slot: a delayed writer cannot replace it.
     // An entry in a different slot says nothing about whether an earlier reservation can publish.
-    (1..=REQUEST_RING_SIZE)
+    (1..=span)
         .filter_map(|step| after.checked_add(step))
         .filter_map(|candidate| {
             let seen = published[slot(candidate)];
             if seen >= candidate {
-                seen.checked_add(REQUEST_RING_SIZE)
+                seen.checked_add(span)
             } else {
                 Some(candidate)
             }
@@ -168,9 +167,14 @@ fn first_unpublished(entries: &[Entry], after: u64) -> Option<u64> {
 }
 
 /// One page of events from the settled prefix of `entries`, oldest first.
-pub(crate) fn list(entries: Vec<Entry>, filter: &ActivityFilter, page: Page) -> ActivityListing {
+pub(crate) fn list(
+    entries: Vec<Entry>,
+    capacity: NonZeroUsize,
+    filter: &ActivityFilter,
+    page: Page,
+) -> ActivityListing {
     let limit = page.limit.max(1);
-    let pending = first_unpublished(&entries, page.after);
+    let pending = first_unpublished(&entries, capacity, page.after);
     let mut events = Vec::new();
     let mut last = None;
     let mut more = false;

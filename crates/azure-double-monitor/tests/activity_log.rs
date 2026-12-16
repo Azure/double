@@ -692,6 +692,10 @@ impl Snapshot {
 }
 
 impl Capture for Snapshot {
+    fn capacity(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(1000).expect("nonzero test capacity")
+    }
+
     fn entries(&self) -> Vec<Entry> {
         Vec::clone(&self.0.load())
     }
