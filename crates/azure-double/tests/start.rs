@@ -413,7 +413,7 @@ fn a_non_local_origin_is_refused_before_tls_setup_even_with_a_certificate_option
         ("--authority-origin", "login.microsoftonline.com"),
         ("--resource-manager-origin", "192.0.2.1"),
         ("--key-vault-origin", "localhost.example.invalid"),
-        ("--key-vault-origin", "*.vault.localhost"),
+        ("--key-vault-origin", "*.vault.azure.net"),
     ] {
         let origin = format!("https://{host}:0");
         let certificate = format!("{host}=missing.pem,missing-key.pem");
@@ -453,6 +453,105 @@ fn devops_refuses_wildcard_and_nonlocal_https_origins() {
         assert!(stdout.is_empty(), "nothing is reported ready");
         assert!(stderr.contains("must use localhost"), "{stderr}");
     }
+}
+
+/// Only the Key Vault origin may be a wildcard, as the public cloud serves each vault at its own
+/// name, and only as one leading `*.` label before a concrete name under `localhost`.
+#[test]
+fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_vault_only() {
+    for (option, origin, listener) in [
+        (
+            "--key-vault-origin",
+            "https://*.vault.azure.net:0",
+            "Key Vault",
+        ),
+        ("--key-vault-origin", "https://*.localhost:0", "Key Vault"),
+        (
+            "--graph-origin",
+            "https://*.graph.localhost:0",
+            "Microsoft Graph",
+        ),
+    ] {
+        let (status, stdout, stderr) = run_start(&[option, origin]);
+        assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
+        assert_eq!(stdout, "", "{origin}");
+        assert_eq!(
+            stderr,
+            format!(
+                "The {listener} origin {origin} must use localhost, a concrete .localhost \
+                 subdomain, or 127.0.0.1. Run 'azure-double start --help' for usage.\n"
+            ),
+            "{origin}"
+        );
+    }
+    for origin in [
+        "https://*:0",
+        "https://contoso*.vault.localhost:0",
+        "https://*.*.localhost:0",
+        "https://contoso.*.localhost:0",
+    ] {
+        let (status, stdout, stderr) = run_start(&["--key-vault-origin", origin]);
+        assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
+        assert_eq!(stdout, "", "{origin}");
+        assert_eq!(
+            stderr,
+            format!(
+                "Invalid HTTPS origin \"{origin}\". Run 'azure-double start --help' for usage.\n"
+            ),
+            "{origin}"
+        );
+    }
+}
+
+/// A wildcard `--host-certificate` name follows the same rule as a wildcard origin.
+#[test]
+fn a_wildcard_host_certificate_name_is_one_leading_label_under_a_concrete_local_name() {
+    for name in [
+        "*.vault.azure.net",
+        "*.localhost",
+        "*",
+        "contoso*.vault.localhost",
+        "*.*.vault.localhost",
+    ] {
+        let mapping = format!("{name}=missing.pem,missing-key.pem");
+        let (status, stdout, stderr) = run_start(&[
+            "--key-vault-origin",
+            "https://*.vault.localhost:0",
+            "--host-certificate",
+            &mapping,
+        ]);
+        assert_eq!(status.code(), Some(2), "{name}: {stderr}");
+        assert_eq!(stdout, "", "{name}");
+        assert_eq!(
+            stderr,
+            format!(
+                "--host-certificate name {name} must use localhost or a concrete .localhost \
+                 subdomain. Run 'azure-double start --help' for usage.\n"
+            ),
+            "{name}"
+        );
+    }
+}
+
+/// A wildcard Key Vault origin outside the installation leaf's `*.vault.localhost` needs a
+/// certificate that lists the same wildcard; one for a single vault doesn't serve every vault.
+#[test]
+fn a_wildcard_origin_outside_the_default_leaf_needs_a_wildcard_certificate() {
+    let origin = "https://*.keys.localhost:0";
+    let (status, stdout, stderr) = run_start(&[
+        "--key-vault-origin",
+        origin,
+        "--host-certificate",
+        "contoso.keys.localhost=missing.pem,missing-key.pem",
+    ]);
+    assert_eq!(status.code(), Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.starts_with(&format!(
+            "The Key Vault origin {origin} names a host Azure Double has no certificate for."
+        )),
+        "{stderr}"
+    );
 }
 
 #[test]

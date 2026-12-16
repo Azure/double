@@ -45,7 +45,7 @@ mod trust_root;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
 pub use host_name::{host_matches, preferred_for};
-pub use local_names::{authority_leaf_covers, is_local_dns_name};
+pub use local_names::{authority_leaf_covers, is_local_dns_name, is_local_wildcard_name};
 #[cfg(any(unix, windows))]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};

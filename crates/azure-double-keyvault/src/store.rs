@@ -222,7 +222,6 @@ pub(crate) fn delete(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         };
         let deleted = DeletedSecret {
             secret,
-            recovery_id: format!("{}deletedsecrets/{name}", KeyVault::origin(call)),
             deleted_date: vault.now(),
             scheduled_purge_date: vault.now() + 90 * 86_400,
         };
@@ -269,7 +268,14 @@ fn deleted_item(
         .as_object()
         .expect("an object")
         .clone();
-    item.insert("recoveryId".to_owned(), json!(deleted.recovery_id));
+    item.insert(
+        "recoveryId".to_owned(),
+        json!(format!(
+            "{}deletedsecrets/{}",
+            KeyVault::origin(call),
+            deleted.secret.name
+        )),
+    );
     item.insert("deletedDate".to_owned(), json!(deleted.deleted_date));
     item.insert(
         "scheduledPurgeDate".to_owned(),
