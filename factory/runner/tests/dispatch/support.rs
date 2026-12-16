@@ -51,6 +51,9 @@ steps:
 /// The environment variable that sets the time the runner records.
 pub(crate) const CLOCK: &str = "FACTORY_RUNNER_CLOCK";
 
+/// The variable that sets how many seconds a minute of a step's time limit lasts.
+const MINUTE: &str = "FACTORY_RUNNER_MINUTE";
+
 /// The outputs that pass each agent step's check.
 pub(crate) const PLAN: &str = "{\"plan\": 1}\n";
 pub(crate) const BUILD: &str = "{\"build\": 1}\n";
@@ -63,6 +66,8 @@ pub(crate) struct Scratch {
     script: PathBuf,
     /// The time the next commands record, or `None` for the host's time.
     clock: Cell<Option<&'static str>>,
+    /// The seconds a minute of a step's time limit lasts, or `None` for 60.
+    minute: Cell<Option<&'static str>>,
     /// The search path of later runner commands, when set; otherwise they inherit this one.
     search: RefCell<Option<OsString>>,
     /// The runner binary later commands start, when set; otherwise the one Cargo built.
@@ -96,9 +101,16 @@ impl Scratch {
             work,
             script,
             clock: Cell::new(None),
+            minute: Cell::new(None),
             search: RefCell::new(None),
             binary: RefCell::new(None),
         }
+    }
+
+    /// Makes a minute of a step's time limit last `seconds` in the commands that follow, through
+    /// `FACTORY_RUNNER_MINUTE`.
+    pub(crate) fn minute(&self, seconds: &'static str) {
+        self.minute.set(Some(seconds));
     }
 
     /// Makes the commands that follow record `at` as their time, through `FACTORY_RUNNER_CLOCK`.
@@ -190,6 +202,10 @@ impl Scratch {
         match self.clock.get() {
             Some(at) => runner.env(CLOCK, at),
             None => runner.env_remove(CLOCK),
+        };
+        match self.minute.get() {
+            Some(seconds) => runner.env(MINUTE, seconds),
+            None => runner.env_remove(MINUTE),
         };
         if let Some(search) = self.search.borrow().as_ref() {
             runner.env("PATH", search);

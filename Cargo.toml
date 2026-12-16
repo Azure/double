@@ -58,3 +58,8 @@ unused_result_ok = "warn"
 unwrap_used = "warn"
 # nursery pick
 too_long_first_doc_paragraph = "warn"
+
+# The runner names each check program by a SHA-256 it computes itself. Tests pin programs of
+# tens of megabytes, and the unoptimized digest took most of their time.
+[profile.dev.package.factory-runner]
+opt-level = 3

@@ -20,11 +20,10 @@ const AGENT_STEPS: &[&str] = &[
     "publish-results",
 ];
 
-/// Builds the runner into a target directory of its own, so the build doesn't wait on the
-/// one running these tests, and copies it into `bin`.
+/// Builds the runner in the directory that holds this test's own build, where the workspace
+/// build has usually left it, and copies it into `bin`.
 pub(crate) fn install_runner(bin: &Path) {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runner-build");
     let out = Command::new(cargo)
         .args(["build", "--quiet", "--locked", "--offline", "-j", "6"])
         .args([
@@ -36,8 +35,6 @@ pub(crate) fn install_runner(bin: &Path) {
         ])
         .arg("--manifest-path")
         .arg(repo().join("Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
         .stdin(Stdio::null())
         .output()
         .unwrap();

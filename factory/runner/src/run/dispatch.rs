@@ -19,6 +19,7 @@
 mod tree;
 
 use super::{
+    clock,
     machine::{Recovered, Run, Stop},
     record::Block,
     report::reported,
@@ -120,9 +121,7 @@ fn dispatch(
             return Err(format!("cannot start `{shown}`: {error}{hint}"));
         }
     };
-    let limit = order["minutes"]
-        .as_u64()
-        .map(|minutes| Duration::from_secs(minutes * 60));
+    let limit = order["minutes"].as_u64().map(clock::minutes).transpose()?;
     let status = wait(&mut child, limit).map_err(|error| error.to_string())?;
     let report = reported(&files.stdout);
     if matches!(status, Ended::Exited(_)) && report.unstarted() {

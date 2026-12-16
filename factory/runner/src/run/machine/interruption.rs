@@ -55,7 +55,7 @@ impl Run {
         let verified = match &step.after_interruption {
             Some(Interruption::Verify { command }) => {
                 let argv = self.expand(command, &pending.inputs, None);
-                Some(self.verify(&argv, limit(step)))
+                Some(self.verify(&argv, limit(step)?))
             }
             _ => None,
         };

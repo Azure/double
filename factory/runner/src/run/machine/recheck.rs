@@ -66,7 +66,7 @@ impl Run {
             let result = &self.record.results[index];
             let step = self.step(&result.step)?;
             let bytes = fs::read(self.store.path(&output)).map_err(|error| error.to_string())?;
-            let ended = match self.run_check(&check, &argv, Some(&bytes), limit(step)) {
+            let ended = match self.run_check(&check, &argv, Some(&bytes), limit(step)?) {
                 Started::Ran(ended) => ended,
                 Started::Changed(now) => {
                     return Err(format!(

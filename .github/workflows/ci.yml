@@ -84,9 +84,12 @@ jobs:
               *) echo "Isolation check failed: $probe"; exit 1 ;;
             esac
             cargo xtask ci
+        # The build is thrown away, so it keeps no incremental state or debug information, as
+        # in an acceptance run.
         run: |
           podman run --rm --network none --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
+            --env CARGO_INCREMENTAL=0 --env CARGO_PROFILE_DEV_DEBUG=0 \
             double-ci bash -euo pipefail -c "$SUITE"
   runtime:
     name: runtime (${{ matrix.entry.name }})
@@ -95,17 +98,18 @@ jobs:
       fail-fast: false
       matrix:
         entry:
-          - { name: cleanup scope, command: 'DOUBLE_TEST_IMAGE="$LISTENER_IMAGE" cargo test --locked -p xtask --features engine --test hermetic_engine -- --nocapture --test-threads=1' }
-          - { name: acceptance run, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 single_runtime_acceptance' }
-          - { name: failed check, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_check_preserves_failure_and_removes_resources' }
-          - { name: failed cleanup, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_cleanup_makes_a_passing_check_fail' }
-          - { name: concurrent worktrees, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture --test-threads=1' }
-          - { name: offline workspace checks, command: 'cargo xtask ci --runtime podman' }
+          - { name: cleanup scope, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$LISTENER_IMAGE" cargo test --locked -p xtask --features engine --test hermetic_engine -- --nocapture --test-threads=1' }
+          - { name: acceptance run, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 single_runtime_acceptance' }
+          - { name: failed check, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_check_preserves_failure_and_removes_resources' }
+          - { name: failed cleanup, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_cleanup_makes_a_passing_check_fail' }
+          - { name: concurrent worktrees, jobs: 2, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture --test-threads=1' }
     env:
       DOUBLE_TEST_RUNTIME: podman
       # The cleanup-scope lane runs python3 in its containers, and the Azure Linux core image has none.
       LISTENER_IMAGE: mcr.microsoft.com/azurelinux/base/python:3.12@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
-      CARGO_BUILD_JOBS: 1
+      # One acceptance container may use every processor. Two at once share them, and
+      # two jobs each keep both within the memory the concurrent check needs.
+      DOUBLE_CI_BUILD_JOBS: ${{ matrix.entry.jobs }}
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:

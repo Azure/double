@@ -188,6 +188,8 @@ The command checks the current `HEAD` commit; commit the desired changes before 
 
 To fetch crates from a registry mirror instead of crates.io, set `DOUBLE_CARGO_CONFIG` to the path of a Cargo configuration file on the host. Provisioning copies that file into its container as the `dev` user's Cargo configuration after it installs the system packages and before it installs the Rust toolchain and fetches the crates. After the fetch, provisioning deletes the file and links the fetched registry index, cache, and source directories under the crates.io registry name, so the checks can resolve the locked crates without network access. The acceptance container starts from that provisioned image and doesn't have the file.
 
+Cargo runs one compiler job at a time in the acceptance container, which keeps two concurrent checks within 8 GB of memory. On a host with more memory, set `DOUBLE_CI_BUILD_JOBS` to the number of jobs to run at once. The CI workflow sets it to 4 for a job that runs one check and to 2 for the job that runs two at once.
+
 The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. When every check passes, the last check line is `all 10 steps passed`. The output below comes from a test that sets `RUSTDOC=/bin/false` in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test`, `lint-fixtures` and `lint-map` output:
 
 ```console

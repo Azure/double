@@ -167,17 +167,16 @@ pub(crate) fn unknown_runner_outcome_is_a_rejection() {
     assert!(others.is_empty(), "unexpected defects: {others:#?}");
 }
 
-/// Builds the acceptance check once into this test's own target directory.
+/// Builds the acceptance check in the directory that holds this test's own build, where the
+/// workspace build has usually left it, and returns the executable.
 fn acceptance_binary() -> PathBuf {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("acceptance-build");
     let out = Command::new(cargo)
         .args(["build", "--quiet", "--locked", "--offline", "-j", "6"])
         .args(["-p", "factory-acceptance-check", "--bin", "acceptance"])
+        .arg("--message-format=json")
         .arg("--manifest-path")
         .arg(repo().join("Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -186,9 +185,16 @@ fn acceptance_binary() -> PathBuf {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    target
-        .join("debug")
-        .join(format!("acceptance{}", env::consts::EXE_SUFFIX))
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|message| {
+            message["target"]["name"] == "acceptance" && message["executable"].is_string()
+        })
+        .unwrap()["executable"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap()
 }
 
 /// Writes the suite and pack the check-and-repair step prepares: the pack copies each locked
