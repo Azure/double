@@ -214,6 +214,8 @@ impl Monitor {
 
 `deliver` checks everything before it changes anything. It returns a `MailError` and delivers nothing when the draft has no `source`, has no `to` or `cc` address, or has an address that isn't an email address, even when other recipients are fine. Each error message says what failed and what to do. What the provider does with the error is its own decision, such as answering its caller with a `400`.
 
+If delivery fails after writing some copies, it removes only the copies it wrote. Marking such a copy read does not stop its removal; replacing an inbox through import does not make the imported messages part of the failed delivery.
+
 ## The `Mail` provider
 
 `Mail::new(mailbox)` is a [provider](providers.md) that serves one mailbox through the [management API](management.md). It has no route of its own and declares seven management operations, each of which reads or changes only the mailbox it was created with:
