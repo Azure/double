@@ -16,6 +16,7 @@ portal/*
 !portal/tests
 !portal/tests/*.mjs
 !portal/pages
+!portal/extensions
 !portal/tests/management
 !portal/tests/management/*.mjs
 !portal/tests/management/fixtures
