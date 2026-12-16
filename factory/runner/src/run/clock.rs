@@ -4,10 +4,37 @@
 //! of host time. `FACTORY_RUNNER_CLOCK` sets the time instead, so a test or a documentation sample
 //! records times it chose.
 use azure_double_ambient::SystemClock;
-use std::{env, time::UNIX_EPOCH};
+use std::{
+    env,
+    ffi::OsStr,
+    time::{Duration, UNIX_EPOCH},
+};
 
 /// The environment variable that sets the time the runner records.
 const FIXED: &str = "FACTORY_RUNNER_CLOCK";
+
+/// The environment variable that sets how many seconds one minute of a step's time limit lasts.
+const MINUTE: &str = "FACTORY_RUNNER_MINUTE";
+
+/// How long `minutes` of a step's time limit last. A minute lasts 60 seconds, or the whole
+/// seconds from 1 to 60 that `FACTORY_RUNNER_MINUTE` holds, so a test of the limit waits seconds.
+/// The variable can only shorten a limit. Any other value is an error.
+pub(crate) fn minutes(minutes: u64) -> Result<Duration, String> {
+    let seconds = minute(env::var_os(MINUTE).as_deref())?;
+    Ok(Duration::from_secs(minutes.saturating_mul(seconds)))
+}
+
+/// The seconds one minute of a time limit lasts when `FACTORY_RUNNER_MINUTE` holds `set`.
+fn minute(set: Option<&OsStr>) -> Result<u64, String> {
+    let Some(set) = set else { return Ok(60) };
+    let set = set.to_string_lossy();
+    set.parse()
+        .ok()
+        .filter(|seconds| (1..=60).contains(seconds))
+        .ok_or_else(|| {
+            format!("`{MINUTE}` is `{set}`, which isn't a whole number of seconds from 1 to 60")
+        })
+}
 
 /// The current UTC time to the second, in RFC 3339 form such as `2026-12-12T05:00:01Z`: the time
 /// `FACTORY_RUNNER_CLOCK` holds, or else the host's. A value that isn't a valid time in that
@@ -86,7 +113,23 @@ fn civil(days: u64) -> (u64, u64, u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{seconds, stamp};
+    use super::{minute, seconds, stamp};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn a_minute_lasts_sixty_seconds_unless_the_host_shortens_it() {
+        assert_eq!(minute(None), Ok(60));
+        assert_eq!(minute(Some(OsStr::new("10"))), Ok(10));
+        assert_eq!(minute(Some(OsStr::new("60"))), Ok(60));
+    }
+
+    #[test]
+    fn a_minute_cannot_be_empty_or_longer_than_sixty_seconds() {
+        for set in ["0", "61", "-1", "1.5", "", "ten"] {
+            let error = minute(Some(OsStr::new(set))).unwrap_err();
+            assert!(error.contains("from 1 to 60"), "{set}: {error}");
+        }
+    }
 
     #[test]
     fn stamps_and_reads_known_instants() {

@@ -58,9 +58,9 @@ impl Run {
                 let ended = match held {
                     Some((check, file)) => {
                         let stdin = Some(bytes.as_slice());
-                        self.spawn_at(&check.path, &validation, stdin, limit(step), Some(file))
+                        self.spawn_at(&check.path, &validation, stdin, limit(step)?, Some(file))
                     }
-                    None => self.spawn(&validation, Some(&bytes), limit(step)),
+                    None => self.spawn(&validation, Some(&bytes), limit(step)?),
                 };
                 outcome(&validation, ended)
                     .1

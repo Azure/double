@@ -397,7 +397,7 @@ impl Run {
             &pending.inputs,
             None,
         );
-        let (stdout, failure) = outcome(&argv, self.spawn(&argv, None, limit(step)));
+        let (stdout, failure) = outcome(&argv, self.spawn(&argv, None, limit(step)?));
         let output = self.retain_output(pending, &stdout)?;
         let failure = failure.map(|detail| (argv, detail));
         self.finish(pending, Some(output), pending.reserved, failure)

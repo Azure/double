@@ -23,12 +23,14 @@ steps:
     after_interruption: { mode: rerun }
 "#;
 
-/// The dispatch program starts a grandchild and runs past the one-minute limit. The runner
+/// The dispatch program starts a grandchild and runs past the one-minute limit, which the test
+/// shortens to ten seconds. The runner
 /// records a failed result and stops both processes: the grandchild's heartbeat file stops
 /// growing once `run` has returned. The runner's output goes to files, because a reader of its
 /// pipes would also wait for any grandchild that inherited them.
 pub(crate) fn time_limit_stops_the_whole_process_tree() {
     let scratch = Scratch::new("limit");
+    scratch.minute("10");
     fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
     scratch.answers(&json!({ "plan": [{ "spawn": true }] }));
     let (status, stderr) = scratch.start_to_files("limited", "5");

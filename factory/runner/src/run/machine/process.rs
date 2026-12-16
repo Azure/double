@@ -1,7 +1,7 @@
 //! The programs a run starts itself: command steps, validators, and interruption checks. Each
 //! one is bounded by its step's time limit.
 use super::{CANNOT_START, Run};
-use crate::schema::workflow::Step;
+use crate::{run::clock, schema::workflow::Step};
 use std::{
     collections::BTreeMap,
     env,
@@ -126,8 +126,8 @@ impl Run {
     }
 }
 /// The step's time limit, which bounds each program the runner starts for the step.
-pub(super) fn limit(step: &Step) -> Duration {
-    Duration::from_secs(u64::from(step.limits.minutes.unwrap_or(1)) * 60)
+pub(super) fn limit(step: &Step) -> Result<Duration, String> {
+    clock::minutes(u64::from(step.limits.minutes.unwrap_or(1)))
 }
 
 /// The file the runner starts for `program`, a command's first argument, when it starts the

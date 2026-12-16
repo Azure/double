@@ -15,6 +15,14 @@ struct Scratch {
     work: PathBuf,
 }
 
+/// The variable that sets how many seconds a minute of a step's time limit lasts.
+#[cfg(unix)]
+const MINUTE: &str = "FACTORY_RUNNER_MINUTE";
+
+/// The seconds a minute lasts in the tests of the time limit.
+#[cfg(unix)]
+const SHORT_MINUTE: &str = "10";
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.root).unwrap();
@@ -74,10 +82,28 @@ impl Scratch {
             .args(args)
             .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(self.minute())
             .current_dir(&self.work)
             .stdin(Stdio::null())
             .output()
             .unwrap()
+    }
+
+    /// Makes a minute of a step's time limit last `SHORT_MINUTE` seconds in the commands that
+    /// follow.
+    #[cfg(unix)]
+    fn shorten(&self) {
+        fs::write(self.root.join("minute"), "").unwrap();
+    }
+
+    /// The short minute for a scratch folder that holds the file `minute`, which a test of the
+    /// time limit writes, and no setting for any other.
+    fn minute(&self) -> Option<(&'static str, &'static str)> {
+        #[cfg(unix)]
+        if self.root.join("minute").exists() {
+            return Some((MINUTE, SHORT_MINUTE));
+        }
+        None
     }
 
     /// Runs a record command against `run` and returns its standard output.
@@ -1133,9 +1159,19 @@ const VERIFY: &str =
 /// command step, and returns the run's directories and what the next `next` printed.
 #[cfg(unix)]
 fn interrupted(test: &str, after: &str, verdict: &str) -> (Scratch, Value) {
+    interrupted_in(
+        Scratch::new(&format!("interrupted-{test}")),
+        test,
+        after,
+        verdict,
+    )
+}
+
+/// What `interrupted` does, in the scratch folder `s`.
+#[cfg(unix)]
+fn interrupted_in(s: Scratch, test: &str, after: &str, verdict: &str) -> (Scratch, Value) {
     use std::os::unix::process::ExitStatusExt;
 
-    let s = Scratch::new(&format!("interrupted-{test}"));
     fs::write(s.work.join("verdict"), verdict).unwrap();
     s.start(
         "r",
@@ -1255,7 +1291,7 @@ fn supply_names_next_for_an_interrupted_command() {
     );
 }
 /// A command step that copies its input. `TICK` in its command or validation makes that program
-/// start a background process that appends a line to `ticks` each second and ends after 150.
+/// start a background process that appends a line to `ticks` five times a second and ends after 750.
 #[cfg(unix)]
 const SLOW: &str = r#"
 name: slow
@@ -1277,7 +1313,7 @@ steps:
 
 #[cfg(unix)]
 const TICK: &str =
-    "(i=0; while [ $i -lt 150 ]; do echo tick >> ticks; i=$((i+1)); sleep 1; done) & wait";
+    "(i=0; while [ $i -lt 750 ]; do echo tick >> ticks; i=$((i+1)); sleep 0.2; done) & wait";
 
 #[cfg(unix)]
 #[test]
@@ -1291,17 +1327,23 @@ fn step_stops_at_time_limit() {
     // An interrupted step's verification command that runs past the limit leaves the outcome
     // unknown.
     let verify = VERIFY.replace("exit $(cat verdict)", TICK);
-    let verifying = thread::spawn(move || interrupted("slow-verify", &verify, "0"));
+    let verifying = thread::spawn(move || {
+        let s = Scratch::new("interrupted-slow-verify");
+        s.shorten();
+        interrupted_in(s, "slow-verify", &verify, "0")
+    });
     let runs = [
         ("COMMAND", "VALIDATION", ""),
         ("VALIDATION", "COMMAND", "widgets\n"),
     ]
     .map(|(slow, quick, output)| {
         let s = Scratch::new(&format!("time-limit-{slow}"));
+        s.shorten();
         let workflow = SLOW.replace(slow, TICK).replace(quick, "true");
         s.start("r", &workflow, "9", &["scope=scope.txt"]);
         let next = Command::new(env!("CARGO_BIN_EXE_runner"))
             .args(["next", "--state", s.state.to_str().unwrap(), "--run", "r"])
+            .envs(s.minute())
             .current_dir(&s.work)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1312,11 +1354,11 @@ fn step_stops_at_time_limit() {
     let (verified, next) = verifying.join().unwrap();
     assert_eq!(next["blocked"]["cause"], "unknown-outcome");
     let verify_ticks = ticks(&verified);
-    assert!((30..120).contains(&verify_ticks), "{verify_ticks} ticks");
+    assert!((15..100).contains(&verify_ticks), "{verify_ticks} ticks");
     for (s, mut next, output, slow) in runs {
         assert!(next.wait().unwrap().success());
         let stopped = ticks(&s);
-        assert!((30..120).contains(&stopped), "{stopped} ticks");
+        assert!((15..100).contains(&stopped), "{stopped} ticks");
         thread::sleep(Duration::from_secs(3));
         assert_eq!(ticks(&s), stopped);
         let status = s.status("r");
