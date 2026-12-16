@@ -212,25 +212,15 @@ A documentation-only contribution needs no build dependencies installed. It stil
 
 ### How a pull request merges
 
-An AI review decides whether a pull request needs a person. A person reviews only the cases listed below. Three things are separate: the contribution review's report, an approving review on GitHub, and permission to merge. The report is text that an agent returns. It doesn't submit a GitHub review or grant permission to merge.
+The contribution review decides whether a pull request needs a person. A pull request merges when all of these hold:
 
-A pull request may merge when all of these hold:
+- The latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed finding is fixed, and a maintainer other than the author records a decision on each disputed finding and answers each open question on the current head, then approves that head.
+- If a maintainer asked to review, that maintainer approved the current head.
+- The CLA check and the CI checks pass, and the branch is up to date with its base.
 
-- The latest [contribution review](#review-your-change-with-the-contribution-review-agent) names the pull request's current head and the base it targets. It reports `no problems found`; or it reports `ready for maintainer review`, or only disputed findings remain under **What to fix**, and a maintainer recorded a decision on the current head for each case below that applies. A push, or a rebase onto a newer base, needs a new review.
-- The CLA check, `cargo xtask ci`, `cargo xtask lint`, and each `runtime` job of [CI](.github/workflows/ci.yml) pass on the current head, and the branch is up to date with its base.
-- When the pull request changes a file that [CODEOWNERS](.github/CODEOWNERS) lists, a code owner other than the author approved the current head on GitHub.
+When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
 
-No check records the report's result or a decision in a comment, so whoever merges confirms the first condition by reading the report and the decisions in the pull request. Only people with write access to `Azure/double` can merge. A contributor without write access asks a maintainer to merge.
-
-A maintainer reviews a pull request in these cases, and records the decision on the current head:
-
-- The review reports `ready for maintainer review`, for a change to agent definitions, skills, contributor instructions, permissions, principles, or other project rules, or for an open question. CODEOWNERS names the maintainers who review rule files, and GitHub requests their review. A code owner's approving review records the decision. For an open question, the maintainer answers it in the pull request and approves.
-- The author disputes a finding that the review keeps repeating. The author lists the finding in the pull request with the reason. A maintainer decides it in a pull request comment that names the head, and approves when the finding doesn't hold.
-- A maintainer asks to review a pull request before it merges. That maintainer's approving review records the decision.
-
-A push dismisses earlier approvals, so a pull request that changes a file CODEOWNERS lists needs a code owner's approval again. CODEOWNERS follows the rule files that the [contribution-review check](docs/factory/checks/contribution-review.md) flags, so a change to that check's list of rule files also changes CODEOWNERS.
-
-The intended rules for `main` live in [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json). They block deleting `main` and force pushes to it. They require a pull request, squash merges, linear history, resolved review threads, a code owner's approval for files that CODEOWNERS lists, and a branch that's up to date with `main`. They require the CLA status and the seven CI checks, and they require each CI check from the GitHub Actions app. They don't require any other approving review. The file proposes rules and doesn't change them. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) creates another ruleset, and GitHub [applies every ruleset that matches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file, or imports it and deletes the old one. `gh api repos/Azure/double/rules/branches/main` lists the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`.
+[.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) holds the intended rules for `main`. It requires a pull request, squash merges, linear history, resolved review threads, the CLA check, the seven CI checks from GitHub Actions, and an up-to-date branch. It blocks deleting and force pushing `main`, and requires no approval. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) adds a second one and GitHub [applies both](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file. The file itself doesn't change the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`. `gh api repos/Azure/double/rules/branches/main` shows the rules in effect.
 
 ## Review your change with the contribution review agent
 
@@ -257,7 +247,7 @@ To review in a session instead:
 3. Ask for the review and name the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. The agent replies with a report headed `Contribution review: <result>`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`.
 4. Follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) for the rows under **What to fix**, then start a new session and ask again.
 
-A `no problems found` result on the current head means no maintainer needs to review the pull request, unless it changes a file that CODEOWNERS lists. `ready for maintainer review` means a maintainer still needs to look at it. [How a pull request merges](#how-a-pull-request-merges) gives the whole rule.
+`no problems found` means no maintainer needs to review the pull request unless one asked to, as [how a pull request merges](#how-a-pull-request-merges) describes.
 
 ## Contributor License Agreement
 
