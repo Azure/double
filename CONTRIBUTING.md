@@ -17,7 +17,7 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | Page | What it covers |
 |---|---|
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
-| [Resource provider control plane](docs/design/arm-control-plane.md) | The proposed boundary between Resource Manager checks and each provider's resource operations |
+| [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
