@@ -1,6 +1,6 @@
 # Portal service catalog
 
-This page is a design. It describes a Portal extension that lists what each Azure service Azure Double emulates. Parts of it are built: the module in [`portal/extensions/catalog`](../../portal/extensions/catalog), its generator [`generate.mjs`](../../portal/extensions/catalog/generate.mjs), its model [`model.js`](../../portal/extensions/catalog/model.js), the version 1 view [`catalog.js`](../../portal/extensions/catalog/catalog.js), the version 2 view [`coverage-view.js`](../../portal/extensions/catalog/coverage-view.js) and the version 2 reader [`coverage-v2.js`](../../portal/extensions/catalog/coverage-v2.js). Each one has tests in [`portal/extensions/tests`](../../portal/extensions/tests). To open the catalog, follow [Browse the service catalog](../portal.md#browse-the-service-catalog).
+This page describes the Portal extension that lists what each Azure service Azure Double emulates. The module in [`portal/extensions/catalog`](../../portal/extensions/catalog) contains the generator, model, and views. The [extension tests](../../portal/extensions/tests) register the catalog in a fixture so they can open it. The running Portal does not register it.
 
 Azure Double is a tool for testing. It is experimental and not for production use. The catalog tells a person which parts of each Azure service Azure Double emulates and which parts it is known not to cover, so they can decide before they write a test whether the double will answer.
 
@@ -12,7 +12,7 @@ Azure Double is a tool for testing. It is experimental and not for production us
 
 ## What a person sees
 
-The header carries a **Service catalog** action. The drawer opens on the first service.
+When the test fixture registers the extension, the header carries a **Service catalog** action. The drawer opens on the first service.
 
 ![The Portal overview in the light theme. The Service catalog action in the header is boxed in red.](../images/portal-catalog-step-open-light-1280.png)
 

@@ -76,15 +76,39 @@ The portal and the management API always listen on `127.0.0.1` inside the contai
 
 ## Check that it is ready
 
-The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. The `providers` field reports which services started. The image has no `curl`, so the probe uses the shell's `/dev/tcp`. The excerpt omits the remaining headers and the provider list:
+The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. The image has no `curl`, so the probe uses the shell's `/dev/tcp`.
 
 ```console
 $ podman exec double bash -c 'exec 3<>/dev/tcp/127.0.0.1/7400; printf "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3; cat <&3'
 HTTP/1.0 200 OK
 content-type: application/json
 ...
+```
 
-{"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"],"providers":{...
+The response body includes the provider roster:
+
+```json
+{
+  "status": "ready",
+  "version": "0.1.0",
+  "portal": {"status": "running", "address": "http://127.0.0.1:7400/"},
+  "capabilities": ["directory check"],
+  "providers": {
+    "integrations": [],
+    "notStarted": [],
+    "running": [
+      {"name": "clock", "reason": "core", "summary": "The instance's one service clock."},
+      {"name": "devops", "reason": "asked", "summary": "The Azure DevOps emulator."},
+      {"name": "directory", "reason": "asked", "summary": "The tenant store, and the tenant management operations."},
+      {"name": "authority", "reason": "asked", "summary": "The Microsoft Entra sign-in authority."},
+      {"name": "key-vault", "reason": "asked", "summary": "Azure Key Vault secrets."},
+      {"name": "mail", "reason": "asked", "summary": "The fake mail system."},
+      {"name": "monitor", "reason": "asked", "summary": "The request view and the Activity Log."},
+      {"name": "graph", "reason": "asked", "summary": "Microsoft Graph v1.0 reads."},
+      {"name": "faults", "reason": "core", "summary": "The instance's fault rules."}
+    ]
+  }
+}
 ```
 
 A script polls until the answer arrives.
