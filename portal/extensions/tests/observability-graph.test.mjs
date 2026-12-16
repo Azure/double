@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import * as graph from "../observability/graph.js";
 import { dotFrame, layout, zoomAt } from "../observability/graph.js";
 import { TIMING, legMs, lifeMs } from "../observability/timing.js";
 
@@ -82,5 +83,105 @@ describe("layout", () => {
     assert.ok(open.get("a").h > closed.get("a").h);
     assert.equal(open.get("b").y - closed.get("b").y, open.get("a").h - closed.get("a").h);
     assert.equal(open.get("clients").h, closed.get("clients").h);
+  });
+});
+
+describe("a dot's route", () => {
+  // The real shape: clients, then the Resource Manager and Entra hubs, then the services, one column each.
+  const stack = (extra = {}) => [
+    { id: "clients", column: 0 },
+    { id: "arm", column: 1, resources: [{ id: "a1" }, { id: "a2", group: "g" }, { id: "a3" }] },
+    { id: "entra", column: 2 },
+    { id: "service:one", column: 3, resources: [{ id: "r1" }, { id: "r2" }] },
+    { id: "service:two", column: 3 },
+    ...(extra.more ?? []),
+  ];
+  const layouts = {
+    collapsed: () => layout(stack()),
+    "hub and service expanded": () => layout(stack(), new Set(["arm", "service:one"])),
+  };
+  // The paths the model really sends: through the Resource Manager, straight to Entra (skipping the
+  // Resource Manager column), and on to a service either way.
+  const paths = [
+    ["clients", "arm"],
+    ["clients", "arm", "entra"],
+    ["clients", "arm", "entra", "service:two"],
+    ["clients", "entra"],
+    ["clients", "entra", "service:one"],
+    ["clients", "entra", "service:two"],
+  ];
+  const inside = (box, p) => p.x > box.x + 0.5 && p.x < box.x + box.w - 0.5 && p.y > box.y + 0.5 && p.y < box.y + box.h - 0.5;
+  const sample = (points, leg, step = 5) => {
+    const frames = [];
+    for (let t = 0; t <= 2 * leg + TIMING.pauseMs; t += step) frames.push(dotFrame(t, points, leg));
+    return frames;
+  };
+
+  for (const [name, make] of Object.entries(layouts)) {
+    for (const path of paths) {
+      test(`${path.join(" > ")} never crosses a box, out or back (${name})`, () => {
+        const boxes = make();
+        const points = graph.routeOf(path, boxes);
+        assert.ok(points && points.length >= 2);
+        const frames = sample(points, 2000);
+        assert.ok(frames.some((f) => f.phase === "out") && frames.some((f) => f.phase === "back"));
+        for (const f of frames) for (const [id, box] of boxes) assert.ok(!inside(box, f), `${f.phase} at ${f.x},${f.y} is inside ${id}`);
+      });
+    }
+
+    test(`a line between two boxes follows the same route a dot takes (${name})`, () => {
+      const boxes = make();
+      for (const [from, to] of [["clients", "entra"], ["clients", "arm"], ["arm", "entra"], ["entra", "service:two"]]) {
+        const points = graph.routeOf([from, to], boxes);
+        assert.deepEqual(graph.hopOf(from, to, boxes), points);
+        for (const f of sample(points, 1000)) for (const [id, box] of boxes) assert.ok(!inside(box, f), `line ${from}>${to} crosses ${id}`);
+      }
+    });
+
+    test(`leaves the sender's right edge and rests at the receiver's left edge, as before (${name})`, () => {
+      const boxes = make();
+      const path = ["clients", "arm", "entra", "service:one"];
+      const points = graph.routeOf(path, boxes);
+      const first = boxes.get("clients");
+      const last = boxes.get("service:one");
+      assert.deepEqual(points[0], { x: first.x + first.w, y: first.y + 32 });
+      assert.deepEqual(points.at(-1), { x: last.x, y: last.y + 32 });
+    });
+  }
+
+  test("a ten-service roster's detour keeps the dot's whole glow inside the fitted view", () => {
+    const GLOW = 11; // the og-glow radius in graph.js
+    const nodes = [
+      { id: "clients", column: 0 },
+      { id: "arm", column: 1 },
+      { id: "entra", column: 2 },
+      ...Array.from({ length: 10 }, (_, index) => ({ id: `service:s${index}`, column: 3 })),
+    ];
+    const boxes = layout(nodes);
+    const bounds = graph.boundsOf(boxes);
+    // A canvas wide and short enough that the graph is limited by its height: the view shows the bounds top to bottom and no more.
+    const width = 1600;
+    const height = 500;
+    const view = graph.fitView(bounds, width, height);
+    assert.ok(view.scale < 1 && height / bounds.h < width / bounds.w, "the graph is height-limited");
+    const seen = { x1: view.x, y1: view.y, x2: view.x + width / view.scale, y2: view.y + height / view.scale };
+    for (const path of [["clients", "entra"], ["clients", "entra", "service:s0"], ["clients", "entra", "service:s9"], ["clients", "arm", "entra", "service:s9"]]) {
+      for (const p of graph.routeOf(path, boxes)) {
+        assert.ok(p.y - GLOW >= seen.y1 && p.y + GLOW <= seen.y2, `${path.join(">")}: glow at y=${p.y} leaves the view ${seen.y1}..${seen.y2}`);
+        assert.ok(p.x - GLOW >= seen.x1 && p.x + GLOW <= seen.x2, `${path.join(">")}: glow at x=${p.x} leaves the view`);
+      }
+    }
+  });
+
+  test("a neighbouring hop stays a straight two-point line", () => {
+    const boxes = layout(stack());
+    assert.equal(graph.routeOf(["arm", "entra"], boxes).length, 2);
+    assert.equal(graph.routeOf(["entra", "service:one"], boxes).length, 2);
+  });
+
+  test("ignores a box that is not drawn and needs two to make a route", () => {
+    const boxes = layout(stack());
+    assert.equal(graph.routeOf(["clients", "hidden"], boxes), null);
+    assert.equal(graph.routeOf(["clients", "hidden", "arm"], boxes).length, 2);
   });
 });

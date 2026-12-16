@@ -82,6 +82,61 @@ function groupCount(node) {
 const left = (box) => ({ x: box.x, y: box.y + NODE.h / 2 });
 const right = (box) => ({ x: box.x + box.w, y: box.y + NODE.h / 2 });
 
+// A line that would cross a box (a hub the request skips) is routed round it, and a dot that
+// passes through a hub goes under its text; GUTTER is how far from a box's edge those turns are made.
+const GUTTER = 14;
+
+/** True when the straight segment a to b passes through the inside of `box`. */
+function crossesBox(a, b, box) {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  for (const [p, q] of [[-dx, a.x - box.x], [dx, box.x + box.w - a.x], [-dy, a.y - box.y], [dy, box.y + box.h - a.y]]) {
+    if (p === 0) { if (q <= 0) return false; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; t0 = Math.max(t0, r); } else { if (r < t0) return false; t1 = Math.min(t1, r); }
+  }
+  return t1 - t0 > 1e-9;
+}
+
+/**
+ * The points a line takes from the right edge of box `from` to the left edge of box `to`: straight
+ * when nothing is in the way, otherwise out into the gutter, along a lane above every box, and down
+ * into the gutter in front of `to`. `boxes` is every drawn box by node id.
+ */
+export function hopOf(from, to, boxes) {
+  const a = boxes.get(from);
+  const b = boxes.get(to);
+  const start = right(a);
+  const end = left(b);
+  const blocked = [...boxes].some(([id, box]) => id !== from && id !== to && crossesBox(start, end, box));
+  if (!blocked || end.x <= start.x + 2 * GUTTER) return [start, end];
+  // One gutter above the top box, so the lane and a dot's glow stay inside boundsOf's margin.
+  const lane = Math.min(...[...boxes.values()].map((box) => box.y)) - GUTTER;
+  return [start, { x: start.x + GUTTER, y: start.y }, { x: start.x + GUTTER, y: lane }, { x: end.x - GUTTER, y: lane }, { x: end.x - GUTTER, y: end.y }, end];
+}
+
+/**
+ * The points a dot follows along `path` (node ids; any not drawn are left out), or null when fewer
+ * than two are drawn. A dot passing through a box goes under it, through the gap between that box
+ * and the one below, so it never crosses the box's lettering.
+ */
+export function routeOf(path, boxes) {
+  const known = path.filter((id) => boxes.has(id));
+  if (known.length < 2) return null;
+  const points = [right(boxes.get(known[0]))];
+  for (let index = 1; index < known.length; index += 1) {
+    points.push(...hopOf(known[index - 1], known[index], boxes).slice(1));
+    if (index < known.length - 1) {
+      const box = boxes.get(known[index]);
+      const under = box.y + box.h + NODE.gap / 2;
+      points.push({ x: box.x - GUTTER, y: left(box).y }, { x: box.x - GUTTER, y: under }, { x: box.x + box.w + GUTTER, y: under }, { x: box.x + box.w + GUTTER, y: right(box).y }, right(box));
+    }
+  }
+  return points;
+}
+
 /** The box around every box in `boxes` plus a margin, or null when there are none. */
 export function boundsOf(boxes) {
   const all = [...boxes.values()];
@@ -227,9 +282,8 @@ export function createGraph(root, options = {}) {
     boxes = layout(shown, expanded);
     nodesLayer.replaceChildren(...shown.map(drawNode));
     lines.replaceChildren(...model.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)).map((edge) => {
-      const a = right(boxes.get(edge.from));
-      const b = left(boxes.get(edge.to));
-      return el("line", { class: "og-line", x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      const points = hopOf(edge.from, edge.to, boxes).map((p) => `${p.x},${p.y}`).join(" ");
+      return el("polyline", { class: "og-line", points });
     }));
     if (fitted) fit();
     place();
@@ -238,12 +292,7 @@ export function createGraph(root, options = {}) {
   }
 
   function pointsOf(path) {
-    const known = path.filter((id) => boxes.has(id));
-    if (known.length < 2) return null;
-    return known.flatMap((id, index) => {
-      const box = boxes.get(id);
-      return index === 0 ? [right(box)] : index === known.length - 1 ? [left(box)] : [left(box), right(box)];
-    });
+    return routeOf(path, boxes);
   }
 
   function makeDot(dot) {
