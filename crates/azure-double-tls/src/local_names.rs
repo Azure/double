@@ -49,6 +49,17 @@ pub fn is_local_dns_name(name: &str) -> bool {
         && covers_dns_name(name)
 }
 
+/// Whether a name is a local wildcard such as `*.vault.localhost`.
+///
+/// A local wildcard is one leading `*.` label before a concrete name below `localhost`, and covers
+/// each name one label under it. The rest can't be `localhost` itself, so a wildcard never covers
+/// every local service name.
+#[must_use]
+pub fn is_local_wildcard_name(name: &str) -> bool {
+    name.strip_prefix("*.")
+        .is_some_and(|rest| !rest.eq_ignore_ascii_case(LOCAL_DNS_NAME) && is_local_dns_name(rest))
+}
+
 /// Whether the default listener leaf covers this host, not just its root's constraints.
 #[must_use]
 pub fn authority_leaf_covers(host: &str) -> bool {
@@ -66,7 +77,28 @@ pub fn authority_leaf_covers(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::covers_dns_name;
+    use super::{covers_dns_name, is_local_wildcard_name};
+
+    #[test]
+    fn a_local_wildcard_is_one_leading_label_before_a_concrete_local_name() {
+        assert!(is_local_wildcard_name("*.vault.localhost"));
+        assert!(is_local_wildcard_name("*.Keys.LocalHost"));
+        for name in [
+            "*",
+            "*.",
+            "*.localhost",
+            "*.LOCALHOST",
+            "*.*.localhost",
+            "**.vault.localhost",
+            "contoso*.vault.localhost",
+            "contoso.*.localhost",
+            "*.vault.localhost.",
+            "*.vault.azure.net",
+            "vault.localhost",
+        ] {
+            assert!(!is_local_wildcard_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_constraint_covers_localhost_and_its_subdomains() {

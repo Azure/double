@@ -14,8 +14,8 @@ use std::sync::Arc;
 use azure_double_provider::registry::Registry;
 use azure_double_provider::{Host, usage_error};
 use azure_double_tls::{
-    HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, load_trust_roots,
-    server_config,
+    HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, is_local_wildcard_name,
+    load_trust_roots, server_config,
 };
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
@@ -601,9 +601,9 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                 .any(|&index| SERVICES[index].host == Host::Portal);
             let (addresses, ipv6_loopback) = if plan.binds.is_empty() || portal {
                 let local = match &transport {
-                    Transport::Https { hosts, .. } => {
-                        hosts.iter().any(|(_, name)| is_local_dns_name(name))
-                    }
+                    Transport::Https { hosts, .. } => hosts
+                        .iter()
+                        .any(|(_, name)| is_local_dns_name(name) || is_local_wildcard_name(name)),
                     Transport::Http(_) => false,
                 };
                 (vec![IpAddr::V4(Ipv4Addr::LOCALHOST)], local)

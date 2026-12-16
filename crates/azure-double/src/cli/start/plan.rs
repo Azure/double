@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use azure_double_provider::{Host, usage_error};
-use azure_double_tls::{authority_leaf_covers, is_local_dns_name};
+use azure_double_tls::{
+    authority_leaf_covers, host_matches, is_local_dns_name, is_local_wildcard_name,
+};
 
 use super::managed_identity::{self, HttpOrigin};
 use super::origin::{HostCertificateFiles, HttpsOrigin};
@@ -185,7 +187,9 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
 
 /// Why the origin options can't serve their services, if they can't: an origin option and a port
 /// option both set one listener, a host certificate has no HTTPS listener to serve it on, or an
-/// origin names a host that no certificate covers.
+/// origin names a host that no certificate covers. Only the Key Vault origin may be a wildcard,
+/// such as `https://*.vault.localhost`, since each vault has its own name, as each has its own
+/// name under `vault.azure.net` in the public cloud.
 fn origin_problem(
     ports: &[Option<u16>],
     origin_options: &[Option<&'static str>],
@@ -209,7 +213,8 @@ fn origin_problem(
     }
     for (service, origin) in SERVICES.iter().zip(origins) {
         let Some(origin) = origin else { continue };
-        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) {
+        let wildcard = service.host == Host::KeyVault && is_local_wildcard_name(&origin.host);
+        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) && !wildcard {
             return Some(format!(
                 "The {} origin {} must use localhost, a concrete .localhost subdomain, or 127.0.0.1.",
                 service.listener, origin.given
@@ -226,7 +231,7 @@ fn origin_problem(
     }
     if let Some(files) = host_certificates
         .iter()
-        .find(|files| !is_local_dns_name(&files.name))
+        .find(|files| !is_local_dns_name(&files.name) && !is_local_wildcard_name(&files.name))
     {
         return Some(format!(
             "--host-certificate name {} must use localhost or a concrete .localhost subdomain.",
@@ -265,13 +270,15 @@ fn overlap(binds: &[IpAddr]) -> Option<String> {
 }
 
 /// Whether Azure Double has a certificate for an origin's host. The installation root's leaf
-/// covers `localhost`, `127.0.0.1`, and concrete vault names under `vault.localhost`. Other
-/// names need an explicit certificate mapping for that exact host.
+/// covers `localhost`, `127.0.0.1`, each vault name under `vault.localhost`, and the wildcard
+/// `*.vault.localhost` itself. Other names need a certificate for that host, or for a wildcard
+/// that matches it. A wildcard origin needs a certificate for the same wildcard, since a
+/// certificate for one vault doesn't serve every vault.
 fn certified(host: &str, host_certificates: &[HostCertificateFiles]) -> bool {
     authority_leaf_covers(host)
         || host_certificates
             .iter()
-            .any(|files| files.name.eq_ignore_ascii_case(host))
+            .any(|files| host_matches(&files.name, host))
 }
 
 #[cfg(test)]
@@ -301,6 +308,20 @@ mod tests {
         let certificates = [certificate("graph.localhost")];
         assert!(certified("graph.localhost", &certificates));
         assert!(!certified("other.localhost", &certificates));
+    }
+
+    #[test]
+    fn a_wildcard_origin_needs_the_same_wildcard_in_the_leaf_or_a_certificate() {
+        assert!(certified("*.vault.localhost", &[]));
+        assert!(!certified("*.keys.localhost", &[]));
+        assert!(!certified(
+            "*.keys.localhost",
+            &[certificate("contoso.keys.localhost")]
+        ));
+        let wildcard = [certificate("*.keys.localhost")];
+        assert!(certified("*.keys.localhost", &wildcard));
+        assert!(certified("contoso.keys.localhost", &wildcard));
+        assert!(!certified("a.b.keys.localhost", &wildcard));
     }
 
     fn addresses(list: &[&str]) -> Vec<IpAddr> {
