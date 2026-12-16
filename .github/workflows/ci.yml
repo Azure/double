@@ -92,8 +92,8 @@ jobs:
       DOUBLE_TEST_RUNTIME: podman
       # The cleanup-scope lane runs python3 in its containers, and the Azure Linux core image has none.
       LISTENER_IMAGE: mcr.microsoft.com/azurelinux/base/python:3.12@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
-      # One acceptance container may use every processor. Two at once share them, and
-      # two jobs each keep both within the memory the concurrent check needs.
+      # One acceptance container may use every processor. Two at once share them, two
+      # compiler jobs each.
       DOUBLE_CI_BUILD_JOBS: ${{ matrix.entry.jobs }}
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0

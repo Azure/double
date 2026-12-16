@@ -20,6 +20,7 @@ fn xtask(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args(args)
         .env("CARGO", "nonexistent-cargo-for-lint-test")
+        .env_remove("DOUBLE_TEST_CI_STEPS")
         .output()
         .expect("the xtask executable starts")
 }
