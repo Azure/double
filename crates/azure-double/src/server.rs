@@ -282,6 +282,7 @@ async fn serve(
         addresses.push(local);
     }
     let mut stop = Stop::register()?;
+    let hosts: Vec<Host> = served.iter().map(|&(host, ..)| host).collect();
     let served = Arc::new(Served::new(
         Routes::new(providers),
         catalog,
@@ -293,6 +294,10 @@ async fn serve(
         identity_header,
     ));
     ready(served.origins(), &addresses)?;
+    // Readiness doesn't wait for work a provider starts here.
+    for provider in providers {
+        provider.serving(&hosts);
+    }
     let connections = GracefulShutdown::new();
     // Each accept starts with a different listener, so a busy one can't starve the others.
     let mut first = 0;

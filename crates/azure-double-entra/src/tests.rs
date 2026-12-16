@@ -151,3 +151,92 @@ fn authorization_code_expires_after_one_minute() {
         }
     }
 }
+
+#[test]
+fn a_tenant_takes_the_waiting_spare_key_and_keeps_it() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    entra
+        .spare
+        .fill()
+        .expect("an empty spare starts a fill")
+        .join()
+        .expect("the fill finishes");
+    let waiting = entra.spare.kid().expect("a spare key waits");
+
+    let first = entra.key("tenant-a").expect("a signing key");
+    let again = entra.key("tenant-a").expect("a signing key");
+    let other = entra.key("tenant-b").expect("a signing key");
+
+    assert_eq!(first.jwk()["kid"], waiting);
+    assert_eq!(again.jwk()["kid"], waiting);
+    assert_ne!(other.jwk()["kid"], waiting);
+}
+
+#[test]
+fn serving_the_authority_starts_generating_a_spare_key() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+
+    entra.serving(&[Host::Portal, Host::Authority]);
+
+    assert!(!entra.spare.is_empty());
+}
+
+#[test]
+fn creating_the_authority_or_serving_other_hosts_starts_no_spare_key() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    assert!(entra.spare.is_empty());
+
+    entra.serving(&[Host::Portal, Host::Graph]);
+
+    assert!(entra.spare.is_empty());
+}
+
+#[test]
+fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    let (release, fill) = spare::tests::held(&entra.spare);
+
+    // The fill can't finish until the release, so the request finishes first only if it doesn't
+    // wait. It runs on its own thread, and the release always comes, so a regression fails the
+    // test instead of hanging it. Both threads are joined before anything is checked, so a
+    // failed check never leaves either one running.
+    let (finished, released, own, filled) = std::thread::scope(|scope| {
+        let (done, request_done) = std::sync::mpsc::channel();
+        let entra = &entra;
+        let request = scope.spawn(move || {
+            let key = entra.key("tenant-a");
+            done.send(()).expect("the test waits for the request");
+            key
+        });
+        let finished = request_done.recv_timeout(Duration::from_secs(30)).is_ok();
+        let released = release.send(());
+        (finished, released, request.join(), fill.join())
+    });
+    released.expect("the fill waits for the release");
+    let own = own
+        .expect("the request thread finishes")
+        .expect("a signing key");
+    filled.expect("the fill finishes");
+    assert!(finished, "the request waited for the spare key's fill");
+    let waiting = entra.spare.kid().expect("the fill left a spare key");
+    assert_ne!(own.jwk()["kid"], waiting);
+    assert_eq!(
+        entra.key("tenant-b").expect("a signing key").jwk()["kid"],
+        waiting
+    );
+}
+
+#[test]
+fn a_tenant_that_takes_the_spare_key_starts_the_next_one() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    entra
+        .spare
+        .fill()
+        .expect("an empty spare starts a fill")
+        .join()
+        .expect("the fill finishes");
+
+    entra.key("tenant-a").expect("a signing key");
+
+    assert!(!entra.spare.is_empty(), "no next spare key was started");
+}
