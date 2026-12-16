@@ -5,7 +5,7 @@ description: Review a pull request or local change for scope, agreement with its
 
 # Contribution review
 
-The reviewer compares a contribution with the rules it started from. The author gets findings they can act on. The maintainer decides whether to accept the change.
+The reviewer compares a contribution with the rules it started from. The author gets findings they can act on. The report doesn't submit a GitHub review. Its result is one of the conditions in [how a pull request merges](../../../CONTRIBUTING.md#how-a-pull-request-merges). When nothing else needs fixing, the maintainer line or an open question gives the result `ready for maintainer review`, which means a maintainer decides before the pull request merges. An author who disputes a finding that the review keeps repeating raises it with a maintainer in the pull request.
 
 ## Select the input
 
