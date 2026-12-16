@@ -1,0 +1,23 @@
+[package]
+name = "azure-double-mail"
+version = "0.1.0"
+description = "The fake email system that Azure Double's emulators send mail to"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+
+[package.metadata.azure-double]
+# This crate declares a provider with `declaration()`. The azure-double build calls it.
+provider = true
+
+[lints]
+workspace = true

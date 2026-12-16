@@ -45,7 +45,9 @@ pub(super) fn add_query(
                 "false" => Some(Value::Bool(false)),
                 _ => None,
             },
-            Kind::Text | Kind::Document | Kind::Pairs => Some(Value::String(value.clone())),
+            Kind::Text | Kind::Document | Kind::Pairs | Kind::List => {
+                Some(Value::String(value.clone()))
+            }
         };
         let Some(typed) = typed else {
             return Err(ManagementError::invalid_input(format!(

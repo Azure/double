@@ -18,8 +18,8 @@
 //! A rule matches the host of the listener a request arrives on, not how it arrives, so it answers
 //! on a plain HTTP listener and an HTTPS listener alike.
 //!
-//! [`Faults`] is a provider like any other: an executable registers it in its `providers()` the
-//! same way it registers any other provider, and only then does it serve the `azure-double fault`
+//! [`Faults`] is a provider like any other: an executable opts into it with
+//! [`Faults::declaration`], and only then does it serve the `azure-double fault`
 //! commands, the `/api/management/faults` routes, and the portal form. It declares no HTTP
 //! routes of its own; instead it answers a matching request through
 //! [`Provider::intercept`](azure_double_provider::Provider::intercept), before the server tries
@@ -33,6 +33,7 @@ use azure_double_provider::http::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output,
     Provider, Record, Reply, Response, Route,
@@ -238,6 +239,18 @@ impl Rule {
 }
 
 impl Faults {
+    /// Registers the fault rules as a platform service in the executables that install it.
+    #[must_use]
+    pub fn declaration() -> Declaration {
+        Declaration::new("faults", "The instance's fault rules.", |handles| {
+            let clock = handles.require(&CLOCK)?;
+            Ok(Built::new().provider(Box::new(Self::with_service_clock(clock, Randomness::new()))))
+        })
+        .needs(&CLOCK)
+        .management(&["faults"])
+        .core()
+    }
+
     /// Creates an empty provider with the instance's clock and identifier source.
     ///
     /// `host` shares the monotonic origin used to configure `clock`. Each response with the

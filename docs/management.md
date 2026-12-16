@@ -47,6 +47,8 @@ Every item that a management operation returns has an *etag*: a version number i
 
 A create sends no `If-Match`. If the item already exists, the request fails with `428 VersionRequired`, which names the version to send. Azure Double takes no lock: each change is checked and applied in one step.
 
+A write that keeps no versions, such as an import that only creates items or a store that returns no `etag`, names its `id` in `Provider::unversioned_operations`. The check would protect nothing there, so Azure Double offers none: the listing at `GET /api/management` says `"versioned": false`, the command has no `--if-match` option, the Management page has no **Version (if-match)** box, and the reference marks the operation with `Version check: none`. A request that sends an `If-Match` header to it, even `If-Match: *`, gets `400 InvalidInput` with no `ETag` header, and the operation doesn't run, so a sender never believes a version check guards a change that it doesn't. A read never takes `If-Match`, whether or not its `id` appears in `unversioned_operations`, so the listing always reports it as `"versioned": false` and a provider's reads need no entry there at all.
+
 ### Errors
 
 Every error is JSON in the form `{"error":{"code":"...","message":"..."}}`, and the command prints it as `Code: message` on standard error. The message says what failed, why, and what to do, such as the command to run or the field to change:
@@ -81,7 +83,9 @@ A provider declares its operations in `Provider::management` and runs them in `P
 | `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
 | `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
 
-A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, `Kind::Document`, or `Kind::Pairs`. A document is a JSON object, such as a whole tenant. The command reads it from a file, from inline JSON when the option's value starts with `{`, or from standard input when the value is `-`. *Pairs* are names with text values, such as HTTP headers. The API takes them as a JSON object whose values are strings, and the command takes each one as `name=value` and lets the option repeat, as in `--header x-ms-a=1 --header x-ms-b=2`. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, `object`, and `object`, the JSON types they accept. Each listed input also has `repeats`: `true` when the command line takes the option once per `name=value` pair, which is so for pairs alone, and `false` otherwise. The command line refuses every other option given twice.
+A write keeps its versions unless the provider names its `id` in `Provider::unversioned_operations`, a second, additive method on `Provider` for the writes that keep none (see [Versions and If-Match](#versions-and-if-match)). Most providers don't implement it and get the default, an empty list, so every write they declare keeps versions and every existing `Operation` literal still compiles unchanged.
+
+A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, `Kind::Document`, `Kind::Pairs`, or `Kind::List`. A document is a JSON object, such as a whole tenant. The command reads it from a file, from inline JSON when the option's value starts with `{`, or from standard input when the value is `-`. *Pairs* are names with text values, such as HTTP headers. The API takes them as a JSON object whose values are strings, and the command takes each one as `name=value` and lets the option repeat, as in `--header x-ms-a=1 --header x-ms-b=2`. A *list* is a JSON array, such as the recipients of a message. It is for output fields: the command's table of results leaves it out, the Portal's table of results shows it as one line of JSON, and the item view and `--output json` show it in full. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, `object`, `object`, and `array`, the JSON types they accept. Each listed input also has `repeats`: `true` when the command line takes the option once per `name=value` pair, which is so for pairs alone, and `false` otherwise. The command line refuses every other option given twice.
 
 Before `manage` runs, the server checks the input against the declaration: it refuses a missing required field, a field of the wrong kind, and a field the operation doesn't declare. `manage` returns a `Reply` or a `ManagementError`. `ManagementError::invalid_input`, `not_found`, and `stale` build the common errors; `stale` writes the `412` and `428` messages from the version the caller sent and the current one. A provider keeps its data in an `azure-double-state` `Store`, whose conditional writes give each item its version.
 
@@ -91,8 +95,12 @@ Azure Double reads every declaration when it starts. It refuses to start, and na
 - A noun doesn't start with a built-in command, such as `start` or `portal`.
 - Each `{name}` in a path is a required `Kind::Text` input field.
 - A `GET` sends no body, so every input field of a `GET` operation is in its path.
+- No input field is a `Kind::List`, because the command line and the portal can't write an array.
+- `Provider::unversioned_operations` names only the `id`s of operations that provider declares.
 - No input field takes the option of a common one, such as `--portal` or `--if-match`, and no output field is named `etag`, which Azure Double adds itself.
 - No provider declares a portal route under `/api/management`. The [example provider](../crates/azure-double-provider-example/src/manage.rs) declares five operations, and its [tests](../crates/azure-double-provider-example/tests/management.rs) check every operation through both the API and the command line.
+
+A `GET` never takes `If-Match`: a provider's `unversioned_operations` can name a `GET`'s `id`, but Azure Double ignores it there, since a read already keeps no version check to turn off, and always lists a `GET` as `"versioned": false`.
 
 After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page`, and commit [management-reference.md](management-reference.md). The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) also lists the command for the example provider's reference.
 
@@ -390,6 +398,10 @@ Each entry has these fields:
 The log never records headers, bodies, tokens, or credentials.
 
 A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
+
+### Read the Activity Log
+
+`azure-double monitor activity-log list` lists the Resource Manager writes in the request log as Microsoft.Insights Activity Log events, oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
 
 ### Choose the entries
 

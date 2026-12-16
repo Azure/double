@@ -1,0 +1,170 @@
+//! Runs `azure-double start` with and without `--service` and reads what the registry reports:
+//! the running services in `GET /api/status` and `GET /api/management/service`, the answers for a
+//! service that was not started, and the refusal of a plan before any listener binds.
+
+#[path = "support/instance.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need only the process, its commands, and the management routes"
+)]
+mod instance;
+
+use std::net::TcpListener;
+use std::process::{Command, Stdio};
+
+use instance::{Instance, send};
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+
+/// The names of the running services, in start order.
+fn running(server: &Instance) -> Vec<String> {
+    let status = server.call("GET", "/api/status", None, None).json();
+    status["providers"]["running"]
+        .as_array()
+        .unwrap_or_else(|| panic!("status lists the running services: {status}"))
+        .iter()
+        .map(|service| service["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+fn services_of(server: &Instance) -> Value {
+    server
+        .call("GET", "/api/management/service", None, None)
+        .json()
+}
+
+#[test]
+fn with_no_selection_every_service_starts_and_each_is_served_as_before() {
+    let server = Instance::start(BIN, &[]);
+
+    // The order follows the generated list, which is not part of the contract, so compare the set.
+    let mut started = running(&server);
+    started.sort_unstable();
+    assert_eq!(
+        started,
+        [
+            "authority",
+            "clock",
+            "devops",
+            "directory",
+            "faults",
+            "graph",
+            "key-vault",
+            "mail",
+            "monitor"
+        ]
+    );
+    let services = services_of(&server);
+    assert_eq!(services["notStarted"], json!([]), "{services}");
+    let ready = &server.ready;
+    assert!(ready["endpoints"]["portal"].is_string(), "{ready}");
+    for host in ["authority", "graph", "keyVault", "resourceManager"] {
+        let answer = send(
+            server.port(host),
+            "GET",
+            "/nothing-is-served-here",
+            &[],
+            &[],
+        );
+        assert_eq!(answer.status, 501, "{host}: {}", answer.text());
+    }
+    let tenants = server.call("GET", "/api/management/tenants", None, None);
+    assert_eq!(tenants.status, 200, "{}", tenants.text());
+}
+
+#[test]
+fn a_selected_service_starts_with_what_it_needs_and_nothing_else() {
+    let server = Instance::start(BIN, &["--service", "key-vault"]);
+
+    assert_eq!(
+        running(&server),
+        ["clock", "directory", "key-vault", "faults"]
+    );
+    let services = services_of(&server);
+    let not_started: Vec<&str> = services["notStarted"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|service| service["name"].as_str().expect("a name"))
+        .collect();
+    assert!(not_started.contains(&"graph"), "{services}");
+    assert!(not_started.contains(&"devops"), "{services}");
+    assert!(!not_started.contains(&"key-vault"), "{services}");
+}
+
+#[test]
+fn a_host_whose_service_was_not_started_answers_not_started_naming_the_flag() {
+    let server = Instance::start(BIN, &["--service", "key-vault"]);
+
+    let answer = send(server.port("graph"), "GET", "/v1.0/organization", &[], &[]);
+
+    assert_eq!(answer.status, 503, "{}", answer.text());
+    let error = &answer.json()["error"];
+    assert_eq!(error["code"], "ServiceNotStarted");
+    let message = error["message"].as_str().expect("a message");
+    assert!(message.contains("graph"), "{message}");
+    assert!(message.contains("--service graph"), "{message}");
+    let reply = send(server.port("keyVault"), "GET", "/nothing-here", &[], &[]);
+    assert_eq!(reply.status, 501, "a started service's host is unchanged");
+}
+
+#[test]
+fn a_management_route_of_a_service_that_was_not_started_answers_not_started() {
+    let server = Instance::start(BIN, &["--service", "key-vault"]);
+
+    let answer = server.call("GET", "/api/management/mail/anything", None, None);
+
+    assert_eq!(answer.status, 503, "{}", answer.text());
+    let message = answer.json()["error"]["message"]
+        .as_str()
+        .expect("a message")
+        .to_owned();
+    assert!(message.contains("--service mail"), "{message}");
+}
+
+#[test]
+fn mail_selection_starts_mail_and_the_platform_services() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    assert_eq!(running(&server), ["clock", "mail", "faults"]);
+    let answer = server.call("GET", "/api/management/mail/anything", None, None);
+    assert_ne!(answer.status, 503, "mail is running: {}", answer.text());
+}
+
+#[test]
+fn the_service_command_lists_what_runs() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let shown = server.run_json(&["service", "show"]);
+
+    let names: Vec<&str> = shown["running"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|service| service["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["clock", "mail", "faults"]);
+}
+
+#[test]
+fn an_unknown_service_name_fails_before_any_listener_binds() {
+    let held = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+    let port = held.local_addr().expect("an address").port().to_string();
+
+    let output = Command::new(BIN)
+        .args(["start", "--portal-port", &port, "--service", "post"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double runs");
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty(), "no ready line is printed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Unknown service 'post'"), "{stderr}");
+    assert!(stderr.contains("--service <name>"), "{stderr}");
+    assert!(
+        !stderr.contains("in use") && !stderr.to_lowercase().contains("bind"),
+        "the plan fails before the port is tried: {stderr}"
+    );
+}

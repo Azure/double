@@ -43,6 +43,8 @@ pub(super) struct Plan {
     /// The addresses `--bind` names, in order. Every listener in `listeners` but the portal's
     /// listens on each.
     pub(super) binds: Vec<IpAddr>,
+    /// The services --service names. Empty starts every service.
+    pub(super) services: Vec<String>,
 }
 
 /// Checks the arguments and plans the listeners, as [`plan_services`] does, then adds the managed
@@ -51,6 +53,7 @@ pub(super) struct Plan {
 pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let managed_identity = arguments.managed_identity.take();
     let identity_header = arguments.identity_header.take();
+    let services = std::mem::take(&mut arguments.services);
     if identity_header.is_some() && managed_identity.is_none() {
         return Err(usage_problem(&format!(
             "{} needs the {} listener. Choose its origin with {}.",
@@ -76,6 +79,7 @@ pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode
     }
     plan.managed_identity = managed_identity;
     plan.identity_header = identity_header;
+    plan.services = services;
     Ok(plan)
 }
 
@@ -175,6 +179,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         json,
         request_log,
         binds,
+        services: Vec::new(),
     })
 }
 

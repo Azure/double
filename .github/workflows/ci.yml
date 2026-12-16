@@ -88,6 +88,7 @@ jobs:
           podman run --rm --network none --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
             double-ci bash -euo pipefail -c "$SUITE"
+
   runtime:
     name: runtime (${{ matrix.entry.name }})
     runs-on: ubuntu-24.04
@@ -121,3 +122,30 @@ jobs:
         env:
           CHECK: ${{ matrix.entry.command }}
         run: bash -euo pipefail -c "$CHECK"
+
+  portal-browser-tests:
+    name: Check the built portal pages
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the portal check image
+        run: |
+          podman pull "$(cat xtask/ci/azure-linux-image)"
+          podman build --pull=never -f .devcontainer/Containerfile \
+            -t localhost/double-portal-toolchain .devcontainer
+          image="localhost/portal-check:$(git rev-parse --short HEAD)"
+          echo "PORTAL_CHECK_IMAGE=$image" >> "$GITHUB_ENV"
+          podman build --pull=never --ignorefile portal/test.containerignore \
+            -f portal/Containerfile.test \
+            --build-arg "NPM_REGISTRY=https://registry.npmjs.org/" \
+            -t "$image" .
+
+      - name: Check the built portal pages and management browser tests
+        run: podman run --rm --pull=never --network none --user dev "$PORTAL_CHECK_IMAGE"

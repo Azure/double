@@ -1,17 +1,18 @@
 //! Azure Double's command line and server. The `azure-double` executable runs them with the
-//! providers it serves.
+//! services it declares.
 
 use std::process::ExitCode;
 
-use azure_double_ambient::ServiceClock;
-use azure_double_provider::Provider;
+use azure_double_provider::registry::{Declaration, Registry};
 
+mod assembly;
 mod banner;
 mod cli;
 mod faults;
 mod management;
 mod requests;
 mod server;
+mod service;
 mod time;
 mod utc;
 
@@ -20,12 +21,17 @@ pub use faults::Faults;
 /// Runs the `azure-double` command line with the arguments of this process and returns its exit
 /// status.
 ///
-/// Each provider's command group joins the command line, and `azure-double start` serves each
-/// provider's routes on the listeners of their hosts.
+/// Each declaration describes one service: what it needs, what it offers, and how to build it. The
+/// instance's one service clock is part of every instance, so no declaration builds one. A service
+/// that issues or checks anything with a lifetime declares that it needs
+/// [`CLOCK`](azure_double_provider::registry::CLOCK), so it and every other service read that
+/// clock. Each provider's command group joins the command line, and `azure-double start` serves
+/// each provider's routes on the listeners of their hosts. Only the services that `--service`
+/// selects, and what they need, start. Every service starts without it.
 ///
-/// `clock` is the instance's service clock. Pass the same clock to every provider that issues or
-/// checks anything with a lifetime, so they agree on the time. The `azure-double time` commands
-/// and the `/api/management/time` routes control it, and it follows the host until they do.
-pub fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> ExitCode {
-    cli::run(clock, providers).unwrap_or(ExitCode::FAILURE)
+/// The `azure-double time` commands and the `/api/management/time` routes control the clock, and
+/// it follows the host until they do.
+pub fn run(declarations: Vec<Declaration>) -> ExitCode {
+    let declared = std::iter::once(assembly::clock()).chain(declarations);
+    cli::run(Registry::new(declared.collect())).unwrap_or(ExitCode::FAILURE)
 }

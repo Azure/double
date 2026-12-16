@@ -1,0 +1,413 @@
+// Generates the service catalog's data files at build time.
+//
+// The catalog never holds a hand-typed list of services or of what a service does. The services
+// are the ones the repository publishes (see discoverServices). Each service's generated
+// documentation page carries an operations table and a coverage matrix between markers, and its
+// acceptance suite names the required scenarios and the released client versions. This script
+// reads those and writes one file, `all.json`: the services list, and a record for each service
+// that has a matrix. A service with no record is listed and has no entry under `records`.
+//
+// Run from the portal folder (`npm run build` does): node extensions/catalog/generate.mjs
+
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const REPO = join(here, "../../..");
+
+const cells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+const plain = (text) => text.replace(/`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
+const firstUrl = (text) => text.match(/https?:\/\/[^\s)\]|]+/)?.[0].replace(/[.,;]+$/, "") ?? null;
+const humanize = (id) => (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(id) ? `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", " ")}` : id);
+const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "row";
+
+function tableAfter(lines, from) {
+  const rows = [];
+  let index = from + 2;
+  while (index < lines.length && lines[index].trim().startsWith("|")) rows.push(cells(lines[index++]));
+  return rows;
+}
+
+/** The identity of an operation that publishes no ID: upper-case method, template with placeholders numbered by position. */
+function templateKey(method, path) {
+  let position = 0;
+  return `${method.toUpperCase()} ${path.replace(/\{[^}]*\}/g, () => `{${position++}}`)}`;
+}
+
+/** What an operations-matrix evidence cell says about an operation the build does not serve. */
+function notBuiltReason(evidence) {
+  const code = evidence.match(/^`?(\d{3})`?/)?.[1];
+  const text = plain(evidence).split(/,\s*test\b/)[0].trim();
+  return code ? `The emulator does not serve this operation and answers ${code}.` : text;
+}
+
+function surfaceFor(rules, text) {
+  for (const rule of rules?.rules ?? []) if (new RegExp(rule.pattern, "i").test(text)) return rule.surface;
+  return "data-plane";
+}
+
+/** Parses the acceptance clients out of an evidence cell such as "Acceptance: passed with A 1.0, B 2.0." */
+function acceptanceOf(evidence) {
+  const match = evidence.match(/Acceptance:\s*passed with (.+?)\.(?:\s|$)/);
+  if (!match) return { result: "not-recorded", clients: [] };
+  return { result: "passed", clients: match[1].split(/,\s*/).map((client) => client.trim()).filter(Boolean) };
+}
+
+/** Reads the operations table and the coverage matrix of one service page. */
+export function parseDocument(markdown, rules) {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const apiVersion = markdown.match(/API version `([^`]+)`/)?.[1] ?? null;
+  const entries = [];
+  const problems = [];
+  const used = new Set();
+  const unique = (id) => {
+    let candidate = id;
+    for (let n = 2; used.has(candidate); n += 1) candidate = `${id}-${n}`;
+    used.add(candidate);
+    return candidate;
+  };
+
+  const operations = lines.findIndex((line) => /^\|\s*Operation\s*\|\s*Request\s*\|/.test(line));
+  if (operations >= 0) {
+    for (const [operation, request, status, link] of tableAfter(lines, operations)) {
+      if (!operation) continue;
+      const served = /^Served/i.test(status);
+      const refused = /^Not served/i.test(status);
+      if (!served && !refused) continue;
+      const requestText = plain(request);
+      const id = plain(operation);
+      entries.push({
+        id: unique(id),
+        name: id,
+        request: requestText,
+        apiVersion: requestText.match(/^\S+\s+\/(v\d+(?:\.\d+)?|beta)\//)?.[1] ?? apiVersion,
+        surface: surfaceFor(rules, `${id} ${status}`),
+        state: served ? "emulated" : "discovered",
+        ...(refused ? { reason: plain(status) } : {}),
+        source: firstUrl(link ?? ""),
+        acceptance: { result: "not-recorded", clients: [] },
+      });
+    }
+  }
+
+  const matrixStart = lines.findIndex((line) => line.includes("<!-- operations-matrix:start -->"));
+  const matrixEnd = lines.findIndex((line) => line.includes("<!-- operations-matrix:end -->"));
+  if (matrixStart >= 0 && matrixEnd > matrixStart) {
+    const header = lines.findIndex((line, index) => index > matrixStart && index < matrixEnd && /^\|\s*Operation\s*\|\s*Plane\s*\|/.test(line));
+    const seen = new Set();
+    if (header >= 0) {
+      for (const [operation, plane, source = "", status = "", evidence = ""] of tableAfter(lines.slice(0, matrixEnd), header)) {
+        const parts = operation?.match(/^`([A-Za-z]+) ([^`]+)`(?:\s*\(`([^`]+)`\))?/);
+        const built = /^Implemented$/i.test(status);
+        if (!parts || (!built && !/^Not implemented$/i.test(status))) continue;
+        const request = `${parts[1].toUpperCase()} ${parts[2]}`;
+        const id = parts[3] ?? templateKey(parts[1], parts[2]);
+        if (seen.has(id)) { problems.push(`${id}: more than one operation row has this identity; the later row was left out.`); continue; }
+        seen.add(id);
+        entries.push({
+          id,
+          name: parts[3] ?? request,
+          request,
+          apiVersion: null,
+          surface: /^Control$/i.test(plane) ? "control-plane" : /^Data$/i.test(plane) ? "data-plane" : surfaceFor(rules, `${id} ${plane}`),
+          state: built ? "emulated" : "discovered",
+          ...(built ? {} : { reason: notBuiltReason(evidence) }),
+          source: firstUrl(source),
+          acceptance: { result: "not-recorded", clients: [] },
+        });
+      }
+    }
+  }
+
+  const start = lines.findIndex((line) => line.includes("<!-- coverage-matrix:start -->"));
+  const end = lines.findIndex((line) => line.includes("<!-- coverage-matrix:end -->"));
+  if (start >= 0 && end > start) {
+    const header = lines.findIndex((line, index) => index > start && index < end && /^\|\s*Behavior\s*\|/.test(line));
+    if (header >= 0) {
+      for (const [behavior, status, evidence = ""] of tableAfter(lines.slice(0, end), header)) {
+        const emulated = /^Supported$/i.test(status);
+        const unverified = /^Unverified$/i.test(status);
+        if (!emulated && !unverified && !/^(Not implemented|Unsupported)$/i.test(status)) continue;
+        const name = plain(behavior);
+        const id = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) ? name : slug(name);
+        const reason = plain(evidence).split(/\s+Sources?:/)[0].trim();
+        entries.push({
+          id: unique(id),
+          name: humanize(name),
+          apiVersion,
+          surface: surfaceFor(rules, `${id} ${name}`),
+          state: emulated ? "emulated" : "discovered",
+          ...(emulated ? {} : { reason }),
+          source: firstUrl(evidence),
+          acceptance: emulated ? acceptanceOf(evidence) : { result: unverified ? "not-recorded" : "none", clients: [] },
+        });
+      }
+    }
+  }
+  return { apiVersion, entries, problems };
+}
+
+/** Reads the required scenarios, the excluded scenarios, and the released client versions of a suite. */
+export function parseSuite(toml) {
+  const text = toml.replace(/\r\n/g, "\n");
+  const required = [...(text.match(/^required\s*=\s*\[([\s\S]*?)\]/m)?.[1].matchAll(/"([^"]+)"/g) ?? [])].map((match) => match[1]);
+  const excluded = {};
+  const clients = new Set();
+  const versionPair = /"([^"]+)"\s*=\s*"((?:[^"\\]|\\.)*)"/;
+  const sectionPair = new RegExp(`^\\s*${versionPair.source}`);
+  const inlinePairs = new RegExp(`(?:^|,)\\s*${versionPair.source}\\s*(?=,|$)`, "g");
+  let section = "";
+  for (const line of text.split("\n")) {
+    const heading = line.match(/^\s*\[{1,2}([^\]]+)\]{1,2}\s*$/);
+    if (heading) { section = heading[1]; continue; }
+    if (section === "client") {
+      const inline = line.match(/^\s*versions\s*=\s*\{(.*)\}\s*(?:#.*)?$/);
+      if (inline) {
+        for (const [, name, version] of inline[1].matchAll(inlinePairs)) clients.add(`${name} ${version}`);
+      }
+    }
+    const pair = line.match(sectionPair);
+    if (!pair) continue;
+    if (section === "excluded") excluded[pair[1]] = pair[2];
+    else if (section === "client.versions") clients.add(`${pair[1]} ${pair[2]}`);
+  }
+  return { required, excluded, clients: [...clients] };
+}
+
+/** The services a factory registry (`docs/services/services.yaml`) lists: `{ short, name }` for each. */
+export function parseRegistry(yaml) {
+  const services = [];
+  let current = null;
+  for (const line of yaml.replace(/\r\n/g, "\n").split("\n")) {
+    const short = line.match(/^\s+-\s+short:\s*(\S+)\s*$/);
+    if (short) { current = { short: short[1], name: short[1] }; services.push(current); continue; }
+    const name = line.match(/^\s{4}name:\s*(.+?)\s*$/);
+    if (name && current) current.name = name[1].replace(/^["']|["']$/g, "");
+  }
+  return services;
+}
+
+const FACTORY_SURFACES = { "control-plane": "control-plane", "data-plane": "data-plane", "side-effects": "side-effect", "external-triggers": "external-trigger", "cross-cutting": "cross-cutting" };
+const FACTORY_STATES = { emulated: "emulated", "discovered-not-covered": "discovered" };
+const clientOf = (sdk) => `${sdk.name} ${sdk.version}`;
+
+/**
+ * Reads a provider's coverage data, the generated record the factory's docs step writes beside its
+ * page. Returns `{ entries, surfaceNotes, acceptance }`, or throws an Error that says what is wrong.
+ */
+export function parseCoverage(raw) {
+  if (raw === null || typeof raw !== "object" || raw.data_version !== 1) {
+    throw new Error(`coverage data version ${String(raw?.data_version)} is not one this generator reads`);
+  }
+  const scenarios = new Set();
+  const entries = [];
+  const problems = [];
+  const seen = new Set();
+  let position = 0;
+  for (const item of raw.entries ?? []) {
+    position += 1;
+    const versions = Array.isArray(item.api_versions) && item.api_versions.length > 0 ? item.api_versions : [null];
+    const results = item.evidence?.acceptance ?? [];
+    for (const id of item.evidence?.scenarios ?? []) scenarios.add(id);
+    const key = item.id ?? item.operation_id ?? (item.method && item.path ? templateKey(item.method, item.path) : null);
+    if (key === null) problems.push(`${item.name ?? `entry ${position}`}: no stable identity (no operation ID, method or path); it is shown with a position-based anchor.`);
+    for (const apiVersion of versions) {
+      const id = key === null ? `unkeyed:${position}` : `${key}@${apiVersion ?? "unknown"}`;
+      if (seen.has(id)) { problems.push(`${key}: more than one entry has this identity at ${apiVersion ?? "an unknown API version"}; the later entry was left out.`); continue; }
+      seen.add(id);
+      // Only a result that names its own API version and client is a pass for that tuple. The
+      // client list on an entry says which clients its scenarios cover, not which ones passed.
+      const tuples = results.filter((result) => result.api_version !== undefined && result.sdk);
+      const passing = tuples.filter((result) => result.outcome === "passed" && result.api_version === apiVersion);
+      const scenarioPassed = results.some((result) => result.outcome === "passed");
+      let acceptance;
+      if (item.state !== "emulated") acceptance = { result: "none", clients: [] };
+      else if (passing.length > 0) acceptance = { result: "passed", clients: [...new Set(passing.map((result) => clientOf(result.sdk)))] };
+      else if (tuples.length === 0 && scenarioPassed) acceptance = { result: "scenario-only", clients: [] };
+      else acceptance = { result: "not-recorded", clients: [] };
+      entries.push({
+        id,
+        name: item.name,
+        ...(item.method && item.path ? { request: `${item.method.toUpperCase()} ${item.path}` } : {}),
+        apiVersion,
+        surface: FACTORY_SURFACES[item.surface] ?? item.surface,
+        state: FACTORY_STATES[item.state] ?? item.state,
+        ...(item.reason ? { reason: item.reason } : {}),
+        source: item.source || null,
+        acceptance,
+      });
+    }
+  }
+  const surfaceNotes = {};
+  for (const item of raw.surfaces ?? []) {
+    const id = FACTORY_SURFACES[item.surface];
+    if (id) surfaceNotes[id] = { state: item.state, reason: item.reason ?? "", sources: item.sources ?? [] };
+  }
+  return { entries, problems, surfaceNotes, scenarios: scenarios.size, clients: (raw.versions?.sdk ?? []).map(clientOf) };
+}
+
+async function readIfPresent(path) {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function namesIn(folder, { directories = false } = {}) {
+  try {
+    const entries = await readdir(folder, { withFileTypes: true });
+    return entries.filter((entry) => (directories ? entry.isDirectory() : entry.isFile())).map((entry) => entry.name).sort();
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+const sameName = (a, b) => a.replaceAll("-", "").toLowerCase() === b.replaceAll("-", "").toLowerCase();
+const titleOf = (markdown, id) => markdown?.match(/^#\s+(.+?)\s*$/m)?.[1] ?? `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", " ")}`;
+
+/**
+ * Finds the services the repository publishes, so a new provider appears with no edit to the
+ * catalog. A service is one of these, found by name:
+ *   - a folder under tests/acceptance that holds a suite.toml
+ *   - a folder under docs/providers (its page is README.md, its coverage data coverage.json)
+ *   - a page under docs/services
+ *   - a provider crate, crates/azure-double-<name>, that has a page docs/<name>.md; the two names
+ *     match when hyphens and case are ignored, so the crate keyvault finds docs/key-vault.md
+ * The service's candidate pages, in order, are its provider README, service page, topic page,
+ * and the first matching topic with a suffix. Returns `{ id, short, docs, suite }` for each.
+ */
+export async function discoverServices(root) {
+  const found = new Map();
+  const add = (name) => {
+    const key = name.replaceAll("-", "").toLowerCase();
+    if (!found.has(key)) found.set(key, { id: name, short: name });
+    return found.get(key);
+  };
+  for (const name of await namesIn(join(root, "tests/acceptance"), { directories: true })) {
+    if ((await readIfPresent(join(root, `tests/acceptance/${name}/suite.toml`))) !== null) add(name).suite = `tests/acceptance/${name}/suite.toml`;
+  }
+  for (const name of await namesIn(join(root, "docs/providers"), { directories: true })) add(name);
+  for (const name of await namesIn(join(root, "docs/services"))) if (name.endsWith(".md")) add(name.slice(0, -3));
+  const pages = (await namesIn(join(root, "docs"))).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
+  for (const crate of await namesIn(join(root, "crates"), { directories: true })) {
+    const page = pages.find((name) => crate.startsWith("azure-double-") && sameName(name, crate.slice("azure-double-".length)));
+    if (page) add(page);
+  }
+  for (const service of found.values()) {
+    service.docs = [
+      `docs/providers/${service.id}/README.md`,
+      `docs/services/${service.id}.md`,
+      `docs/${service.id}.md`,
+      ...pages.filter((name) => name.startsWith(`${service.id}-`)).slice(0, 1).map((name) => `docs/${name}.md`),
+    ];
+  }
+  return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * Writes the catalog's data file into `out`: `all.json`, which holds the services list and every
+ * record the page reads. `root` is the repository root. Returns `{ services, problems }`: the
+ * number of records written per service, and what the generator could not read.
+ */
+export async function generate({ root = REPO, surfaces = join(here, "surfaces.json"), out }) {
+  const rules = JSON.parse((await readIfPresent(surfaces)) ?? "{}");
+  // The factory's registry, when the repository has one, supplies each service's display name.
+  const registryText = await readIfPresent(join(root, "docs/services/services.yaml"));
+  const registered = registryText ? parseRegistry(registryText) : [];
+  const discovered = await discoverServices(root);
+  const registry = [
+    ...registered.map((item) => ({ ...discovered.find((entry) => entry.id === item.short), id: item.short, short: item.short, title: item.name })),
+    ...discovered.filter((entry) => !registered.some((item) => item.short === entry.id)),
+  ];
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  const index = [];
+  const records = {};
+  const report = { services: {}, problems: [] };
+  for (const service of registry) {
+    const short = service.short ?? service.id;
+    let record = null;
+    const coverageText = await readIfPresent(join(root, `docs/providers/${short}/coverage.json`));
+    if (coverageText !== null) {
+      try {
+        record = parseCoverage(JSON.parse(coverageText));
+        for (const problem of record.problems) report.problems.push(`${short}: ${problem}`);
+      } catch (error) {
+        report.problems.push(`${short}: ${error.message}`);
+      }
+    }
+    let firstPage = null;
+    let matrix = null;
+    for (const path of service.docs ?? []) {
+      const markdown = await readIfPresent(join(root, path));
+      if (markdown === null) continue;
+      firstPage ??= markdown;
+      if (record) break;
+      const parsed = parseDocument(markdown, rules[service.id]);
+      for (const problem of parsed.problems) report.problems.push(`${short}: ${problem}`);
+      if (parsed.entries.length > 0) {
+        matrix = { path, entries: parsed.entries };
+        break;
+      }
+    }
+    service.title ??= titleOf(firstPage, service.id);
+    let catalog;
+    if (record) {
+      const entries = record.entries.map((entry) => ({ service: service.id, ...entry }));
+      catalog = {
+        schema: 1,
+        service: service.id,
+        title: service.title,
+        classifiedBy: "factory",
+        generatedFrom: [`docs/providers/${short}/coverage.json`],
+        acceptance: {
+          requiredScenarios: record.scenarios,
+          passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
+          clients: record.clients,
+        },
+        surfaceNotes: record.surfaceNotes,
+        entries,
+      };
+    } else {
+      if (!matrix) {
+        index.push({ id: service.id, title: service.title });
+        continue;
+      }
+      const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
+      const suite = suiteText ? parseSuite(suiteText) : { required: [], clients: [] };
+      const entries = matrix.entries.map((entry) => ({ service: service.id, ...entry }));
+      const named = [...new Set(entries.flatMap((entry) => entry.acceptance.clients))];
+      catalog = {
+        schema: 1,
+        service: service.id,
+        title: service.title,
+        classifiedBy: "hand",
+        generatedFrom: [matrix.path, service.suite].filter(Boolean),
+        acceptance: {
+          requiredScenarios: suite.required.length,
+          passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
+          clients: suite.clients.length > 0 ? suite.clients : named,
+        },
+        entries,
+      };
+    }
+    records[service.id] = catalog;
+    index.push({ id: service.id, title: service.title });
+    report.services[service.id] = catalog.entries.length;
+  }
+  // One file holds everything the page reads, so a provider declares one fixed file whatever
+  // services exist. A service listed with no record has no entry under `records`.
+  await writeFile(join(out, "all.json"), `${JSON.stringify({ schema: 1, services: index, records }, null, 2)}\n`);
+  return report;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const out = join(here, "../modules/catalog/data");
+  const report = await generate({ out });
+  console.log(`catalog: ${Object.entries(report.services).map(([id, count]) => `${id} ${count}`).join(", ") || "no records"}`);
+  for (const problem of report.problems) console.warn(`catalog: ${problem}`);
+}

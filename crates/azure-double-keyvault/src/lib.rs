@@ -18,9 +18,12 @@ use serde_json::{Value, json};
 mod authentication;
 mod authority;
 mod backup;
+mod declaration;
 mod paging;
 mod routing;
 mod store;
+
+pub use declaration::declaration;
 
 const DOCUMENT: Field = Field {
     name: "document",

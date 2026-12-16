@@ -5,7 +5,9 @@
 //! held in memory. An entry has the time the request arrived, the listener's host, the method,
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
 //! long the answer took, and what answered it. An entry never holds a header, a body, or any
-//! other part of a request, so tokens and credentials never reach it.
+//! other part of a request, so tokens and credentials never reach it. The one value taken from a
+//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a 128-bit number and
+//! read only by the monitor.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operation for any generated page. `azure-double start
@@ -14,13 +16,15 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwapOption;
 use azure_double_ambient::HostTime;
+use azure_double_monitor::{self as monitor, Capture};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
@@ -179,14 +183,18 @@ struct Entry {
     sequence: u64,
     /// Milliseconds since the Unix epoch when the request arrived.
     time: u64,
+    /// The service time when the request was answered, which the monitor shows.
+    service_time: SystemTime,
     host: Host,
     method: Method,
     path: String,
     /// The redacted query.
     query: String,
-    status: u16,
+    status: StatusCode,
     duration_ms: u64,
     answered_by: String,
+    /// The GUID in the answer's correlation header, as a number, if it had one.
+    correlation_id: Option<u128>,
 }
 
 impl Entry {
@@ -197,11 +205,22 @@ impl Entry {
             ("method".to_owned(), json!(self.method.as_str())),
             ("path".to_owned(), json!(self.path)),
             ("query".to_owned(), json!(self.query)),
-            ("status".to_owned(), json!(self.status)),
+            ("status".to_owned(), json!(self.status.as_u16())),
             ("durationMs".to_owned(), json!(self.duration_ms)),
             ("answeredBy".to_owned(), json!(self.answered_by)),
         ])
     }
+}
+
+/// How an answered request ended, beyond its status.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ending {
+    /// The host's clocks when the answer was ready.
+    pub(crate) done: HostTime,
+    /// The service time then.
+    pub(crate) service_time: SystemTime,
+    /// The GUID in the answer's correlation header, as a number, if it had one.
+    pub(crate) correlation_id: Option<u128>,
 }
 
 /// The request log of one instance.
@@ -244,12 +263,12 @@ impl Requests {
         self.file.store(Some(Arc::new(file)));
     }
 
-    /// Records a request that arrived as `arrival` and was answered at `done` with `status` by
-    /// `by`.
+    /// Records a request that arrived as `arrival` and was answered with `status` by `by`, and
+    /// ended as `ending` says.
     pub(crate) fn record(
         &self,
         arrival: Arrival,
-        done: HostTime,
+        ending: Ending,
         status: StatusCode,
         by: &Answerer,
     ) {
@@ -261,7 +280,9 @@ impl Requests {
                 u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
             });
         let duration_ms = u64::try_from(
-            done.monotonic
+            ending
+                .done
+                .monotonic
                 .saturating_sub(arrival.at.monotonic)
                 .as_millis(),
         )
@@ -270,13 +291,15 @@ impl Requests {
         let entry = Arc::new(Entry {
             sequence,
             time,
+            service_time: ending.service_time,
             host: arrival.host,
             method: arrival.method,
             path: arrival.path,
             query: arrival.query.as_deref().map(redact).unwrap_or_default(),
-            status: status.as_u16(),
+            status,
             duration_ms,
             answered_by: by.to_string(),
+            correlation_id: ending.correlation_id,
         });
         if let Some(file) = self.file.load().as_deref() {
             self.append(file, &entry);
@@ -367,7 +390,7 @@ impl Requests {
             .entries()
             .into_iter()
             .filter(|entry| host.is_none_or(|host| entry.host == host))
-            .filter(|entry| status.is_none_or(|status| entry.status == status))
+            .filter(|entry| status.is_none_or(|status| entry.status.as_u16() == status))
             .filter(|entry| since.is_none_or(|since| entry.time >= since))
             .collect();
         if let Some(limit) = limit {
@@ -446,6 +469,29 @@ fn plain(text: &str, extra: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
+/// The header whose value ties an answer to the rest of one operation.
+pub(crate) const CORRELATION_ID: &str = "x-ms-correlation-request-id";
+
+/// The number a GUID names, when `text` is a GUID: 32 hexadecimal digits in groups of 8, 4, 4, 4,
+/// and 12, separated by hyphens. Any other text is `None`, so the log keeps no part of it.
+pub(crate) fn guid(text: &str) -> Option<u128> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    let mut number = 0_u128;
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(at, 8 | 13 | 18 | 23) {
+            if *byte != b'-' {
+                return None;
+            }
+        } else {
+            number = (number << 4) | u128::from(char::from(*byte).to_digit(16)?);
+        }
+    }
+    Some(number)
+}
+
 impl Provider for Requests {
     fn routes(&self) -> Vec<Route> {
         Vec::new()
@@ -476,16 +522,52 @@ impl Provider for Requests {
     }
 }
 
+impl Capture for Requests {
+    fn capacity(&self) -> NonZeroUsize {
+        NonZeroUsize::new(self.slots.len()).expect("a recorder has at least one slot")
+    }
+
+    /// The answered requests as the monitor reads them, oldest first. The monitor numbers
+    /// requests from 1, so each sequence is the log's plus one.
+    fn entries(&self) -> Vec<monitor::Entry> {
+        self.entries()
+            .into_iter()
+            .map(|entry| {
+                let seen = monitor::Entry::new(
+                    entry.sequence + 1,
+                    entry.service_time,
+                    entry.host,
+                    entry.method.as_str(),
+                    &entry.path,
+                    monitor::Outcome::Status(entry.status),
+                )
+                .answered(&entry.answered_by, Duration::from_millis(entry.duration_ms));
+                match entry.correlation_id {
+                    Some(id) => seen.correlated(id),
+                    None => seen,
+                }
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
-
     use super::*;
 
     fn at(millis: u64) -> HostTime {
         HostTime {
             system: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
             monotonic: Duration::from_millis(millis),
+        }
+    }
+
+    /// An ending at `done`, on the same service time as the host's, with no correlation ID.
+    fn ending(done: HostTime) -> Ending {
+        Ending {
+            done,
+            service_time: done.system,
+            correlation_id: None,
         }
     }
 
@@ -544,7 +626,7 @@ mod tests {
         for index in 0..5 {
             requests.record(
                 arrival(&format!("/{index}"), index),
-                at(index + 7),
+                ending(at(index + 7)),
                 StatusCode::NOT_FOUND,
                 &Answerer::Unrouted,
             );
@@ -567,7 +649,7 @@ mod tests {
                     for index in 0..50 {
                         requests.record(
                             arrival(&format!("/{thread}/{index}"), 0),
-                            at(0),
+                            ending(at(0)),
                             StatusCode::OK,
                             &Answerer::Route("example"),
                         );
@@ -584,6 +666,222 @@ mod tests {
         paths.sort_unstable();
         paths.dedup();
         assert_eq!(paths.len(), 400);
+    }
+
+    #[test]
+    fn a_correlation_id_is_kept_as_a_number_only_when_it_is_a_guid() {
+        assert_eq!(
+            guid("9b2d6c52-0000-4000-8000-000000000042"),
+            Some(0x9b2d_6c52_0000_4000_8000_0000_0000_0042)
+        );
+        assert_eq!(
+            guid("9B2D6C52-0000-4000-8000-00000000004F"),
+            Some(0x9b2d_6c52_0000_4000_8000_0000_0000_004f)
+        );
+        for text in [
+            "",
+            "not-a-guid",
+            "9b2d6c5200004000800000000000004",
+            "9b2d6c52-0000-4000-8000-00000000004",
+            "9b2d6c52-0000-4000-8000-0000000000420",
+            "9b2d6c520-000-4000-8000-000000000042",
+            "9b2d6c52-0000-4000-8000-00000000004g",
+            "+b2d6c52-0000-4000-8000-000000000042",
+            "{9b2d6c52-0000-4000-8000-000000000042}",
+            "9b2d6c52-0000-4000-8000-000000000042 ",
+            "ébé6c52-0000-4000-8000-00000000004",
+        ] {
+            assert_eq!(guid(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_monitor_reads_the_service_time_and_the_correlation_id_of_an_answer() {
+        let requests = Requests::new(3);
+        let service_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_893_553_445);
+
+        requests.record(
+            arrival("/answered", 0),
+            Ending {
+                done: at(9),
+                service_time,
+                correlation_id: guid("9b2d6c52-0000-4000-8000-000000000042"),
+            },
+            StatusCode::OK,
+            &Answerer::Route("example"),
+        );
+
+        let entries = Capture::entries(&requests);
+        assert_eq!(entries[0].sequence(), 1);
+        assert_eq!(entries[0].at(), service_time);
+        assert_eq!(
+            entries[0].correlation_id().as_deref(),
+            Some("9b2d6c52-0000-4000-8000-000000000042")
+        );
+        assert_eq!(entries[0].answered_by(), Some("route:example"));
+        assert_eq!(entries[0].took(), Some(Duration::from_millis(9)));
+        let listed = list(&requests, &Map::new());
+        assert_eq!(listed[0]["time"], "1970-01-01T00:00:00.000Z");
+        assert!(
+            listed[0].get("correlationId").is_none(),
+            "the request list shows the fields it always has"
+        );
+    }
+
+    #[test]
+    fn the_monitor_reads_the_requests_the_ring_still_holds_oldest_first() {
+        let requests = Requests::new(2);
+        for path in ["/a", "/b", "/c"] {
+            requests.record(
+                arrival(path, 0),
+                ending(at(0)),
+                StatusCode::OK,
+                &Answerer::Unrouted,
+            );
+        }
+
+        let seen: Vec<(u64, String)> = Capture::entries(&requests)
+            .iter()
+            .map(|entry| (entry.sequence(), entry.path().to_owned()))
+            .collect();
+
+        assert_eq!(seen, [(2, "/b".to_owned()), (3, "/c".to_owned())]);
+    }
+
+    #[test]
+    fn the_activity_log_reads_retained_writes_after_a_small_recorder_wraps() {
+        let requests = Arc::new(Requests::new(2));
+        let group = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
+        for _ in 0..3 {
+            let mut arrival = arrival(group, 0);
+            arrival.host = Host::ResourceManager;
+            arrival.method = Method::PUT;
+            requests.record(
+                arrival,
+                ending(at(1)),
+                StatusCode::CREATED,
+                &Answerer::Route("groups"),
+            );
+        }
+
+        let monitor = monitor::Monitor::new(requests);
+        let page = monitor.activity_log(
+            &monitor::ActivityFilter::default(),
+            monitor::Page { after: 0, limit: 1 },
+        );
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0]["properties"]["requestSequence"], "2");
+        assert_eq!(page.next, Some(2));
+        let page = monitor.activity_log(
+            &monitor::ActivityFilter::default(),
+            monitor::Page { after: 2, limit: 1 },
+        );
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0]["properties"]["requestSequence"], "3");
+        assert_eq!(page.next, None);
+    }
+
+    #[test]
+    fn a_write_a_route_answered_is_an_activity_log_event_and_one_nothing_served_is_not() {
+        let requests = Arc::new(Requests::new(10));
+        let service_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_893_553_445);
+        let group = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
+        for (method, by, status) in [
+            (Method::PUT, Answerer::Route("groups"), StatusCode::CREATED),
+            (Method::PUT, Answerer::Unrouted, StatusCode::NOT_FOUND),
+            (
+                Method::DELETE,
+                Answerer::Misdirected,
+                StatusCode::MISDIRECTED_REQUEST,
+            ),
+            (Method::GET, Answerer::Route("groups"), StatusCode::OK),
+            (
+                Method::DELETE,
+                Answerer::Route("groups"),
+                StatusCode::NOT_FOUND,
+            ),
+        ] {
+            let mut arrival = arrival(group, 0);
+            arrival.host = Host::ResourceManager;
+            arrival.method = method;
+            requests.record(
+                arrival,
+                Ending {
+                    done: at(1),
+                    service_time,
+                    correlation_id: guid("9b2d6c52-0000-4000-8000-000000000042"),
+                },
+                status,
+                &by,
+            );
+        }
+
+        let monitor = monitor::Monitor::new(Arc::clone(&requests) as Arc<dyn Capture>);
+        let events = monitor
+            .activity_log(
+                &monitor::ActivityFilter::default(),
+                monitor::Page::default(),
+            )
+            .events;
+
+        let seen: Vec<(&Value, &Value, &Value)> = events
+            .iter()
+            .map(|event| {
+                (
+                    &event["properties"]["requestSequence"],
+                    &event["operationName"]["value"],
+                    &event["status"]["value"],
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    &json!("1"),
+                    &json!("Microsoft.Resources/subscriptions/resourceGroups/write"),
+                    &json!("Succeeded")
+                ),
+                (
+                    &json!("5"),
+                    &json!("Microsoft.Resources/subscriptions/resourceGroups/delete"),
+                    &json!("Failed")
+                ),
+            ]
+        );
+        assert_eq!(
+            events[0]["correlationId"],
+            "9b2d6c52-0000-4000-8000-000000000042"
+        );
+        assert_eq!(events[0]["eventTimestamp"], "2030-01-02T03:04:05.0000000Z");
+    }
+
+    #[test]
+    fn no_query_value_reaches_what_the_monitor_reads() {
+        let requests = Requests::new(3);
+        let mut arrival = arrival("/subscriptions/s/resourceGroups/rg1", 0);
+        arrival.host = Host::ResourceManager;
+        arrival.method = Method::PUT;
+        arrival.query = Some("api-version=2020-01-01&sig=QUERY-SECRET-5d2e".to_owned());
+        requests.record(
+            arrival,
+            ending(at(0)),
+            StatusCode::OK,
+            &Answerer::Route("groups"),
+        );
+
+        let monitor = monitor::Monitor::new(Arc::new(requests) as Arc<dyn Capture>);
+        let events = monitor
+            .activity_log(
+                &monitor::ActivityFilter::default(),
+                monitor::Page::default(),
+            )
+            .events;
+        let entries = monitor.list(&monitor::Filter::default(), monitor::Page::default());
+
+        assert_eq!(events.len(), 1);
+        let seen = format!("{events:?} {:?}", entries.entries);
+        assert!(!seen.contains("QUERY-SECRET-5d2e"), "{seen}");
     }
 
     #[test]

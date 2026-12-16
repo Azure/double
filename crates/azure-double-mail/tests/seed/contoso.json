@@ -1,0 +1,32 @@
+{
+  "inboxes": [
+    {
+      "address": "alex.lee@contoso.example",
+      "messages": [
+        {
+          "from": "azure-noreply@contoso.example",
+          "subject": "Welcome to Contoso",
+          "text": "Your account is ready.",
+          "receivedAt": "2025-03-01T09:00:00Z",
+          "source": "entra",
+          "read": true
+        },
+        {
+          "id": 5,
+          "from": "azure-noreply@contoso.example",
+          "to": ["alex.lee@contoso.example"],
+          "cc": ["blair.ng@contoso.example"],
+          "subject": "Alert fired: high-cpu",
+          "text": "The alert 'high-cpu' fired.",
+          "html": "<p>The alert <b>high-cpu</b> fired.</p>",
+          "receivedAt": "2025-03-02T10:30:00Z",
+          "source": "monitor",
+          "related": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-web/providers/Microsoft.Insights/metricAlerts/high-cpu"
+        }
+      ]
+    },
+    {
+      "address": "blair.ng@contoso.example"
+    }
+  ]
+}

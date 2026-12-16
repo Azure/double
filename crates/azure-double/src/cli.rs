@@ -2,15 +2,13 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
-use azure_double_provider::{CommandGroup, Provider, usage_error};
+use azure_double_provider::registry::Registry;
+use azure_double_provider::{CommandGroup, usage_error};
 
+use crate::assembly::Assembly;
 use crate::banner;
 use crate::management::Catalog;
-use crate::requests::Requests;
-use crate::time::Time;
 
 mod certificate;
 mod directory;
@@ -64,19 +62,20 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 
 const HELP_COMMAND: &str = "azure-double --help";
 
-pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let requests = Arc::new(Requests::default());
-    // The service clock and request log are listed after the registered providers.
-    let providers: Vec<Arc<dyn Provider>> = providers
-        .into_iter()
-        .map(Arc::from)
-        .chain([
-            Arc::new(Time::new(clock)) as Arc<dyn Provider>,
-            Arc::clone(&requests) as Arc<dyn Provider>,
-        ])
-        .collect();
-    let catalog = match Catalog::new(&providers) {
-        Ok(catalog) => catalog,
+pub(crate) fn run(registry: Registry) -> io::Result<ExitCode> {
+    let mut args = env::args_os().skip(1);
+    let option = args.next();
+    // `start` selects the services it starts, so it assembles them itself, after it reads the
+    // command line and before it binds a listener.
+    if option.as_deref().is_some_and(|command| command == "start") {
+        return start::run(args, registry);
+    }
+    let Assembly {
+        providers,
+        catalog,
+        services,
+    } = match Assembly::new(registry, &[]) {
+        Ok(assembly) => assembly,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
             return Ok(ExitCode::FAILURE);
@@ -86,19 +85,14 @@ pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io:
         .iter()
         .filter_map(|provider| provider.command_group())
         .collect();
-    let mut args = env::args_os().skip(1);
-    let option = args.next();
     let help = match option.as_deref() {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog, requests);
-        }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => {
-            return portal::run(args, &providers, catalog, requests);
+            return portal::run(args, &providers, catalog, services);
         }
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
