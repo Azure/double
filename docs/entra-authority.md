@@ -27,6 +27,8 @@ For certificate authentication, import only the public certificate in the applic
 
 The [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [client-credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow), and [OpenID Connect documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) define the protocol fields.
 
+The v2.0 discovery documents for a tenant, `organizations`, and `common` list `client_secret_post` and `private_key_jwt` in `token_endpoint_auth_methods_supported`. Use `private_key_jwt` with an assertion signed by a certificate registered for the client. This field lists authentication methods, not grants: use a tenant-specific endpoint for `client_credentials`.
+
 | Method and path | Behavior |
 |---|---|
 | `GET /{tenant}/v2.0/.well-known/openid-configuration` | Returns the tenant issuer and local endpoints, with code, query, form_post, S256, and RS256 support |

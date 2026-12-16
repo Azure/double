@@ -40,7 +40,7 @@ pub(super) fn v2(origin: &str, path: &str, issuer: &str) -> Value {
         "code_challenge_methods_supported":["S256"],
         "subject_types_supported":["pairwise"],
         "id_token_signing_alg_values_supported":["RS256"],
-        "token_endpoint_auth_methods_supported":["client_secret_post"],
+        "token_endpoint_auth_methods_supported":["client_secret_post","private_key_jwt"],
         "scopes_supported":["openid","profile","offline_access"]
     })
 }

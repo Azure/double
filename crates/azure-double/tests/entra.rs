@@ -832,6 +832,21 @@ fn profile_scope_adds_the_user_names_to_the_identity_token() {
     }
 }
 
+#[test]
+fn v2_discovery_advertises_only_supported_token_endpoint_auth_methods() {
+    let server = Server::start();
+    for selector in [TENANT, "organizations", "common"] {
+        let discovery = server.discovery(&format!(
+            "/{selector}/v2.0/.well-known/openid-configuration"
+        ));
+        assert_eq!(
+            discovery["token_endpoint_auth_methods_supported"],
+            json!(["client_secret_post", "private_key_jwt"]),
+            "{selector}"
+        );
+    }
+}
+
 /// The access-token page publishes tenant-independent v2.0 metadata whose issuer is the
 /// `{tenantid}` template, and keys whose `issuer` scopes each key to the tokens it may validate.
 /// Microsoft.Identity.Web reads it for an `organizations` or `common` authority.
