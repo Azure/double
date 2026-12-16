@@ -100,6 +100,7 @@ These changes are waiting for the next release.
 - The `azure-double-portal-extension` crate checks what a provider declares for the portal: tabs for a resource's panel, pages for the portal's navigation, one header action, and search providers. It builds the descriptor that the portal will read and the file lookup that the server will use, and it refuses a declaration that breaks a rule while keeping the other providers. The portal and the executable don't use the crate yet; the design page lists the registration lines that will connect it. ([#116](https://github.com/Azure/double/pull/116) by [@nihaue](https://github.com/nihaue))
 
 - `azure-double start --host-certificate` accepts a server certificate and matching key for `localhost`, while connections by IP without a server name still use the installation certificate. ([#120](https://github.com/Azure/double/pull/120) by [@oleksandr-bilyk](https://github.com/oleksandr-bilyk))
+- The portal's extension host mounts what installed providers add: tabs in a resource's panel and one header action. A notice under the **Test double** notice says which services the server left out and what to correct. The host describes each part in plain words, works from the keyboard, follows the light and dark themes with Fluent 2 tokens, and is checked in a real browser with axe and measured contrast. `npm run check:extensions-dist` finds a build in `portal/extensions/dist` that doesn't match its sources. ([#117](https://github.com/Azure/double/pull/117) by [@nihaue](https://github.com/nihaue))
 
 ### Changed
 

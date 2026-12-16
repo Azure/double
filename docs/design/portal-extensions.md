@@ -1,6 +1,6 @@
 # Portal extensions design
 
-This page describes the design for how a provider adds to the [portal](../portal.md). A provider that is installed can add tabs to a resource's panel, pages to the portal's navigation, one action to the portal's header, and places the portal's search box looks. At this revision nothing serves extension files, and the portal makes no request for them. A provider that isn't installed adds nothing: its parts aren't listed, and its files aren't served. The `azure-double-portal-extension` crate in [`crates/azure-double-portal-extension`](../../crates/azure-double-portal-extension) holds the declarations, checks them, and builds the descriptor and the file lookup that the server will use. The portal and the executable don't use the crate yet.
+An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and draws the tabs and header actions it lists. Its tests use a fixture server; the Azure Double executable does not register these routes yet.
 
 The design follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface) and keeps the core closed and the extension open: a provider adds to the portal through the declarations on this page, and the shell, the server, and `main` change only by the registration lines listed under [Register extensions in the executable](#register-extensions-in-the-executable).
 
@@ -27,7 +27,7 @@ An extension page is part of the portal, so a person meets it in the same visual
 - **Keyboard.** Every control is reached with the Tab key in the order it appears on screen, works with the keyboard alone, and shows a visible focus indicator. A tab, a page, or the header action doesn't trap focus.
 - **Names.** Each control has a name that assistive technology reads. The header action's `label` is that name, and a page's or tab's `title` names its region.
 - **Motion.** A module that animates honors the operating system's reduced-motion setting and stops or shortens the animation when it is set.
-- **Checks.** The portal's automated scan, AI-Scan, described in the [portal README](../../portal/README.md), covers only the pages in the portal's `dist` folder. Extension modules are never in `dist`, so the scan does not run on them. The extension host change (#117) must add extension pages to the scan. Until it does, no automated check covers extension pages. Keyboard use, focus order, and screen reader output still need the manual review that the portal README names, and the automated scan, once it covers extension pages, is partial evidence that does not replace that review.
+- **Checks.** The [extension host design](portal-extension-host.md) describes which fixture pages the browser tests cover. Keyboard use, focus order, and screen reader output still need the manual review described in the [portal README](../../portal/README.md).
 
 ## Check a declaration
 
@@ -51,17 +51,13 @@ There are two ways to build the registry from the providers the executable insta
 
 ## Failure containment
 
-The crate keeps one provider's broken declaration from affecting the other providers. `PortalExtensions::gather` leaves out a provider whose declaration breaks a rule, keeps every other provider that passes, and records each refusal with its `ExtensionError`. `PortalExtensions::refused` returns those refusals in the order the providers were offered, and `PortalExtensions::descriptor` puts the same refusals in its `refused` list. A provider that shares a name with an earlier provider is refused the same way, and the earlier provider is kept.
-
-`PortalExtensions::new` is the stopping variant: it returns the first refusal and builds nothing. It serves tests and tools that want an error for one declaration. It is not how the registry is built from installed providers.
+`gather` returns refusals in the order it receives declarations, and `descriptor` includes those same refusals. The browser host lists the refused providers and their errors without hiding the accepted providers. The [registration steps](#register-extensions-in-the-executable) describe how the executable provides the descriptor and reports the refusals before binding.
 
 A `refused` entry carries text only: the provider's name and the error's message. The message holds the declared provider name, id, path, or field name that broke the rule, and no file content.
 
-The crate writes nothing to standard error and no portal message is shown: it only returns the refusals to its caller. What the executable and the portal do with them is described under [Register extensions in the executable](#register-extensions-in-the-executable).
-
 ## The descriptor
 
-`PortalExtensions::descriptor` builds the JSON that the portal will read from `GET /api/portal/extensions`, once the server answers that route as the [registration steps](#register-extensions-in-the-executable) describe. The planned server serves each module from `./extensions/{provider}/`.
+`PortalExtensions::descriptor` builds the JSON that the browser host fetches from `GET /api/portal/extensions`. Each module URL has the form `./extensions/{provider}/{file}`.
 
 ```json
 {
@@ -109,10 +105,10 @@ Each emulated service and each portal feature states its position on five surfac
 | Surface | Position |
 |---|---|
 | Control plane | Not applicable. The extension API adds no Azure Resource Manager resource type, operation, or API version. It lists what installed providers add to the portal's pages, and each provider's page describes its own control plane. Discovered but not covered: the real portal shows a service menu whose commands are contextual to the service or resource in focus, and the tab is the one kind of contribution here that corresponds to it. The real portal's menu also lets a person reorder favorites and choose a flyout or docked menu, and the navigation entries a page adds have neither |
-| Data-plane operations and behavior | Not applicable. The planned operations are two read-only requests, `GET /api/portal/extensions` and `GET /extensions/{path}`, and both change nothing. A tab, a page, or a header action that works with a service's data calls that service's own API |
+| Data-plane operations and behavior | Not applicable. The only operations are two read-only requests, `GET /api/portal/extensions` and `GET /extensions/{path}`, and both change nothing. A tab, a page, or a header action that works with a service's data calls that service's own API |
 | Observable side effects | Not applicable to the API itself, which causes none. It is where a provider's side effects become visible: a provider that records an effect, such as a message another service sent, adds a header action, a page, or a tab that shows it. Discovered but not covered: the real portal has a Notifications control among the global controls in its page header, and the extension API has no equivalent. A provider uses its one header action for its own indicator |
 | Simulated external triggers | Not applicable. The extension API receives no event from outside the portal, and a person's selection is the only input. A trigger belongs to the provider that simulates it |
-| Cross-cutting interactions | Fully emulated: none. The descriptor and the files carry no identity, so anyone who can reach the portal's listener can read them, and a provider's API does its own access check. Discovered but not covered: the real portal's account control lets a person switch directories, sign out, or sign in with a different account, and Azure Double's portal has no such control. No diagnostic setting or log records what the extension API served. A refusal is kept in the registry's `refused` list and in the descriptor's `refused` field, and nothing else records it yet |
+| Cross-cutting interactions | Not applicable. The descriptor and files carry no identity; a provider's API checks access separately. The account controls of the Azure portal aren't part of the extension API. The registry records refusals in the `refused` list. See the registration steps for how the executable reports them |
 
 ## Check the crate
 
@@ -122,4 +118,4 @@ Run the crate's tests from the repository root:
 cargo test -p azure-double-portal-extension
 ```
 
-The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused, whichever part breaks it, and a provider that isn't installed has no entry and no file. They check what the registry returns, which is `None` for a path that matches no installed provider's file. This change doesn't include the server's 404 for that case, because the server has no `/extensions/` route yet. The change that adds the route adds that 404 and a test for it, as the [registration steps](#register-extensions-in-the-executable) describe.
+The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused. A provider that isn't installed has no entry, and a lookup for its file returns `None`. A separate test checks the embedded host files against the committed build in `portal/extensions/dist`. These tests don't exercise the executable's HTTP routes.
