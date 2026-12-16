@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const build = fileURLToPath(new URL("../build.mjs", import.meta.url));
 const committed = fileURLToPath(new URL("../dist", import.meta.url));
+const committedModules = fileURLToPath(new URL("../modules", import.meta.url));
 
 const check = (...args) => spawnSync(process.execPath, [build, "--check", ...args], { encoding: "utf8" });
 
@@ -27,6 +28,37 @@ async function copyOfBuild(t) {
   await cp(committed, copy, { recursive: true });
   return copy;
 }
+
+async function copyOfModules(t) {
+  const copy = await mkdtemp(join(tmpdir(), "extension-modules-"));
+  t.after(() => rm(copy, { recursive: true, force: true }));
+  await cp(committedModules, copy, { recursive: true });
+  return copy;
+}
+
+test("dist holds only the files the host serves, and a module's files are built apart from it", async () => {
+  const folders = (await readdir(committed, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  assert.deepEqual(folders, [], "a module's files belong under modules until a provider declares them");
+  const modules = (await readdir(committedModules, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  assert.ok(modules.includes("catalog"), "the catalog's module.json makes the build produce modules/catalog");
+});
+
+test("a stale file under modules fails the check and names the file", async (t) => {
+  const copy = await copyOfModules(t);
+  const script = await readFile(join(copy, "catalog/catalog.js"));
+  await writeFile(join(copy, "catalog/catalog.js"), Buffer.concat([script, Buffer.from("\n// an edit that no build made\n")]));
+  const result = check("--modules", copy);
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /modules\/catalog\/catalog\.js differs from a clean build/);
+});
+
+test("a module file that no build makes fails the check and names the file", async (t) => {
+  const copy = await copyOfModules(t);
+  await writeFile(join(copy, "catalog/left-over.js"), "export {};\n");
+  const result = check("--modules", copy);
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /modules\/catalog\/left-over\.js is not made by the build/);
+});
 
 test("the committed build output is what a clean build of the sources produces", () => {
   const result = check();

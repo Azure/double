@@ -2,7 +2,8 @@
 //
 // It serves the built portal pages with the extension host's script added to each page, which is
 // the one line the shell adds when the host is registered; the built extension assets under
-// `portal/extensions/dist`; test-only provider modules under `tests/providers`; and the JSON the
+// `portal/extensions/dist`; the built provider modules under `portal/extensions/modules`; test-only
+// provider modules under `tests/providers`; and the JSON the
 // portal reads: the extension descriptor, the runtime status, the management operations, and
 // whatever extra routes a test hands in. It records every request so a test can check what a
 // page asked for.
@@ -16,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const portalDist = resolve(here, "../../dist");
 const extensionDist = resolve(here, "../dist");
+const extensionModules = resolve(here, "../modules");
 const providers = resolve(here, "providers");
 const providerFolders = new Set(readdirSync(providers));
 
@@ -96,6 +98,7 @@ export async function startFixture({ descriptor = { extensions: [] }, routes = {
           if (await file(response, providers, relative)) return undefined;
         }
         if (await file(response, extensionDist, relative)) return undefined;
+        if (await file(response, extensionModules, relative)) return undefined;
         response.writeHead(404, { "content-type": "text/plain" });
         return response.end("not found");
       }
