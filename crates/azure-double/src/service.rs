@@ -18,7 +18,7 @@ const RUNNING: Field = Field {
     name: "running",
     kind: Kind::List,
     required: true,
-    summary: "The services that run, in the order they were built, each with why it started: core, asked for, or needed by a service that was asked for.",
+    summary: "The services that run, in the order they were built, each with why it started (core, asked for, or needed by a service that was asked for) and the listeners it serves in hosts.",
 };
 
 const INTEGRATIONS: Field = Field {

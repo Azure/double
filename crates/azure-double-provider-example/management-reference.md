@@ -272,6 +272,6 @@ Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `running` | array | The services that run, in the order they were built, each with why it started: core, asked for, or needed by a service that was asked for. |
+| `running` | array | The services that run, in the order they were built, each with why it started (core, asked for, or needed by a service that was asked for) and the listeners it serves in hosts. |
 | `integrations` | array | Each optional integration of a running service, and whether the service that offers it is present. |
 | `notStarted` | array | The services that are declared and don't run, each with the option that starts it. |
