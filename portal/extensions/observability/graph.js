@@ -12,7 +12,8 @@
 // node  { id, label, kind: "clients"|"hub"|"service", state: "on"|"off"|"neutral", column,
 //         summary?, resources?: [{ id, label, group? }] }
 // edge  { from, to }                      node ids
-// dot   { id, path: [node ids], ok, label, data }   `data` comes back with onDot(data)
+// dot   { id, path: [node ids], ok, duration, label, data }
+//         `duration` is the real time the request took in ms; `data` comes back with onDot(data)
 //
 // With reducedMotion, nothing moves: each dot rests at its receiver in its result color, and a
 // new resource appears without floating in. How fast a dot travels comes from timing.js.
@@ -29,7 +30,7 @@ const KEEP = 12;
 const STYLE = `
   .og-node rect { fill: var(--colorNeutralBackground1, #fff); stroke-width: 2; }
   .og-node[data-state="on"] rect { stroke: var(--colorBrandForeground1, #0f6cbd); fill: var(--colorBrandBackground2, #ebf3fc); }
-  .og-node[data-state="off"] rect { stroke: var(--colorNeutralStroke1, #8a8a8a); stroke-dasharray: 5 3; }
+  .og-node[data-state="off"] rect { stroke: var(--colorNeutralStrokeAccessible, #616161); stroke-dasharray: 5 3; }
   .og-node[data-state="neutral"] rect { stroke: var(--colorNeutralForeground2, #424242); }
   .og-node text { fill: var(--colorNeutralForeground1, #242424); font: 14px var(--fontFamilyBase, sans-serif); }
   .og-node[data-state="off"] text { fill: var(--colorNeutralForeground2, #424242); }
@@ -143,6 +144,7 @@ export function createGraph(root, options = {}) {
   let boxes = new Map();
   const expanded = new Set();
   const seen = new Set();
+  let drawnOnce = false; // a resource is new only once the first drawing has happened
   const live = [];
 
   const svg = el("svg", { class: "og-canvas", role: "group", "aria-label": label, tabindex: 0, width: "100%", height: "100%", style: "touch-action:none;display:block;min-height:420px" });
@@ -180,7 +182,7 @@ export function createGraph(root, options = {}) {
     const open = expanded.has(node.id);
     const state = { on: "running", off: "not loaded", neutral: "" }[node.state] ?? "";
     const group = el("g", { class: "og-node", "data-node": node.id, "data-state": node.state, "data-kind": node.kind, transform: `translate(${box.x} ${box.y})` });
-    const hasResources = node.kind === "service" && node.state === "on";
+    const hasResources = Array.isArray(node.resources) && node.state === "on";
     group.append(el("rect", { width: box.w, height: box.h, rx: 8 }), glyph(node),
       el("text", { "data-part": "title", x: 42, y: 28, "font-weight": 600 }, node.label),
       el("text", { "data-part": "status", class: "og-sub", x: 42, y: 52 }, node.summary ?? state));
@@ -208,7 +210,7 @@ export function createGraph(root, options = {}) {
         y += NODE.row;
         last = resource.group;
       }
-      const fresh = !seen.has(`${node.id}/${resource.id}`) && seen.size > 0 && !reduced;
+      const fresh = !seen.has(`${node.id}/${resource.id}`) && drawnOnce && !reduced;
       seen.add(`${node.id}/${resource.id}`);
       const row = el("text", { x: 24, y: y + 12, "data-resource": resource.id, class: fresh ? "og-float" : undefined, style: `--og-float-ms:${timing.floatMs}ms` }, resource.label);
       row.append(el("title", {}, resource.type ?? resource.id));
@@ -229,6 +231,8 @@ export function createGraph(root, options = {}) {
     }));
     if (fitted) fit();
     place();
+    for (const node of model.nodes) for (const resource of node.resources ?? []) seen.add(`${node.id}/${resource.id}`);
+    drawnOnce = true;
   }
 
   function pointsOf(path) {
@@ -242,7 +246,7 @@ export function createGraph(root, options = {}) {
 
   function makeDot(dot) {
     const hit = el("circle", { class: "og-hit", r: 14 });
-    const group = el("g", { class: "og-dot", role: "button", tabindex: 0, "data-dot": dot.id, "data-result": "pending", "aria-label": `${dot.label ?? `Request ${dot.id}`}: open trace` },
+    const group = el("g", { class: "og-dot", role: "button", tabindex: 0, "data-dot": dot.id, "data-path": dot.path.join(","), "data-result": "pending", "aria-label": `${dot.label ?? `Request ${dot.id}`}: open trace` },
       hit, el("circle", { class: "og-glow", r: 11 }), el("circle", { class: "og-core", r: 5.5 }));
     const open = () => onDot?.(dot.data);
     group.addEventListener("click", open);
