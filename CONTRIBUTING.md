@@ -8,6 +8,48 @@ Search [existing issues](https://github.com/Azure/double/issues) and [pull reque
 
 Do not post credentials, private customer data, or security vulnerabilities in issues or pull requests. Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
+## Documentation for contributors
+
+The [README](README.md) and the [overview](docs/overview.md) link the pages for people who use Azure Double. These pages are for people who change it.
+
+### The emulators
+
+| Page | What it covers |
+|---|---|
+| [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
+| [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
+| [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
+| [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
+| [Ambient sources](docs/ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
+| [Ambient conditions](docs/design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
+
+### The factory
+
+The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](docs/design/factory.md#delivering-services-in-a-pull-request-stack) for maintainers to review.
+
+| Page | What it covers |
+|---|---|
+| [Factory design](docs/design/factory.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
+| [Factory workflows](docs/design/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
+| [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
+| [Copilot dispatch](docs/factory/copilot-dispatch.md) | How `runner run` carries out each agent step with one call to the GitHub Copilot command-line program, how to choose each agent's model, and how the call's AI credits become the step's spending |
+| [Client endpoint probes](docs/client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |
+
+The factory design describes the intended design. It links to the code for each part that's built.
+
+### Development
+
+| Page | What it covers |
+|---|---|
+| [Changelog](CHANGELOG.md) | The notable changes in each release, with the pull request and contributor for each entry |
+| [Dependency policy](docs/dependency-policy.md) | The rules every dependency meets, how `cargo xtask deny` checks them, and its output |
+| [Development tasks](docs/xtask.md) | The `cargo xtask` tasks, with their output, including `cargo xtask ci`, the standard CI suite |
+| [Hermetic runs](docs/hermetic-runs.md) | How `cargo xtask run` isolates resources, and how the isolated workspace and concurrent engine-host checks run |
+| [Agent instructions](AGENTS.md) | The rules for people and coding agents who change the repository, with links to the instructions for each task |
+| [Documentation instructions](.github/instructions/documentation.instructions.md) | Where pages live and how to write them, including diagrams, screenshots, and terminal output |
+| [Design principles](docs/design/principles.md) | The principles that decide Azure Double's design, the triage of feature requests, and pull request reviews, in priority order |
+| [Values](docs/design/values.md) | Why the principles have that order, and how conflicts between them are resolved |
+
 ## Build and check the Rust workspace
 
 Run `cargo xtask ci` from the repository root on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 using the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.

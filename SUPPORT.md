@@ -1,6 +1,6 @@
 # Support
 
-Azure Double is an experimental project, not an official Microsoft product. It has no published release, so you build and install it from the source code, as [Get started](docs/getting-started.md) describes.
+Azure Double is an experimental project. It has no published release, so you build and install it from the source code, as [Get started](docs/getting-started.md) describes.
 
 ## Questions, bugs, and ideas
 
