@@ -102,6 +102,7 @@ These changes are waiting for the next release.
 
 ### Changed
 
+- Update the factory model checker to stateright 0.31 and compatible Rust dependencies in the workspace lockfile. ([#174](https://github.com/Azure/double/pull/174) by [@dblock](https://github.com/dblock))
 - The README explains the project's purpose, scope, and tech stack. ([#9](https://github.com/Azure/double/pull/9) by [@nihaue](https://github.com/nihaue))
 - Contributor instructions start in `AGENTS.md`, which links to the instructions for each task. ([#11](https://github.com/Azure/double/pull/11) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask deny` allows four exact older `rand`, `rand_core`, `getrandom`, and `windows-sys` versions, which the [dependency policy](docs/dependency-policy.md#allowed-duplicate-versions) explains, and still rejects any other duplicate version. ([#22](https://github.com/Azure/double/pull/22) by [@nihaue](https://github.com/nihaue))

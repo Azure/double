@@ -19,21 +19,26 @@ The DevOps experiment reads local VSIX archives with `zip`. Its DEFLATE backend,
 
 Each extra version of a crate is one more crate to review and update, so the bans check rejects a second version. The `skip` list in the `[bans]` table of [deny.toml](../deny.toml) allows a few exact older versions beside a newer version of the same crate. Each entry names one crate at one version, so any other version of that crate, and a second version of any other crate, still fails the check. This section is the one place that explains each entry.
 
-Two crates require older versions than the rest of the graph uses. Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler requires the first four versions below. shuttle is a development dependency of `azure-double-state`, whose [linearizability tests](design/state-store.md#tests) use it, and development dependencies never reach the emulator itself. Version 0.17 of [ring](https://docs.rs/ring), a cryptography library, requires the last one. ring declares `windows-sys` ^0.52 as a dependency only for 64-bit Arm Windows targets, and the bans check looks at the dependencies for every target, so a graph that includes ring has both 0.52 and 0.61.
+Version 0.9 of the [shuttle](https://docs.rs/shuttle) test scheduler and version 0.31 of the [stateright](https://docs.rs/stateright) model checker use different versions of `rand`. Shuttle is a development dependency for the [state store's linearizability tests](design/state-store.md#tests). The [executable runner model](design/factory.md#reference-models-and-generated-tests) uses stateright; no emulator crate depends on that model. The property tests use `rand` 0.10 through `proptest`. These releases cannot share one version. Version 0.17 of [ring](https://docs.rs/ring), a cryptography library, requires the last version below. ring declares `windows-sys` ^0.52 as a dependency only for 64-bit Arm Windows targets, and the bans check looks at the dependencies for every target, so a graph that includes ring has both 0.52 and 0.61.
 
 | Allowed version | Required by | Newer version beside it |
 |---|---|---|
 | `rand` 0.8.8 | shuttle requires `rand` ^0.8.6. | `rand` 0.10 |
+| `rand` 0.9.5 | stateright requires `rand` ^0.9. | `rand` 0.10 |
+| `rand_chacha` 0.3.1 | shuttle's `rand` 0.8 requires `rand_chacha` ^0.3. | `rand_chacha` 0.9, used by stateright's `rand` 0.9 |
 | `rand_core` 0.6.4 | shuttle requires `rand_core` ^0.6.4. | `rand_core` 0.10 |
+| `rand_core` 0.9.5 | stateright's `rand` 0.9 requires `rand_core` ^0.9. | `rand_core` 0.10 |
 | `getrandom` 0.2.17 | `rand_core` 0.6 and `ring` require `getrandom` ^0.2. | `getrandom` 0.4, also used by `zip` |
+| `getrandom` 0.3.4 | `rand_core` 0.9 requires `getrandom` ^0.3. | `getrandom` 0.4 |
+| `r-efi` 5.3.0 | `getrandom` 0.3 requires `r-efi` ^5.1 on UEFI. | `r-efi` 7, used by `getrandom` 0.4 |
 | `windows-sys` 0.59.0 | shuttle requires `corosensei` ^0.3.1, which requires `windows-sys` ^0.59.0 on Windows. | `windows-sys` 0.61 |
 | `windows-sys` 0.52.0 | ring requires `windows-sys` ^0.52 on 64-bit Arm Windows. | `windows-sys` 0.61 |
 
-Version 0.30 of the [stateright](https://docs.rs/stateright) model checker requires one more older version. `factory-runner-model`, the [executable model](design/factory.md#reference-models-and-generated-tests) of the factory runner's recovery and spending protocol, uses stateright, and no emulator crate depends on that model. stateright 0.30 also requires `rand` ^0.8.5, so the `rand`, `rand_core`, and `getrandom` entries above stay until both shuttle and stateright move to `rand` 0.10. The model uses stateright 0.30 rather than 0.31 because 0.31 requires `rand` ^0.9, which would add a third version of `rand`, `rand_core`, and `getrandom`.
+stateright requires one more older version.
 
-| Allowed version | Why stateright 0.30 needs it | Newer version beside it |
+| Allowed version | Required by | Newer version beside it |
 |---|---|---|
-| `hashbrown` 0.14.5 | stateright requires `dashmap` ^5.5.0, which requires `hashbrown` ^0.14. `dashmap` 6, which stateright 0.31 requires, also requires `hashbrown` ^0.14. | `hashbrown` 0.17, which the factory runner's YAML reader uses through `hashlink` |
+| `hashbrown` 0.14.5 | stateright requires `dashmap` ^6, which requires `hashbrown` ^0.14. | `hashbrown` 0.17, which the factory runner's YAML reader uses through `hashlink` |
 
 Version 0.6 of [boon](https://docs.rs/boon), the JSON Schema validator that the factory's checks use, requires one more older version. `factory-plugin-checks` and `factory-schemas` use boon, and no emulator crate depends on them. Version 0.6.1 is the newest release of boon, and it requires `base64` ^0.22, which does not accept `base64` 0.23. `azure-double-tls` reads certificates with `pem` 4, and `pem` 4 requires `base64` ^0.23.
 
@@ -49,7 +54,7 @@ Version 9.9 of [zip](https://docs.rs/zip), which the DevOps experiment uses to r
 
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
-1. Run `cargo tree --locked --duplicates --edges all --target all` to see each duplicated crate and the crates that require each version.
+1. Run `cargo tree --locked --duplicates --target all` to see each duplicated crate and the crates that require each version.
 2. Add `"<name>@<version>"` to the `skip` list, and add a row with the chain of requirements that needs it to the table for the crate that needs it.
 3. Add the version to the [allowed-duplicates](../tests/deny-fixtures/allowed-duplicates) fixture, and run `cargo xtask deny` and the [tests](#test-the-check).
 4. Remove the entry and its row when the crate that needs the older version moves to the newer one.

@@ -1,0 +1,5 @@
+[package]
+name = "rand_core"
+version = "0.9.5"
+edition = "2024"
+license = "MIT"

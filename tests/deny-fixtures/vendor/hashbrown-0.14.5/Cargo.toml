@@ -1,6 +1,6 @@
 [package]
 name = "hashbrown"
 version = "0.14.5"
-description = "Stands in for the older crates.io release that stateright 0.30 requires"
+description = "Stands in for the older crates.io release that stateright requires"
 edition = "2024"
 license = "MIT"
