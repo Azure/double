@@ -60,6 +60,9 @@ const ORIGINS: &str = "origins";
 /// writes it (`resourceGroups`), which answers with the `resourceGroupName` it captured, so a test
 /// can see a client's other casing (`resourcegroups`) reach it and the captured name keep its case.
 const RESOURCE_GROUP: &str = "resource-group";
+/// The same path as a write, which answers as [`RESOURCE_GROUP`] does, so a test can see a write
+/// that a provider serves in the Activity Log.
+const RESOURCE_GROUP_PUT: &str = "resource-group-put";
 const IMDS_TOKEN: &str = "imds-token";
 const MANAGED_IDENTITY_IMDS_TOKEN: &str = "managed-identity-imds-token";
 const APP_SERVICE_TOKEN: &str = "app-service-token";
@@ -201,6 +204,7 @@ impl Provider for Example {
         ]
         .into_iter()
         .chain([token::route()])
+        .chain([resource_group_put()])
         .chain(stored::routes())
         .chain([own_client::route()])
         .collect()
@@ -213,7 +217,7 @@ impl Provider for Example {
                 Bytes::copy_from_slice(word.as_bytes())
             }
             ECHO_BODY => call.request.body().clone(),
-            RESOURCE_GROUP => {
+            RESOURCE_GROUP | RESOURCE_GROUP_PUT => {
                 let name = call
                     .param("resourceGroupName")
                     .expect("the route captures {resourceGroupName}");
@@ -263,6 +267,16 @@ impl Provider for Example {
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         manage::run(&self.items, call)
+    }
+}
+
+/// The write that shares [`RESOURCE_GROUP`]'s path.
+fn resource_group_put() -> Route {
+    Route {
+        id: RESOURCE_GROUP_PUT,
+        host: Host::ResourceManager,
+        method: Method::PUT,
+        path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
     }
 }
 

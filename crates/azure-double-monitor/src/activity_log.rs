@@ -35,7 +35,7 @@ pub struct ActivityListing {
     /// The events on this page, oldest first, each an `EventData` object.
     pub events: Vec<Value>,
     /// The cursor for the next page, or `None` when no matching event follows this page. It is a
-    /// request sequence, so it also reads the request view from the same point.
+    /// request sequence, which `request list` entries share.
     pub next: Option<u64>,
 }
 
@@ -139,11 +139,14 @@ fn verb(method: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether `entry` is a Resource Manager write that ended in a status and names a resource.
+/// Whether `entry` is a Resource Manager write that ended in a status, was not refused for want
+/// of a route or a listener, and names a resource. A write that `unrouted` or `misdirected`
+/// answered reached no provider, so no resource changed and Azure would log no event for it.
 fn projects(entry: &Entry) -> bool {
     verb(entry.method()).is_some()
         && entry.host() == Host::ResourceManager
         && entry.status().is_some()
+        && !matches!(entry.answered_by(), Some("unrouted" | "misdirected"))
         && target(entry.path()).is_some()
 }
 

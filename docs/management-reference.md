@@ -36,6 +36,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double time run` | `POST /api/management/time/run` | yes |
 | `azure-double time synchronize` | `POST /api/management/time/synchronize` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
+| `azure-double monitor activity-log list` | `GET /api/management/monitor/activity-log` | no |
 
 ## `azure-double tenant import`
 
@@ -523,3 +524,43 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+
+## `azure-double monitor activity-log list`
+
+List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.
+
+- Request: `GET /api/management/monitor/activity-log`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--subscription-id <text>` | `subscriptionId` | query | string | no | Only events in this subscription, ignoring the case of letters. |
+| `--resource-group-name <text>` | `resourceGroupName` | query | string | no | Only events in this resource group, ignoring the case of letters. |
+| `--since <text>` | `since` | query | string | no | Only results that ended at or after this time, written as RFC 3339 such as 2030-01-02T03:04:05Z, or as a time this command shows, from year 1601 to 9999. |
+| `--until <text>` | `until` | query | string | no | Only results that ended at or before this time, written as RFC 3339 such as 2030-01-02T03:04:05Z, or as a time this command shows, from year 1601 to 9999. |
+| `--after <integer>` | `after` | query | integer | no | Only results for requests after the one with this sequence. To read the next page, pass the sequence of the last request you read, which an Activity Log event shows as properties.requestSequence. Start with 0. |
+| `--limit <integer>` | `limit` | query | integer | no | At most this many results, the oldest that match. Without it, a page holds up to 1000. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `eventTimestamp` | string | When the write ended, in UTC to a tenth of a microsecond. |
+| `level` | string | Informational for a write that succeeded, or Error for one that failed. |
+| `resourceId` | string | The ID of the resource the write named. |
+| `subscriptionId` | string | The subscription the resource is in. |
+| `resourceGroupName` | string | The resource group the resource is in, left out for a resource that has none. |
+| `correlationId` | string | The x-ms-correlation-request-id the response carried when it was a GUID, or a GUID that the monitor builds from the request's sequence. |
+| `eventDataId` | string | The event's ID, which is unique to the event. |
+| `id` | string | The event's full ID: its resource ID, its event ID, and its time in ticks. |
+| `operationId` | string | The ID of the operation the event belongs to, which equals its correlation ID. |
+| `submissionTimestamp` | string | When the event was recorded, which is the time the write ended. |
+| `operationName` | object | The operation, such as Microsoft.Storage/storageAccounts/write, as a value and a localizedValue. |
+| `status` | object | Succeeded or Failed, as a value and a localizedValue. |
+| `subStatus` | object | The reason phrase of the HTTP status, as a value and a localizedValue. |
+| `eventName` | object | The kind of event, always EndRequest, as a value and a localizedValue. |
+| `category` | object | The category of the event, always Administrative, as a value and a localizedValue. |
+| `resourceProviderName` | object | The resource provider, such as Microsoft.Storage, as a value and a localizedValue. |
+| `resourceType` | object | The resource type, such as Microsoft.Storage/storageAccounts, as a value and a localizedValue. |
+| `httpRequest` | object | The write's HTTP request, which holds only its method. |
+| `properties` | object | The HTTP status as a reason phrase in statusCode, and the request's sequence in requestSequence. |

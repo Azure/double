@@ -258,6 +258,12 @@ impl Faults {
         }
     }
 
+    /// The service time now, which the monitor dates a request by. It is the instance's service
+    /// clock and changes nothing.
+    pub(crate) fn service_now(&self) -> SystemTime {
+        self.clock.now()
+    }
+
     /// Answers a request that arrived on the listener for `host` when a rule with a remaining
     /// count matches it, and counts the answer against that rule. Rules are tried in name order.
     /// Returns the rule's name with its answer, or `None` when no rule answers, so the request

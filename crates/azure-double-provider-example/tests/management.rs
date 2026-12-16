@@ -42,8 +42,8 @@ struct Step {
     body: Option<&'static str>,
 }
 
-/// Uses every management operation the plain example binary declares, and leaves one item behind.
-const STEPS: [Step; 13] = [
+/// Uses every management operation the plain example binary declares and leaves one item behind.
+const STEPS: [Step; 14] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -127,6 +127,14 @@ const STEPS: [Step; 13] = [
         if_match: None,
         body: None,
     },
+    // The Activity Log lists no event: no Resource Manager write has happened.
+    Step {
+        args: &["monitor", "activity-log", "list"],
+        method: "GET",
+        path: "/api/management/monitor/activity-log",
+        if_match: None,
+        body: None,
+    },
     // Each instance keeps its own service clock, which `steady_time` compares.
     Step {
         args: &["time", "stop"],
@@ -172,6 +180,11 @@ fn api_without_portal_or_cli() {
     let api = Server::start();
     let cli = Server::start();
     let declared = declared_commands(&api);
+    assert_eq!(
+        declared_commands(&cli),
+        declared,
+        "both instances declare the same"
+    );
     let mut exercised = BTreeSet::new();
     for step in &STEPS {
         let answer = api.call(step.method, step.path, step.if_match, step.body);
@@ -990,8 +1003,9 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The plain example declares five provider operations and five service-clock operations and one request-log operation.
-    assert_eq!(operations(&server).len(), 11);
+    // The example and the service clock each declare five operations; the request log and
+    // monitor each declare one.
+    assert_eq!(operations(&server).len(), 12);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

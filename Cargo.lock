@@ -110,6 +110,7 @@ dependencies = [
  "azure-double-directory",
  "azure-double-entra",
  "azure-double-keyvault",
+ "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
  "azure-double-tls",

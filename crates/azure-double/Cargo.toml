@@ -15,6 +15,7 @@ azure-double-devops = { version = "0.1.0", path = "../azure-double-devops" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
 azure-double-keyvault = { version = "0.1.0", path = "../azure-double-keyvault" }
+azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_monitor::{Capture, Monitor};
 use azure_double_provider::{CommandGroup, Provider, usage_error};
 
 use crate::banner;
@@ -66,13 +67,14 @@ const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
     let requests = Arc::new(Requests::default());
-    // The service clock and request log are listed after the registered providers.
+    // The monitor reads the request log, so both are built from the same recorder.
     let providers: Vec<Arc<dyn Provider>> = providers
         .into_iter()
         .map(Arc::from)
         .chain([
             Arc::new(Time::new(clock)) as Arc<dyn Provider>,
             Arc::clone(&requests) as Arc<dyn Provider>,
+            Arc::new(Monitor::new(Arc::clone(&requests) as Arc<dyn Capture>)) as Arc<dyn Provider>,
         ])
         .collect();
     let catalog = match Catalog::new(&providers) {

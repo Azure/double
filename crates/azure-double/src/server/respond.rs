@@ -19,7 +19,7 @@ use super::{assets, manage};
 use crate::cli;
 use crate::faults::FaultName;
 use crate::management::Catalog;
-use crate::requests::{Answerer, Arrival, Requests};
+use crate::requests::{self, Answerer, Arrival, CORRELATION_ID, Ending, Requests};
 
 /// The largest request body a provider or a management operation receives. A larger body gets
 /// 413.
@@ -84,8 +84,7 @@ impl Served {
     ) -> Response<Full<Bytes>> {
         let arrival = self.arrival(host, &request);
         let (response, by) = self.answer(host, request).await;
-        self.requests
-            .record(arrival, self.clock.now(), response.status(), &by);
+        self.answered(arrival, &response, &by);
         response
     }
 
@@ -104,13 +103,24 @@ impl Served {
             text(StatusCode::MISDIRECTED_REQUEST, "Misdirected request.\n"),
         )
         .await;
-        self.requests.record(
-            arrival,
-            self.clock.now(),
-            response.status(),
-            &Answerer::Misdirected,
-        );
+        self.answered(arrival, &response, &Answerer::Misdirected);
         response
+    }
+
+    /// Records the request that arrived as `arrival` as answered by `response`, which `by`
+    /// produced. The log keeps the service time and the answer's correlation ID for the monitor.
+    fn answered(&self, arrival: Arrival, response: &Response<Full<Bytes>>, by: &Answerer) {
+        let correlation_id = response
+            .headers()
+            .get(CORRELATION_ID)
+            .and_then(|value| value.to_str().ok())
+            .and_then(requests::guid);
+        let ending = Ending {
+            done: self.clock.now(),
+            service_time: self.faults.service_now(),
+            correlation_id,
+        };
+        self.requests.record(arrival, ending, response.status(), by);
     }
 
     /// The request as it arrived on the listener for `host`, for the request log.

@@ -8,8 +8,8 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: directory, Key Vault, fault provider, DevOps, service time, and request log.
-const DECLARED: [(&str, &str, &str); 24] = [
+/// produces: directory, Key Vault, faults, DevOps, service time, request log, and Activity Log.
+const DECLARED: [(&str, &str, &str); 25] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -82,6 +82,11 @@ const DECLARED: [(&str, &str, &str); 24] = [
         "time synchronize",
     ),
     ("GET", "/api/management/requests", "request list"),
+    (
+        "GET",
+        "/api/management/monitor/activity-log",
+        "monitor activity-log list",
+    ),
 ];
 
 fn run(args: &[&str]) -> Output {

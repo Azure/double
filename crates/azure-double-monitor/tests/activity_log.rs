@@ -266,6 +266,41 @@ fn each_write_shape_names_its_operation_provider_type_and_scope() {
     }
 }
 
+/// A role assignment at subscription scope and at resource group scope is an event whose resource
+/// type is the role assignment, in the scope the path names.
+#[test]
+fn a_role_assignment_write_is_an_event_in_its_scope() {
+    let subscription_role = format!(
+        "/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Authorization/roleAssignments/ra1"
+    );
+    let group_role = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/rg1/providers/Microsoft.Authorization/roleAssignments/ra2"
+    );
+    let role_type = "Microsoft.Authorization/roleAssignments";
+    for shape in [
+        Shape {
+            method: "PUT",
+            path: &subscription_role,
+            operation: "Microsoft.Authorization/roleAssignments/write",
+            provider: "Microsoft.Authorization",
+            resource_type: role_type,
+            resource_id: &subscription_role,
+            group: None,
+        },
+        Shape {
+            method: "DELETE",
+            path: &group_role,
+            operation: "Microsoft.Authorization/roleAssignments/delete",
+            provider: "Microsoft.Authorization",
+            resource_type: role_type,
+            resource_id: &group_role,
+            group: Some("rg1"),
+        },
+    ] {
+        assert_projects_as(&shape);
+    }
+}
+
 /// Sends the write `shape` describes to a new monitor and checks the one event it becomes.
 fn assert_projects_as(shape: &Shape<'_>) {
     let monitor = Watched::new();
@@ -563,6 +598,33 @@ fn an_event_carries_neither_what_answered_the_write_nor_how_long_the_answer_took
     for detail in ["route:storage-accounts", "answeredBy", "durationMs", "42"] {
         assert!(!text.contains(detail), "an event shows {detail}: {text}");
     }
+}
+
+#[test]
+fn a_write_that_no_provider_answered_is_not_an_event() {
+    let monitor = Watched::new();
+    let method = Method::PUT;
+    let answer = |by: &str| {
+        monitor.observe_answered(
+            &Exchange {
+                host: Host::ResourceManager,
+                method: &method,
+                path: ACCOUNT,
+                outcome: status(404),
+                at: stopped(),
+                correlation_id: None,
+            },
+            by,
+            Duration::from_millis(1),
+        );
+    };
+
+    answer("unrouted");
+    answer("misdirected");
+    answer("route:storage-accounts");
+    answer("fault:slow");
+
+    assert_eq!(sequences(&events(&monitor)), vec![3, 4]);
 }
 
 #[test]
