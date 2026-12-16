@@ -25,7 +25,7 @@ const CHANGED: &[&str] = &[
     "crates/azure-double/src/server/respond.rs",
     "crates/azure-double/src/server/routes.rs",
     "docs/architecture.md",
-    "docs/graph.md",
+    "docs/services/graph/routes.md",
     "docs/overview.md",
     "tests/acceptance/graph/Fixture.cs",
     "tests/acceptance/graph/Graph.Acceptance.csproj",

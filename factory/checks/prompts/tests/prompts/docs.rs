@@ -8,8 +8,8 @@ use std::{
 };
 
 const STEP: &str = "write-service-docs";
-const DOC: &str = "docs/services/resource-groups.md";
-const LIGHT: &str = "docs/images/services/resource-groups/resource-groups-light.png";
+const DOC: &str = "docs/services/resource-groups/README.md";
+const LIGHT: &str = "docs/services/resource-groups/images/resource-groups-light.png";
 
 /// The docs fixture with its screenshot list replaced by the one reason `none` accepts.
 fn without_screenshots() -> Value {
@@ -62,7 +62,7 @@ fn matrix_run(tree: &Tree, replaced: &[(&str, &Value)]) -> Checked {
 }
 
 /// The matrix copies text from the step outputs, which link repository files from the
-/// repository root. Each such link is rewritten to resolve from the page in `docs/services/`;
+/// repository root. Each such link is rewritten to resolve from the service's folder in `docs/services/`;
 /// an absolute URL and an anchor in the page stay as they are.
 pub(crate) fn coverage_matrix_links_resolve_from_the_page() {
     let tree = Tree::new("docs-matrix-links");
@@ -93,10 +93,10 @@ pub(crate) fn coverage_matrix_links_resolve_from_the_page() {
     );
     assert_eq!(code, Some(0), "{matrix}");
     for link in [
-        "[P8](../design/principles.md#p8-fake-only-what-tests-need)",
+        "[P8](../../design/principles.md#p8-fake-only-what-tests-need)",
         "[the delete operation](https://learn.microsoft.com/rest/api/resources/resource-groups/delete)",
         "[the matrix](#coverage)",
-        "[the locked scenarios](../../factory/fixtures/prompts/service-build/returned/write-and-validate-scenarios.json)",
+        "[the locked scenarios](../../../factory/fixtures/prompts/service-build/returned/write-and-validate-scenarios.json)",
     ] {
         assert!(matrix.contains(link), "`{link}` isn't in:\n{matrix}");
     }
@@ -182,7 +182,7 @@ pub(crate) fn provided_operations_have_rows() {
     let inputs = [("select-scope", &scope), ("discover-behavior", &agreed)];
     let (code, matrix) = generated(&tree, &inputs);
     assert_eq!(code, Some(0), "{matrix}");
-    let row = "| `ResourceGroups_List` | Provided by [Microsoft Entra ID](entra.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |";
+    let row = "| `ResourceGroups_List` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |";
     assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
     tree.check_with(STEP, &fixture(STEP), &inputs)
         .names("write-service-docs: matrix-missing-provided: ResourceGroups_List");
@@ -217,8 +217,8 @@ pub(crate) fn provided_operations_have_rows() {
     let (code, matrix) = generated(&tree, &[("discover-behavior", &discovery)]);
     assert_eq!(code, Some(0), "{matrix}");
     for row in [
-        "| `ResourceGroups_List` | Provided by [Azure Resource Manager](arm.md) |",
-        "| `Token` | Provided by [Microsoft Entra ID](entra.md) |",
+        "| `ResourceGroups_List` | Provided by [Azure Resource Manager](../arm/README.md) |",
+        "| `Token` | Provided by [Microsoft Entra ID](../entra/README.md) |",
     ] {
         assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
     }
@@ -244,7 +244,7 @@ pub(crate) fn provided_operations_have_rows() {
     }]);
     let (code, matrix) = generated(&tree, &[("discover-behavior", &dependent)]);
     assert_eq!(code, Some(0), "{matrix}");
-    let row = "| `Keys` | Provided by [Microsoft Entra ID](entra.md) |";
+    let row = "| `Keys` | Provided by [Microsoft Entra ID](../entra/README.md) |";
     assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
     tree.check_with(STEP, &fixture(STEP), &[("discover-behavior", &dependent)])
         .names("write-service-docs: matrix-missing-provided: Keys");
@@ -295,7 +295,7 @@ fn page_with(tree: &Tree, inputs: &[(&str, &Value)], links: &[&str]) -> Value {
 }
 
 /// A provider resolves through `docs/services/services.yaml` by its short name, display name, or
-/// a listed alias. Its row shows the display name and links `<short>.md`, which needn't exist
+/// a listed alias. Its row shows the display name and links `../<short>/README.md`, which needn't exist
 /// yet: the stack-top link check proves it. An unregistered provider fails.
 pub(crate) fn provided_rows_use_the_registry() {
     let tree = Tree::new("docs-provided");
@@ -305,10 +305,10 @@ pub(crate) fn provided_rows_use_the_registry() {
     let inputs = [("select-scope", &scope), ("discover-behavior", &discovery)];
     let (code, matrix) = generated(&tree, &inputs);
     assert_eq!(code, Some(0), "{matrix}");
-    let row = "| `ResourceGroups_List` | Provided by [Microsoft Graph](graph.md) | Microsoft Graph serves this operation; this service's build doesn't implement it. |";
+    let row = "| `ResourceGroups_List` | Provided by [Microsoft Graph](../graph/README.md) | Microsoft Graph serves this operation; this service's build doesn't implement it. |";
     assert!(matrix.contains(row), "`{row}` isn't in:\n{matrix}");
-    assert!(!tree.work().join("docs/services/graph.md").exists());
-    let docs = page_with(&tree, &inputs, &["graph.md"]);
+    assert!(!tree.work().join("docs/services/graph/README.md").exists());
+    let docs = page_with(&tree, &inputs, &["../graph/README.md"]);
     let passed = tree.check_with(STEP, &docs, &inputs);
     assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
 
@@ -320,7 +320,9 @@ pub(crate) fn provided_rows_use_the_registry() {
     );
     assert_eq!(code, Some(0), "{matrix}");
     assert!(
-        matrix.contains("| `ResourceGroups_List` | Provided by [Azure Resource Manager](arm.md) |"),
+        matrix.contains(
+            "| `ResourceGroups_List` | Provided by [Azure Resource Manager](../arm/README.md) |"
+        ),
         "{matrix}"
     );
 
@@ -349,42 +351,70 @@ pub(crate) fn provided_rows_use_the_registry() {
         .names("write-service-docs: link-broken: resource-group.md");
 }
 
-/// `prompts --service-links DIR` fails on any link in a service page whose target is missing,
-/// on a page the registry doesn't name, and on a name the registry gives two services. The
+/// `prompts --service-links DIR` fails on any link in a service's pages whose target file or
+/// heading is missing, on a folder the registry doesn't name or that has no root page, on a page
+/// left beside the folders, and on a name the registry gives two services. The
 /// repository's own service pages pass, so the top of a published stack proves every Provided
 /// by link.
 pub(crate) fn service_links_resolve() {
     let tree = Tree::new("docs-service-links");
     let dir = tree.root.join("files").join("services");
-    fs::create_dir_all(dir.join("images")).unwrap();
+    fs::create_dir_all(dir.join("entra").join("images")).unwrap();
+    fs::create_dir_all(dir.join("graph")).unwrap();
     fs::write(
         dir.join("services.yaml"),
         "services:\n  - short: entra\n    name: Microsoft Entra ID\n    source: https://learn.microsoft.com/en-us/entra/fundamentals/what-is-entra\n    aliases: []\n  - short: graph\n    name: Microsoft Graph\n    source: https://learn.microsoft.com/en-us/graph/overview\n    aliases: [Microsoft Graph emulator]\n",
     )
     .unwrap();
-    fs::write(dir.join("images").join("sign-in.png"), b"png").unwrap();
+    fs::write(dir.join("entra").join("images").join("sign-in.png"), b"png").unwrap();
     fs::write(
-        dir.join("entra.md"),
-        "# Microsoft Entra ID\n\n![Sign-in](images/sign-in.png) [Graph](graph.md#users) [Learn](https://learn.microsoft.com/) [Top](#top)\n",
+        dir.join("entra").join("README.md"),
+        "# Microsoft Entra ID\n\n![Sign-in](images/sign-in.png) [Tokens](tokens.md) [Graph](../graph/README.md#users) [Learn](https://learn.microsoft.com/) [Top](#top)\n",
+    )
+    .unwrap();
+    // A page beside the root page covers one aspect of the service, and its links count too.
+    fs::write(
+        dir.join("entra").join("tokens.md"),
+        "# Tokens\n\n[Entra](README.md) [Keys](keys.md)\n",
     )
     .unwrap();
     let dir_arg = dir.display().to_string();
     let broken = tree.prompts(&["--service-links", &dir_arg]);
-    broken.names("service-links: link-broken: entra.md: graph.md#users");
-    assert_eq!(broken.stderr.lines().count(), 1, "{}", broken.stderr);
+    broken.names("service-links: link-broken: entra/README.md: ../graph/README.md#users");
+    broken.names("service-links: link-broken: entra/tokens.md: keys.md");
+    broken.names("service-links: page-missing: graph/README.md");
+    assert_eq!(broken.stderr.lines().count(), 3, "{}", broken.stderr);
 
+    fs::write(dir.join("entra").join("keys.md"), "# Keys\n").unwrap();
     fs::write(
-        dir.join("graph.md"),
-        "# Microsoft Graph\n\n[Entra](entra.md)\n",
+        dir.join("graph").join("README.md"),
+        "# Microsoft Graph\n\n[Entra](../entra/README.md)\n",
+    )
+    .unwrap();
+    // The Graph page exists now, but it has no heading the fragment names.
+    let headless = tree.prompts(&["--service-links", &dir_arg]);
+    headless.names("service-links: heading-missing: entra/README.md: ../graph/README.md#users");
+    assert_eq!(headless.stderr.lines().count(), 1, "{}", headless.stderr);
+    fs::write(
+        dir.join("graph").join("README.md"),
+        "# Microsoft Graph\n\n[Entra](../entra/README.md) [Groups](#users-and-groups-1)\n\n## Users\n\n```console\n# users-in-a-code-block\n```\n\n## Users and `groups`\n\n## [Users](https://learn.microsoft.com/) and groups\n",
     )
     .unwrap();
     let passed = tree.prompts(&["--service-links", &dir_arg]);
     assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
 
-    fs::write(dir.join("contoso.md"), "# Contoso\n").unwrap();
+    // A page left beside the folders, such as the page a service had before it had a folder.
+    fs::write(dir.join("graph.md"), "# Microsoft Graph\n").unwrap();
+    let leftover = tree.prompts(&["--service-links", &dir_arg]);
+    leftover.names("service-links: page-misplaced: graph.md");
+    assert_eq!(leftover.stderr.lines().count(), 1, "{}", leftover.stderr);
+    fs::remove_file(dir.join("graph.md")).unwrap();
+
+    fs::create_dir_all(dir.join("contoso")).unwrap();
+    fs::write(dir.join("contoso").join("README.md"), "# Contoso\n").unwrap();
     tree.prompts(&["--service-links", &dir_arg])
-        .names("service-links: page-unregistered: contoso.md");
-    fs::remove_file(dir.join("contoso.md")).unwrap();
+        .names("service-links: page-unregistered: contoso");
+    fs::remove_dir_all(dir.join("contoso")).unwrap();
 
     let registry = fs::read_to_string(dir.join("services.yaml")).unwrap();
     fs::write(
@@ -496,10 +526,10 @@ pub(crate) fn screenshots_match_their_record() {
     elsewhere.edit(
         DOC,
         "## Differences from Azure",
-        "![Reused](../overview.md)\n\n![Remote](https://example.com/page.png)\n\n## Differences from Azure",
+        "![Reused](../../overview.md)\n\n![Remote](https://example.com/page.png)\n\n## Differences from Azure",
     );
     let mut docs = fixture(STEP);
-    for target in ["../overview.md", "https://example.com/page.png"] {
+    for target in ["../../overview.md", "https://example.com/page.png"] {
         let kind = if target.contains("://") {
             "external"
         } else {
@@ -519,8 +549,8 @@ pub(crate) fn screenshots_match_their_record() {
     tree.check(STEP, &unrecorded)
         .names("write-service-docs: evidence-missing: ");
 
-    // Screenshots go under docs/images/services/<service>/ with the other documentation images.
-    let old = "docs/services/images/resource-groups/resource-groups-light.png";
+    // Screenshots go in the `images` folder beside the service's root page.
+    let old = "docs/images/services/resource-groups/resource-groups-light.png";
     let mut beside_the_page = fixture(STEP);
     beside_the_page["screenshots"][0]["path"] = json!(old);
     tree.check(STEP, &beside_the_page)
@@ -541,7 +571,7 @@ pub(crate) fn no_portal_page_records_why() {
     docs["links"]
         .as_array_mut()
         .unwrap()
-        .retain(|link| !link["target"].as_str().unwrap().starts_with("../images/"));
+        .retain(|link| !link["target"].as_str().unwrap().starts_with("images/"));
     let no_pages = scope_with_pages(&[]);
     let no_pages = [("select-scope", &no_pages)];
     tree.check_with(STEP, &docs, &no_pages).passes(STEP);
@@ -737,8 +767,8 @@ pub(crate) fn links_resolve() {
     let tree = Tree::new("docs-links");
     tree.edit(
         DOC,
-        "The [overview](../overview.md)",
-        "The [overview](../overview.md) and [the portal](../portal.md#pages)",
+        "The [overview](../../overview.md)",
+        "The [overview](../../overview.md) and [the portal](../portal.md#pages)",
     );
     let mut docs = fixture(STEP);
     docs["links"]
@@ -753,18 +783,18 @@ pub(crate) fn links_resolve() {
     docs["links"]
         .as_array_mut()
         .unwrap()
-        .retain(|link| link["target"] != "../overview.md");
+        .retain(|link| link["target"] != "../../overview.md");
     tree.check(STEP, &docs)
-        .names("write-service-docs: link-unchecked: ../overview.md");
+        .names("write-service-docs: link-unchecked: ../../overview.md");
 
     let tree = Tree::new("docs-overview");
     tree.edit(
         "docs/overview.md",
-        "- [Resource groups](services/resource-groups.md)\n",
+        "- [Resource groups](services/resource-groups/README.md)\n",
         "",
     );
     tree.check(STEP, &fixture(STEP))
-        .names("write-service-docs: overview-unlinked: docs/services/resource-groups.md");
+        .names("write-service-docs: overview-unlinked: docs/services/resource-groups/README.md");
 }
 
 /// The page links Microsoft's documentation for each operation in scope and names each pinned

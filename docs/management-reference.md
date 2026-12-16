@@ -340,7 +340,7 @@ Create a local repository and pull-request fixture in an existing project, not a
 | --- | --- | --- | --- | --- | --- |
 | `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
 | `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
-| `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/azure-devops.md. |
+| `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/services/azure-devops/fixtures.md. |
 
 Returns one JSON object with these fields, and its `etag`:
 

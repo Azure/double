@@ -67,7 +67,7 @@ Each test starts a real executable on free loopback ports and drives the built p
 - **Management** builds a form from every declared operation. Changing an item on the page and then with the matching `azure-double` command gives the same result, and every request the page sends matches an operation and a command in the reference table.
 - **Directory** imports the seed tenant, then edits its settings, users with passwords, a guest from another tenant, nested groups, groups that share a name, applications with redirect URIs and a certificate, and a service principal with an app role assignment and consent. Each change is sent as a resource in its published Microsoft Graph shape.
 - **Faults** creates, changes, and deletes a Microsoft Graph throttling rule, and shows why a rule is refused.
-- **Azure DevOps** opens a local pull request, installs the [synthetic VSIX](../docs/azure-devops.md#verify-and-record-the-browser-workflow), and checks that its tab runs before and after a reload.
+- **Azure DevOps** opens a local pull request, installs the [synthetic VSIX](../docs/services/azure-devops/evidence.md#verify-the-browser-workflow), and checks that its tab runs before and after a reload.
 - **Accessibility** presses Tab through every page in the light, dark, and high contrast themes and fails if a control can't be reached or its focus outline has less than 3:1 contrast with the color behind it. It runs axe after each change a page makes, and AI-Scan on pages that hold the seed tenant and a fault rule, writing its reports to `ai-scan-report/with-content`.
 
 The suite runs one test file at a time and takes about ten minutes.

@@ -1,6 +1,6 @@
 //! Experimental Azure DevOps project, Git and local PR-extension workflows.
 //!
-//! The provider serves only the operations in `docs/azure-devops.md`. It does not establish
+//! The provider serves only the operations in `docs/services/azure-devops/operations.md`. It does not establish
 //! compatibility with the live service, implement Git transport, or implement real authorization.
 
 use azure_double_ambient::{Randomness, ServiceClock};

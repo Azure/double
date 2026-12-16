@@ -35,9 +35,11 @@
 //!   `docs/services/services.yaml` in the working directory; an unregistered one prints
 //!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
 //!   exits 1. Exit status 2 is a usage or file error.
-//! - `prompts --service-links DIR` checks the service pages in `DIR`, normally `docs/services`
-//!   at the top of a published stack: the registry `DIR/services.yaml` names no service twice,
-//!   each page is a registered service's, and every relative link resolves. Exit status 1
+//! - `prompts --service-links DIR` checks the service folders in `DIR`, normally
+//!   `docs/services` at the top of a published stack: the registry `DIR/services.yaml` names no
+//!   service twice, each folder is a registered service's and holds its root page `README.md`,
+//!   no page lies beside the folders, and every relative link in the folder's pages resolves
+//!   to a file and to the heading its fragment names. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
 mod coverage;
 #[path = "../../../runner/src/run/digest.rs"]

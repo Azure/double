@@ -16,8 +16,7 @@ services:
     paths:
       - crates/azure-double/src/entra.rs
       - crates/azure-double/src/entra/**
-      - docs/services/entra.md
-      - docs/services/images/entra/**
+      - docs/services/entra/**
       - tests/acceptance/entra/**
   - short: graph
     name: Microsoft Graph
@@ -26,9 +25,7 @@ services:
     paths:
       - crates/azure-double/src/graph.rs
       - crates/azure-double/src/graph/**
-      - docs/graph.md
-      - docs/services/graph.md
-      - docs/services/images/graph/**
+      - docs/services/graph/**
       - tests/acceptance/graph/**
   - short: arm
     name: Azure Resource Manager
@@ -37,8 +34,7 @@ services:
     paths:
       - crates/azure-double/src/arm.rs
       - crates/azure-double/src/arm/**
-      - docs/services/arm.md
-      - docs/services/images/arm/**
+      - docs/services/arm/**
       - tests/acceptance/arm/**
   - short: key-vault
     name: Azure Key Vault
@@ -47,8 +43,7 @@ services:
     paths:
       - crates/azure-double/src/key_vault.rs
       - crates/azure-double/src/key_vault/**
-      - docs/services/key-vault.md
-      - docs/services/images/key-vault/**
+      - docs/services/key-vault/**
       - tests/acceptance/key-vault/**
   - short: managed-identity
     name: Managed identities for Azure resources
@@ -59,6 +54,12 @@ services:
       - crates/azure-double/src/managed_identity/**
       - crates/azure-double/src/cli/start/managed_identity.rs
       - crates/azure-double/tests/managed_identity.rs
-      - docs/services/managed-identity.md
-      - docs/services/images/managed-identity/**
+      - docs/services/managed-identity/**
       - tests/acceptance/managed-identity/**
+  - short: azure-devops
+    name: Azure DevOps
+    source: https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops
+    aliases: []
+    paths:
+      - crates/azure-double-devops/**
+      - docs/services/azure-devops/**

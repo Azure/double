@@ -36,7 +36,8 @@ These rules cover every Markdown page under `docs/`, the root `README.md`, `CONT
 
 - Put documentation under `docs/`. [The overview](../../docs/overview.md) is the entry point. It says what the emulators and the factory are and links to every page.
 - Describe architecture on two pages. `docs/architecture.md` covers the emulators: the components that exist, how they relate, and links to their code. [The factory design](../../docs/design/factory.md) is the factory architecture.
-- Keep a subfolder `README.md`, such as `portal/README.md`, short. It links to its page under `docs/`.
+- Keep everything about one emulated service in its folder, `docs/services/<short>/`, where `<short>` is the service's short name in [the service registry](../../docs/services/services.yaml). `README.md` is the root page, each larger aspect has a page beside it, and the service's images are in `images/`. No page about the service lives elsewhere under `docs/`.
+- Keep a subfolder `README.md` outside `docs/`, such as `portal/README.md`, short. It links to its page under `docs/`.
 - When a change adds or changes an entity, update its pages, the overview, and the architecture page in the same change.
 - Pages under `docs/design/` describe intended designs. Each one says so in its opening and links to the code for each part that's built, and its text becomes concrete as parts land. The rules on present tense and on diagrams that match the code apply to the built parts.
 
@@ -71,7 +72,7 @@ Draw what the code does. Each node and edge matches an implemented component or 
 ## Capture screenshots and terminal output
 
 - Capture the real product surface from a reproducible [scenario](../../docs/design/principles.md#terms) on your machine, with fictional data. Never use a mockup, a generated image, or a redrawn interface.
-- Use numbered callouts for controls you discuss. Draw them with a script, never by hand, and commit each image under `docs/images/`. Explain each callout beside the image and write alt text that states what the image shows. Say in the alt text or caption that the values are fictional.
+- Use numbered callouts for controls you discuss. Draw them with a script, never by hand, and commit each image under `docs/images/`, or under `docs/services/<short>/images/` when it belongs to one service. Explain each callout beside the image and write alt text that states what the image shows. Say in the alt text or caption that the values are fictional.
 - Before capturing, remove secrets and private identifiers, including tokens, real tenant IDs, real names, email addresses, and machine names. Open each image afterward and check again. In the pull request, name the scenario so anyone can retake it.
 - Show actual terminal output in a `console` code block. Run each command and paste what it printed, including the exit code where it matters. Never type output by hand. A terminal surface whose color carries meaning, such as the CLI banner, may also have a screenshot.
 - To shorten long output, replace the lines you cut with one `...` line. Never edit the lines you keep.
