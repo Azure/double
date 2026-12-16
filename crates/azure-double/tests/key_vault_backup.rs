@@ -185,6 +185,29 @@ impl Server {
     }
 }
 
+#[test]
+fn vault_rejects_ipv6_authority_and_keeps_ipv4_authentication() {
+    let server = Server::start();
+    let (status, _, body) = request_at_with_extra_header(
+        &server.portal,
+        "PUT",
+        "/api/management/key-vault/configuration",
+        &json!({
+            "document": {
+                "tenant": TENANT,
+                "authority": "http://[::1]:7402/",
+                "grants": {PRINCIPAL: ["list"]}
+            }
+        }),
+        None,
+        "If-Match: \"1\"\r\n",
+    );
+    assert_eq!(status, 400, "{body}");
+
+    let (status, body) = server.request("GET", "/secrets", &json!({}));
+    assert_eq!(status, 200, "{body}");
+}
+
 /// Imports a tenant whose application holds a client secret and whose Key Vault service principal
 /// carries the public Key Vault application identifier, then points the vault at the product's own
 /// authority.
@@ -275,6 +298,17 @@ fn request_at_with_headers(
     body: &Value,
     token: Option<&str>,
 ) -> (u16, String, Value) {
+    request_at_with_extra_header(address, method, path, body, token, "")
+}
+
+fn request_at_with_extra_header(
+    address: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+    token: Option<&str>,
+    extra_header: &str,
+) -> (u16, String, Value) {
     let body = body.to_string();
     let mut stream = TcpStream::connect(address).expect("connect to the product");
     stream
@@ -283,7 +317,7 @@ fn request_at_with_headers(
     write!(
             stream,
             "{method} {path} HTTP/1.1\r\nHost: {address}\r\n\
-             {}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+             {extra_header}{}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             token.map_or_else(String::new, |token| format!("Authorization: Bearer {token}\r\n")),
             body.len()
         )

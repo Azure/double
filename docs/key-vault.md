@@ -9,7 +9,7 @@ Import a synthetic tenant through [the shared tenant management API](management.
 | Field | Value |
 | --- | --- |
 | `tenant` | The imported tenant's synthetic ID. |
-| `authority` | The test issuer's HTTP or HTTPS loopback origin, with a trailing slash. |
+| `authority` | The test issuer's HTTP or HTTPS origin at `localhost` or `127.0.0.1`, with a trailing slash. Discovery and signing-key requests use IPv4 loopback. IPv6 origins such as `http://[::1]:7402/` are rejected at configuration time. |
 | `authorityCertificate` | The PEM-encoded root certificate for an HTTPS authority. The provider uses this value when it fetches discovery metadata and signing keys. |
 | `grants` | An object mapping user, service-principal object or direct-member group IDs to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
 | `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |

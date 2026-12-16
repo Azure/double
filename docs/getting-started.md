@@ -17,7 +17,7 @@ Azure Double runs local *fakes* of Azure services, small working stand-ins that 
 
 You need:
 
-- A computer with an x86-64 processor that runs Linux, such as [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), or Windows. Azure Double accepts connections only from programs on the same computer.
+- A computer with an x86-64 processor that runs Linux, such as [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), or Windows. By default, the service listeners bind to loopback, so only local programs can connect. An explicit [`--bind`](start-azure-double.md#choose-the-addresses-that-listeners-bind) can expose some service listeners beyond loopback. The portal and management API stay on loopback.
 - About 3 GB of free disk space for Rust and the build.
 - Internet access to download Rust, the source code, and the libraries that the build uses.
 - A GitHub account with read access to the [Azure/double](https://github.com/Azure/double) repository. The repository is private, so `git clone` asks you to sign in. On Linux, it asks for your GitHub user name and a password, and the password is a [personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) that can read the repository. On Windows, Git for Windows opens a GitHub sign-in window instead.
@@ -385,16 +385,10 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
    Remove-Item seed.json, body.json, token.json
    ```
 
-3. Uninstall Azure Double. On Linux, run the installer with `--uninstall`. Its first two lines say that there's no host-name change to undo, because this guide made none:
+3. Uninstall Azure Double. On Linux, delete `bin/azure-double` and `share/doc/azure-double` under the [install prefix](cli.md#install-the-cli). This guide installs under `~/.local`:
 
    ```bash runnable
-   sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh --uninstall
-   ```
-
-   ```console output
-   Hosts file: /etc/hosts
-   The hosts file has no Azure Double block, and the program has no permission that apply gave. Nothing to change.
-   Removed azure-double from /home/dev/.local.
+   rm -f -- "$HOME/.local/bin/azure-double" && rm -rf -- "$HOME/.local/share/doc/azure-double"
    ```
 
    On Windows:
@@ -411,7 +405,7 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
 
 ## Next steps
 
-- [CLI guide](cli.md): every `azure-double` command, HTTPS listeners and the certificate that clients need for them, registering Azure Double as a cloud in the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), and pointing Azure's host names at it.
+- [CLI guide](cli.md): every `azure-double` command, HTTPS listeners and the certificate that clients need for them, and registering Azure Double's local endpoints as a cloud in the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli).
 - [Manage Azure Double](management.md): read and change tenants, fault rules, and the service time, and read the request log, from the command line or a script.
 - [Microsoft Entra ID authority](entra-authority.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
 - [Microsoft Graph](services/graph.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.

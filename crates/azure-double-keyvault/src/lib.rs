@@ -402,7 +402,7 @@ impl Provider for KeyVault {
                     .is_none_or(Value::is_boolean);
             if !valid {
                 return Err(ManagementError::invalid_input(
-                    "The vault configuration is invalid. Supply an imported tenant, a loopback authority origin and operation grants.",
+                    "The vault configuration is invalid. Supply an imported tenant, an IPv4 loopback authority origin (localhost or 127.0.0.1) and operation grants.",
                 ));
             }
             let precondition = call.if_match.map_or(Precondition::Absent, |version| {

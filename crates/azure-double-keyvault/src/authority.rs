@@ -34,7 +34,7 @@ pub(crate) fn pick_loopback_address(
 pub(crate) fn local_uri(url: &str) -> Option<Uri> {
     let uri: Uri = url.parse().ok()?;
     if !matches!(uri.scheme_str(), Some("http" | "https"))
-        || !matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        || !matches!(uri.host(), Some("localhost" | "127.0.0.1"))
         || uri.authority()?.as_str().contains('@')
     {
         return None;
