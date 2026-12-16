@@ -4,6 +4,11 @@
 //! this task, so a new check becomes part of continuous integration by joining
 //! `STEPS`.
 //!
+//! `cargo xtask lint` runs the steps of `STEPS` marked `lint`, in the same order.
+//! Those steps check the code, the documentation comments, and the dependencies
+//! without building the executable or running a test, so they report sooner
+//! than the whole suite.
+//!
 //! Every step runs even when an earlier step fails, so one run reports every
 //! failing check. Each step inherits the terminal, so its own diagnostics,
 //! such as the name of a failing lint, appear in the output. Warnings fail
@@ -21,20 +26,25 @@ use crate::{cargo, workspace_root};
 struct Step {
     name: &'static str,
     args: &'static [&'static str],
+    /// Whether `cargo xtask lint` runs the step.
+    lint: bool,
 }
 
 const STEPS: [Step; 10] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
+        lint: true,
     },
     Step {
         name: "build",
         args: &["build", "--workspace", "--locked"],
+        lint: false,
     },
     Step {
         name: "test",
         args: &["test", "--workspace", "--locked"],
+        lint: false,
     },
     Step {
         name: "clippy",
@@ -48,30 +58,37 @@ const STEPS: [Step; 10] = [
             "-D",
             "warnings",
         ],
+        lint: true,
     },
     Step {
         name: "doc",
         args: &["doc", "--workspace", "--no-deps", "--locked"],
+        lint: true,
     },
     Step {
         name: "lint-fixtures",
         args: &["xtask", "lint-fixtures"],
+        lint: true,
     },
     Step {
         name: "lint-map",
         args: &["xtask", "lint-map"],
+        lint: true,
     },
     Step {
         name: "deny",
         args: &["xtask", "deny"],
+        lint: true,
     },
     Step {
         name: "portal-assets",
         args: &["xtask", "portal-assets", "--check"],
+        lint: false,
     },
     Step {
         name: "notices",
         args: &["xtask", "notices", "--check"],
+        lint: false,
     },
 ];
 
@@ -90,6 +107,19 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, Box<dyn
     }
 }
 
+/// Runs the lint steps and prints each step's name and result.
+///
+/// # Errors
+///
+/// Returns an error that names each failed step, or the usage when the task
+/// gets an argument.
+pub fn lint(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
+    if args.next().is_some() {
+        return Err("Usage: cargo xtask lint".into());
+    }
+    run_steps(STEPS.iter().filter(|step| step.lint), &mut io::stdout())
+}
+
 fn command(step: &Step) -> Command {
     let mut command = Command::new(cargo());
     command
@@ -99,9 +129,14 @@ fn command(step: &Step) -> Command {
     command
 }
 
-fn run_steps(steps: &[Step], report: &mut impl Write) -> Result<(), Box<dyn Error>> {
+fn run_steps<'a>(
+    steps: impl IntoIterator<Item = &'a Step>,
+    report: &mut impl Write,
+) -> Result<(), Box<dyn Error>> {
     let mut failed = Vec::new();
+    let mut count = 0;
     for step in steps {
+        count += 1;
         writeln!(report, "==> {}: cargo {}", step.name, step.args.join(" "))?;
         report.flush()?;
         match command(step).status() {
@@ -117,13 +152,12 @@ fn run_steps(steps: &[Step], report: &mut impl Write) -> Result<(), Box<dyn Erro
         }
     }
     if failed.is_empty() {
-        writeln!(report, "all {} steps passed", steps.len())?;
+        writeln!(report, "all {count} steps passed")?;
         Ok(())
     } else {
         Err(format!(
-            "{} of {} steps failed: {}",
+            "{} of {count} steps failed: {}",
             failed.len(),
-            steps.len(),
             failed.join(", ")
         )
         .into())
@@ -155,14 +189,17 @@ mod tests {
             Step {
                 name: "rejected-option",
                 args: &["--no-such-option"],
+                lint: false,
             },
             Step {
                 name: "version",
                 args: &["--version"],
+                lint: false,
             },
             Step {
                 name: "unknown-command",
                 args: &["no-such-command"],
+                lint: false,
             },
         ];
         let mut report = Vec::new();
@@ -184,6 +221,7 @@ mod tests {
         let steps = [Step {
             name: "version",
             args: &["--version"],
+            lint: false,
         }];
         let mut report = Vec::new();
 

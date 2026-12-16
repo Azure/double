@@ -15,9 +15,18 @@ concurrency:
 
 jobs:
   ci:
-    name: cargo xtask ci
+    name: cargo xtask ${{ matrix.entry.task }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          # The lint steps need neither Node.js nor the portal's packages.
+          - { task: ci, portal: true }
+          - { task: lint, portal: false }
     env:
+      TASK: ${{ matrix.entry.task }}
+      PORTAL: ${{ matrix.entry.portal }}
       IMAGE: mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
       # The image defines no PATH, so each command as dev sets the whole search path.
       DEV_PATH: /home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -37,8 +46,10 @@ jobs:
       - name: Prepare the toolchain and dependencies in a networked container
         run: |
           podman run --detach --name prepare "$IMAGE" sleep infinity
-          podman exec prepare bash -euo pipefail -c '
-            tdnf install -y ca-certificates curl gcc git glibc-devel gzip nodejs24 nodejs24-npm shadow-utils tar util-linux-script
+          podman exec --env PORTAL prepare bash -euo pipefail -c '
+            packages="ca-certificates curl gcc git glibc-devel gzip shadow-utils tar util-linux-script"
+            if [ "$PORTAL" = true ]; then packages="$packages nodejs24 nodejs24-npm"; fi
+            tdnf install -y $packages
             tdnf clean all
             useradd --create-home --uid 1000 --shell /bin/bash dev
             install -d -o dev -g dev /home/dev/double'
@@ -46,7 +57,7 @@ jobs:
           podman exec prepare chown -R dev:dev /home/dev/double
           podman exec --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" \
-            --env RUSTUP_VERSION --env RUSTUP_SHA256 --env CARGO_DENY_VERSION --env CARGO_DENY_SHA256 \
+            --env RUSTUP_VERSION --env RUSTUP_SHA256 --env CARGO_DENY_VERSION --env CARGO_DENY_SHA256 --env PORTAL \
             prepare bash -euo pipefail -c '
             curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location --output "$HOME/rustup-init" \
               "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
@@ -67,11 +78,13 @@ jobs:
             cargo deny --version
             cargo deny fetch db
             cargo fetch --locked
-            npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier'
+            if [ "$PORTAL" = true ]; then
+              npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier
+            fi'
           podman commit prepare double-ci
           podman rm --force prepare
 
-      - name: Run cargo xtask ci with external networking disabled
+      - name: Run cargo xtask ${{ matrix.entry.task }} with external networking disabled
         env:
           SUITE: |
             # 192.0.2.1 is reserved for documentation, so no real host answers it.
@@ -83,12 +96,12 @@ jobs:
               *"Network is unreachable"*) echo "Isolation check passed: $probe" ;;
               *) echo "Isolation check failed: $probe"; exit 1 ;;
             esac
-            cargo xtask ci
+            cargo xtask "$TASK"
         # The build is thrown away, so it keeps no incremental state or debug information, as
         # in an acceptance run.
         run: |
           podman run --rm --network none --user dev --workdir /home/dev/double \
-            --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
+            --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true --env TASK \
             --env CARGO_INCREMENTAL=0 --env CARGO_PROFILE_DEV_DEBUG=0 \
             double-ci bash -euo pipefail -c "$SUITE"
   runtime:
