@@ -271,7 +271,7 @@ fn parse(operation: &Operation, args: &[OsString], help: &str) -> io::Result<Par
                         return refuse(&problem, OsStr::new(value), help);
                     }
                 }
-                Kind::Text | Kind::Integer | Kind::Boolean => {
+                Kind::Text | Kind::Integer | Kind::Boolean | Kind::List => {
                     values.push((*field, value.to_owned()));
                 }
             }
@@ -372,7 +372,7 @@ fn add_pair(values: &mut Vec<(Field, String)>, field: &Field, pair: &str) -> Res
 /// accept or explain.
 fn typed(kind: Kind, value: &str) -> Value {
     match kind {
-        Kind::Document | Kind::Pairs => {
+        Kind::Document | Kind::Pairs | Kind::List => {
             serde_json::from_str(value).unwrap_or_else(|_| json!(value))
         }
         Kind::Integer => value
@@ -432,7 +432,7 @@ fn command_help(operation: &Operation) -> String {
                 " Give a JSON file, inline JSON that starts with {, or - for standard input."
             }
             Kind::Pairs => " Give each as name=value, and repeat the option for more than one.",
-            Kind::Text | Kind::Integer | Kind::Boolean => "",
+            Kind::Text | Kind::Integer | Kind::Boolean | Kind::List => "",
         };
         usage_line.push(shown);
         let mut description = format!("{prefix}{}{suffix}", field.summary);

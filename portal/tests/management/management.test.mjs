@@ -59,7 +59,10 @@ test("same_change_both_ways", async (t) => {
   assert.deepEqual(sentByPortal, sentByCli);
 
   // The same final state.
-  const expected = [{ name: "alpha", value: "green", etag: '"2"' }, { name: "gamma", value: "teal", etag: '"4"' }];
+  const expected = [
+    { name: "alpha", value: "green", tags: ["green"], etag: '"2"' },
+    { name: "gamma", value: "teal", tags: ["teal"], etag: '"4"' },
+  ];
   for (const instance of [viaPortal, viaCli]) {
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
@@ -74,7 +77,9 @@ test("same_change_both_ways", async (t) => {
     assert.deepEqual(JSON.parse(ran.stdout), expected);
     await page.goto(new URL("management.html", instance.portal).href);
     await page.waitForFunction(() => document.querySelector("#operations-summary")?.dataset.state === "ready");
-    assert.deepEqual((await portalRun(page, LIST, {})).value, expected);
+    // The table shows a list as one line of JSON text, not as an array.
+    const shown = expected.map((item) => ({ ...item, tags: JSON.stringify(item.tags) }));
+    assert.deepEqual((await portalRun(page, LIST, {})).value, shown);
   }
 });
 
@@ -212,7 +217,8 @@ test("conditional_write", async (t) => {
 
   const first = await portalRun(page, SET, { name: "alpha", value: "green", "if-match": '"1"' });
   assert.equal(first.outcome, "ok", first.text);
-  assert.deepEqual(first.value, { name: "alpha", value: "green", etag: '"2"' });
+  // The item view shows a list as indented JSON text, not as an array.
+  assert.deepEqual(first.value, { name: "alpha", value: "green", tags: '[\n  "green"\n]', etag: '"2"' });
   const second = await cli(["example", "item", "set", "--name", "alpha", "--value", "red", "--if-match", "1"], instance.portal);
   assert.equal(second.code, 1);
   assert.match(second.stderr, /^PreconditionFailed: .*version 2.*--if-match 2/);
@@ -225,7 +231,7 @@ test("conditional_write", async (t) => {
   const required = await portalRun(page, SET, { name: "alpha", value: "purple" });
   assert.match(required.text, /^VersionRequired: .*--if-match 3/);
   assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items/alpha`),
-    { status: 200, body: { name: "alpha", value: "red", etag: '"3"' } });
+    { status: 200, body: { name: "alpha", value: "red", tags: ["red"], etag: '"3"' } });
 });
 
 test("reference_page", async (t) => {

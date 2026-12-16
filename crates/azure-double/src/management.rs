@@ -251,6 +251,7 @@ pub(crate) fn usage(field: &Field) -> String {
         Kind::Boolean => "<true|false>",
         Kind::Document => "<file>",
         Kind::Pairs => "<name=value>",
+        Kind::List => "<array>",
     };
     format!("{} {placeholder}", field.option())
 }
@@ -431,6 +432,12 @@ fn check_fields(operation: &Operation) -> Result<(), String> {
                 "its input field '{}' would take the option {}, which every management command already has. Rename the field.",
                 field.name,
                 field.option()
+            ));
+        }
+        if field.kind == Kind::List {
+            return Err(format!(
+                "its input field '{}' is an array, which only an output field can be, because the command line and the Portal can't write one.",
+                field.name
             ));
         }
         if operation.in_query(field.name) && matches!(field.kind, Kind::Document | Kind::Pairs) {
@@ -658,6 +665,61 @@ mod tests {
             catalog.find(&Method::GET, "/sample"),
             Lookup::Nothing
         ));
+    }
+
+    /// A list is a JSON array. A declaration may return one, and the listing and the reference
+    /// call its type `array`.
+    #[test]
+    fn an_output_field_can_be_a_list_and_every_description_calls_it_an_array() {
+        const TO: Field = Field {
+            name: "to",
+            kind: Kind::List,
+            required: true,
+            summary: "The recipients.",
+        };
+        let list = Operation {
+            id: "thing-list",
+            verb: "list",
+            method: Method::GET,
+            path: "/sample/things",
+            input: &[COLOR],
+            output: Output::List(&[NAME, TO]),
+            ..set()
+        };
+
+        let catalog = catalog(vec![vec![list]]).expect("an output list is valid");
+
+        assert_eq!(
+            catalog.listing()["operations"][0]["output"]["fields"][1],
+            json!({ "name": "to", "kind": "array", "summary": "The recipients." })
+        );
+        let reference = catalog.reference();
+        assert!(
+            reference.contains("| `to` | array | The recipients. |"),
+            "{reference}"
+        );
+    }
+
+    /// The command line and the portal read an input as text, a number, a Boolean, or a JSON
+    /// object, so the catalog refuses an input that is a list.
+    #[test]
+    fn an_input_field_cannot_be_a_list() {
+        refuses(
+            Operation {
+                id: "a",
+                verb: "a",
+                path: "/a/{name}",
+                input: &[
+                    NAME,
+                    Field {
+                        kind: Kind::List,
+                        ..COLOR
+                    },
+                ],
+                ..set()
+            },
+            "array",
+        );
     }
 
     #[test]

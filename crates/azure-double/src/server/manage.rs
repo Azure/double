@@ -471,6 +471,7 @@ fn example_body(operation: &Operation) -> String {
                 Kind::Integer => Value::from(1),
                 Kind::Boolean => Value::from(true),
                 Kind::Document | Kind::Pairs => Value::Object(Map::new()),
+                Kind::List => Value::Array(Vec::new()),
             };
             (field.name.to_owned(), sample)
         })
@@ -486,6 +487,7 @@ pub(super) fn expected(kind: Kind) -> &'static str {
         Kind::Boolean => "a boolean",
         Kind::Document => "an object",
         Kind::Pairs => "an object whose values are strings",
+        Kind::List => "an array",
     }
 }
 
