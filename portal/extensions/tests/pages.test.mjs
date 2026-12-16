@@ -41,9 +41,13 @@ describe("the navigation", () => {
   });
 
   test("keeps the portal's own links, in order, whatever providers add", async (t) => {
+    const { page: baseline } = await openPortal(browser, t, { hostScript: false });
     const { page } = await openPortal(browser, t, { descriptor: installed(SAMPLE) });
-    const names = await rail(page).locator("fluent-link").evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
-    assert.deepEqual(names, ["Overview", "Management", "Directory", "Faults", "About", "Board"]);
+    const links = (view) => rail(view).locator("fluent-link").evaluateAll((items) =>
+      items.map((link) => [link.getAttribute("aria-label"), link.getAttribute("href")]));
+    const builtIn = await links(baseline);
+    assert.ok(builtIn.length > 0);
+    assert.deepEqual(await links(page), [...builtIn, ["Board", `./index.html${BOARD}`]]);
   });
 
   test("shows nothing for a provider that is not installed", async (t) => {
