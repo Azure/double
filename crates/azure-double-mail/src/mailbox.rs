@@ -1,6 +1,7 @@
 //! The mailbox: one inbox for each address.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_state::{Precondition, Snapshot, Store, Versioned};
@@ -90,8 +91,9 @@ impl Mailbox {
     /// The checks come before the first write. The writes then go inbox by inbox, each against the
     /// version of the inbox it read, and a write that finds the inbox changed reads it again and
     /// retries with the inbox's next id. A delivery to several inboxes is not one transaction:
-    /// while it runs, a reader can see the copy in one inbox before the copy in another. An id
-    /// that an inbox gave never moves back, whichever write publishes first.
+    /// while it runs, a reader can see the copy in one inbox before the copy in another, and an
+    /// [`Mailbox::import`] that lists one of the inboxes can replace the inbox, and the copy with
+    /// it. An id that an inbox gave never moves back, whichever write publishes first.
     ///
     /// # Errors
     ///
@@ -219,7 +221,8 @@ impl Mailbox {
     /// An address that has no inbox has no messages.
     ///
     /// A page scans from the newest message down to `before`, so a page deep in a large inbox
-    /// takes longer than the first page. No time budget for it exists.
+    /// takes longer than the first page. `tests/measure.rs` measures it, and no time budget for it
+    /// exists.
     ///
     /// # Errors
     ///
@@ -359,9 +362,34 @@ impl Mailbox {
             .collect()
     }
 
+    /// The current service time.
+    pub(crate) fn now(&self) -> SystemTime {
+        self.clock.now()
+    }
+
     /// Every inbox as it is now, in address order.
     pub(crate) fn snapshot(&self) -> Snapshot<Inbox> {
         self.inboxes.snapshot()
+    }
+
+    /// Stores `inbox` under `key` in place of the inbox there, if any.
+    ///
+    /// The stored inbox's next id is the higher of its own and the replaced inbox's, so an id
+    /// that the address has used never goes to a message that arrives later. Like a delivery,
+    /// the write names the version it read and retries when another write published first.
+    pub(crate) fn replace(&self, key: &str, mut inbox: Inbox) {
+        loop {
+            let precondition = match self.inboxes.get(key) {
+                Some(current) => {
+                    inbox.next_id = inbox.next_id.max(current.value.next_id);
+                    Precondition::Matches(current.version)
+                }
+                None => Precondition::Absent,
+            };
+            if self.inboxes.put(key, inbox.clone(), precondition).is_ok() {
+                return;
+            }
+        }
     }
 }
 

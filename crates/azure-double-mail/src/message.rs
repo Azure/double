@@ -3,13 +3,14 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The highest message id: 2^53 - 1, the highest whole number that every JSON reader reads
-/// exactly. A message id is at least 1 and at most this.
+/// exactly. A message id is at least 1 and at most this, whether a delivery gave it, a document
+/// does, or an export writes it.
 pub(crate) const HIGHEST_ID: u64 = 9_007_199_254_740_991;
 
 /// The last instant a message's received time can be, 9999-12-31T23:59:59.999999999Z, as the time
 /// after the Unix epoch. The first is the epoch, 1970-01-01T00:00:00Z. The range is the years
 /// that an RFC 3339 time with a four-digit year holds, at the resolution of the platform's
-/// clock.
+/// clock, and a delivery, an import, and an export all use it.
 pub(crate) const LAST_RECEIVED: Duration = Duration::new(253_402_300_799, 999_999_999);
 
 /// Whether a message can have `instant` as its received time.
@@ -119,8 +120,12 @@ impl Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     /// The message's id in its inbox: a number that starts at 1 and grows with each delivery to
-    /// the inbox. Within one mailbox, a later delivery never gives an id that an earlier
-    /// delivery gave the inbox, even after that message is deleted.
+    /// the inbox. Within one mailbox, a delivery never gives an id that an earlier delivery or
+    /// import gave the inbox, even after that message is deleted. The guarantee stops there: an
+    /// import gives each message the id its document names, so it can give an id to a different
+    /// message than the one that had it, and an export holds the messages that exist now and no
+    /// ids that were deleted, so a new mailbox that imports an export can give a deleted id
+    /// again.
     pub id: u64,
     /// The sender's address.
     pub from: String,
@@ -135,7 +140,7 @@ pub struct Message {
     /// The HTML body, if the message has one.
     pub html: Option<String>,
     /// When the inbox received the message, by the service clock: from 1970-01-01T00:00:00Z
-    /// through the end of 9999. A delivery refuses any other time.
+    /// through the end of 9999. A delivery and an import refuse any other time.
     pub received_at: SystemTime,
     /// Whether the inbox's reader has read the message.
     pub read: bool,
