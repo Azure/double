@@ -330,6 +330,18 @@ const TESTS: &[harness::Test] = &[
         owned::earlier_contract_skips_the_path_check,
     ),
     (
+        "existing_provider_crate_files_pass_only_for_their_service",
+        owned::existing_provider_crate_files_pass_only_for_their_service,
+    ),
+    (
+        "synthetic_arm_crate_needs_a_manifest_and_declaration",
+        owned::synthetic_arm_crate_needs_a_manifest_and_declaration,
+    ),
+    (
+        "malformed_relevant_provider_manifests_are_reported",
+        owned::malformed_relevant_provider_manifests_are_reported,
+    ),
+    (
         "implemented_claim_names_its_test",
         proof::implemented_claim_names_its_test,
     ),

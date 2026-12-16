@@ -6,7 +6,7 @@
 //! may change.
 use crate::{Defect, defect};
 use std::{collections::BTreeMap, fs, path::Path};
-use yaml_rust2::YamlLoader;
+use yaml_rust2::{Yaml, YamlLoader};
 
 /// The registry's path from the repository root.
 pub(crate) const PATH: &str = "docs/services/services.yaml";
@@ -18,6 +18,7 @@ struct Service {
     name: String,
     forms: Vec<String>,
     paths: Vec<String>,
+    provider_crate: Option<String>,
 }
 
 /// The services the registry lists.
@@ -100,11 +101,29 @@ impl Registry {
                 pattern(path).map_err(|error| format!("{}: {short}: {error}", file.display()))?;
                 paths.push(path.to_owned());
             }
+            let provider_crate = match &entry["provider_crate"] {
+                Yaml::BadValue => None,
+                Yaml::String(directory)
+                    if !directory.is_empty()
+                        && directory.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                        }) =>
+                {
+                    Some(directory.clone())
+                }
+                _ => {
+                    return Err(format!(
+                        "{}: {short}: `provider_crate` must be a crate directory name",
+                        file.display()
+                    ));
+                }
+            };
             services.push(Service {
                 short: short.trim().to_owned(),
                 name: name.trim().to_owned(),
                 forms,
                 paths,
+                provider_crate,
             });
         }
         Ok(Self { services })
@@ -150,6 +169,15 @@ impl Registry {
             .iter()
             .find(|service| service.short == short)
             .map_or(&[], |service| service.paths.as_slice())
+    }
+
+    /// The crate directory explicitly registered to this service, if any.
+    pub(crate) fn provider_crate(&self, short: &str) -> Option<&str> {
+        self.services
+            .iter()
+            .find(|service| service.short == short)?
+            .provider_crate
+            .as_deref()
     }
 
     /// Whether `provider` refers to the service a run's `service` text describes.

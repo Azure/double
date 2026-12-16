@@ -7,15 +7,16 @@
 # for the service. `paths` lists where the service's own code, documentation, and tests live:
 # the files a build of the service may change, beside the shared files the service-build
 # workflow passes to the build-the-fake check as `--shared`. Each path is relative to the
-# repository: a file, or a directory followed by `/**` for every file under it.
+# repository: a file, or a directory followed by `/**` for every file under it. A
+# `provider_crate` gives one crate directory under `crates/`; it applies only when the build's
+# base has its package manifest and the executable declares it as a path dependency.
 services:
   - short: entra
     name: Microsoft Entra ID
     source: https://learn.microsoft.com/en-us/entra/fundamentals/what-is-entra
     aliases: [Microsoft Entra ID authority emulator]
+    provider_crate: azure-double-entra
     paths:
-      - crates/azure-double/src/entra.rs
-      - crates/azure-double/src/entra/**
       - docs/services/entra/**
       - tests/acceptance/entra/**
   - short: graph
@@ -31,6 +32,7 @@ services:
     name: Azure Resource Manager
     source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview
     aliases: []
+    provider_crate: azure-double-arm
     paths:
       - crates/azure-double/src/arm.rs
       - crates/azure-double/src/arm/**
@@ -40,9 +42,8 @@ services:
     name: Azure Key Vault
     source: https://learn.microsoft.com/en-us/azure/key-vault/general/overview
     aliases: [Azure Key Vault emulator]
+    provider_crate: azure-double-keyvault
     paths:
-      - crates/azure-double/src/key_vault.rs
-      - crates/azure-double/src/key_vault/**
       - docs/services/key-vault/**
       - tests/acceptance/key-vault/**
   - short: managed-identity
@@ -60,6 +61,6 @@ services:
     name: Azure DevOps
     source: https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops
     aliases: []
+    provider_crate: azure-double-devops
     paths:
-      - crates/azure-double-devops/**
       - docs/services/azure-devops/**
