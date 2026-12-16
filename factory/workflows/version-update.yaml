@@ -1,4 +1,4 @@
-# Checks an SDK or API version: docs/design/workflows/version-update.md.
+# Checks an SDK or API version: docs/factory/workflows/version-update.md.
 # The runner resolves programs on PATH from the service worktree root. `prompts` is the
 # factory/checks/prompts binary and `acceptance` is the factory/checks/acceptance binary.
 # Each agent step's prompt is factory/prompts/version-update/<step id>.md.

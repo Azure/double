@@ -25,12 +25,12 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 
 ### The factory
 
-The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](docs/design/factory.md#delivering-services-in-a-pull-request-stack), which merge as [how a pull request merges](#how-a-pull-request-merges) describes.
+The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](docs/factory/README.md#delivering-services-in-a-pull-request-stack), which merge as [how a pull request merges](#how-a-pull-request-merges) describes.
 
 | Page | What it covers |
 |---|---|
-| [Factory design](docs/design/factory.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
-| [Factory workflows](docs/design/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
+| [Factory design](docs/factory/README.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
+| [Factory workflows](docs/factory/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
 | [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
 | [Copilot dispatch](docs/factory/copilot-dispatch.md) | How `runner run` carries out each agent step with one call to the GitHub Copilot command-line program, how to choose each agent's model, and how the call's AI credits become the step's spending |
 | [Client endpoint probes](docs/client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |
@@ -205,7 +205,7 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 2. Keep the change focused and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the [pull request instructions](.github/instructions/pull-requests.instructions.md) require.
-5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
+5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 6. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
 
 A documentation-only contribution needs no build dependencies installed. It still needs the contribution review that the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, which also say what to do when you can't run an AI agent. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.

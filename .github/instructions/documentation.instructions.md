@@ -36,11 +36,12 @@ These rules cover every Markdown page under `docs/`, the root `README.md`, `CONT
 
 - Put documentation under `docs/`. Write first for people who use Azure Double: the root `README.md` shows how to install it and get a first result, and links each user page in its Documentation section. [The overview](../../docs/overview.md) is the entry point for those pages. It says what the emulators and the factory are and links every user page and every service.
 - Link each page for people who change Azure Double, such as the architecture, a design page, or a factory page, from [the contributor documentation](../../CONTRIBUTING.md#documentation-for-contributors), not from the README or the overview.
-- Describe architecture on two pages. `docs/architecture.md` covers the emulators: the components that exist, how they relate, and links to their code. [The factory design](../../docs/design/factory.md) is the factory architecture.
+- Describe architecture on two pages. `docs/architecture.md` covers the emulators: the components that exist, how they relate, and links to their code. [The factory design](../../docs/factory/README.md) is the factory architecture.
 - Keep everything about one emulated service in its folder, `docs/services/<short>/`, where `<short>` is the service's short name in [the service registry](../../docs/services/services.yaml). `README.md` is the root page, each larger aspect has a page beside it, and the service's images are in `images/`. No page about the service lives elsewhere under `docs/`.
 - Keep a subfolder `README.md` outside `docs/`, such as `portal/README.md`, short. It links to its page under `docs/`.
 - When a change adds or changes an entity, update its pages, the overview or the contributor documentation that links them, and the architecture page in the same change.
-- Pages under `docs/design/` describe intended designs. Each one says so in its opening and links to the code for each part that's built, and its text becomes concrete as parts land. The rules on present tense and on diagrams that match the code apply to the built parts.
+- Keep the factory's pages together under `docs/factory/`: `README.md` is the factory design, `workflows/` has a page for each workflow, and `checks/` has a page for each check that needs one.
+- Pages under `docs/design/`, and the factory design, describe intended designs. Each one says so in its opening and links to the code for each part that's built, and its text becomes concrete as parts land. The rules on present tense and on diagrams that match the code apply to the built parts.
 
 ## Cover five kinds of knowledge
 
