@@ -88,7 +88,7 @@ The origin is `http://<address>` or `http://<address>:<port>`, with no path. The
 
 #### Serve the IMDS address
 
-Clients that use the fixed IMDS address send requests to `169.254.169.254` port `80`. This is a local compatibility gap: Azure Double can serve those clients only if a network interface where it runs already has that address. Azure Double never adds it. Keep `AZURE_POD_IDENTITY_AUTHORITY_HOST` unset when testing the fixed address. When no interface has that address, `start` exits with status `1`:
+Clients that use the fixed IMDS address send requests to `169.254.169.254` port `80`. The listener can bind that address only if a local interface already has it. Azure Double never adds the address, and the shipped executable has no token provider: a valid token request returns `501 Not Implemented`. Keep `AZURE_POD_IDENTITY_AUTHORITY_HOST` unset when testing the fixed address. When no interface has that address, `start` exits with status `1`:
 
 ```text
 The managed identity listener can't listen on 169.254.169.254, because no network interface here has that address. Add the address first, as 'azure-double start --help' describes, or choose a loopback origin with --managed-identity-origin.
@@ -108,7 +108,7 @@ On an Azure Linux 4 host without containers, an administrator adds the address t
 
 #### Use a loopback IMDS endpoint
 
-For a client that reads `AZURE_POD_IDENTITY_AUTHORITY_HOST`, start Azure Double with `--managed-identity-origin http://127.0.0.1:0 --output json` and set that variable in the client to the `endpoints.managedIdentity` origin from the output, without the trailing slash. Leave the App Service and other managed identity settings below unset so the client selects IMDS. No interface changes are needed.
+For a client that reads `AZURE_POD_IDENTITY_AUTHORITY_HOST`, start Azure Double with `--managed-identity-origin http://127.0.0.1:0 --output json` and set that variable in the client to the `endpoints.managedIdentity` origin from the output, without the trailing slash. Leave the App Service and other managed identity settings below unset so the client selects IMDS. This configures the listener without changing an interface. The shipped executable returns `501 Not Implemented` for a valid token request.
 
 The [client endpoint probes](client-endpoints.md) obtained tokens from a stand-in using this loopback override with MSAL.NET 4.93.0, Azure.Identity 1.21.0 for .NET, MSAL Python 1.40.0, and azure-identity 1.27.1 for Python. The probes use the managed identity clients directly, not a default credential chain. They show that those versions read the override and accept a token response over loopback HTTP. They don't establish support for other clients or configurations.
 
@@ -135,7 +135,7 @@ Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's en
 | azure-identity 1.27.1 for Python | [`_credentials/managed_identity.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/managed_identity.py), [`_credentials/imds.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/imds.py) | The same, through MSAL Python |
 | MSAL Python 1.40.0 (`msal`) | [`managed_identity.py`](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
 
-Azure.Identity 1.21.0 with MSAL.NET 4.93.0 and azure-identity 1.27.1 with MSAL Python 1.40.0 get a token from IMDS at `169.254.169.254` on this network. Azure.Identity also gets one from App Service.
+The [client endpoint probes](client-endpoints.md) obtained tokens from a stand-in at the fixed IMDS address and from an App Service stand-in. The shipped executable checks the request headers, then returns `501 Not Implemented` for a valid token request.
 
 #### What the listener supports
 
