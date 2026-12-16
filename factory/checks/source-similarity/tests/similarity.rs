@@ -246,7 +246,9 @@ fn similarity_rejects_an_argument_that_is_not_unicode() {
 }
 
 /// A tree path that isn't Unicode can't appear in the JSON report, so the check fails rather than
-/// writing an empty report.
+/// writing an empty report. macOS refuses to create a path that isn't Unicode, so no tree there
+/// can have one.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn similarity_fails_when_the_report_cannot_be_written_as_json() {
     let directory = scratch("json");

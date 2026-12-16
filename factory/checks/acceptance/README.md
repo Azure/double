@@ -18,7 +18,7 @@ cargo run --locked -p factory-acceptance-check -- --image <product image> --suit
 | `--suite` | Yes, without `--evaluation` | The suite file, described in [Suite file](#suite-file). |
 | `--evaluation` | No | A check-and-repair evaluation file that supplies the image and suite. See [Evaluation form](#evaluation-form). |
 | `--report` | Yes | Where to write the JSON report. The check overwrites an existing file. `-` writes the report to standard output only. |
-| `--timeout` | No | Seconds each runner may take before Podman stops it. Default `600`. |
+| `--timeout` | No | Seconds each runner may take before Podman stops it, as a whole number above zero. Default `600`. |
 | `--control` | No | After the product passes, run the suite against a control product. See [Control run](#control-run). |
 
 ### Evaluation form

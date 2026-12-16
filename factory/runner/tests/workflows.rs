@@ -43,6 +43,17 @@ fn edge(from: &str, to: &str, passed: bool, reused: bool) -> (String, String, bo
 }
 
 #[test]
+fn a_workflow_of_one_step_is_reported_in_the_singular() {
+    let out = validate("service-docs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validate failed: {stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "workflow `service-build` is valid: 1 step\n"
+    );
+}
+
+#[test]
 fn service_build_validates() {
     let out = validate("service-build");
     let stderr = String::from_utf8_lossy(&out.stderr);
