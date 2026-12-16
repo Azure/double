@@ -44,4 +44,4 @@ COPY --chown=dev:dev portal/extensions ./extensions
 COPY --chown=dev:dev crates ../crates
 COPY --chown=dev:dev docs ../docs
 COPY --chown=dev:dev tests/acceptance ../tests/acceptance
-CMD ["sh", "-ec", "npm run build && npm test && npm run test:management"]
+CMD ["sh", "-ec", "npm run check:extensions-dist && npm run build && npm test && npm run test:management && npm run test:extensions"]

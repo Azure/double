@@ -76,16 +76,15 @@ The portal and the management API always listen on `127.0.0.1` inside the contai
 
 ## Check that it is ready
 
-The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. The image has no `curl`, so the probe uses the shell's `/dev/tcp`:
+The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. The `providers` field reports which services started. The image has no `curl`, so the probe uses the shell's `/dev/tcp`. The excerpt omits the remaining headers and the provider list:
 
 ```console
 $ podman exec double bash -c 'exec 3<>/dev/tcp/127.0.0.1/7400; printf "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3; cat <&3'
 HTTP/1.0 200 OK
 content-type: application/json
-content-length: 137
 ...
 
-{"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
+{"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"],"providers":{...
 ```
 
 A script polls until the answer arrives.

@@ -108,7 +108,7 @@ The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml
 
 ## Service clock
 
-Each executable's `main` creates one `ServiceClock` and passes it to `azure_double::run`. The built-in `time` operations read and change it. [The program's main](../crates/azure-double/src/main.rs) gives clones to the providers that use it, including fault rules, which date throttling errors, and DevOps, which timestamps Git commits and review comments. [The example's main](../crates/azure-double-provider-example/src/main.rs) gives a clone to `Example::with_clock`. A clone shares the one clock, so a change through `azure-double time` reaches every reader. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
+Each executable passes its [service declarations](registry.md) to [`azure_double::run`](../crates/azure-double/src/lib.rs). The [assembly](../crates/azure-double/src/assembly.rs) starts one `ServiceClock` and offers it as the `CLOCK` dependency. A service that uses time declares that dependency and reads the clock from its build handles. The fault rules, DevOps, and the example provider use the same clock as the built-in `time` operations. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
 
 ## State engine
 

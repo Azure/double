@@ -154,21 +154,9 @@ Each portal action sends the request in the **Request** column, which is the req
 
 The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Services**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
 
-## Browse the service catalog
+## Service catalog
 
-Azure Double is experimental and not for production use. The catalog lists what each Azure service Azure Double emulates, and what it is known not to cover.
-
-1. Select **Service catalog** in the header. A drawer opens on the first service.
-
-   ![The Portal overview in the light theme with the Service catalog action boxed in red. The values are fictional.](images/portal-catalog-step-open-light-1280.png)
-
-2. Choose an API or SDK version in the **Version** drop-down. The rows, the counts and the acceptance line change to that version. Pre-release versions are never the default.
-
-   ![The catalog drawer in the dark theme with the Version drop-down boxed in red. The values are fictional.](images/portal-catalog-step-version-dark-1280.png)
-
-3. Choose a service tab to change service. A service with no record says so; the catalog doesn't guess rows.
-
-Each row shows whether it is fully emulated, served with no client result recorded, or discovered and not yet covered. The [catalog design](design/portal-service-catalog.md) explains the terms and the data.
+The running portal does not offer a service catalog. The [service catalog design](design/portal-service-catalog.md) describes the extension, its coverage labels, and the version selector that the browser tests exercise with sample data.
 
 ## Use the keyboard
 
