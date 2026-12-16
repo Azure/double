@@ -75,11 +75,16 @@ impl Instance {
     /// The port of the plain HTTP listener for `host`.
     pub fn port(&self, host: &str) -> u16 {
         let endpoint = self.endpoint(host);
+        let address = if matches!(host, "portal" | "managedIdentity") {
+            "127.0.0.1"
+        } else {
+            "localhost"
+        };
         endpoint
-            .strip_prefix("http://127.0.0.1:")
-            .and_then(|rest| rest.split('/').next())
+            .strip_prefix(&format!("http://{address}:"))
+            .and_then(|rest| rest.strip_suffix('/'))
             .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{endpoint} is http://127.0.0.1:<port>/"))
+            .unwrap_or_else(|| panic!("{endpoint} is http://{address}:<port>/"))
     }
 
     /// Calls the management API the way a script does.

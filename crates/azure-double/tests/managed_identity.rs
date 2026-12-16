@@ -70,7 +70,12 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
     );
     for name in OTHERS {
         let other = ready["endpoints"][name].as_str().expect("an endpoint");
-        assert_ne!(port_of("127.0.0.1", other), port, "{name}: {ready}");
+        let host = if name == "portal" {
+            "127.0.0.1"
+        } else {
+            "localhost"
+        };
+        assert_ne!(port_of(host, other), port, "{name}: {ready}");
     }
 
     // This build has no managed identity provider, so a request that passes the listener's

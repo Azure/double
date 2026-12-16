@@ -25,6 +25,9 @@ use serde_json::{Value, json};
 )]
 mod support;
 
+#[path = "support/http_endpoint.rs"]
+mod http_endpoint;
+
 #[path = "support/ports.rs"]
 mod ports;
 
@@ -290,14 +293,7 @@ fn a_providers_own_client_over_plain_http_trusts_nothing() {
         ],
     );
     let endpoints = &server.ready["endpoints"];
-    let port = |name: &str| -> u16 {
-        endpoints[name]
-            .as_str()
-            .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
-            .and_then(|rest| rest.strip_suffix('/'))
-            .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{} is http://127.0.0.1:<port>/", endpoints[name]))
-    };
+    let port = |name: &str| http_endpoint::port_of(&endpoints[name]);
     let resource_manager = port("resourceManager");
     let authority = port("authority");
 
@@ -343,12 +339,7 @@ fn a_providers_own_client_refuses_a_host_that_isnt_local_without_resolving_it() 
             "json",
         ],
     );
-    let resource_manager = server.ready["endpoints"]["resourceManager"]
-        .as_str()
-        .and_then(|url| url.strip_prefix("http://127.0.0.1:"))
-        .and_then(|rest| rest.strip_suffix('/'))
-        .and_then(|port| port.parse().ok())
-        .expect("the Resource Manager endpoint is http://127.0.0.1:<port>/");
+    let resource_manager = http_endpoint::port_of(&server.ready["endpoints"]["resourceManager"]);
     for url in [
         "http://example.invalid:1/keys",
         "http://192.0.2.1:1/keys",

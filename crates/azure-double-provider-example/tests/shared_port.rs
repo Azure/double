@@ -1,7 +1,7 @@
 //! Exercises shared HTTPS with loopback-only names and a local instance-discovery request.
 
 use std::io::{self, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv6Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 
 use rustls::pki_types::ServerName;
@@ -100,6 +100,11 @@ fn readiness_lists_every_host_on_the_shared_port() {
         return;
     };
     let ready = &server.ready;
+    let expected_bind = if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok() {
+        json!(["127.0.0.1", "::1"])
+    } else {
+        json!(["127.0.0.1"])
+    };
     for (service, host) in [("authority", LOGIN), ("graph", GRAPH), ("keyVault", VAULT)] {
         assert_eq!(
             ready["endpoints"][service],
@@ -109,7 +114,7 @@ fn readiness_lists_every_host_on_the_shared_port() {
         let entry = host_entry(ready, service);
         assert_eq!(entry["scheme"], "https", "{entry}");
         assert_eq!(entry["host"], host, "{entry}");
-        assert_eq!(entry["bind"], json!(["127.0.0.1"]), "{entry}");
+        assert_eq!(entry["bind"], expected_bind, "{entry}");
         assert_eq!(entry["port"], port, "{entry}");
     }
     // An HTTPS origin with another port keeps its own listener.
