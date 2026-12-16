@@ -174,6 +174,23 @@ fn validate_rejects_undefined_options_and_other_invalid_usage() {
     }
 }
 
+/// An argument that isn't Unicode gets the usage, as any other argument the runner can't use.
+#[cfg(unix)]
+#[test]
+fn validate_rejects_an_argument_that_is_not_unicode() {
+    use std::os::unix::ffi::OsStringExt;
+    let name = std::ffi::OsString::from_vec(b"service-build\xff.yaml".to_vec());
+    let out = Command::new(env!("CARGO_BIN_EXE_runner"))
+        .args(["validate", "--workflow"])
+        .arg(name)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.starts_with("usage: "), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+}
+
 #[test]
 fn validate_rejects_missing_transition() {
     let mut workflow = service_build();
