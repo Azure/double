@@ -1,6 +1,6 @@
 //! Checks a workflow definition before the runner executes it.
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow},
+    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow, cited_input},
     yaml,
 };
 use serde_json::Value;
@@ -198,7 +198,7 @@ fn placeholders(step: &Step) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|arg| arg.strip_prefix("{input:")?.strip_suffix('}'))
+        .filter_map(|arg| cited_input(arg))
         .filter(|name| !inputs.iter().any(|input| input == name))
         .map(|name| format!("`{{input:{name}}}` names no input of the step"))
         .collect()

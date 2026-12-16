@@ -1,7 +1,10 @@
 //! The programs a run starts itself: command steps, validators, and interruption checks. Each
 //! one is bounded by its step's time limit.
 use super::{CANNOT_START, Run};
-use crate::{run::clock, schema::workflow::Step};
+use crate::{
+    run::clock,
+    schema::workflow::{Step, cited_input},
+};
 use std::{
     collections::BTreeMap,
     env,
@@ -52,10 +55,7 @@ impl Run {
     ) -> Vec<String> {
         argv.iter()
             .map(|arg| {
-                let cited = match arg
-                    .strip_prefix("{input:")
-                    .and_then(|rest| rest.strip_suffix('}'))
-                {
+                let cited = match cited_input(arg) {
                     Some(name) => inputs.get(name).map(String::as_str),
                     None if arg == "{output}" => output,
                     None => None,
