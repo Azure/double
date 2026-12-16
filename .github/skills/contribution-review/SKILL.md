@@ -98,9 +98,9 @@ Reviewed head `<full head SHA>` against base `<full base SHA>`.
 
 ### What to fix
 
-| | Where | Problem | Fix |
-|:-:|---|---|---|
-| ❌ | `<path>:<line>` | <What is wrong and why it matters.> | <Smallest correction.> *<Rule name>.* |
+| Status | Where | Problem | Fix |
+| :---: | --- | --- | --- |
+| ❌ | `docs/cli.md:42` | In a shell that reports only the last command's exit status, the example `cargo xtask package \| tee build.log` exits with the status of `tee`, so a successful `tee` hides a packaging failure. | Run `cargo xtask package` on its own, or run `set -o pipefail` in Bash before the pipe. *Evidence decides.* |
 
 ### Design principles
 
@@ -129,7 +129,7 @@ Fill in the format as follows:
 - **Revision line.** Give both full SHAs. For a local change, name the base and say whether the review covers commits, staged changes, or new files. For a feature request, name the request. For selected Rust files, name the files and the revision.
 - **Maintainer line.** Include it only for the changes in step 4. Omit it otherwise.
 - **Area table.** Keep the rows Scope, Description, Tests, and Docs in that order. Without a description, mark Description with the needs-attention icon and say it is unverified. For a feature request, say in Scope whether the request fits and which principle decides it, and mark the other rows not affected.
-- **What to fix.** Write one row per finding. In the Where cell, put a repository path with forward slashes and a line in backticks, such as `docs/overview.md:5`, or "PR description". End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. Omit the section when there are no findings.
+- **What to fix.** Copy the four-column header and separator exactly as shown; the other tables have fewer columns. The row in the format is an example finding, not a prompt: replace it with your own findings in the same shape. Write one row per finding, with the status icon, location, problem, and fix in separate cells. In the Where cell, put a repository path with forward slashes and a line in backticks, such as `docs/overview.md:5`, or "PR description". End the Fix cell with the rule or principle in italics. Use the needs-a-change icon for a required change. Use the needs-attention icon for missing evidence, and say in Fix what would settle the question. Omit the section when there are no findings.
 - **Design principles.** List each principle in the [principles](../../../docs/design/principles.md) exactly once, by its plain name, without links. Use exactly one row per status, so at most four rows. Separate the names with commas and add no reasons. Explain a failing or unclear principle in What to fix or the area table. Put fails first, then unclear, then holds, then the not-affected row. Omit an empty row.
 - **Rust results.** Put Rust findings in What to fix and Rust tool results in Checks. Use the needs-a-change icon for a failed required check or project rule, and the needs-attention icon for an advisory improvement.
 - **Checks.** List passed checks first, then checks that didn't run or couldn't finish, then failed checks. Say who ran each one: the reviewer, or the source of results supplied by others. Give the reason for every check that didn't run. A deliberate failing run the author reports, such as a red test before a fix, is evidence. List it as passed evidence or leave it out. Don't list it as a failed check.
@@ -152,4 +152,6 @@ Write for a new contributor:
 - Hold the report to the same writing rules as step 7. Lead with the result, and give each finding's rewrite in the same plain words.
 - Leave out local paths, user names, and machine names.
 
-Before you return the report, check that every repository path in it, including each Where cell, uses forward slashes.
+Before you return the report, check each table: leave a blank line before its header, keep each row on one source line, and give the header, separator, and every data row the same number of cells. What to fix has exactly four cells per row, including the status column. Escape a literal pipe inside a cell as `\|`, including inside backticks, so it does not start another cell.
+
+Check that every repository path in the report, including each Where cell, uses forward slashes.
