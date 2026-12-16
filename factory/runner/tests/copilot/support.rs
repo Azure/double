@@ -102,6 +102,7 @@ impl Scratch {
         let mut process = Command::new(program);
         process
             .env(stand_in::VAR, &self.stand_in)
+            .env_remove("FACTORY_RUNNER_MINUTE")
             .current_dir(&self.work)
             .stdin(Stdio::null());
         process

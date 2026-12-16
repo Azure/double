@@ -16,6 +16,7 @@ pub(crate) fn workflows() -> PathBuf {
 fn runner(args: &[&str], dir: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_runner"))
         .args(args)
+        .env_remove("FACTORY_RUNNER_MINUTE")
         .current_dir(dir)
         .stdin(Stdio::null())
         .output()

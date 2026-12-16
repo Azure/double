@@ -106,6 +106,8 @@ The [portal](../portal) folder sits outside the Cargo workspace. Its `build.mjs`
 
 The workspace pins its toolchain in [rust-toolchain.toml](../rust-toolchain.toml) and its formatting in [rustfmt.toml](../rustfmt.toml).
 
+The [release workflow](releases.md) uses rust-crate-release for version, changelog, tag, and GitHub Release changes. Its configuration invokes the existing `cargo xtask ci` checks; the release tool is not a dependency of the shipped executable.
+
 ## Service clock
 
 Each executable passes its [service declarations](registry.md) to [`azure_double::run`](../crates/azure-double/src/lib.rs). The [assembly](../crates/azure-double/src/assembly.rs) starts one `ServiceClock` and offers it as the `CLOCK` dependency. A service that uses time declares that dependency and reads the clock from its build handles. The fault rules, DevOps, and the example provider use the same clock as the built-in `time` operations. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.

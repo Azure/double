@@ -93,6 +93,7 @@ impl Walk {
             .env("PATH", self.tree.path())
             .env("HOME", &self.tree.root)
             .env("USERPROFILE", &self.tree.root)
+            .env_remove("FACTORY_RUNNER_MINUTE")
             .current_dir(self.tree.work())
             .stdin(Stdio::null())
             .arg("run")

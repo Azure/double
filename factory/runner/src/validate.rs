@@ -1,6 +1,6 @@
 //! Checks a workflow definition before the runner executes it.
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow},
+    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow, cited_input},
     yaml,
 };
 use serde_json::Value;
@@ -37,10 +37,11 @@ pub(crate) fn validate_text(text: &str, dir: &Path) -> Result<String, Vec<String
         findings.extend(reads(&workflow));
     }
     if findings.is_empty() {
+        let steps = workflow.steps.len();
         Ok(format!(
-            "workflow `{}` is valid: {} steps",
+            "workflow `{}` is valid: {steps} {}",
             workflow.name,
-            workflow.steps.len()
+            if steps == 1 { "step" } else { "steps" }
         ))
     } else {
         Err(findings)
@@ -113,6 +114,7 @@ fn names(workflow: &Workflow) -> Vec<String> {
 fn contract(workflow: &Workflow, step: &Step, dir: &Path) -> Vec<String> {
     let mut findings = performer(step);
     findings.extend(inputs(workflow, step));
+    findings.extend(placeholders(step));
     let schema = output_schema(step, dir, &mut findings);
     match &step.validation {
         None => findings.push("no validation command".into()),
@@ -179,6 +181,26 @@ fn inputs(workflow: &Workflow, step: &Step) -> Vec<String> {
                     || workflow.steps.iter().any(|other| &other.id == *input))
         })
         .map(|input| format!("input `{input}` is neither a workflow input nor another step"))
+        .collect()
+}
+
+/// Reports each `{input:NAME}` argument that names no input of the step. The runner leaves
+/// such an argument as it is written, so the program would receive the placeholder itself.
+fn placeholders(step: &Step) -> Vec<String> {
+    let Some(inputs) = &step.inputs else {
+        return Vec::new();
+    };
+    let verify = match &step.after_interruption {
+        Some(Interruption::Verify { command }) => Some(command),
+        _ => None,
+    };
+    [step.command.as_ref(), step.validation.as_ref(), verify]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|arg| cited_input(arg))
+        .filter(|name| !inputs.iter().any(|input| input == name))
+        .map(|name| format!("`{{input:{name}}}` names no input of the step"))
         .collect()
 }
 

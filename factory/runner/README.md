@@ -72,6 +72,7 @@ The same test target keeps the [schema](src/schema/workflow.schema.json) and the
 - A repeated step, a missing start step, and a step named like an input.
 - A required check that no step passes, and a step check that isn't a required check.
 - An unknown input, a step that lists itself as an input, and an unknown transition target.
+- An `{input:NAME}` argument, in a command, a validation command, or an interruption check, that names no input of the step.
 - An output schema path that is absolute, missing, or not a JSON object, and a branch on a value that isn't a boolean.
 - A path that skips a required check, a workflow with no path to `complete`, and an unreachable step.
 
@@ -278,7 +279,7 @@ Actions after the run ended:
 
 Each time is the host's clock in UTC. When `FACTORY_RUNNER_CLOCK` holds a time in the same form, such as `2026-01-05T09:00:00Z`, the runner records that time instead, so a test or a sample like this one gets the times it chose. The runner refuses any other value and records nothing for the command. A record written by a runner that kept no times still loads, and the summary lists those commands without one.
 
-A step's time limit counts minutes of 60 seconds. When `FACTORY_RUNNER_MINUTE` holds a whole number of seconds from 1 to 60, a minute of every limit lasts that long instead, so a test of the limit waits seconds. The variable can only shorten a limit, and any other value is an error.
+A step's time limit counts minutes of 60 seconds. When `FACTORY_RUNNER_MINUTE` holds a whole number of seconds from 1 to 60, a minute of every limit lasts that long instead, so a test of the limit waits seconds. The variable can only shorten a limit. Any other value is an error. Every runner command checks the variable before it reads or changes a run. A command with a value outside the range prints the range and exits with status 1. It creates no run, changes no record, and starts no program. After the value is corrected or unset, the same command works with the same run ID.
 
 The record keeps each command exactly as given. The summary is meant for a public description, so it names no folder on the machine that ran the factory. It shows the program by its name, the value of `--state` as `STATE` and of `--workdir` as `WORKDIR`, and any path in those folders starting with `STATE` or `WORKDIR`, such as `--input scope=WORKDIR/scope.txt`. It writes any other absolute path, or a path starting with `~`, as `<path>`. That covers an argument that is a path, the value after `=` in an argument such as `--input scope=/srv/scope.txt`, and the check program file under `revalidate` and `pin`, such as the path of `git` above. It knows the two folders from the record alone, so the summary is the same whoever prints it, from wherever. It tells any other path by its form, so on any platform an argument such as `/c` or `C:\notes` also reads as `<path>`. A path inside a longer argument, such as in an action's text, appears as written, so check the summary before you paste it. A run whose runner is still working also reads as interrupted, so print the summary after the runner exits. The [evidence check](../checks/evidence/README.md) compares a pull request description with the run's record and the pull request's commits.
 

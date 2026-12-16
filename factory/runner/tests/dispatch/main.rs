@@ -61,6 +61,18 @@ const TESTS: &[(&str, fn())] = &[
         timeout::time_limit_stops_the_whole_process_tree,
     ),
     (
+        "invalid_time_limit_leaves_a_new_run_id_free",
+        timeout::invalid_time_limit_leaves_a_new_run_id_free,
+    ),
+    (
+        "invalid_time_limit_leaves_a_waiting_run_unchanged",
+        timeout::invalid_time_limit_leaves_a_waiting_run_unchanged,
+    ),
+    (
+        "invalid_time_limit_leaves_an_interrupted_run_unchanged",
+        timeout::invalid_time_limit_leaves_an_interrupted_run_unchanged,
+    ),
+    (
         "unstarted_work_uses_no_attempt",
         interruption::unstarted_work_uses_no_attempt,
     ),

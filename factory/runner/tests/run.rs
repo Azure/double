@@ -16,7 +16,6 @@ struct Scratch {
 }
 
 /// The variable that sets how many seconds a minute of a step's time limit lasts.
-#[cfg(unix)]
 const MINUTE: &str = "FACTORY_RUNNER_MINUTE";
 
 /// The seconds a minute lasts in the tests of the time limit.
@@ -82,6 +81,7 @@ impl Scratch {
             .args(args)
             .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove(MINUTE)
             .envs(self.minute())
             .current_dir(&self.work)
             .stdin(Stdio::null())
@@ -1343,6 +1343,7 @@ fn step_stops_at_time_limit() {
         s.start("r", &workflow, "9", &["scope=scope.txt"]);
         let next = Command::new(env!("CARGO_BIN_EXE_runner"))
             .args(["next", "--state", s.state.to_str().unwrap(), "--run", "r"])
+            .env_remove(MINUTE)
             .envs(s.minute())
             .current_dir(&s.work)
             .stdin(Stdio::null())

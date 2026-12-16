@@ -52,6 +52,7 @@ impl Scratch {
         let mut child = Command::new(env!("CARGO_BIN_EXE_runner"))
             .args(["validate", "--workflow"])
             .arg(&path)
+            .env_remove("FACTORY_RUNNER_MINUTE")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -160,6 +161,7 @@ fn validate_rejects_undefined_options_and_other_invalid_usage() {
         let out = Command::new(env!("CARGO_BIN_EXE_runner"))
             .arg("validate")
             .args(*args)
+            .env_remove("FACTORY_RUNNER_MINUTE")
             .current_dir(FIXTURES)
             .stdin(Stdio::null())
             .output()
@@ -172,6 +174,23 @@ fn validate_rejects_undefined_options_and_other_invalid_usage() {
             "{args:?}: {stderr}"
         );
     }
+}
+
+/// An argument that isn't Unicode gets the usage, as any other argument the runner can't use.
+#[cfg(unix)]
+#[test]
+fn validate_rejects_an_argument_that_is_not_unicode() {
+    use std::os::unix::ffi::OsStringExt;
+    let name = std::ffi::OsString::from_vec(b"service-build\xff.yaml".to_vec());
+    let out = Command::new(env!("CARGO_BIN_EXE_runner"))
+        .args(["validate", "--workflow"])
+        .arg(name)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.starts_with("usage: "), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }
 
 #[test]
@@ -615,6 +634,36 @@ const CASES: &[(&str, &str, Edit)] = &[
         },
     ),
     (
+        "validation placeholder for an input the step doesn't list",
+        "step `build-the-fake`: `{input:scenarios}` names no input of the step",
+        |w| {
+            push(
+                &mut step(w, "build-the-fake")["validation"],
+                "{input:scenarios}",
+            );
+        },
+    ),
+    (
+        "command placeholder for an input the step doesn't list",
+        "step `publish-results`: `{input:acceptance}` names no input of the step",
+        |w| {
+            push(
+                &mut step(w, "publish-results")["command"],
+                "{input:acceptance}",
+            );
+        },
+    ),
+    (
+        "interruption check placeholder for an input the step doesn't list",
+        "step `publish-results`: `{input:results}` names no input of the step",
+        |w| {
+            push(
+                &mut step(w, "publish-results")["after_interruption"]["command"],
+                "{input:results}",
+            );
+        },
+    ),
+    (
         "no output schema",
         "step `build-the-fake`: no output schema",
         |w| {
@@ -892,6 +941,9 @@ const CHECKER_ONLY: &[&str] = &[
     "required check that no step passes",
     "unknown input",
     "step that lists itself as an input",
+    "validation placeholder for an input the step doesn't list",
+    "command placeholder for an input the step doesn't list",
+    "interruption check placeholder for an input the step doesn't list",
     "absent output schema file",
     "undeclared check",
     "unknown success target",

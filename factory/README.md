@@ -63,7 +63,7 @@ Each [agent definition](com.github.copilot/agents) describes a part-time expert 
 
 ## Check the agents and routing table
 
-The [`agent-routing` check](checks/agent-routing/src/main.rs) compares the agent definitions with the routing table, then runs the PowerShell and shell session-start hooks with a temporary home directory. It prints a JSON report and exits nonzero when an agent is added, removed, or renamed without a table change, when a definition sets a field other than `description` and `tools` or grants a tool other than `read`, `search`, `edit`, `shell`, or `web`, or when a hook's output differs from the table. From the checkout root, run:
+The [`agent-routing` check](checks/agent-routing/src/main.rs) compares the agent definitions with the routing table, then runs the PowerShell and shell session-start hooks with a temporary home directory. It prints a JSON report and exits nonzero when an agent is added, removed, or renamed without a table change, when the table lists an agent in more than one row, when a definition sets a field other than `description` and `tools` or grants a tool other than `read`, `search`, `edit`, `shell`, or `web`, or when a hook's output differs from the table. From the checkout root, run:
 
 ```text
 cargo run --locked -p factory-agent-routing -- --agents factory/com.github.copilot/agents --table factory/com.github.copilot/hooks/routing.md --hooks factory/com.github.copilot/hooks

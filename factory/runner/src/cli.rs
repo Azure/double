@@ -1,6 +1,7 @@
 //! The runner's command line: each command, its flags, and what it prints.
 use crate::{
     run::{
+        clock,
         dispatch::{self, Outcome},
         machine::{Run, Start, Stop},
         record::Cause,
@@ -203,9 +204,17 @@ const PAUSED: u8 = 4;
 /// `runner revalidate`'s exit status when a check failed and its step went back to repair.
 const SENT_TO_REPAIR: u8 = 5;
 
-/// Runs the command the process's arguments name, and returns the status it exits with.
+/// Runs the command the process's arguments name, and returns the status it exits with. A
+/// well-formed command fails before it reads or changes anything when `FACTORY_RUNNER_MINUTE`
+/// is outside its range.
 pub fn main() -> ExitCode {
-    let line: Vec<String> = env::args().collect();
+    // An argument that isn't Unicode names no command, option, or value the runner can use.
+    let Ok(line) = env::args_os()
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<String>, _>>()
+    else {
+        return usage(COMMANDS);
+    };
     let mut args = line.get(1..).unwrap_or_default().to_vec();
     let program = args
         .iter()
@@ -229,11 +238,11 @@ pub fn main() -> ExitCode {
     }) else {
         return usage(forms);
     };
-    let outcome = match command.execute {
+    let outcome = clock::check_minute().and_then(|()| match command.execute {
         Execute::Record(execute) => execute(&flags).map(|out| (out, 0)),
         Execute::Judge(execute) => execute(&flags),
         Execute::Dispatch(execute) => execute(&flags, program.as_deref().unwrap_or_default()),
-    };
+    });
     match outcome {
         Ok((out, status)) => report(&mut io::stdout().lock(), &out, status),
         Err(error) => report(&mut io::stderr().lock(), &error, 1),

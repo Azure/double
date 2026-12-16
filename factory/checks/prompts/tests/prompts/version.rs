@@ -126,6 +126,7 @@ pub(crate) fn version_update_workflow_is_valid() {
     let out = Command::new("runner")
         .args(["validate", "--workflow", WORKFLOW])
         .env("PATH", tree.path())
+        .env_remove("FACTORY_RUNNER_MINUTE")
         .current_dir(tree.work())
         .stdin(Stdio::null())
         .output()

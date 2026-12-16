@@ -45,6 +45,11 @@ pub fn parse() -> Result<Args, String> {
     let report = take("--report")?;
     let report = (report != "-").then(|| PathBuf::from(&report));
     let timeout = take("--timeout").unwrap_or_else(|_| "600".into());
+    if !timeout.parse::<u64>().is_ok_and(|seconds| seconds > 0) {
+        return Err(format!(
+            "--timeout takes a whole number of seconds above zero, not {timeout}"
+        ));
+    }
     if let Some(path) = evaluated {
         if let Some(flag) = found.keys().next() {
             return Err(format!(

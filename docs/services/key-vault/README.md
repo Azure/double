@@ -53,7 +53,7 @@ Each operation this provider serves, with Microsoft's documentation for it:
 | BackupSecret | [Backup Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/backup-secret/backup-secret?view=rest-keyvault-secrets-2025-07-01) |
 | RestoreSecret | [Restore Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/restore-secret/restore-secret?view=rest-keyvault-secrets-2025-07-01) |
 
-The vault management operations are in scope as unsupported, and other services provide the operations that clients call around a secret request:
+The operations below are not served by the Key Vault listener. See [Coverage](#coverage) for which listener answers each request and which operations return `501`.
 
 | Operation | Documentation |
 |---|---|
@@ -181,7 +181,7 @@ The `created` and `updated` times come from the instance's [service time](../../
 ## Differences from Azure
 
 - Azure RBAC isn't modeled (no role definitions, `dataActions` or assignments); `grants` emulate the access-policy model. The vault authorizes users, service principals and direct-member groups that its grants list, and doesn't evaluate nested groups or group overage. Cross-tenant authorization isn't modeled.
-- `authority-key-selection-and-audience-alias` is not implemented: the vault validates tokens against the configured authority's discovery metadata and signing keys rather than reproducing Azure Key Vault's metadata selection.
+- The vault uses the [configured authority](configure.md) to fetch discovery metadata and signing keys. It doesn't select a discovery endpoint from the token's issuer.
 - Deleted secrets keep a fixed 90-day retention: `scheduledPurgeDate` is 90 days after deletion and `recoverableDays` is 90 whatever the vault's configuration. The provider never purges a deleted secret automatically; only the purge operation removes it.
 - The error for a purge that purge protection refuses carries `code` `Forbidden` and a message but no `innererror.code`, because that specific code isn't established; the disabled-secret error carries the real `Forbidden` code and message. A conflict with a recoverable deleted secret carries `innererror.code` `ObjectIsDeletedButRecoverable`. A Restore or Recover that conflicts with a live secret of the same name carries `code` `Conflict` and a message but no `innererror.code`, because no secret-specific code is established.
 - `SecretNotFound` and `InvalidRequest` errors carry a `message` in the provider's own words that identifies the operation. The pinned specification's `Error` definition includes `message` but gives no fixed text, so the wording isn't Azure's. Compare `code` and status instead of message text.

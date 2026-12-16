@@ -5,6 +5,12 @@ use serde::Deserialize;
 pub(crate) const COMPLETE: &str = "complete";
 pub(crate) const BLOCKED: &str = "blocked";
 
+/// Returns the input that `argument` cites when the whole argument is `{input:NAME}`. The runner
+/// replaces such an argument with the input's retained file, and the validator checks its name.
+pub(crate) fn cited_input(argument: &str) -> Option<&str> {
+    argument.strip_prefix("{input:")?.strip_suffix('}')
+}
+
 /// A declarative workflow: its inputs, the checks every completed run passes, and its steps.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
