@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
     name: cargo xtask ci
@@ -20,6 +24,7 @@ jobs:
       RUSTUP_VERSION: 1.29.3
       RUSTUP_SHA256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
       CARGO_DENY_VERSION: 0.22.3
+      CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
     defaults:
       run:
         shell: bash
@@ -33,7 +38,7 @@ jobs:
         run: |
           podman run --detach --name prepare "$IMAGE" sleep infinity
           podman exec prepare bash -euo pipefail -c '
-            tdnf install -y ca-certificates curl gcc git glibc-devel nodejs24 nodejs24-npm shadow-utils util-linux-script
+            tdnf install -y ca-certificates curl gcc git glibc-devel gzip nodejs24 nodejs24-npm shadow-utils tar util-linux-script
             tdnf clean all
             useradd --create-home --uid 1000 --shell /bin/bash dev
             install -d -o dev -g dev /home/dev/double'
@@ -41,7 +46,7 @@ jobs:
           podman exec prepare chown -R dev:dev /home/dev/double
           podman exec --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" \
-            --env RUSTUP_VERSION --env RUSTUP_SHA256 --env CARGO_DENY_VERSION \
+            --env RUSTUP_VERSION --env RUSTUP_SHA256 --env CARGO_DENY_VERSION --env CARGO_DENY_SHA256 \
             prepare bash -euo pipefail -c '
             curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location --output "$HOME/rustup-init" \
               "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
@@ -53,7 +58,13 @@ jobs:
             rustc --version
             cargo clippy --version
             cargo fmt --version
-            cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
+            deny="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+            curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location --output "$HOME/deny.tar.gz" \
+              "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${deny}.tar.gz"
+            echo "${CARGO_DENY_SHA256}  $HOME/deny.tar.gz" | sha256sum --check --strict
+            tar xzf "$HOME/deny.tar.gz" -C "$HOME/.cargo/bin" --strip-components=1 "${deny}/cargo-deny"
+            rm "$HOME/deny.tar.gz"
+            cargo deny --version
             cargo deny fetch db
             cargo fetch --locked
             npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier'
@@ -78,7 +89,18 @@ jobs:
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true \
             double-ci bash -euo pipefail -c "$SUITE"
   runtime:
+    name: runtime (${{ matrix.entry.name }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { name: cleanup scope, command: 'DOUBLE_TEST_IMAGE="$LISTENER_IMAGE" cargo test --locked -p xtask --features engine --test hermetic_engine -- --nocapture --test-threads=1' }
+          - { name: acceptance run, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 single_runtime_acceptance' }
+          - { name: failed check, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_check_preserves_failure_and_removes_resources' }
+          - { name: failed cleanup, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_cleanup_makes_a_passing_check_fail' }
+          - { name: concurrent worktrees, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture --test-threads=1' }
+          - { name: offline workspace checks, command: 'cargo xtask ci --runtime podman' }
     env:
       DOUBLE_TEST_RUNTIME: podman
       # The cleanup-scope lane runs python3 in its containers, and the Azure Linux core image has none.
@@ -95,9 +117,7 @@ jobs:
         run: |
           podman pull "$(cat xtask/ci/azure-linux-image)"
           podman pull "$LISTENER_IMAGE"
-      - name: Check cleanup scope on the engine host
-        run: DOUBLE_TEST_IMAGE="$LISTENER_IMAGE" cargo test --locked -p xtask --features engine --test hermetic_engine -- --nocapture --test-threads=1
-      - name: Check isolation on the engine host
-        run: DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime --test ci_concurrent -- --nocapture --test-threads=1
-      - name: Run the offline workspace checks
-        run: cargo xtask ci --runtime podman
+      - name: Run ${{ matrix.entry.name }} on the engine host
+        env:
+          CHECK: ${{ matrix.entry.command }}
+        run: bash -euo pipefail -c "$CHECK"
