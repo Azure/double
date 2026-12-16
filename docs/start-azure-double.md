@@ -69,14 +69,24 @@ An unknown option, a missing value, an invalid port, two listeners given the sam
 
 ## Run the managed identity listener
 
-A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that serves both endpoints that the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview) use:
+A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that checks request headers on both token paths used by the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
+
+The installed `azure-double` executable includes no provider for either path. A token request that passes the listener's header check returns `501 Not Implemented` with a JSON error body. The setup below configures the listener, not a token issuer.
 
 | Endpoint | Path | Where a client finds it |
 |---|---|---|
 | The Azure Instance Metadata Service (IMDS) token endpoint of a virtual machine | `/metadata/identity/oauth2/token` | `http://169.254.169.254` ([How to use managed identities on a VM to get a token](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http)), unless `AZURE_POD_IDENTITY_AUTHORITY_HOST` is set, as the [client table](#use-app-service-managed-identity) shows |
 | The App Service and Azure Functions token endpoint | `/MSI/token` | `IDENTITY_ENDPOINT`, with the secret `IDENTITY_HEADER` sent as the `X-IDENTITY-HEADER` request header ([REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference)) |
 
-The listener's host is `managedIdentity`, the name that [fault rules](management.md#fault-rules) and the [request log](management.md#request-log) use. A [provider](providers.md) serves the token paths with routes on `Host::ManagedIdentity`; without one, they get `501 Not Implemented` with a JSON error body, like any path that no route serves on a service listener.
+The listener's host is `managedIdentity`, the name that [fault rules](management.md#fault-rules) and the [request log](management.md#request-log) use. A [provider](providers.md) issues tokens through routes on `Host::ManagedIdentity`.
+
+The [example provider's start tests](../crates/azure-double-provider-example/tests/start.rs) verify synthetic token responses for IMDS (`api-version=2018-02-01`) and App Service (`api-version=2019-08-01`) by sending HTTP requests to `azure-double-example` on loopback. Run them from the repository root with `cargo test --locked -p azure-double-provider-example --test start`. The managed identity tests in that suite launch the example executable with these arguments:
+
+```sh
+azure-double-example start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
+```
+
+These are example-only HTTP tests. The separate [client endpoint probes](client-endpoints.md#run-the-probes) use a stand-in, not either executable, and their IMDS cases use an endpoint override rather than the fixed IMDS address.
 
 Before a provider sees an IMDS token request, the listener checks its `Metadata` header. A request without `Metadata: true`, in lowercase, gets the `400` that IMDS documents for it, `bad_request_102` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), and the request log records it as answered by `metadata-header`:
 
@@ -135,7 +145,7 @@ Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's en
 | azure-identity 1.27.1 for Python | [`_credentials/managed_identity.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/managed_identity.py), [`_credentials/imds.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/imds.py) | The same, through MSAL Python |
 | MSAL Python 1.40.0 (`msal`) | [`managed_identity.py`](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
 
-The [client endpoint probes](client-endpoints.md) obtained tokens from a stand-in at the fixed IMDS address and from an App Service stand-in. The shipped executable checks the request headers, then returns `501 Not Implemented` for a valid token request.
+The [client endpoint probes](client-endpoints.md) obtained tokens from stand-ins using the IMDS endpoint override and the App Service settings. The shipped executable checks the request headers, then returns `501 Not Implemented` for a valid token request.
 
 #### What the listener supports
 
