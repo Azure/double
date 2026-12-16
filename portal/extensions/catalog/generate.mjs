@@ -127,7 +127,8 @@ export function parseDocument(markdown, rules) {
     if (header >= 0) {
       for (const [behavior, status, evidence = ""] of tableAfter(lines.slice(0, end), header)) {
         const emulated = /^Supported$/i.test(status);
-        if (!emulated && !/^(Not implemented|Unsupported)$/i.test(status)) continue;
+        const unverified = /^Unverified$/i.test(status);
+        if (!emulated && !unverified && !/^(Not implemented|Unsupported)$/i.test(status)) continue;
         const name = plain(behavior);
         const id = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) ? name : slug(name);
         const reason = plain(evidence).split(/\s+Sources?:/)[0].trim();
@@ -139,7 +140,7 @@ export function parseDocument(markdown, rules) {
           state: emulated ? "emulated" : "discovered",
           ...(emulated ? {} : { reason }),
           source: firstUrl(evidence),
-          acceptance: emulated ? acceptanceOf(evidence) : { result: "none", clients: [] },
+          acceptance: emulated ? acceptanceOf(evidence) : { result: unverified ? "not-recorded" : "none", clients: [] },
         });
       }
     }
@@ -152,17 +153,26 @@ export function parseSuite(toml) {
   const text = toml.replace(/\r\n/g, "\n");
   const required = [...(text.match(/^required\s*=\s*\[([\s\S]*?)\]/m)?.[1].matchAll(/"([^"]+)"/g) ?? [])].map((match) => match[1]);
   const excluded = {};
-  const clients = [];
+  const clients = new Set();
+  const versionPair = /"([^"]+)"\s*=\s*"((?:[^"\\]|\\.)*)"/;
+  const sectionPair = new RegExp(`^\\s*${versionPair.source}`);
+  const inlinePairs = new RegExp(`(?:^|,)\\s*${versionPair.source}\\s*(?=,|$)`, "g");
   let section = "";
   for (const line of text.split("\n")) {
     const heading = line.match(/^\s*\[{1,2}([^\]]+)\]{1,2}\s*$/);
     if (heading) { section = heading[1]; continue; }
-    const pair = line.match(/^\s*"([^"]+)"\s*=\s*"((?:[^"\\]|\\.)*)"/);
+    if (section === "client") {
+      const inline = line.match(/^\s*versions\s*=\s*\{(.*)\}\s*(?:#.*)?$/);
+      if (inline) {
+        for (const [, name, version] of inline[1].matchAll(inlinePairs)) clients.add(`${name} ${version}`);
+      }
+    }
+    const pair = line.match(sectionPair);
     if (!pair) continue;
     if (section === "excluded") excluded[pair[1]] = pair[2];
-    else if (section === "client.versions" && !clients.includes(`${pair[1]} ${pair[2]}`)) clients.push(`${pair[1]} ${pair[2]}`);
+    else if (section === "client.versions") clients.add(`${pair[1]} ${pair[2]}`);
   }
-  return { required, excluded, clients };
+  return { required, excluded, clients: [...clients] };
 }
 
 /** The services a factory registry (`docs/services/services.yaml`) lists: `{ short, name }` for each. */

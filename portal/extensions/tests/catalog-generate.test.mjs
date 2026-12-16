@@ -29,6 +29,7 @@ const DOC = [
   "| `read-things` | Supported | Required. Acceptance: passed with Fictional.Sdk 2.0.0, Fictional.Http 1.1.0. |",
   "| `throttle-things` | Supported | Required. |",
   "| `page-things` | Not implemented | Paging is undefined. Source: https://example.test/paging. |",
+  "| `write-things` | Unverified | Required. No released client has completed this scenario. |",
   "| Scenarios need roles. | Unsupported | Not modeled. Sources: steps\\a\\5; https://example.test/roles |",
   "<!-- coverage-matrix:end -->",
 ].join("\n");
@@ -44,6 +45,10 @@ const SUITE = [
   'name = "standalone"',
   "[client.versions]",
   '"Fictional.Sdk" = "2.0.0"',
+  "",
+  "[[client]]",
+  'name = "additional"',
+  'versions = { "Fictional.Sdk" = "2.0.0", "Fictional.Other" = "3.0.0" }',
 ].join("\n");
 
 const RULES = { rules: [{ pattern: "^throttle", surface: "external-trigger" }, { pattern: "sign-in authority", surface: "cross-cutting" }] };
@@ -69,6 +74,9 @@ describe("reading a service document", () => {
     assert.equal(byId("page-things").state, "discovered");
     assert.equal(byId("page-things").source, "https://example.test/paging");
     assert.equal(byId("page-things").surface, "data-plane");
+    assert.equal(byId("write-things").state, "discovered");
+    assert.match(byId("write-things").reason, /No released client has completed/);
+    assert.deepEqual(byId("write-things").acceptance, { result: "not-recorded", clients: [] });
   });
 
   test("a row whose name is a sentence still becomes a record, with the first link as its source", () => {
@@ -86,7 +94,7 @@ describe("reading a suite", () => {
   test("the required scenarios and the client versions are counted from the suite", () => {
     const suite = parseSuite(SUITE);
     assert.deepEqual(suite.required, ["read-things", "throttle-things", "write-things"]);
-    assert.deepEqual(suite.clients, ["Fictional.Sdk 2.0.0"]);
+    assert.deepEqual(suite.clients, ["Fictional.Sdk 2.0.0", "Fictional.Other 3.0.0"]);
     assert.deepEqual(Object.keys(suite.excluded), ["page-things"]);
   });
 });
@@ -130,7 +138,11 @@ describe("generating the files", () => {
     await generate({ root, surfaces: join(root, "surfaces.json"), out });
     const catalog = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.fictional;
     assert.equal(catalog.generatedFrom[0], "docs/services/fictional.md");
-    assert.deepEqual(catalog.acceptance, { requiredScenarios: 3, passedRecorded: 1, clients: ["Fictional.Sdk 2.0.0"] });
+    assert.deepEqual(catalog.acceptance, {
+      requiredScenarios: 3,
+      passedRecorded: 1,
+      clients: ["Fictional.Sdk 2.0.0", "Fictional.Other 3.0.0"],
+    });
     assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 3);
   });
 
@@ -156,7 +168,22 @@ describe("this repository's services", () => {
     assert.ok(catalog.entries.some((entry) => entry.state === "emulated"));
     assert.ok(catalog.entries.some((entry) => entry.state === "discovered"));
     assert.ok(catalog.acceptance.requiredScenarios > 0);
-    assert.ok(catalog.acceptance.clients.includes("Microsoft.Graph 5.99.0"), "the clients the matrix's evidence names are kept when the suite names none");
+    assert.ok(catalog.acceptance.clients.includes("Microsoft.Graph 5.99.0"));
+    assert.equal(catalog.acceptance.passedRecorded, 0, "the documented tests are not recorded passes");
     assert.ok(catalog.entries.every((entry) => entry.apiVersion === "v1.0"));
+  });
+
+  test("Key Vault keeps every required scenario without reviving obsolete pass claims", async (t) => {
+    const out = await mkdtemp(join(tmpdir(), "catalog-vault-"));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    await generate({ root: repoRoot, out });
+    const { records } = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
+    const { required } = parseSuite(await readFile(join(repoRoot, "tests/acceptance/key-vault/suite.toml"), "utf8"));
+    const vault = records["key-vault"];
+    assert.equal(vault.acceptance.requiredScenarios, 19);
+    assert.equal(vault.acceptance.passedRecorded, 0);
+    for (const id of required) {
+      assert.equal(vault.entries.find((entry) => entry.id === id)?.acceptance.result, "not-recorded", id);
+    }
   });
 });
