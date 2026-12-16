@@ -271,6 +271,7 @@ static partial class Tests
     await (await client.StartDeleteSecretAsync("sample-secret")).WaitForCompletionAsync(
         new CancellationTokenSource(TimeSpan.FromSeconds(60)).Token);
     Check((await client.PurgeDeletedSecretAsync("sample-secret")).Status == 204, "Purge returns 204.");
+    await ExpectStatus(() => client.PurgeDeletedSecretAsync("sample-secret"), 404, "SecretNotFound");
     await ExpectStatus(() => client.GetDeletedSecretAsync("sample-secret"), 404);
     await ExpectStatus(() => client.GetSecretAsync("sample-secret", first.Properties.Version), 404);
     Check(Requests.Any(uri => uri.AbsolutePath == "/deletedsecrets/sample-secret")
