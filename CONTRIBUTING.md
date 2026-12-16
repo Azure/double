@@ -199,22 +199,38 @@ The workflow can only read the repository contents. Each action it uses is pinne
 1. Fork the repository and create a branch for your change.
 2. Keep the change focused and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
-4. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
-5. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
+4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the [pull request instructions](.github/instructions/pull-requests.instructions.md) require.
+5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
+6. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
 
 The review rules for `main` live in [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json). Maintainers apply them by importing that file as a branch ruleset, as GitHub's [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) describes.
 
-No dependencies need to be installed for documentation-only contributions. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
+A documentation-only contribution needs no build dependencies installed. It still needs the contribution review that the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, which also say what to do when you can't run an AI agent. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
 ## Review your change with the contribution review agent
 
-The `contribution-review` custom agent reviews a pull request, a local change, a feature request, or selected Rust files against the repository's rules. It returns a report to you and doesn't post comments or change files. The [contribution review skill](.github/skills/contribution-review/SKILL.md) lists what it checks and the report format.
+The [pull request instructions](.github/instructions/pull-requests.instructions.md) say when a pull request needs this review. An AI agent runs it. The review compares the change with every principle and checks the change's description, tests, and documents. The pull request instructions also say what to do with its findings. The `contribution-review` custom agent reviews a pull request, a local change, a feature request, or selected Rust files against the repository's rules. It returns a report to you and doesn't post comments or change files. The [contribution review skill](.github/skills/contribution-review/SKILL.md) lists what it checks and the report format.
 
-To review a local change with [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli):
+The review also reads changes you haven't committed. Before a review that decides whether you open or push, commit the change you mean to push and leave nothing else uncommitted in the worktree.
 
-1. In your worktree, run `copilot --agent contribution-review`. In a session that's already running, enter `/agent contribution-review` instead. Copilot CLI starts with the contribution review agent selected.
-2. Ask for the review and name the base, for example "Review my local change against main." For a stacked branch, name the preceding branch. The agent replies with a report headed `Contribution review: <result>`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`.
-3. Fix each row under **What to fix**, then ask for the review again. The report says `no problems found`, or `ready for maintainer review` when a maintainer still needs to look at the change.
+To review a local change with one command, save your proposed title and description in a file outside the worktree, so the review doesn't treat the file as part of your change. Then run [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) from the worktree. Replace `origin` with the remote that holds the pull request's target, `main` with the preceding branch for a stacked branch, and `../description.md` with your file:
+
+```shell
+git fetch origin main && base=$(git rev-parse FETCH_HEAD) && description=$(cat ../description.md) && [ -n "$description" ] && copilot --agent contribution-review --no-ask-user --silent --deny-tool='write' --prompt "Start a new review. Review my local change against commit $base, using the review instructions from that commit. My proposed title and description follow.
+
+$description"
+```
+
+The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files. The agent can't run the changelog check this way. Run the changelog check yourself as the [contribution review](.github/skills/contribution-review/SKILL.md) describes it, with the same commit as its base, and put the command and its result in your description.
+
+The command prints the report. The report's heading line is `Contribution review: <result>`, sometimes after `###`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`. A script can find that line with `grep -E '^(### )?Contribution review: '`. The heading alone doesn't say whether you can open the pull request: read the rows under **What to fix**, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, and check the two commits the report names: the reviewed head is the commit you mean to push, and the base is the commit you fetched.
+
+To review in a session instead:
+
+1. Fetch the pull request's target and note its commit, for example with `git fetch origin main && git rev-parse FETCH_HEAD`.
+2. In your worktree, run `copilot --agent contribution-review`. Start a new session for each review. Don't reuse the session that wrote the change.
+3. Ask for the review and name the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. The agent replies with a report headed `Contribution review: <result>`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`.
+4. Follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) for the rows under **What to fix**, then start a new session and ask again.
 
 ## Contributor License Agreement
 
