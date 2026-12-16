@@ -477,7 +477,8 @@ impl Roster {
             .find(|service| service.management.contains(&root))
     }
 
-    /// The report: `running`, `integrations`, and `notStarted`, as JSON.
+    /// The report: `running`, `integrations`, and `notStarted`, as JSON. Each running service
+    /// lists the names of the listeners it serves in `hosts`.
     #[must_use]
     pub fn report(&self) -> Value {
         let running: Vec<Value> = self
@@ -488,6 +489,7 @@ impl Roster {
                     "name": service.name,
                     "summary": service.summary,
                     "reason": service.reason.name(),
+                    "hosts": service.hosts.iter().map(|host| host.name()).collect::<Vec<_>>(),
                 });
                 // The path only means something for a service another service brought in.
                 if service.reason == Reason::Dependency {

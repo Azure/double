@@ -530,3 +530,32 @@ fn a_host_with_no_running_service_names_the_one_that_isnt_running() {
     assert!(roster.not_started_on(Host::KeyVault).is_none());
     assert!(roster.not_started_on(Host::Authority).is_none());
 }
+
+#[test]
+fn the_report_names_the_listeners_each_running_service_serves() {
+    let registry = Registry::new(vec![
+        Declaration::new("graph", "", |_| Ok(Built::new())).hosts(&[Host::Graph, Host::Authority]),
+        Declaration::new("key-vault", "", |_| Ok(Built::new())).hosts(&[Host::KeyVault]),
+        Declaration::new("quiet", "", |_| Ok(Built::new())),
+    ]);
+
+    let running = start(registry, &["graph", "quiet"]).expect("valid");
+
+    let report = running.roster().report();
+    let hosts = |name: &str| {
+        report["running"]
+            .as_array()
+            .and_then(|all| all.iter().find(|entry| entry["name"] == name))
+            .map(|entry| entry["hosts"].clone())
+    };
+    assert_eq!(
+        hosts("graph"),
+        Some(serde_json::json!(["graph", "authority"]))
+    );
+    assert_eq!(hosts("quiet"), Some(serde_json::json!([])));
+    assert_eq!(
+        hosts("key-vault"),
+        None,
+        "a service that isn't running has no entry"
+    );
+}
