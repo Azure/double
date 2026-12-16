@@ -16,7 +16,7 @@ If the state directory's permissions are too broad or a path is a symbolic link 
 
 ## Trust the root in one shell
 
-`env` changes no trust store. Use it when only some programs, such as a test run, should trust the root. It prints `export` lines for two variables: `SSL_CERT_DIR`, a list of certificate directories that OpenSSL, curl, and .NET on Linux read, and `NODE_EXTRA_CA_CERTS`, a file of extra certificates that Node.js trusts. In this run, `HOME` is `/home/dev`:
+`env` changes no trust store. Use it when only some programs, such as a test run, should trust the root. It prints `export` lines for two variables: `SSL_CERT_DIR`, a list of certificate directories that OpenSSL, curl, and .NET on Linux read, and `NODE_EXTRA_CA_CERTS`, a file of extra certificates that Node.js trusts. Run `azure-double certificate env` with the installed command. The first capture uses a debug build from the repository root with `HOME` set to `/home/dev`:
 
 ```console
 $ ./target/debug/azure-double certificate env

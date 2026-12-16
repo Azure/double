@@ -1,6 +1,6 @@
 # Read Azure Double CLI output
 
-Use help to find commands and options. When running `azure-double` from a script, check what the command writes to standard output and standard error, and check its exit status.
+Use help to find commands and options. When running `azure-double` from a script, check what the command writes to standard output and standard error, and check its exit status. Run the installed command by name. The captures use `./target/debug/azure-double` from the repository root, which runs the same command after a debug build.
 
 ## Show help
 

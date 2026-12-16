@@ -37,7 +37,7 @@ Check a document after you write or change it, and in a script before you import
    }
    ```
 
-2. Check the document. A valid document prints one line with the tenant ID and how many resources of each kind it holds, and exits with status `0`:
+2. Run `azure-double directory check tenant.json` with the installed command. If you built a debug executable, run `./target/debug/azure-double directory check tenant.json` from the repository root with `tenant.json` in that directory, as in this capture. A valid document prints one line with the tenant ID and how many resources of each kind it holds, and exits with status `0`:
 
    ```console
    $ ./target/debug/azure-double directory check tenant.json
