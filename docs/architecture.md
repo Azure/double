@@ -252,3 +252,15 @@ The crate's public API is safe and does only these three things:
 The [Windows integration tests](../crates/azure-double-tls/tests/windows_root_access.rs) exercise these calls on disk. They read back access lists with `icacls`, check that private files and directories exclude entries inherited from a shared parent, and verify that private file creation refuses to replace an existing file. The manifest lint check does not exercise access control.
 
 The [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml) covers the crates the workspace depends on: their licenses, versions, sources, and security advisories. The [design principles](design/principles.md) define both principles. The `cargo xtask lint-fixtures` task proves that each lint in the policy still fires; the [xtask page](xtask.md#cargo-xtask-lint-fixtures) shows its output.
+
+## Tech stack
+
+The planned implementation uses this stack:
+
+- [Rust](https://www.rust-lang.org/) is the implementation language.
+- [Podman](https://podman.io/) is the container runtime. Azure Double uses it for its own development and testing and wherever it starts a container for a person.
+- [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
+- A [dev container](../CONTRIBUTING.md#use-the-dev-container) based on Azure Linux 4, run as the `dev` account, is the development environment for building and checking Azure Double. It's also the planned environment for running the complete local end-to-end experience.
+- [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
+- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state store experiment](design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
+- [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](design/certificates.md) describes them.

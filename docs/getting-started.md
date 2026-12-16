@@ -1,6 +1,6 @@
 # Get started with Azure Double
 
-> **Experimental.** Azure Double is an experimental project, not an official Microsoft product. Its commands, output, and behavior may change in any version.
+> **Experimental.** Azure Double is an experimental project. Its commands, output, and behavior may change in any version.
 
 <!-- cargo xtask guide-check runs each runnable block on this page and compares what the command prints with the console output block after it. docs/xtask.md#cargo-xtask-guide-check describes the format. -->
 

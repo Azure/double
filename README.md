@@ -10,7 +10,7 @@
 
 </div>
 
-> **Experimental.** Azure Double is an experimental project, not an official Microsoft product. Its commands, output, and behavior may change in any version.
+> **Experimental.** Azure Double is an experimental project. Its commands, output, and behavior may change in any version.
 
 **Local test doubles for Azure applications.**
 
@@ -18,46 +18,97 @@ Azure Double is a project for testing Azure applications locally, with control o
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
-The [documentation overview](docs/overview.md) explains the emulators and the factory that builds them, and links to every page. To build, install, and run Azure Double step by step, follow [Get started](docs/getting-started.md).
-
 > **For development and testing only. Do not use in production or as a substitute for Azure services. Never enter production credentials.**
 
-## Project status
+## Installation
 
-The [Rust workspace](CONTRIBUTING.md#build-and-check-the-rust-workspace) builds the `azure-double` executable. Run `cargo run --locked -p azure-double -- --version` from the repository root to print its version. The version identifies the build; it does not establish support for an Azure service. The [CLI guide](docs/cli.md) describes its help, version, and error output. A running Azure Double has a management API on its portal listener. Each management operation is one HTTP request, which an `azure-double <noun> <verb>` command, a script, or a portal page sends the same way, such as `azure-double tenant import` to load a Microsoft Entra tenant and `azure-double fault set` to make a listener answer chosen requests with an error, such as `429 Too Many Requests` from Microsoft Graph. [Manage Azure Double](docs/management.md) describes how a person or an agent uses it.
+Azure Double has no published release. Build and install it from its source code on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 with an x86-64 processor. On another Linux distribution, install the same packages with its package manager. On Windows, build in the [Azure Linux 4 dev container](CONTRIBUTING.md#use-the-dev-container).
 
-## Releases and coverage
+1. Install Git, the C compiler and linker that Rust uses, and curl. Then install [rustup](https://rustup.rs/), which installs Rust, and put its commands on the `PATH` of this terminal:
 
-Each release lists the services, API versions, and clients it supports on the [releases page](https://github.com/Azure/double/releases). Azure Double supports only what a release's support matrix shows.
+   ```bash
+   sudo tdnf install -y git gcc curl
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+   . "$HOME/.cargo/env"
+   ```
 
-## Project scope
+2. Get the source code and go to its folder:
 
-The project's plan has two parts:
+   ```bash
+   git clone https://github.com/Azure/double.git "$HOME/double"
+   cd ~/double
+   ```
 
-- A local environment with one CLI and management experience for Azure control-plane and data-plane fakes.
-- An installable Copilot plugin to help contributors research service contracts, build additional emulators, and verify them with real clients.
+3. Build the installer. The first run installs the Rust version that the repository asks for and downloads the libraries:
 
-The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access. The [factory design](docs/design/factory.md) describes how the factory builds an emulator and proves it with real clients.
+   ```bash
+   cargo xtask package
+   ```
 
-The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
+4. Run the installer. It copies `azure-double` to `~/.local/bin`:
 
-When Microsoft provides an emulator or local runtime, the factory is designed to [integrate it](docs/design/workflows/official-integration.md). Examples include [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage and the local host for Azure Functions.
+   ```bash
+   sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+   ```
 
-## Tech stack
+   ```console
+   Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+   ```
 
-The planned implementation uses this stack:
+   The installer installs only into a folder that is on `PATH`. If it says that `~/.local/bin` is not on `PATH` and that nothing was installed, add that folder to `PATH` and run the installer again.
 
-- [Rust](https://www.rust-lang.org/) is the implementation language.
-- [Podman](https://podman.io/) is the container runtime. Azure Double uses it for its own development and testing and wherever it starts a container for a person.
-- [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
-- A [dev container](CONTRIBUTING.md#use-the-dev-container) based on Azure Linux 4, run as the `dev` account, is the development environment for building and checking Azure Double. It's also the planned environment for running the complete local end-to-end experience.
-- [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](docs/design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
-- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state store experiment](docs/design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
-- [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](docs/design/certificates.md) describes them.
+[Get started](docs/getting-started.md) explains each step and shows what each command prints.
+
+## Usage
+
+1. Start Azure Double. It prints the address of the portal and of each fake, and runs until you press Ctrl+C:
+
+   ```bash
+   azure-double start
+   ```
+
+   ```console
+   Azure Double is running on this machine. It never stands in for Azure in production.
+
+     Portal             http://127.0.0.1:7400/
+     Resource Manager   http://localhost:7401/
+     Sign-in authority  http://localhost:7402/
+     Microsoft Graph    http://localhost:7403/
+     Key Vault          http://localhost:7404/
+   ...
+   ```
+
+2. In a second terminal, ask the portal for its status. `"status":"ready"` means that Azure Double is ready for requests:
+
+   ```bash
+   curl -sS http://127.0.0.1:7400/api/status
+   ```
+
+   ```console
+   {"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
+   ```
+
+3. Run a first test. [Try it: check a group membership](docs/getting-started.md#try-it-check-a-group-membership) loads a tenant, gets an access token from the sign-in authority, and checks a group membership through Microsoft Graph.
+
+To use Azure Double from your own application, open the [guide of the service](docs/overview.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that `azure-double start` prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
+
+## Documentation
+
+| Page | What it covers |
+|---|---|
+| [Get started](docs/getting-started.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
+| [Supported functionality](docs/supported-functionality.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
+| [Services](docs/overview.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
+| [CLI guide](docs/cli.md) | Every `azure-double` command, HTTPS listeners, and exit statuses |
+| [Start Azure Double](docs/start-azure-double.md) | The listeners that `azure-double start` runs and the options that change them |
+| [Manage Azure Double](docs/management.md) | Read and change tenants, fault rules, and the service time, and read the request log, from a command, a script, or an agent |
+| [Management reference](docs/management-reference.md) | Every management command with its HTTP request, options, and output |
+| [Portal](docs/portal.md) | The local web page that shows status and changes what the services hold |
+| [Overview](docs/overview.md) | What the emulators are, the project's scope, and every user page |
 
 ## Contributing
 
-Read the [contribution guide](CONTRIBUTING.md) to build the workspace, run its checks, or open an issue or pull request.
+Read the [contribution guide](CONTRIBUTING.md) to build the workspace, run its checks, or open an issue or pull request. It links the pages for contributors: the architecture, the design documents, the development tasks, and the factory that builds the emulators.
 
 This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
 
