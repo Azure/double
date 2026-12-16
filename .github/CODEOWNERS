@@ -1,3 +1,50 @@
-# Maintainers: add approved GitHub users or teams with write access here.
-# No review ownership is assigned until the maintainer roster is confirmed.
+# The maintainers below review changes to the files that set rules for contributors and agents.
+# The proposed rules for main in .github/rulesets/protect-main.json require a code owner's
+# approval for these files, as "How a pull request merges" in CONTRIBUTING.md describes.
+# Most paths follow the rule files that factory/checks/contribution-review flags, and
+# /.github/rulesets/ is added. These patterns are case-sensitive and also cover tests and fixtures,
+# which the check skips.
 # See https://docs.github.com/articles/about-code-owners/
+
+AGENTS.md                               @dblock @nihaue @oleksandr-bilyk
+/.github/copilot-instructions.md        @dblock @nihaue @oleksandr-bilyk
+/.github/instructions/                  @dblock @nihaue @oleksandr-bilyk
+/.github/agents/                        @dblock @nihaue @oleksandr-bilyk
+*.agent.md                              @dblock @nihaue @oleksandr-bilyk
+**/agents/**/*.md                       @dblock @nihaue @oleksandr-bilyk
+**/skills/                              @dblock @nihaue @oleksandr-bilyk
+/.github/hooks/                         @dblock @nihaue @oleksandr-bilyk
+/factory/**/hooks/                      @dblock @nihaue @oleksandr-bilyk
+plugin.json                             @dblock @nihaue @oleksandr-bilyk
+/.github/plugin/                        @dblock @nihaue @oleksandr-bilyk
+CODEOWNERS                              @dblock @nihaue @oleksandr-bilyk
+/.github/workflows/                     @dblock @nihaue @oleksandr-bilyk
+/.github/rulesets/                      @dblock @nihaue @oleksandr-bilyk
+/docs/design/principles.md              @dblock @nihaue @oleksandr-bilyk
+/docs/design/values.md                  @dblock @nihaue @oleksandr-bilyk
+clippy.toml                             @dblock @nihaue @oleksandr-bilyk
+.clippy.toml                            @dblock @nihaue @oleksandr-bilyk
+rustfmt.toml                            @dblock @nihaue @oleksandr-bilyk
+.rustfmt.toml                           @dblock @nihaue @oleksandr-bilyk
+deny.toml                               @dblock @nihaue @oleksandr-bilyk
+rust-toolchain.toml                     @dblock @nihaue @oleksandr-bilyk
+rust-toolchain                          @dblock @nihaue @oleksandr-bilyk
+.editorconfig                           @dblock @nihaue @oleksandr-bilyk
+/CONTRIBUTING.md                        @dblock @nihaue @oleksandr-bilyk
+/docs/CONTRIBUTING.md                   @dblock @nihaue @oleksandr-bilyk
+/.github/CONTRIBUTING.md                @dblock @nihaue @oleksandr-bilyk
+/CODE_OF_CONDUCT.md                     @dblock @nihaue @oleksandr-bilyk
+/docs/CODE_OF_CONDUCT.md                @dblock @nihaue @oleksandr-bilyk
+/.github/CODE_OF_CONDUCT.md             @dblock @nihaue @oleksandr-bilyk
+/SECURITY.md                            @dblock @nihaue @oleksandr-bilyk
+/docs/SECURITY.md                       @dblock @nihaue @oleksandr-bilyk
+/.github/SECURITY.md                    @dblock @nihaue @oleksandr-bilyk
+/pull_request_template*                 @dblock @nihaue @oleksandr-bilyk
+/docs/pull_request_template*            @dblock @nihaue @oleksandr-bilyk
+/.github/pull_request_template*         @dblock @nihaue @oleksandr-bilyk
+/PULL_REQUEST_TEMPLATE/                 @dblock @nihaue @oleksandr-bilyk
+/docs/PULL_REQUEST_TEMPLATE/            @dblock @nihaue @oleksandr-bilyk
+/.github/PULL_REQUEST_TEMPLATE/         @dblock @nihaue @oleksandr-bilyk
+/ISSUE_TEMPLATE/                        @dblock @nihaue @oleksandr-bilyk
+/docs/ISSUE_TEMPLATE/                   @dblock @nihaue @oleksandr-bilyk
+/.github/ISSUE_TEMPLATE/                @dblock @nihaue @oleksandr-bilyk
