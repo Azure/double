@@ -160,7 +160,10 @@ fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() 
         .expect("text");
     assert_eq!(
         challenge,
-        r#"Bearer authorization="http://localhost/common", resource="https://vault.azure.net""#
+        concat!(
+            r#"Bearer authorization="http://localhost/common", "#,
+            r#"resource="http://127.0.0.1", scope="http://127.0.0.1/.default""#
+        )
     );
     assert_eq!(body(&response)["error"]["code"], "Unauthorized");
     assert!(!gate.overridden());
