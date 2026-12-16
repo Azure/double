@@ -48,6 +48,7 @@ pub(crate) fn summary_matches_the_evidence_check_fixture() {
             .arg("--state")
             .arg(&scratch.state)
             .args(["--run", RUN])
+            .env_remove("FACTORY_RUNNER_MINUTE")
             .env("HOME", HOME)
             .env("USERPROFILE", HOME)
             .env_remove(CLOCK)
