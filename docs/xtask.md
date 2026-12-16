@@ -29,6 +29,8 @@ Tasks:
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
+  lint           Run the lint steps of ci, which build no executable and run
+                 no test: fmt, clippy, doc, lint-fixtures, lint-map, and deny
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -131,7 +133,7 @@ cargo test --locked -p xtask --features engine --test artifact
 
 ## cargo xtask ci
 
-This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run.
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Set the step's `lint` field to `true` only when the step builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `npm ci --prefix portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
 
@@ -266,6 +268,14 @@ but the command printed
     ID                                    DISPLAY-NAME  ETAG
     902b6599-9375-4980-b410-a52ae1d34de9  Testers       "3"
 ```
+## cargo xtask lint
+
+This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
+
+The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all six steps pass, the last line is `all 6 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1. The task takes no arguments.
+
+The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, or dependency-policy failure without waiting for the whole suite.
+
 ## cargo xtask lint-fixtures
 The [lint policy](architecture.md#lint-policy) works only while each lint in it still fires. This task proves that it does. It runs Clippy with the workspace lint configuration on the [lint fixtures](../tests/lint-fixtures), a crate of deliberately incorrect code outside the workspace. Each fixture file names every lint it expects on its own `// expect-lint:` line. The task fails when Clippy reports a different set for any file, so a missing lint is a failure even when another file produces the same lint.
 
