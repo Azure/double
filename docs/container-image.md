@@ -1,0 +1,122 @@
+# Run Azure Double in a container
+
+Azure Double runs in a container image built on Azure Linux 4 core from the one Linux executable.
+
+The image needs no network when it runs, runs as a non-root user, and works with a read-only root file system.
+
+## The Containerfile
+
+[`container/Containerfile`](../container/Containerfile) has these instructions:
+
+```dockerfile
+FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+
+COPY --chmod=0755 azure-double /usr/local/bin/azure-double
+ENV XDG_STATE_HOME=/tmp
+USER 65532:65532
+EXPOSE 7401 7402 7403 7404
+ENTRYPOINT ["/usr/local/bin/azure-double"]
+CMD ["start", "--bind", "0.0.0.0"]
+```
+
+Each line is there for a reason:
+
+- `FROM` pins the Azure Linux 4 core image by tag and digest, so a rebuild starts from the same layers. The image holds a shell, `cat` and `stat`, which is all that the checks below use.
+- `COPY` puts the executable in `/usr/local/bin` with mode `0755`. The image adds no other file.
+- `ENV XDG_STATE_HOME=/tmp` moves the installation root, where Azure Double keeps its state, to `/tmp/azure-double`. The default location is under the user's home directory, which is read-only or absent in a container. Podman mounts a writable memory file system on `/tmp` when the root file system is read-only, so the state has a place to live. It lasts as long as the container, and removing the container removes it.
+- `USER 65532:65532` runs the executable as an unprivileged user and group, so the process has no root rights in the container.
+- `EXPOSE` documents the four ports that serve the emulated services: 7401 Resource Manager, 7402 sign-in authority, 7403 Microsoft Graph and 7404 Key Vault.
+- `ENTRYPOINT` makes the container the executable, so arguments after the image name are `azure-double` arguments.
+- `CMD` is the default arguments. `start --bind 0.0.0.0` makes the services listen on every address in the container, which is what lets a published port reach them. Without a default command the executable prints its help and exits, and the container stops at once.
+
+The image needs no network when it runs: the services are in the executable, and the test runs the image with `--network none`.
+
+## Build the image
+
+Stage the Linux x86-64 executable in an empty folder and build from it:
+
+```console
+$ mkdir context
+$ cp target/release/azure-double context/
+$ podman build --network none --file container/Containerfile --tag azure-double context
+...
+Successfully tagged localhost/azure-double:latest
+```
+
+`--network none` is optional, and it shows that the build needs nothing beyond the base image.
+
+## Run the image
+
+Run it with a read-only root file system and publish the four service ports on the loopback address of the host:
+
+```console
+$ podman run --detach --name double --read-only --publish 127.0.0.1:7401-7404:7401-7404 azure-double
+```
+
+Naming `127.0.0.1` keeps the ports reachable from the host only. A `--publish` without a host address, or with `0.0.0.0`, exposes the sign-in authority, Microsoft Graph, Key Vault and Resource Manager emulators to every machine that reaches the host, and any of those machines can call them, so publish on a wider address only on purpose.
+
+Add `--network none` and the container still starts, and nothing outside it can reach it.
+
+The log lists the endpoints and one warning:
+
+```console
+$ podman logs double
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://127.0.0.1:7401/
+  Sign-in authority  http://127.0.0.1:7402/
+  Microsoft Graph    http://127.0.0.1:7403/
+  Key Vault          http://127.0.0.1:7404/
+...
+Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
+```
+
+The portal and the management API always listen on `127.0.0.1` inside the container, so they are never published. Run the portal and management commands in the container with `podman exec`.
+
+## Check that it is ready
+
+The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. The image has no `curl`, so the probe uses the shell's `/dev/tcp`:
+
+```console
+$ podman exec double bash -c 'exec 3<>/dev/tcp/127.0.0.1/7400; printf "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3; cat <&3'
+HTTP/1.0 200 OK
+content-type: application/json
+content-length: 137
+...
+
+{"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
+```
+
+A script polls until the answer arrives.
+
+## Export the root certificate
+
+Export the root certificate from the running container, to give it to a client on the host:
+
+```console
+$ podman exec double azure-double certificate export > azure-double-root.pem
+$ head -1 azure-double-root.pem
+-----BEGIN CERTIFICATE-----
+```
+
+The command creates the installation root, `/tmp/azure-double`, owned by `65532:65532` with mode `0700`, if the container has not made it yet.
+
+## Import a tenant
+
+The management commands run in the container, so the tenant seed document has to reach it. Copy it in and import it:
+
+```console
+$ podman cp contoso.json double:/tmp/contoso.json
+$ podman exec double azure-double tenant import --document /tmp/contoso.json
+tenant                  96105bea-7666-4165-8e4e-220407addb9b
+displayName             Contoso Harness
+users                   4
+...
+```
+
+Reading the document from standard input works too: `podman exec -i double azure-double tenant import --document /dev/stdin < contoso.json`. A tenant that already exists needs the version you read, and the command says so: it answers `VersionRequired` and shows the `--if-match` value to send. The [management guide](management.md) describes the other management commands.
+
+## The behavior test
+
+The [`container_image`](../xtask/tests/container_image.rs) test builds this image, runs it with `--network none` and a read-only root file system, waits for the readiness answer, and checks that the container runs as `65532:65532`, answers a management operation, and writes the installation root under `XDG_STATE_HOME`. See [Contributing](../CONTRIBUTING.md) for the command.
