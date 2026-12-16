@@ -1,5 +1,6 @@
 //! The Azure Key Vault secrets data-plane provider.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,9 +19,13 @@ use serde_json::{Value, json};
 mod authentication;
 mod authority;
 mod backup;
+mod declaration;
 mod paging;
 mod routing;
 mod store;
+mod vault_origin;
+
+pub use declaration::declaration;
 
 const DOCUMENT: Field = Field {
     name: "document",
@@ -54,7 +59,6 @@ struct Secret {
 #[derive(Debug, Clone)]
 struct DeletedSecret {
     secret: Secret,
-    recovery_id: String,
     deleted_date: i64,
     scheduled_purge_date: i64,
 }
@@ -194,10 +198,14 @@ impl KeyVault {
             .expect("static response builder is valid")
     }
 
-    fn origin<'a>(call: &'a Call<'_>) -> &'a str {
-        call.origins
+    /// The origin of the vault the request reaches, such as `https://contoso.vault.localhost/`
+    /// under the wildcard origin `https://*.vault.localhost/`.
+    fn origin<'a>(call: &'a Call<'_>) -> Cow<'a, str> {
+        let origin = call
+            .origins
             .get(Host::KeyVault)
-            .unwrap_or("http://127.0.0.1/")
+            .unwrap_or("http://127.0.0.1/");
+        vault_origin::vault_origin(origin, call)
     }
 
     fn uri(call: &Call<'_>, name: &str, version: &str) -> String {

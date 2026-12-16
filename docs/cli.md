@@ -109,6 +109,7 @@ Management commands:
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   request list            List the requests the listeners answered, oldest first, with what answered each.
+  monitor activity-log list  List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 
@@ -206,6 +207,8 @@ Every listener records each request it answers. `azure-double request list` show
 See [Run the managed identity listener](start-azure-double.md#run-the-managed-identity-listener) and [Start Azure DevOps and create a project](services/azure-devops/projects.md) for listeners that run only when selected.
 
 For process-scoped provider trust, `--trust-root <file>` adds PEM roots for this run and requires at least one HTTPS listener. See [Provider HTTPS trust](providers.md#call-another-host).
+
+By default every service starts. Repeat `--service <name>` to start selected services, their dependencies, and the platform services. `azure-double service show` lists what runs, why, and the listeners each service serves. See [Services](registry.md) for startup errors and responses for services that do not run.
 
 ### Serve a listener over HTTPS
 
@@ -435,6 +438,7 @@ Management commands:
   fault set               Answer the next requests on a path with an error, or change such a rule at the version you read.
   fault delete            Delete a fault rule at the version you read.
   request list            List the requests the listeners answered, oldest first, with what answered each.
+  monitor activity-log list  List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.
   These read or change a running Azure Double.
   Run 'azure-double <command> --help' for a command's options.
 

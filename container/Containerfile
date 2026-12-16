@@ -1,0 +1,8 @@
+FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+
+COPY --chmod=0755 azure-double /usr/local/bin/azure-double
+ENV XDG_STATE_HOME=/tmp
+USER 65532:65532
+EXPOSE 7401 7402 7403 7404
+ENTRYPOINT ["/usr/local/bin/azure-double"]
+CMD ["start", "--bind", "0.0.0.0"]

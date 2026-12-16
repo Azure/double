@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use azure_double_ambient::SystemClock;
+use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_provider::{
-    APP_SERVICE_TOKEN_PATH, Call, Host, IMDS_TOKEN_PATH, Origins, Provider,
+    APP_SERVICE_TOKEN_PATH, Authorizer, Call, Gate, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -15,11 +15,11 @@ use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, Head
 use hyper::{Method, Request, Response, StatusCode};
 
 use super::routes::{Found, Routes};
-use super::{assets, manage};
+use super::{Services, assets, manage};
 use crate::cli;
 use crate::faults::FaultName;
 use crate::management::Catalog;
-use crate::requests::{Answerer, Arrival, Requests};
+use crate::requests::{self, Answerer, Arrival, CORRELATION_ID, Ending, Requests};
 
 /// The largest request body a provider or a management operation receives. A larger body gets
 /// 413.
@@ -45,8 +45,11 @@ pub(super) struct Served {
     origins: Arc<Origins>,
     providers: Vec<Arc<dyn Provider>>,
     requests: Arc<Requests>,
+    /// The one authorization point, which each provider call reaches through its gate.
+    authorizer: Arc<dyn Authorizer>,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
+    service_clock: ServiceClock,
     /// The App Service secret that the managed identity listener checks.
     identity_header: Option<String>,
 }
@@ -57,7 +60,7 @@ impl Served {
         catalog: Catalog,
         origins: Origins,
         providers: Vec<Arc<dyn Provider>>,
-        requests: Arc<Requests>,
+        services: Services,
         identity_header: Option<String>,
     ) -> Self {
         Self {
@@ -65,8 +68,10 @@ impl Served {
             catalog,
             origins: Arc::new(origins),
             providers,
-            requests,
+            requests: services.requests,
+            authorizer: services.authorizer,
             clock: SystemClock::new(),
+            service_clock: services.service_clock,
             identity_header,
         }
     }
@@ -84,8 +89,7 @@ impl Served {
     ) -> Response<Full<Bytes>> {
         let arrival = self.arrival(host, &request);
         let (response, by) = self.answer(host, request).await;
-        self.requests
-            .record(arrival, self.clock.now(), response.status(), &by);
+        self.answered(arrival, &response, &by);
         response
     }
 
@@ -104,13 +108,24 @@ impl Served {
             text(StatusCode::MISDIRECTED_REQUEST, "Misdirected request.\n"),
         )
         .await;
-        self.requests.record(
-            arrival,
-            self.clock.now(),
-            response.status(),
-            &Answerer::Misdirected,
-        );
+        self.answered(arrival, &response, &Answerer::Misdirected);
         response
+    }
+
+    /// Records the request that arrived as `arrival` as answered by `response`, which `by`
+    /// produced. The log keeps the service time and the answer's correlation ID for the monitor.
+    fn answered(&self, arrival: Arrival, response: &Response<Full<Bytes>>, by: &Answerer) {
+        let correlation_id = response
+            .headers()
+            .get(CORRELATION_ID)
+            .and_then(|value| value.to_str().ok())
+            .and_then(requests::guid);
+        let ending = Ending {
+            done: self.clock.now(),
+            service_time: self.service_clock.now(),
+            correlation_id,
+        };
+        self.requests.record(arrival, ending, response.status(), by);
     }
 
     /// The request as it arrived on the listener for `host`, for the request log.
@@ -187,7 +202,10 @@ impl Served {
                     return (answer_unread(request, response).await, by);
                 }
                 Found::Nothing => {
-                    let response = not_implemented(request.method(), request.uri().path());
+                    let response = match self.catalog.roster().not_started_on(host) {
+                        Some(service) => service_not_started(&service.message()),
+                        None => not_implemented(request.method(), request.uri().path()),
+                    };
                     let response = answer_unread(request, response).await;
                     return (response, Answerer::Unrouted);
                 }
@@ -215,15 +233,12 @@ impl Served {
         };
         let request = Request::from_parts(parts, body);
         let origins = Arc::clone(&self.origins);
+        let authorizer = Arc::clone(&self.authorizer);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
         let handled = tokio::task::spawn_blocking(move || {
-            let call = Call {
-                route: id,
-                params: &params,
-                request: &request,
-                origins: &origins,
-            };
+            let gate = Gate::new(authorizer);
+            let call = Call::new(id, &params, &request, &origins, &gate);
             provider.handle(&call)
         })
         .await;
@@ -247,7 +262,10 @@ impl Served {
             return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            let response = status(self.origins.get(Host::Portal).unwrap_or_default());
+            let response = status(
+                self.origins.get(Host::Portal).unwrap_or_default(),
+                &self.catalog.roster().report(),
+            );
             return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
@@ -261,9 +279,9 @@ impl Served {
     }
 }
 
-fn status(portal: &str) -> Response<Full<Bytes>> {
+fn status(portal: &str, providers: &serde_json::Value) -> Response<Full<Bytes>> {
     let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{}}}\n",
+        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}}}\n",
         env!("CARGO_PKG_VERSION"),
         serde_json::Value::from(cli::CAPABILITIES),
     );
@@ -405,6 +423,20 @@ fn not_implemented(method: &Method, path: &str) -> Response<Full<Bytes>> {
     });
     let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
     *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+/// Answers 503 for a request to the listener of a service that isn't running, naming the service
+/// and the option that starts it.
+fn service_not_started(message: &str) -> Response<Full<Bytes>> {
+    let body = serde_json::json!({
+        "error": { "code": "ServiceNotStarted", "message": message }
+    });
+    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
+    *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));

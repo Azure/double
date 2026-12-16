@@ -1,0 +1,69 @@
+# Services
+
+Azure Double builds each emulated service from a *declaration* that the service's crate writes. The platform reads the declarations when the program starts, starts the services you select and the services they need, and fails before any listener binds when the selection can't run. No source file lists the providers: a crate added to the workspace registers itself, so adding a provider changes neither the server, the command line, nor a central list.
+
+## Declare a service
+
+A declaration names the service, says what it needs and what it offers, and holds the function that builds it. This is the declaration of a service that needs the service clock and offers a mailbox:
+
+```rust
+pub fn declaration() -> Declaration {
+    Declaration::new("mail", "The fake email system.", |handles| {
+        let clock = handles.require(&CLOCK)?;
+        let mailbox = Mailbox::with_clock(clock);
+        Ok(Built::new()
+            .offer(&MAILBOX, mailbox.clone())
+            .provider(Box::new(Mail::new(mailbox))))
+    })
+    .needs(&CLOCK)
+    .offers(&MAILBOX)
+    .management(&["mail"])
+}
+```
+
+- `Declaration::new(name, summary, build)` names the service. The name is the word a person gives `--service`. `build` receives the handles of the services built before it and returns a `Built`: the providers the service serves, with `provider`, and the handles it offers, with `offer`. It returns a message when it can't start.
+- `.needs(&HANDLE)` is a hard dependency. The service starts only with a service that offers the handle, and is built after it.
+- `.integrates(&HANDLE)` is an optional dependency. When a running service offers the handle, `handles.get(&HANDLE)` returns it. Otherwise it returns `None`, and the service runs without the integration. An integration never starts another service.
+- `.offers(&HANDLE)` says the service offers a handle. A name that two services offer is an error.
+- `.hosts(&[Host::Graph])` lists the hosts whose routes the service serves, so a request for them gets the not-started error when the service isn't running. A service that has no routes lists none.
+- `.management(&["mail"])` lists the management roots the service owns, the first path segment after `/api/management/`.
+- `.core()` marks a service of the platform, which starts whatever you select. `--service` can't name it.
+
+A `Handle<T>` is a name and a type, defined once in a crate that both sides depend on, such as `MAILBOX` in the mail crate. The platform holds no mail type. A need whose type differs from what the offerer built is refused at startup.
+
+A provider crate registers by adding this to its `Cargo.toml`, and `azure-double` adds one dependency line:
+
+```toml
+[package.metadata.azure-double]
+provider = true
+```
+
+The key means the crate has a public `declaration()` function. The `azure-double` build script reads the key from each path dependency and generates a call to `<crate>::declaration()` for it, in the list its `main` passes to `azure_double::run`. It generates plain Rust and uses no macro and no unsafe code. A crate without the key is a library and never starts. The build fails, naming the crate, when a crate with the key is an optional dependency, or when a workspace crate has the key and `azure-double` has no dependency line for it. The rule is that no source file lists providers; the one dependency line in a manifest is how Cargo links the crate.
+
+One provider, Microsoft Graph, still lives in the executable's own crate and so is listed in a frozen list in `main.rs`, with a test that fails when an entry is added. Every new provider is its own crate. The Graph module leaves the list when it becomes a crate.
+
+A service's build function does no I/O and binds nothing. After it builds, the registry checks that every host in the provider's routes is one the declaration lists with `.hosts()`, and fails naming the service when one isn't.
+
+Two services may serve routes on one host, as Graph's host is shared, if no method and path matches on both. Two that serve the same route fail at startup, and the error names both services and the route.
+
+## Select services
+
+By default every service starts. `azure-double start --service <name>` starts only that service, the services it needs, and the platform's own, and the option can repeat.
+
+The product includes the fault rules as a platform service. Azure DevOps is a selectable service, but its network listener still needs a [port or HTTPS origin](services/azure-devops/projects.md).
+
+```console
+$ azure-double start --service mail
+```
+
+These plans fail before any listener binds, with a message that says what to change: a name that isn't a service, a need that no service offers, two services that offer one handle name, a cycle among needs, and two services that serve one route.
+
+A request for a service that isn't running gets `503` with an error that names the option that starts it: a management path of the service, and a request on a host that only that service serves. The command line gives the same message.
+
+## See what is running
+
+`azure-double service show` and `GET /api/management/service` list the running services and why each runs, the integrations and whether each is present or absent, and the services that aren't running. `GET /api/status` on the portal carries the same report in its `providers` field, so a portal extension can read it and show nothing for a service that isn't running.
+
+## What this slice leaves out
+
+Selecting services in a configuration file, a page in the portal that shows the dependency graph, and a Cargo feature for each provider are not part of this change.

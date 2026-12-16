@@ -43,6 +43,8 @@ The `azure-double portal start` command serves these same files from the executa
 
 The portal uses `@fluentui/web-components` for link behavior and styling instead of maintaining its own implementation of the Fluent component. At build time, `esbuild` bundles the link and its imports into one local script without shipping the whole component library. The test driver, `playwright-core`, sends real keystrokes and reads the browser's accessibility tree without installing another browser. Neither build tool ships in the portal.
 
+What installed providers add to the portal lives in [`extensions`](extensions), apart from the pages. `cargo xtask portal-assets` builds only `portal/dist` and leaves extension files untouched. `npm run build` also builds the host into `extensions/dist` and provider modules into `extensions/modules`. `npm run check:extensions-dist` checks both sets of extension files and `npm run test:extensions` runs the extension tests in a real browser. The [portal extension host design](../docs/design/portal-extension-host.md) describes the contract.
+
 Each page that manages a service has its script in [`pages`](pages), such as `pages/directory.js`. The build bundles each one, with the shared request code in `pages/api.js`, into a single file of the same name in `dist`. `pages/api.js` sends every request with the method, path, headers, and body that the matching `azure-double` command sends, which [Portal actions and their commands](../docs/portal.md#portal-actions-and-their-commands) lists.
 
 ## Check accessibility with AI-Scan
@@ -74,18 +76,20 @@ The suite runs one test file at a time and takes about ten minutes.
 
 ## Check the built pages
 
-Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed and `CARGO_REGISTRY` to the sparse index URL of your approved crate mirror, starting with `sparse+`, before provisioning. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example` with the pinned Rust toolchain from the checked-in `portal/dist`, verifies the browser package's signature and checksum, then installs the locked npm packages. Only provisioning needs network access.
+Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed. If you use a crate mirror, set `CARGO_REGISTRY_MIRROR` to its `sparse+` URL. The [test image recipe](Containerfile.test) builds both executables from the checked-in `portal/dist` in the [Azure Linux development image](../.devcontainer/Containerfile), verifies the browser package's signature and checksum, and installs the locked npm packages. Only provisioning needs network access.
 
 ```shell
-rust=mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca
-base=mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+toolchain="localhost/double-portal-toolchain:$$"
 image="localhost/portal-check:$(git rev-parse --short HEAD)-$$"
-podman pull "$rust" "$base"
-podman build --pull=never --ignorefile portal/test.containerignore -f portal/Containerfile.test --build-arg "NPM_REGISTRY=$(npm config get registry)" --build-arg "CARGO_REGISTRY=$CARGO_REGISTRY" -t "$image" .
+podman pull "$(cat xtask/ci/azure-linux-image)"
+podman build --pull=never -f .devcontainer/Containerfile \
+  --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" -t "$toolchain" .devcontainer
+podman build --pull=never --ignorefile portal/test.containerignore -f portal/Containerfile.test \
+  --build-arg "RUST_IMAGE=$toolchain" --build-arg "NPM_REGISTRY=$(npm config get registry)" -t "$image" .
 podman run --rm --pull=never --network none --user dev "$image"
 ```
 
-The last command builds the assets from their sources, then tests them and the AI-Scan check against the real portal, without host mounts or network access. The image's `azure-double` embeds the checked-in `portal/dist`, and a check fails when a file it serves differs from the fresh build, so a stale `portal/dist` fails the run. The browser runs inside the container because the checks use Chromium's accessibility protocol. Each browser test starts `azure-double portal start` and visits each built page beneath a forwarded prefix on an ephemeral loopback port. A request outside that prefix fails the check. Most tests run once per theme, with the browser reading the theme from its operating system switches rather than from emulation. They press Tab through each page, then Enter on **Skip to content**, and fail if any focus outline has less than 3:1 contrast with the color behind it. Another check delays the link script by 300 ms and confirms **About** opens when clicked as soon as it appears. A separate offline check opens `index.html` directly from disk, follows **About**, and checks the heading and test-double notice. The image records its installed RPMs in `/opt/portal-rpms.txt`. To keep the AI-Scan reports, run the container with `--name` instead of `--rm`, then copy them out with `podman cp <name>:/home/dev/portal/ai-scan-report .` and remove the container. Use the same image for other local browser checks, then remove it with `podman rmi "$image"`.
+The last command first checks the generated extension host and modules without rewriting them. It then rebuilds the assets and runs the portal, management, and extension suites without host mounts or network access. The image's `azure-double` embeds the checked-in `portal/dist`, and a check fails when a file it serves differs from the fresh build, so a stale `portal/dist` fails the run. The browser runs inside the container because the checks use Chromium's accessibility protocol. The portal browser tests start `azure-double portal start` and visit the built pages beneath a forwarded prefix on an ephemeral loopback port. A request outside that prefix fails the check. Most tests run once per theme, with the browser reading the theme from its operating system switches rather than from emulation. They press Tab through each page, then Enter on **Skip to content**, and fail if any focus outline has less than 3:1 contrast with the color behind it. The extension suite checks the host and catalog with sample extensions in the browser. The image records its installed RPMs in `/opt/portal-rpms.txt`. To keep the AI-Scan reports, run the container with `--name` instead of `--rm`, then copy them out with `podman cp <name>:/home/dev/portal/ai-scan-report .` and remove the container. Use the same image for other local browser checks, then remove it with `podman rmi "$image"`.
 
 The navigation checks wait for the live runtime response before stopping the portal.
 

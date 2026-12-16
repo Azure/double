@@ -11,7 +11,7 @@ use rustls::sign::CertifiedKey;
 use rustls::{Error as TlsError, InconsistentKeys};
 use webpki::EndEntityCert;
 
-use crate::local_names::{covers_dns_name, is_local_dns_name};
+use crate::local_names::{covers_dns_name, is_local_dns_name, is_local_wildcard_name};
 
 mod error;
 
@@ -67,7 +67,9 @@ impl HostCertificate {
         Self::load_dns(name, dns, wildcard, certificate, key)
     }
 
-    /// Loads an explicit certificate for `localhost` or a concrete name below `.localhost`.
+    /// Loads an explicit certificate for `localhost`, a concrete name below `.localhost`, or one
+    /// leading `*.` label before such a name, such as `*.vault.localhost` for every vault. A
+    /// wildcard name needs a certificate that lists the same wildcard.
     ///
     /// # Errors
     ///
@@ -78,13 +80,14 @@ impl HostCertificate {
         certificate: &Path,
         key: &Path,
     ) -> Result<Self, HostCertificateError> {
-        if !is_local_dns_name(name) {
+        let wildcard = is_local_wildcard_name(name);
+        if !wildcard && !is_local_dns_name(name) {
             return Err(HostCertificateError::NonLocalName {
                 name: name.to_owned(),
             });
         }
-        let dns = Self::dns_name(name)?;
-        Self::load_dns(name.to_ascii_lowercase(), dns, false, certificate, key)
+        let dns = Self::dns_name(name.strip_prefix("*.").unwrap_or(name))?;
+        Self::load_dns(name.to_ascii_lowercase(), dns, wildcard, certificate, key)
     }
 
     fn load_dns(
@@ -395,6 +398,34 @@ mod tests {
             matches!(refused, Err(HostCertificateError::LocalName { .. })),
             "{refused:?}"
         );
+    }
+
+    /// The local loader accepts the local wildcard that `load` refuses, and like `load` it needs a
+    /// certificate that lists the wildcard itself.
+    #[test]
+    fn loads_a_local_wildcard_certificate_only_when_it_lists_the_wildcard() {
+        let directory = ScratchDirectory::new("host-wildcard-load-local");
+        let wildcard = OperatorAuthority::new().issue(&["*.vault.localhost"]);
+        let certificate = directory.write("certificate.pem", &wildcard.certificate);
+        let key = directory.write("key.pem", &wildcard.key);
+        let host = HostCertificate::load_local("*.Vault.localhost", &certificate, &key).unwrap();
+        assert_eq!(host.name(), "*.vault.localhost");
+
+        let one = OperatorAuthority::new().issue(&["contoso.vault.localhost"]);
+        let certificate = directory.write("one.pem", &one.certificate);
+        let key = directory.write("one-key.pem", &one.key);
+        let refused = HostCertificate::load_local("*.vault.localhost", &certificate, &key);
+        assert!(
+            matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
+            "{refused:?}"
+        );
+        for name in ["*.localhost", "*.vault.azure.net", "*.*.vault.localhost"] {
+            let refused = HostCertificate::load_local(name, &certificate, &key);
+            assert!(
+                matches!(refused, Err(HostCertificateError::NonLocalName { .. })),
+                "{name}: {refused:?}"
+            );
+        }
     }
 
     /// A certificate for one vault doesn't cover every vault, even though it covers a name the

@@ -45,7 +45,7 @@ Changes are conditional. An edit sends the version it opened, the `etag` that a 
 The **Management** page lists every management operation the running instance declares. The **Management operations** table shows each operation's command, its request, and whether it changes state. Below the table, each service has a heading with one form per operation:
 
 - Each input has a field named after it. A JSON document input has a text area and a file picker.
-- An operation that changes state also has **Version (if-match)**. Leave it empty to create something new.
+- An operation that keeps versions also has **Version (if-match)**. Leave it empty to create something new. An operation that keeps no versions, such as `azure-double example item import`, has no such box and its **Command** line never has `--if-match`.
 - **Command** shows the command line that sends the same request, and updates as you type.
 - **Run** sends the request and shows the answer: a table for a list, and names and values for one item. An operation that only reads sends the fields you fill in as query parameters, in the order the operation declares them, as its command does. For example, **Run** on `azure-double request list` with **status** `404` and **limit** `5` sends `GET /api/management/requests?status=404&limit=5`.
 
@@ -153,6 +153,10 @@ Each portal action sends the request in the **Request** column, which is the req
 | Faults | **Delete** | `GET /api/management/faults/{name}`, then `DELETE /api/management/faults/{name}` with `If-Match` | `azure-double fault show --name <name>`, then `azure-double fault delete --name <name> --if-match <version>` |
 
 The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Services**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
+
+## Service catalog
+
+The running portal does not offer a service catalog. The [service catalog design](design/portal-service-catalog.md) describes the extension, its coverage labels, and the version selector that the browser tests exercise with sample data.
 
 ## Use the keyboard
 

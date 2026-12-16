@@ -21,7 +21,7 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
-                          [--trust-root <certificate>]... [--request-log <path>]
+                          [--trust-root <certificate>]... [--request-log <path>] [--service <name>]...
                           [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
                           [--output json]
 
@@ -40,11 +40,17 @@ Options:
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
 
+Without --service, every service starts. --service starts only the services it names, the services
+those need, and the platform's own, and a request for a service that isn't running gets an error
+that names the option to start it. A name that isn't a service, a need that nothing offers, and
+services that conflict fail before any listener binds. 'azure-double service show' lists what runs.
+
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
-restricted to localhost, concrete .localhost subdomains, and 127.0.0.1.
+restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
+may also be a wildcard such as *.vault.localhost, which serves each vault at its own name.
 The installation root covers localhost, 127.0.0.1, and names one label below vault.localhost.
 Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
-Use --host-certificate for other concrete local DNS names. By default localhost HTTPS origins
+Use --host-certificate for other concrete local DNS names or a local wildcard. By default localhost HTTPS origins
 also bind ::1 when available. HTTPS origins with the same port
 share one listener. It sends each request to the service whose host the request names,
 and answers 421 (Misdirected Request) when no service
@@ -147,6 +153,10 @@ pub(super) fn help() -> String {
             (
                 "--bind <address>".to_owned(),
                 "Listen on this IP address. Repeatable.".to_owned(),
+            ),
+            (
+                "--service <name>".to_owned(),
+                "Start only this service and what it needs. Repeatable.".to_owned(),
             ),
             (
                 "--request-log <path>".to_owned(),

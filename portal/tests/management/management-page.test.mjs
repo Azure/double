@@ -50,9 +50,10 @@ test("document_field_reads_a_file", async (t) => {
   assert.equal(await form.locator("[data-command-line]").innerText(), `${IMPORT} --items colors.json`);
   const ran = await portalRun(page, IMPORT, { items: await items.inputValue() });
   assert.equal(ran.outcome, "ok", ran.text);
-  assert.deepEqual(ran.value, [{ name: "delta", value: "gold", etag: '"1"' }]);
+  // The table shows a list as one line of JSON text, not as an array.
+  assert.deepEqual(ran.value, [{ name: "delta", value: "gold", tags: '["gold"]', etag: '"1"' }]);
   const listed = await cli(["example", "item", "list", "--output", "json"], instance.portal);
-  assert.deepEqual(JSON.parse(listed.stdout), [{ name: "delta", value: "gold", etag: '"1"' }]);
+  assert.deepEqual(JSON.parse(listed.stdout), [{ name: "delta", value: "gold", tags: ["gold"], etag: '"1"' }]);
 });
 
 test("document_field_shows_a_file_that_reads_slowly", async (t) => {

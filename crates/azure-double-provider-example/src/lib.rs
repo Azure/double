@@ -38,6 +38,7 @@ use std::process::ExitCode;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
     ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
@@ -60,6 +61,9 @@ const ORIGINS: &str = "origins";
 /// writes it (`resourceGroups`), which answers with the `resourceGroupName` it captured, so a test
 /// can see a client's other casing (`resourcegroups`) reach it and the captured name keep its case.
 const RESOURCE_GROUP: &str = "resource-group";
+/// The same path as a write, which answers as [`RESOURCE_GROUP`] does, so a test can see a write
+/// that a provider serves in the Activity Log.
+const RESOURCE_GROUP_PUT: &str = "resource-group-put";
 const IMDS_TOKEN: &str = "imds-token";
 const MANAGED_IDENTITY_IMDS_TOKEN: &str = "managed-identity-imds-token";
 const APP_SERVICE_TOKEN: &str = "app-service-token";
@@ -94,6 +98,29 @@ pub struct Example {
 }
 
 impl Example {
+    /// Registers the example's routes and management operations with the shared service clock.
+    #[must_use]
+    pub fn declaration() -> Declaration {
+        Declaration::new(
+            "example",
+            "The provider that tests the provider contract.",
+            |handles| {
+                let clock = handles.require(&CLOCK)?;
+                Ok(Built::new().provider(Box::new(Self::with_clock(clock))))
+            },
+        )
+        .needs(&CLOCK)
+        .hosts(&[
+            Host::Portal,
+            Host::ResourceManager,
+            Host::ManagedIdentity,
+            Host::KeyVault,
+            Host::Authority,
+            Host::Graph,
+        ])
+        .management(&["example"])
+    }
+
     /// Creates the provider with the instance's service clock, so the tokens it issues and the
     /// lifetimes it checks follow `azure-double time`.
     #[must_use]
@@ -201,6 +228,7 @@ impl Provider for Example {
         ]
         .into_iter()
         .chain([token::route()])
+        .chain([resource_group_put()])
         .chain(stored::routes())
         .chain([own_client::route()])
         .collect()
@@ -213,7 +241,7 @@ impl Provider for Example {
                 Bytes::copy_from_slice(word.as_bytes())
             }
             ECHO_BODY => call.request.body().clone(),
-            RESOURCE_GROUP => {
+            RESOURCE_GROUP | RESOURCE_GROUP_PUT => {
                 let name = call
                     .param("resourceGroupName")
                     .expect("the route captures {resourceGroupName}");
@@ -261,8 +289,23 @@ impl Provider for Example {
         manage::operations()
     }
 
+    /// Importing only creates items, so it keeps no version worth sending back in `If-Match`.
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[manage::IMPORT]
+    }
+
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         manage::run(&self.items, call)
+    }
+}
+
+/// The write that shares [`RESOURCE_GROUP`]'s path.
+fn resource_group_put() -> Route {
+    Route {
+        id: RESOURCE_GROUP_PUT,
+        host: Host::ResourceManager,
+        method: Method::PUT,
+        path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
     }
 }
 
