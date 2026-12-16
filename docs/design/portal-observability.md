@@ -1,6 +1,6 @@
 # Portal observability view
 
-This design describes a portal extension that draws services as boxes and requests as moving dots. The [browser fixture](../../portal/extensions/tests/fixture-server.mjs) loads the extension and adds **Observe services** to the header. The controls below describe that fixture, not the built executable.
+This design describes how the [Observability page](../portal.md#observe-services) draws services, requests and resources. The extension interprets listener names and recorded responses. Its lines illustrate how the view groups traffic, not a trace of internal calls between services.
 
 The design follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface) and [Portal extensions](portal-extensions.md). The code lives in [`portal/extensions/observability`](../../portal/extensions/observability).
 
@@ -13,16 +13,16 @@ The design follows [Beautiful, accessible interface](principles.md#p12-beautiful
 - **Trace.** Choosing a dot, or the **Open trace** button on its row in the recent requests table, opens a pane below the header with a title and a **Close** button. It shows the request log entry as JSON and its correlation id. Escape closes it, and focus returns to the dot or row that opened it, or to the canvas when that dot has finished and left. The pane shows only the fields the request log records (`sequence`, `time`, `host`, `method`, `path`, `status`, `answeredBy`, `durationMs`, `correlationId`); a request without a status shows as aborted.
 - **Fit.** The graph starts zoomed to fit whole inside the canvas, and fits again when the window resizes, until the person pans or zooms. **Reset view** fits it again. The canvas is sized to the window so the graph is on screen without scrolling at 1280 by 800 and at 1920 by 1080.
 - **Menu.** The page is the **Observability** item under a **Monitoring** heading in the portal's left menu.
-- **Text.** Under the graph, the page explains what it shows, what blue and gray mean and what the dot colors mean. The portal's banner, which says Azure Double is experimental and not for production use, stays above it.
+- **Text.** Under the graph, the page explains what it shows, what blue and gray mean and what the dot colors mean. The portal's test-double notice stays above it.
 
 ## Data seam
 
-The view reads routes that exist. It has no provider-specific code.
+The view reads the [management operation list](../management.md) at `GET /api/management` when the page opens. If the listing fails, the page shows a message and tries again on the next poll. It keeps the first successful listing until the page closes. It reads tenants and the Activity Log only when the instance declares the corresponding `GET` operations. The page retries a failed tenant read without interrupting the request list.
 
 | Need | Source | Code |
 | --- | --- | --- |
 | Services, loaded or not | `GET /api/status`, `providers.running` (blue) and `providers.notStarted` (gray) | [`registry.rs`](../../crates/azure-double-provider/src/registry.rs) |
-| Which requests a service answered | `hosts` on each running service, the listeners it serves | same file; the field is the one addition to the server |
+| Which listener belongs to just one service | `hosts` on each running service, the listeners it serves | [Provider registry](../../crates/azure-double-provider/src/registry.rs) |
 | Requests | `GET /api/management/requests?after=<last sequence>&limit=500`, polled once a second; each entry carries its `sequence`, and its `correlationId` when the response had one | [Management API](../management.md#request-log) |
 | Raw trace | The entry as the list gave it. When the pane opens, one `GET /api/management/requests?after=<sequence - 1>&limit=1` says whether the log still holds it; if not, the pane says so | [Management API](../management.md#request-log) |
 | Resources | `GET /api/management/monitor/activity-log?after=`: a successful write adds a resource, a delete removes it, and the id supplies subscription, resource group, type and name | [Monitor](../providers/monitor/README.md) |
@@ -33,6 +33,10 @@ A provider installed later, or a resource type nobody planned for, appears with 
 ### Attribution
 
 Request log entries carry the listener that received the request, not the service that answered. A request ends at a service box only when exactly one running service serves that listener. When several services share a listener, the dot ends at the hub. Requests on the portal's own listener get no dot, so the view's polling never draws itself.
+
+The hub a request passes through follows its listener: Resource Manager requests go through the Resource Manager hub, requests on the portal's listener through none, and every other listener, including one the view has no name for, through the Entra hub. A listener that no running service declares ends at its hub, and so does one that two services declare. The view never picks a service without that evidence. A service named `clients`, `arm` or `entra` gets the node id `service:<name>`, so it never collides with a hub or with the Clients node.
+
+The view matches `properties.requestSequence` in the Activity Log to `sequence` in the request log. If a write arrives before the request list reaches that number, the page reads the event again on the next poll. The page uses the matching request's listener when it has the request. Otherwise it uses the Resource Manager listener because the Activity Log records Resource Manager writes. If no single running service declares that listener, the resource stays on the Resource Manager hub. Only a successful `write` adds a resource and only a successful `delete` removes one.
 
 ### Clients
 
@@ -52,24 +56,34 @@ The subscription and resource group levels, and the tenant level, show only wher
 
 ## Motion and access
 
-- Under reduced motion no dot moves. Each dot rests at its receiver in its result color and stays until it is replaced, and resources appear without floating. The recent requests table keeps the newest 12. New rows are added at the top and old ones leave, so a row a person is on stays in place. The page remembers at most 200 monitor entries, none from the portal listener, and drops each one once the Activity Log has passed it.
+- Under reduced motion no dot moves. Each dot rests at its receiver in its result color and stays until it is replaced, and resources appear without floating. The table keeps the 12 most recent requests. The page matches events against the full batch before retaining up to 200 requests between polls. It excludes portal traffic and drops entries that the Activity Log cursor has passed.
 - Every dot, node toggle and control is reachable and operable from the keyboard. The canvas is a named group.
 - Light and dark themes use the portal's color tokens. Blue and gray outlines, and the green and red dots, measure at least 3:1 against the surface. Labels measure at least 4.5:1. The browser tests measure these and run axe on both themes.
 
 ## Where it lives
 
-The [module declaration](../../portal/extensions/observability/module.json) lists the page and header action. The page reads the service report, request log and Activity Log instead of depending on one service's implementation.
+The extension is browser code under `portal/extensions/observability`: a page and the header action. The request log's provider declares both through `Provider::portal`, in [`observability.rs`](../../crates/azure-double/src/observability.rs), because the page is a picture of that log. The request log is part of the platform core, so every running service selection includes the page.
 
-## Browser integration
+## Core changes
 
-| Input | How the page uses it | Test |
-| --- | --- | --- |
-| [Built modules](../../portal/extensions/modules/observability) | The host loads `action.js` for the header and `view.js` for the page | Run `npm run check:extensions-dist` from `portal` to compare both files with a clean build |
-| [Extension host](portal-extension-host.md) | The fixture serves the descriptor and loads the host script in the shell | `portal/extensions/tests/observability.test.mjs` opens the page through the header action |
-| `hosts` in `/api/status` | The page matches a request's listener to the running services that declare it | `the_report_names_the_listeners_each_running_service_serves` in `crates/azure-double-provider/tests/registry.rs` |
+| Change | Limitation it removes | Impact | Containment | Tests |
+| --- | --- | --- | --- | --- |
+| The [request log's provider](../../crates/azure-double/src/requests.rs) declares the page and the header action | No service draws the whole instance | Every portal page shows **Observe services** in its header and **Monitoring** > **Observability** in its navigation | The declaration uses the [portal extension](portal-extensions.md) API and adds no route, operation or listener | [Portal server tests](../../crates/azure-double/tests/portal.rs), [keyboard order](../../portal/tests/browser.test.mjs) |
+| The [command audit](../../portal/tests/management/management.test.mjs) follows the portal navigation, including extension pages | An idle network does not establish that a live page has drawn its controls | The audit sends a request to the example service and waits for its **Open trace** button on each fresh load | Only Observability uses this readiness check | `every_portal_action_has_a_command` |
+
+## What the view cannot show
+
+- **Aborted requests.** The request log records a request only when its answer is ready. The view cannot show a disconnect that leaves no entry.
+- **Management groups.** The [tenant list](../management-reference.md) supplies tenants, not management groups. Each tenant node uses `tenant:<tenant>` as its ID and `displayName` as its label, or the tenant ID if the display name is empty.
+- **Subscriptions and resource groups.** They come from the resource ids in Activity Log writes, so a subscription or group that has had no write shows nothing.
+- **Clients.** Every caller is one node. The trace names the client when the log does.
+- **Older traffic.** The ring holds 1000 requests. A trace the log has dropped says so and shows the copy the page read.
+- **Reads and refused writes.** The Activity Log projects only accepted writes and deletes, so a read or a write that failed adds no resource.
 
 ## Checks
 
 - `portal/extensions/tests/observability-graph.test.mjs`: layout, zoom around the pointer, the dot's journey, and the single timing object.
 - `portal/extensions/tests/observability-model.test.mjs`: blue and gray services, dot paths and colors, resource ids from any provider, and the levels that show.
 - `portal/extensions/tests/observability.test.mjs`: the header button, the explanation, hide disabled, a new provider, dots turning green and red, the trace blade by pointer and keyboard, floating resources, levels, pan and zoom, reduced motion, axe and contrast in both themes.
+- `portal/extensions/tests/observability-executable.test.mjs`: the same page against the built example executable.
+- [Management browser tests](../../portal/tests/management/management.test.mjs): selecting only the example service, retrying a failed operation listing and opening a live trace without requesting tenants or the Activity Log.

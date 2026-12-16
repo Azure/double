@@ -11,7 +11,7 @@ import { applyEvents, buildModel, dotOf, levelsOf, parseResourceId, remember, se
 
 const report = (running, notStarted = []) => ({ providers: { running, notStarted } });
 const run = (name, hosts) => ({ name, summary: "", reason: "asked for", hosts });
-const entry = (over) => ({ sequence: 1, host: "resourceManager", method: "GET", path: "/x", outcome: "status", status: 200, durationMs: 4, ...over });
+const entry = (over) => ({ sequence: 1, host: "resourceManager", method: "GET", path: "/x", status: 200, durationMs: 4, ...over });
 
 describe("services", () => {
   test("lists running services as on and installed services that do not run as off", () => {
@@ -48,13 +48,12 @@ describe("a request's dot", () => {
     assert.deepEqual(dotOf(entry(), withArm).path, ["clients", "arm", "entra", "storage"]);
   });
 
-  test("is green below 400, red at 400 and above, and red when the connection ended", () => {
+  test("is green below 400 and red at 400 and above", () => {
     assert.equal(dotOf(entry({ status: 100 }), services).ok, true);
     assert.equal(dotOf(entry({ status: 302 }), services).ok, true);
     assert.equal(dotOf(entry({ status: 399 }), services).ok, true);
     assert.equal(dotOf(entry({ status: 400 }), services).ok, false);
     assert.equal(dotOf(entry({ status: 503 }), services).ok, false);
-    assert.equal(dotOf(entry({ outcome: "aborted", status: undefined }), services).ok, false);
   });
 
   test("keeps the whole entry for the trace and has none for the portal's own requests", () => {
@@ -131,8 +130,8 @@ describe("resources", () => {
   });
 
   test("shows only the fields the monitor records in a trace", () => {
-    const trace = traceOf({ sequence: 7, host: "keyVault", method: "GET", path: "/x", outcome: "status", status: 200, authorization: "Bearer x", body: "secret" });
-    assert.deepEqual(Object.keys(trace), ["sequence", "host", "method", "path", "outcome", "status"]);
+    const trace = traceOf({ sequence: 7, host: "keyVault", method: "GET", path: "/x", status: 200, service: "key-vault", client: "curl", authorization: "Bearer x", body: "secret" });
+    assert.deepEqual(Object.keys(trace), ["sequence", "host", "method", "path", "status", "service", "client"]);
   });
 
   test("labels a resource with its level only when that level shows", () => {
@@ -213,11 +212,12 @@ describe("listeners and names nobody planned for", () => {
     }
   });
 
-  test("takes the outcome in an entry when there is one and a missing status as an abort when there is none", () => {
-    const services = servicesOf(report([run("storage", ["resourceManager"])]));
-    assert.equal(dotOf(entry({ outcome: "status", status: 200 }), services).ok, true);
-    assert.equal(dotOf(entry({ outcome: "aborted", status: 200 }), services).ok, false);
-    assert.equal(dotOf(entry({ status: undefined, outcome: undefined }), services).ok, false);
-    assert.deepEqual(Object.keys(traceOf({ sequence: 1, status: 200, path: "/x" })), ["sequence", "path", "status"]);
+  test("ends a request and its resource at the service the log names, though several services share the listener", () => {
+    const services = servicesOf(report([run("one", ["resourceManager"]), run("two", ["resourceManager"])]));
+    const named = entry({ service: "two" });
+    assert.deepEqual(dotOf(named, services).path, ["clients", "arm", "entra", "two"]);
+    assert.deepEqual(dotOf(entry({ service: "gone" }), services).path, ["clients", "arm"]);
+    const write = { status: { value: "Succeeded" }, operationName: { value: "A.B/c/write" }, resourceId: "/subscriptions/s/resourceGroups/g/providers/A.B/c/x", properties: { requestSequence: "1" } };
+    assert.equal(applyEvents(new Map(), [write], new Map([[1, named]]), services)[0].owner, "two");
   });
 });

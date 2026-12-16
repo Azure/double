@@ -32,7 +32,7 @@ test("the example provider's header action appears in the executable's portal an
   await page.evaluate(() => window.portalExtensions.ready);
 
   const registry = await page.evaluate(() => window.portalExtensions.registry);
-  assert.deepEqual(registry.providers.map((provider) => provider.provider), ["example"]);
+  assert.deepEqual(registry.providers.map((provider) => provider.provider).sort(), ["example", "observability"]);
   assert.deepEqual(registry.refused, []);
   const action = page.locator('header [data-extension-slot="example/about"] fluent-button');
   assert.equal(await action.getAttribute("aria-label"), "Example provider");

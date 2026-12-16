@@ -36,6 +36,11 @@ export function receiverOf(services, host) {
   return serving.length === 1 ? serving[0] : null;
 }
 
+/** The running service a request log entry names, else the one service that serves its listener. */
+export function answererOf(services, entry) {
+  return services.find((service) => service.state === "on" && service.name === entry.service) ?? receiverOf(services, entry.host);
+}
+
 /** The level counts decide which scope levels show: a level shows only when more than one exists. */
 export function levelsOf(resources, tenants) {
   const count = (key) => new Set(resources.map((resource) => resource[key]?.toLowerCase()).filter(Boolean)).size;
@@ -78,16 +83,13 @@ function groupOf(resource, levels) {
 export function dotOf(entry, services) {
   const hub = hubOf(entry.host);
   if (!hub) return null;
-  const receiver = receiverOf(services, entry.host);
+  const receiver = answererOf(services, entry);
   const path = hub === "arm" ? ["clients", "arm", ...(receiver ? ["entra", nodeId(receiver)] : [])] : ["clients", "entra", ...(receiver ? [nodeId(receiver)] : [])];
-  // An entry that says how it ended says so with `outcome`. The request log has no such field and lists only answered requests, so without it a missing status is the sign of an abort.
-  const aborted = entry.outcome !== undefined ? entry.outcome !== "status" : entry.status === undefined || entry.status === null;
-  const ok = !aborted && entry.status < 400;
-  return { id: entry.sequence, path, ok, duration: entry.durationMs, label: `${entry.method} ${entry.path} ${aborted ? "aborted" : entry.status}`, data: entry };
+  return { id: entry.sequence, path, ok: entry.status < 400, duration: entry.durationMs, label: `${entry.method} ${entry.path} ${entry.status}`, data: entry };
 }
 
-/** Fields of a monitor entry the trace shows: the ones the monitor records, and nothing else a response might carry. */
-export const TRACE_FIELDS = ["sequence", "time", "host", "method", "path", "outcome", "status", "answeredBy", "durationMs", "correlationId"];
+/** Fields of a request log entry the trace shows: the ones the log records, and nothing else a response might carry. */
+export const TRACE_FIELDS = ["sequence", "time", "host", "method", "path", "status", "answeredBy", "service", "client", "durationMs", "correlationId"];
 
 export function traceOf(entry) {
   return Object.fromEntries(TRACE_FIELDS.filter((key) => entry[key] !== undefined && entry[key] !== null).map((key) => [key, entry[key]]));
@@ -124,7 +126,7 @@ export function parseResourceId(id) {
 /**
  * Applies Activity Log events to `known`, a map from lowercase resource id to resource: a succeeded
  * write adds or keeps the resource and a succeeded delete removes it. `entries` maps a request's
- * sequence to its monitor entry, which says which listener took the write, and so which service.
+ * sequence to its request log entry, which says which service took the write.
  */
 export function applyEvents(known, events, entries, services) {
   const added = [];
@@ -139,11 +141,10 @@ export function applyEvents(known, events, entries, services) {
     if (verb !== "write") continue;
     if (known.has(key)) continue;
     // The Activity Log holds only Resource Manager writes, so an event whose request has left the log still proves that listener.
-    // A request still in the log says which listener took it; if that listener has no one owner, the hub keeps the resource.
-    const seen = entries.get(Number(event.properties?.requestSequence));
-    const host = seen?.host ?? "resourceManager";
+    // A request still in the log says which service answered it; if it has no one owner, the hub keeps the resource.
+    const seen = entries.get(Number(event.properties?.requestSequence)) ?? { host: "resourceManager" };
     const reported = event.resourceType?.value;
-    const resource = { id: event.resourceId, ...parsed, type: typeof reported === "string" && reported ? reported : parsed.type, owner: nodeIdOf(receiverOf(services, host)) ?? "arm" };
+    const resource = { id: event.resourceId, ...parsed, type: typeof reported === "string" && reported ? reported : parsed.type, owner: nodeIdOf(answererOf(services, seen)) ?? "arm" };
     known.set(key, resource);
     added.push(resource);
   }

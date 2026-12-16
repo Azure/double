@@ -9,11 +9,13 @@ const POLL_MS = 1000;
 const RECENT = 12;
 const PAGE = 500;
 const MAX_PAGES = 10;
+const ACTIVITY = "/api/management/monitor/activity-log";
+const TENANTS = "/api/management/tenants";
 
 const WHAT_IT_SHOWS = "Every Azure Double service is a box, and a line joins each client call to the service that answers it, through the Resource Manager and Entra boxes. "
   + "A dot travels the line for each request, slowed so you can follow it, rests at the receiver, and flows back.";
 const COLORS = "A blue box is a service that is loaded and running. A gray box with a dashed outline is a service that is installed but not loaded. "
-  + "A dot turns green when the answer is a success (status 100 to 399) and red when it is an error (400 and above) or the connection ended before an answer.";
+  + "A dot turns green when the answer is a success (status 100 to 399) and red when it is an error (400 and above).";
 const WHAT_YOU_CAN_DO = "Drag to pan, scroll or pinch to zoom, and use the buttons or the plus, minus and arrow keys with the canvas focused. "
   + "Choose a dot, or its row in the list below, to open the raw trace. Expand a service with its + button to see its resources.";
 
@@ -70,6 +72,7 @@ export function mount(root, context) {
   const entries = new Map();
   const known = new Map();
   let services = [];
+  let reads;
   let tenants = [];
   let tenantsRead = false;
   let signature = "";
@@ -119,7 +122,7 @@ export function mount(root, context) {
     return h("tr", { "data-row": entry.sequence },
       h("th", { scope: "row" }, String(entry.sequence)),
       h("td", {}, `${entry.method} ${entry.path}`),
-      h("td", {}, (entry.outcome !== undefined ? entry.outcome !== "status" : entry.status === undefined || entry.status === null) ? "aborted" : String(entry.status)),
+      h("td", {}, String(entry.status)),
       h("td", {}, button("Open trace", (event) => openTrace(entry, event.currentTarget ?? document.activeElement), { "aria-label": `Open trace for request ${entry.sequence}`, appearance: "subtle" })));
   }
 
@@ -163,7 +166,7 @@ export function mount(root, context) {
     const title = h("h2", { id: `obs-trace-title-${raw.sequence}` }, `Request ${raw.sequence}`);
     pane = h("aside", { class: "obs-pane", role: "dialog", "aria-labelledby": title.id, "data-surface": "trace", "data-sequence": raw.sequence, tabindex: -1, style: `top:${top}px` },
       h("div", { class: "obs-pane-head" }, title, context.ui.iconButton("dismiss", "Close", () => closePane(opener))),
-      h("p", {}, "The raw trace the monitor recorded: no headers, credentials or bodies."),
+      h("p", {}, "The raw trace from the request log: no headers, credentials or bodies."),
       h("p", { "data-field": "correlation" }, `Correlation ID: ${raw.correlationId ?? "none"}`),
       note ? h("p", { "data-field": "expired" }, note) : null,
       h("pre", { class: "obs-trace", tabindex: 0, "aria-label": "Raw trace" }, JSON.stringify(traceOf(raw), null, 2)));
@@ -176,15 +179,20 @@ export function mount(root, context) {
 
   async function poll() {
     try {
+      // A service selection can omit either operation. The listing is fixed for this instance.
+      if (!reads) {
+        const { operations } = await json(api, "/api/management");
+        reads = new Set(operations.filter((op) => op.method === "GET").map((op) => op.path));
+      }
       const [report, requests, events] = await Promise.all([
         json(api, "/api/status"),
         readAfter(api, "/api/management/requests", lastRequest, (item) => item.sequence),
-        readAfter(api, "/api/management/monitor/activity-log", lastEvent, (item) => Number(item.properties?.requestSequence)),
+        reads.has(ACTIVITY) ? readAfter(api, ACTIVITY, lastEvent, (item) => Number(item.properties?.requestSequence)) : [],
       ]);
       services = servicesOf(report);
-      if (!tenantsRead) {
+      if (!tenantsRead && reads.has(TENANTS)) {
         // A failed read is tried again at the next poll, so a passing error does not leave the tenant level empty for good.
-        try { tenants = tenantNames(await json(api, "/api/management/tenants")); tenantsRead = true; } catch (error) { console.warn("The observability view could not read the tenants.", error); }
+        try { tenants = tenantNames(await json(api, TENANTS)); tenantsRead = true; } catch (error) { console.warn("The observability view could not read the tenants.", error); }
       }
       // Keep every request of this poll until the events are applied, then cut to the bound below.
       remember(entries, requests, 0, Infinity);

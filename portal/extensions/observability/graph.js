@@ -188,9 +188,11 @@ export function createGraph(root, options = {}) {
       el("text", { "data-part": "status", class: "og-sub", x: 42, y: 52 }, node.summary ?? state));
     if (hasResources) {
       const count = (node.resources ?? []).length;
-      const toggle = el("g", { role: "button", tabindex: 0, "aria-expanded": open, "aria-label": `${node.label}: ${open ? "hide" : "show"} resources (${count})`, "data-toggle": node.id, style: "cursor:pointer" },
+      // The accessible name ends with the visible text.
+      const badge = `${open ? "−" : "+"}${count}`;
+      const toggle = el("g", { role: "button", tabindex: 0, "aria-expanded": open, "aria-label": `${node.label}: ${open ? "hide" : "show"} resources ${badge}`, "data-toggle": node.id, style: "cursor:pointer" },
         el("rect", { x: box.w - 56, y: 36, width: 44, height: 22, rx: 11, fill: "none", stroke: "currentColor" }),
-        el("text", { x: box.w - 34, y: 52, "text-anchor": "middle", class: "og-sub" }, `${open ? "−" : "+"}${count}`));
+        el("text", { x: box.w - 34, y: 52, "text-anchor": "middle", class: "og-sub" }, badge));
       const activate = () => { api.toggle(node.id); onToggle?.(node.id, expanded.has(node.id)); };
       toggle.addEventListener("click", activate);
       toggle.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } });

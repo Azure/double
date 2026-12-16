@@ -96,7 +96,7 @@ test("every_directory_action_has_a_command", async (t) => {
   const findings = [];
   let changes = 0;
   for (const file of ["directory.html", "faults.html", "flags.html"]) {
-    const result = await audit(context, new URL(file, instance.portal).href, instance.operations, instance.reset);
+    const result = await audit(context, new URL(file, instance.portal).href, instance.operations, { prepare: instance.reset });
     findings.push(...result.findings);
     changes += result.changes;
   }

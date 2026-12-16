@@ -27,6 +27,7 @@ These pages are for people who change Azure Double.
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
+| [Portal observability design](docs/design/portal-observability.md) | How the Observability page draws services, requests and resources |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, how the state engine checks writes, and [how to run `cargo xtask verus`](docs/local-checks.md#state-store-proof) |
 | [Verus verification proposal](docs/design/verus-verification.md) | Which Rust decisions benefit from a proof, what each proof covers, and how one check can report several results |
 | [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |

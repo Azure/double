@@ -34,6 +34,7 @@ use azure_double_ambient::HostTime;
 use azure_double_guid::Guid;
 use azure_double_monitor::{self as monitor, Capture};
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::portal_extension::PortalExtension;
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
     Reply, Response, Route,
@@ -41,7 +42,7 @@ use azure_double_provider::{
 use serde_json::{Map, Value, json};
 
 use crate::management::Listeners;
-use crate::utc;
+use crate::{observability, utc};
 
 /// How many entries the ring keeps by default. A new entry replaces the oldest once the ring is
 /// full.
@@ -678,6 +679,10 @@ impl Provider for Requests {
         let mut response = Response::new(Bytes::new());
         *response.status_mut() = StatusCode::NOT_FOUND;
         response
+    }
+
+    fn portal(&self) -> Option<(&'static str, PortalExtension)> {
+        Some((observability::PROVIDER_ID, observability::EXTENSION))
     }
 
     fn management(&self) -> Vec<Operation> {

@@ -31,7 +31,7 @@ after(async () => { await browser?.close(); });
 const running = (name, hosts, summary = "") => ({ name, summary, reason: "asked for", hosts });
 const entry = (sequence, over = {}) => ({
   sequence, time: "2030-01-02T03:04:05.0000000Z", host: "keyVault", method: "GET", path: `/secrets/s${sequence}`,
-  outcome: "status", status: 200, answeredBy: "route:get-secret", durationMs: 3, correlationId: `00000000-0000-4000-a000-${String(sequence).padStart(12, "0")}`, ...over,
+  status: 200, answeredBy: "route:get-secret", durationMs: 3, correlationId: `00000000-0000-4000-a000-${String(sequence).padStart(12, "0")}`, ...over,
 });
 const write = (sequence, subscription, group, name) => ({
   resourceId: `/subscriptions/${subscription}/resourceGroups/${group}/providers/Contoso.Widgets/gadgets/${name}`,
@@ -46,6 +46,7 @@ function serverFor(world) {
     descriptor: installed(OBSERVABILITY),
     routes: {
       "GET /api/status": () => [200, { status: "ready", providers: { running: world.running, integrations: [], notStarted: world.notStarted } }],
+      "GET /api/management": () => [200, { operations: world.operations }],
       "GET /api/management/requests": (_r, url) => {
         world.requestUrls.push(url.search);
         if (world.stuckPage) return [200, world.stuckPage];
@@ -64,6 +65,11 @@ function serverFor(world) {
 const newWorld = () => ({
   running: [running("key-vault", ["keyVault"]), running("example", ["resourceManager"])],
   notStarted: [{ name: "mail", start: "--service mail" }],
+  operations: [
+    { method: "GET", path: "/api/management/requests", command: "azure-double request list" },
+    { method: "GET", path: "/api/management/monitor/activity-log", command: "azure-double monitor activity-log list" },
+    { method: "GET", path: "/api/management/tenants", command: "azure-double tenant list" },
+  ],
   entries: [], events: [], tenants: [], dropped: new Set(), requestUrls: [], tenantReads: 0, tenantFailures: 0, stuckPage: null,
 });
 
@@ -98,13 +104,13 @@ describe("the header action and the page", () => {
     assert.equal(await page.getByRole("group", { name: "Observability" }).count(), 0);
   });
 
-  test("explains what it shows, what blue and gray mean and what the dot colors mean, under the portal's experimental notice", async (t) => {
+  test("explains what it shows, what blue and gray mean and what the dot colors mean, under the portal's test-double notice", async (t) => {
     const { page } = await openView(t, newWorld());
     const text = await page.locator("main [data-extension-page]").innerText();
     for (const words of ["blue box is a service that is loaded and running", "gray box with a dashed outline", "green when the answer is a success", "red when it is an error"]) {
       assert.ok(text.includes(words), words);
     }
-    assert.match(await page.locator("body").innerText(), /experimental and not for production use/i);
+    assert.match(await page.locator("body").innerText(), /Do not use in place of Azure in production/);
     assert.equal(await page.getByRole("group", { name: /Azure Double services and the requests/ }).count(), 1);
   });
 });
@@ -138,25 +144,25 @@ describe("requests", () => {
   test("turns a successful call green and a failed one red at the receiver, and lists both", async (t) => {
     const world = newWorld();
     const { page } = await openView(t, world);
-    world.entries.push(entry(1), entry(2, { status: 403, path: "/secrets/denied" }), entry(3, { outcome: "aborted", status: undefined }));
+    world.entries.push(entry(1), entry(2, { status: 403, path: "/secrets/denied" }), entry(3, { status: 500 }));
     await dot(page, 1, "ok").waitFor();
     await dot(page, 2, "bad").waitFor();
     await dot(page, 3, "bad").waitFor();
     const rows = await page.locator("main [data-extension-page] table tbody tr").allInnerTexts();
     assert.equal(rows.length, 3);
     assert.match(rows[2], /GET \/secrets\/s1\s+200/);
-    assert.match(rows[0], /aborted/);
+    assert.match(rows[0], /500/);
   });
 
   test("lists a fourth, failing request first with the newest on top, apart from the first three", async (t) => {
     const world = newWorld();
     const { page } = await openView(t, world);
-    world.entries.push(entry(1), entry(2, { status: 403, path: "/secrets/denied" }), entry(3, { outcome: "aborted", status: undefined }), entry(4, { status: 503, answeredBy: "fault:busy" }));
+    world.entries.push(entry(1), entry(2, { status: 403, path: "/secrets/denied" }), entry(3, { status: 500 }), entry(4, { status: 503, answeredBy: "fault:busy" }));
     await dot(page, 4, "bad").waitFor();
     const rows = await page.locator("main [data-extension-page] table tbody tr").allInnerTexts();
     assert.equal(rows.length, 4);
     assert.match(rows[0], /503/);
-    assert.match(rows[1], /aborted/);
+    assert.match(rows[1], /500/);
     assert.match(rows[2], /403/);
     assert.match(rows[3], /200/);
   });
@@ -312,7 +318,7 @@ describe("resources", () => {
   test("floats a new resource into its expanded service, and lists it for a type nobody planned for", async (t) => {
     const world = newWorld();
     const { page } = await openView(t, world);
-    const toggle = page.getByRole("button", { name: /example: show resources \(0\)/ });
+    const toggle = page.getByRole("button", { name: /example: show resources \+0/ });
     await toggle.click();
     world.entries.push(entry(1, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/gizmo" }));
     world.events.push(write(1, "s1", "g1", "gizmo"));
@@ -320,7 +326,7 @@ describe("resources", () => {
     await resource.waitFor();
     assert.equal(await resource.getAttribute("class"), "og-float");
     assert.equal(await resource.locator("title").textContent(), "Contoso.Widgets/gadgets");
-    assert.equal(await page.getByRole("button", { name: /example: hide resources \(1\)/ }).getAttribute("aria-expanded"), "true");
+    assert.equal(await page.getByRole("button", { name: /example: hide resources −1/ }).getAttribute("aria-expanded"), "true");
   });
 
   test("waits for the request an event names, then puts its resource on the service that took it, once", async (t) => {
@@ -340,7 +346,7 @@ describe("resources", () => {
     world.entries.push(entry(2, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/early" }));
     await page.locator("[data-resource]").filter({ hasText: "early" }).waitFor();
     assert.equal(await page.locator("[data-resource]").filter({ hasText: "early" }).count(), 1);
-    assert.equal(await page.getByRole("button", { name: /example: hide resources \(1\)/ }).count(), 1, "the example service holds it, once");
+    assert.equal(await page.getByRole("button", { name: /example: hide resources −1/ }).count(), 1, "the example service holds it, once");
   });
 
   test("shows the subscription and resource group only when more than one exists", async (t) => {
@@ -348,13 +354,29 @@ describe("resources", () => {
     world.entries.push(entry(1, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/first" }));
     world.events.push(write(1, "s1", "g1", "first"));
     const { page } = await openView(t, world);
-    await page.getByRole("button", { name: /example: show resources \(1\)/ }).click();
+    await page.getByRole("button", { name: /example: show resources \+1/ }).click();
     assert.equal(await page.locator(".og-node[data-node='example'] text.og-sub[font-weight]").count(), 0);
     world.entries.push(entry(2, { host: "resourceManager", method: "PUT", path: "/subscriptions/s1/resourceGroups/g1/providers/Contoso.Widgets/gadgets/second" }));
     world.events.push(write(2, "s1", "g2", "second"));
     await page.locator("[data-resource]").filter({ hasText: "second" }).waitFor();
     const headings = await page.locator(".og-node[data-node='example'] text[font-weight='600'].og-sub").evaluateAll((all) => all.map((one) => one.textContent));
     assert.deepEqual(headings, ["g1", "g2"]);
+  });
+
+  test("shows live requests without calling an undeclared tenant list or Activity Log", async (t) => {
+    const world = newWorld();
+    world.operations = [
+      { method: "GET", path: "/api/management/requests", command: "azure-double request list" },
+      { method: "POST", path: "/api/management/tenants", command: "azure-double tenant import" },
+    ];
+    const { page, fixture } = await openView(t, world);
+    world.entries.push(entry(1));
+    await dot(page, 1).waitFor();
+    await page.getByRole("button", { name: "Open trace for request 1" }).click();
+    await page.locator("[data-surface='trace'] pre").waitFor();
+    const paths = fixture.requests.map((request) => request.path);
+    assert.ok(!paths.includes("/api/management/tenants"));
+    assert.ok(!paths.includes("/api/management/monitor/activity-log"));
   });
 
   test("tries the tenants again after a failed read instead of staying empty", async (t) => {
