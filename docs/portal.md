@@ -131,7 +131,7 @@ The editor changes these fields. It keeps everything else in the resource as it 
 | Collection | What the editor changes |
 |---|---|
 | Users | Display name, user principal name, mail nickname, member or guest, a guest's home tenant, whether the account is enabled, and the password. Leave **Password** empty to keep the current one. |
-| Groups | Display name, mail nickname, description, kind, and **Direct members**: users, groups, and service principals. A group can be a direct member of another group. Groups can share a display name, so each member choice also shows its ID. |
+| Groups | Display name, mail nickname, description, **Kind**, and **Direct members**: users, groups, and service principals. A group can be a direct member of another group. Groups can share a display name, so each member choice also shows its ID. |
 | Applications | Display name, application (client) ID, supported account types, redirect URIs for the web, single-page applications, and mobile and desktop apps, one per line, and certificates. |
 | Service principals | Display name, application ID, whether it's enabled, and whether callers need an app role assignment. The editor lists the service principal's app roles. |
 | App role assignments | The principal, and the app role, chosen from each service principal's roles. |
@@ -142,6 +142,13 @@ The editor changes these fields. It keeps everything else in the resource as it 
 To add a certificate to an application, choose a PEM or DER certificate file under **Add a certificate**. The editor gives it a new key ID and shows it; **Save** uploads it, and Azure Double computes its thumbprint. A file that holds a private key is refused before anything is sent.
 
 **Resource file** shows a user's password as the tenant document holds it, so use only test passwords.
+
+To check a group's type, choose **Groups** under **Collection** and select **Edit** beside the group.
+
+![The editor for the fictional Portal Readers group shows Security in the Kind selector (1) and the help text about Microsoft 365 groups (2).](images/portal-directory-group-kind-light.png)
+
+1. **Kind** shows the group's current type. For a new group, choose **Security**, **Security, mail-enabled**, or **Distribution**.
+2. The help text distinguishes the editor from the Microsoft Entra admin center. To edit a [Microsoft 365 group](https://learn.microsoft.com/en-us/entra/fundamentals/concept-learn-about-groups#group-types) in Azure Double, import it with the tenant.
 
 ![Directory page in the light theme, showing the Subscriptions collection of the Contoso Harness tenant with two subscriptions, one enabled and one disabled, and the editor open on Contoso Test with its Subscription ID, Display name, State, and command.](images/portal-directory-subscriptions-light-1280.png)
 
