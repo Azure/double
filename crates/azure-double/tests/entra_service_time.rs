@@ -187,6 +187,7 @@ fn graph_users_filter_distinguishes_spaces_from_encoded_plus() {
     for filter in [
         "userPrincipalName%20eq%20'member@tenant.example'",
         "mail%20eq%20'member%2Btag@tenant.example'",
+        "mail+eq+'member%2Btag@tenant.example'",
         "userPrincipalName+eq+'member@tenant.example'",
         "displayName+eq+'Synthetic+Member'",
     ] {
