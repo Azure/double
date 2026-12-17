@@ -1,16 +1,18 @@
-//! `cargo xtask bench` runs the state store's benchmark and prints one summary row for each
-//! of its measurements.
+//! `cargo xtask bench` takes every measurement against a real `azure-double` and the state
+//! store, and prints one summary row for each.
 //!
-//! The tests build the optimized store benchmark, so they need the `bench` feature:
-//! `cargo test --locked -p xtask --features bench --test bench`. Continuous integration doesn't
-//! enable the feature, so it never runs a benchmark.
+//! The tests build `azure-double` and the optimized store benchmark, so they need the `bench`
+//! feature: `cargo test --locked -p xtask --features bench --test bench`. Continuous integration
+//! doesn't enable the feature, so it never runs a benchmark.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::Value;
 
-const MEASUREMENTS: [&str; 5] = [
+const MEASUREMENTS: [&str; 7] = [
+    "startup: ready line",
+    "startup: first response",
     "store: put",
     "store: get",
     "store: snapshot",
@@ -18,10 +20,20 @@ const MEASUREMENTS: [&str; 5] = [
     "store: reset",
 ];
 
+/// Builds the debug `azure-double`, which takes less time to build than the optimized one.
+fn azure_double() -> PathBuf {
+    built(&["build", "--package", "azure-double"], "azure-double")
+}
+
 #[test]
 fn bench_prints_one_row_for_each_measurement() {
+    let executable = azure_double();
+
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["bench", "--samples", "3"])
+        .arg("bench")
+        .arg("--exe")
+        .arg(&executable)
+        .args(["--samples", "3"])
         .output()
         .expect("the xtask executable starts");
 
@@ -145,8 +157,9 @@ impl Drop for Scratch {
 }
 
 /// A store benchmark whose first sample succeeds and whose second fails makes the task exit
-/// with status 1 and print no summary. A stand-in for Cargo reports a stand-in benchmark,
-/// which prints one complete sample and then fails as a failed check does.
+/// with status 1 and print no summary, after the startup rows succeeded. A stand-in for Cargo
+/// reports a stand-in benchmark, which prints one complete sample and then fails as a failed
+/// check does.
 #[cfg(unix)]
 #[test]
 fn a_benchmark_that_fails_after_a_complete_sample_fails_the_task_without_a_summary() {
@@ -155,7 +168,10 @@ fn a_benchmark_that_fails_after_a_complete_sample_fails_the_task_without_a_summa
         "store",
         &format!(
             "#!/bin/sh\nprintf '{}'\necho 'Error: \"the reset left entries in the store\"' >&2\nexit 1\n",
-            MEASUREMENTS.map(|row| format!("{row}\\t7\\n")).concat()
+            MEASUREMENTS
+                .iter()
+                .filter(|row| row.starts_with("store: "))
+                .fold(String::new(), |rows, row| rows + row + "\\t7\\n")
         ),
     );
     std::fs::write(
@@ -171,8 +187,13 @@ fn a_benchmark_that_fails_after_a_complete_sample_fails_the_task_without_a_summa
     .expect("the message is written");
     let cargo = scratch.script("cargo", "#!/bin/sh\ncat \"$0.json\"\n");
 
+    let executable = azure_double();
+
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["bench", "--samples", "2"])
+        .arg("bench")
+        .arg("--exe")
+        .arg(&executable)
+        .args(["--samples", "2"])
         .env("CARGO", &cargo)
         .output()
         .expect("the xtask executable starts");
