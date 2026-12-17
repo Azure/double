@@ -3,7 +3,8 @@
 //! A provider names its authority and accepted audiences. The check selects only a tenant the
 //! operator already loaded, verifies the RS256 signature with a key from the authority's
 //! `jwks_uri` on the same origin, then the issuer, audience and lifetime on the service clock.
-//! The provider then applies its own caller rules to the verified claims.
+//! The provider then applies its own caller rules to the verified claims. Microsoft Graph and
+//! Resource Manager share this check, so a change to the token rules changes one place.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -16,20 +17,40 @@ use azure_double_provider::{Call, Origins, http};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
+use rustls::{ClientConnection, StreamOwned};
 use serde_json::Value;
-use tokio_rustls::rustls::{ClientConnection, StreamOwned};
 
 /// A bearer token that passed [`verify`]: its tenant and its claims.
-pub(crate) struct Verified {
+#[derive(Debug)]
+pub struct Verified {
+    /// The loaded tenant that the token's `tid` names.
     pub tenant: Arc<Tenant>,
+    /// The token's verified claims.
     pub claims: Value,
 }
 
-/// Verifies `call`'s bearer token for a tenant already loaded in `directory`, against the
-/// discovery document and signing keys of the authority that `authority` names, and accepts it
-/// only for one of `audiences` within its lifetime on `clock`. `service` names the caller in a
-/// failed metadata request's log line. The caller applies its own rules to the claims.
-pub(crate) fn verify(
+/// A token whose signature, issuer and audience [`check`] verified, sorted by its lifetime.
+#[derive(Debug)]
+pub enum Checked {
+    /// The token is within its lifetime on the service clock.
+    Current(Verified),
+    /// The token's `exp` is earlier than the service clock's `now`, both in Unix seconds.
+    Expired {
+        /// The token's `exp` claim.
+        exp: u64,
+        /// The service clock's time.
+        now: u64,
+    },
+}
+
+/// Verifies `call`'s bearer token for one of `audiences` within its lifetime on `clock`.
+///
+/// The token must name a tenant already loaded in `directory` and verify against the discovery
+/// document and signing keys of the authority that `authority` names. `service` names the
+/// caller in a failed metadata request's log line. The caller applies its own rules to the
+/// claims.
+#[must_use]
+pub fn verify(
     call: &Call<'_>,
     directory: &Directory,
     clock: &ServiceClock,
@@ -37,6 +58,25 @@ pub(crate) fn verify(
     audiences: &[&str],
     service: &str,
 ) -> Option<Verified> {
+    match check(call, directory, clock, authority, audiences, service)? {
+        Checked::Current(verified) => Some(verified),
+        Checked::Expired { .. } => None,
+    }
+}
+
+/// Makes [`verify`]'s checks, but tells an expired token apart from one that fails.
+///
+/// An expired token is valid except that its `exp` is earlier than now. A token whose `exp` is
+/// now, or whose `nbf` is later than now, fails.
+#[must_use]
+pub fn check(
+    call: &Call<'_>,
+    directory: &Directory,
+    clock: &ServiceClock,
+    authority: impl FnOnce() -> Option<String>,
+    audiences: &[&str],
+    service: &str,
+) -> Option<Checked> {
     let authorization = call
         .request
         .headers()
@@ -110,10 +150,14 @@ pub(crate) fn verify(
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()?
         .as_secs();
-    if claims["exp"].as_u64()? <= now || claims["nbf"].as_u64()? > now {
+    let exp = claims["exp"].as_u64()?;
+    if exp == now || claims["nbf"].as_u64()? > now {
         return None;
     }
-    Some(Verified { tenant, claims })
+    if exp < now {
+        return Some(Checked::Expired { exp, now });
+    }
+    Some(Checked::Current(Verified { tenant, claims }))
 }
 
 fn authority_json(origins: &Origins, service: &str, url: &str) -> Option<Value> {
