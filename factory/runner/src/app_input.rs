@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
+    io::{self, Write},
     path::{Component, Path, PathBuf},
     process::ExitCode,
 };
@@ -115,7 +116,7 @@ fn app_file(root: &Path, name: &str) -> Result<PathBuf> {
     let file = root
         .join(path)
         .canonicalize()
-        .map_err(|_| "app file is missing".to_owned())?;
+        .map_err(|error| format!("app file is missing: {error}"))?;
     if !file.starts_with(root) || !file.is_file() {
         return Err("app file must resolve to a file inside the application directory".into());
     }
@@ -154,7 +155,7 @@ fn inventory(app: App) -> Result<Inventory> {
     let mut sources = BTreeMap::new();
     for path in &app.reviewed_sources {
         let text = fs::read_to_string(app_file(&root, path)?)
-            .map_err(|_| "cannot read app source as UTF-8".to_owned())?;
+            .map_err(|error| format!("cannot read app source as UTF-8: {error}"))?;
         sources.insert(path.as_str(), text);
     }
     let mut observed = BTreeMap::<_, Vec<_>>::new();
@@ -238,23 +239,49 @@ fn check_inventory(inventory: &Inventory) -> Result<()> {
             "inventory must contain unique targets with evidence and matching services".into(),
         );
     }
+    if inventory
+        .observed
+        .iter()
+        .flat_map(|item| &item.evidence)
+        .any(|evidence| matches!(evidence, Evidence::Source { line: 0, .. }))
+    {
+        return Err("inventory source evidence line must be at least 1".into());
+    }
     for unknown in &inventory.unknowns {
-        require_text(&[unknown])?;
+        if require_text(&[unknown]).is_err() {
+            return Err(
+                "inventory unknowns must be nonempty text without surrounding whitespace".into(),
+            );
+        }
     }
     Ok(())
 }
 
 fn emit(value: &impl Serialize) -> Result<()> {
-    println!(
-        "{}",
-        serde_json::to_string(value).map_err(|error| error.to_string())?
-    );
-    Ok(())
+    let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    write_line(&mut io::stdout().lock(), &text)
+        .map_err(|error| format!("cannot write inventory: {error}"))
+}
+
+fn write_line(out: &mut impl Write, text: &str) -> io::Result<()> {
+    writeln!(out, "{text}")?;
+    out.flush()
+}
+
+fn report(out: &mut impl Write, text: &str, status: u8) -> ExitCode {
+    if write_line(out, text).is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(status)
 }
 
 fn run(args: &[String]) -> Result<()> {
     match args {
-        [verb, app] if verb == "inventory" => emit(&inventory(read(app)?)?),
+        [verb, app] if verb == "inventory" => {
+            let inventory = inventory(read(app)?)?;
+            check_inventory(&inventory)?;
+            emit(&inventory)
+        }
         [verb, output] if verb == "check-inventory" => check_inventory(&read(output)?),
         _ => Err("expected inventory or check-inventory".into()),
     }
@@ -263,9 +290,6 @@ fn run(args: &[String]) -> Result<()> {
 fn main() -> ExitCode {
     match run(&env::args().skip(1).collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("app-input: {error}");
-            ExitCode::FAILURE
-        }
+        Err(error) => report(&mut io::stderr().lock(), &format!("app-input: {error}"), 1),
     }
 }

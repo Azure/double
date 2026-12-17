@@ -116,7 +116,17 @@ fn app_inventory_schema_accepts_only_reviewed_sdk_evidence() {
         fs::read(repo().join("factory/fixtures/workflows/app-input/inventory.json")).unwrap();
     let mut inventory: Value = serde_json::from_slice(&bytes).unwrap();
     accepted("app-inventory.schema.json", &inventory);
-    inventory["observed"][0]["evidence"][0] = json!({"path": "main.bicep", "pointer": "/resources/0"});
+    inventory["observed"][0]["evidence"][0] =
+        json!({"path": "main.bicep", "pointer": "/resources/0"});
+    rejected("app-inventory.schema.json", &inventory);
+}
+
+#[test]
+fn app_inventory_schema_rejects_zero_source_line() {
+    let fixture = repo().join("factory/fixtures/workflows/app-input/inventory.json");
+    let bytes = fs::read(fixture).expect("read app inventory fixture");
+    let mut inventory: Value = serde_json::from_slice(&bytes).expect("parse app inventory fixture");
+    inventory["observed"][0]["evidence"][0]["line"] = json!(0);
     rejected("app-inventory.schema.json", &inventory);
 }
 
