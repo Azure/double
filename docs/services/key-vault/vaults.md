@@ -88,7 +88,7 @@ WWW-Authenticate: Bearer authorization="https://localhost:7402/11111111-1111-411
 
 The client then gets a token for `https://vault.localhost:7404/.default` and repeats the request. Secret operations work as they do on the [configured vault](README.md#what-it-emulates), and each identifier starts with the vault's own address, for example `https://sample-vault.vault.localhost:7404/secrets/sample-secret/99d5ce0269034a1d8b22e2d06180d4dc`.
 
-Requests to the listener's own origin, such as `https://localhost:7404/`, still reach the configured vault. They don't reach a created vault.
+Requests to the listener's own origin, such as `https://localhost:7404/`, still reach the configured vault. They don't reach a created vault. If that origin is itself a name under `vault.localhost`, such as `https://contoso.vault.localhost:7404`, you can't create a vault named `contoso`: its endpoint would be the listener's own host.
 
 ## Answers and their sources
 
@@ -100,6 +100,7 @@ Each answer below comes from a local test run. The Source column links the Micro
 | `PUT` an existing vault | `200` with the vault | [Vaults - Create Or Update](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/create-or-update) |
 | `PUT` the vault in its final state | `201` or `200` at once, with no `Location` or `Azure-AsyncOperation` header | Defined by Azure Double. The specification marks the operation as long-running; Azure Double finishes it before answering. |
 | `PUT` a name another resource group or subscription holds | `409 Conflict` | Defined by Azure Double. Vault names are [globally unique](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault); the code `Conflict` is from [common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors). Azure may use a more specific code. |
+| `PUT` a name whose endpoint would be the Key Vault listener's own host | `409 Conflict`, and no vault is created | Defined by Azure Double. Azure has no such host. |
 | `PUT` a name that breaks the naming rules | `400 BadRequest` | [Resource name rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault). The message is defined by Azure Double. |
 | `PUT` without `location`, `properties.tenantId` or `properties.sku`, or with a tenant other than the subscription's | `400 BadRequest` | Required properties from the [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json). The tenant check and messages are defined by Azure Double. |
 | `GET` a vault | `200` with the vault | [Vaults - Get](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get) |

@@ -84,7 +84,8 @@ impl Vaults {
     /// Creates or updates vault `name` at resource ID `id` in `tenant`, the tenant that owns the
     /// subscription in `id`, from the request body `body`. A new vault answers 201 and an updated
     /// one 200, each with the vault's resource. A vault name names one vault across every
-    /// subscription, so a name another resource ID holds answers 409.
+    /// subscription, so a name another resource ID holds answers 409, as does a name whose endpoint
+    /// would be the Key Vault listener's own host.
     #[must_use]
     pub fn put(
         &self,
@@ -109,7 +110,17 @@ impl Vaults {
             );
         };
         let key = name.to_ascii_lowercase();
-        let vault_uri = Domain::of(origins).vault_uri(&key);
+        let domain = Domain::of(origins);
+        if domain.is_own(&key) {
+            return VaultsReply::error(
+                StatusCode::CONFLICT,
+                "Conflict",
+                &format!(
+                    "The vault name '{name}' is already in use: {key}.{PARENT} is the Key Vault listener's own host."
+                ),
+            );
+        }
+        let vault_uri = domain.vault_uri(&key);
         loop {
             let current = self.store.get(&key);
             if let Some(entry) = &current
@@ -437,6 +448,12 @@ impl Domain {
     /// The `vaultUri` of the vault named `name`, such as `https://sample-vault.vault.localhost:8443/`.
     pub(crate) fn vault_uri(&self, name: &str) -> String {
         format!("{}://{name}.{PARENT}{}/", self.scheme, self.port())
+    }
+
+    /// Whether vault `name`'s endpoint would be the listener's own host, which keeps reaching the
+    /// configured vault, so the vault could never be reached there.
+    pub(crate) fn is_own(&self, name: &str) -> bool {
+        self.own == format!("{name}.{PARENT}")
     }
 
     /// The vault name a request targets, when its host is one label under this name.
