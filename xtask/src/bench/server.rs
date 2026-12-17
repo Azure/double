@@ -1,4 +1,4 @@
-//! Times the startup of a running `azure-double` executable.
+//! Times the startup and the requests of a running `azure-double` executable.
 //!
 //! Each request opens a new connection and sends `Connection: close`, as a client without a
 //! connection pool does. The benchmark reads the response until the listener closes the
@@ -22,6 +22,62 @@ use super::{Measurements, Owned};
 const READY_LIMIT: Duration = Duration::from_secs(10);
 /// How long one request may take, from connecting until the listener closes the connection.
 const EXCHANGE_LIMIT: Duration = Duration::from_secs(10);
+
+/// The measurement of each new tenant's first signing-keys request.
+const FIRST_KEYS: &str = "request: authority signing keys, first for a new tenant";
+/// A fictional tenant that the authority's request reads.
+macro_rules! tenant {
+    () => {
+        "00000000-0000-4000-8000-000000000001"
+    };
+}
+
+/// One request the benchmark times against a listener.
+struct Request<'a> {
+    name: &'static str,
+    service: &'static str,
+    path: &'a str,
+    status: u16,
+}
+
+const REQUESTS: [Request<'static>; 6] = [
+    Request {
+        name: "request: portal status",
+        service: "portal",
+        path: "/api/status",
+        status: 200,
+    },
+    Request {
+        name: "request: authority OpenID configuration",
+        service: "authority",
+        path: concat!("/", tenant!(), "/v2.0/.well-known/openid-configuration"),
+        status: 200,
+    },
+    Request {
+        name: "request: authority signing keys",
+        service: "authority",
+        path: concat!("/", tenant!(), "/discovery/v2.0/keys"),
+        status: 200,
+    },
+    Request {
+        name: "request: Graph without a token",
+        service: "graph",
+        path: "/v1.0/users",
+        status: 401,
+    },
+    Request {
+        name: "request: Key Vault without a token",
+        service: "keyVault",
+        path: "/secrets/sample-secret?api-version=7.5",
+        status: 401,
+    },
+    Request {
+        name: "request: Resource Manager without a route",
+        service: "resourceManager",
+        path: "/",
+        status: 501,
+    },
+];
 
 /// A moment of real time, which a benchmark measures between.
 #[derive(Debug, Clone, Copy)]
@@ -137,12 +193,27 @@ impl Instance {
         Ok((format!("{bind}:{port}"), format!("{name}:{port}")))
     }
 
-    /// Sends one `GET` request to a listener and returns its complete response.
-    fn get(&self, service: &str, path: &str) -> Result<Response, Box<dyn Error>> {
+    /// Sends one request to a listener and returns its complete response.
+    fn send(
+        &self,
+        service: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> Result<Response, Box<dyn Error>> {
         let (address, host) = self.listener(service)?;
-        let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        // Only a request with a body declares one, so a GET sends no body headers.
+        let headers = if body.is_empty() {
+            String::new()
+        } else {
+            let length = body.len();
+            format!("Content-Type: application/json\r\nContent-Length: {length}\r\n")
+        };
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n{body}"
+        );
         status(&address, request.as_bytes())
-            .map_err(|error| format!("GET {path} on {service}: {error}").into())
+            .map_err(|error| format!("{method} {path} on {service}: {error}").into())
     }
 }
 
@@ -294,15 +365,127 @@ pub(super) fn startup(
     for _ in 0..samples {
         let started = Moment::now();
         let instance = Instance::start(executable)?;
-        let response = instance.get("portal", "/api/status")?;
-        let status = response.status;
-        if status != 200 {
-            return Err(format!("GET /api/status answered {status}, expected 200").into());
-        }
+        let response = instance.send("portal", "GET", REQUESTS[0].path, "")?;
+        expect(&REQUESTS[0], response.status)?;
         measurements.add("startup: ready line", started.until(instance.ready_at));
         measurements.add("startup: first response", started.until(response.ended));
     }
     Ok(())
+}
+
+/// Something that sends one request to a listener and returns its complete response.
+trait Listeners {
+    fn send(
+        &self,
+        service: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> Result<Response, Box<dyn Error>>;
+}
+
+impl Listeners for Instance {
+    fn send(
+        &self,
+        service: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> Result<Response, Box<dyn Error>> {
+        Instance::send(self, service, method, path, body)
+    }
+}
+
+/// Times each request in `REQUESTS` against one running instance.
+pub(super) fn requests(
+    executable: &Path,
+    samples: usize,
+    measurements: &mut Measurements,
+) -> Result<(), Box<dyn Error>> {
+    requests_to(&Instance::start(executable)?, samples, measurements)
+}
+
+/// Imports the tenant, requests its signing keys once without timing it, and only then times
+/// each request in `REQUESTS`, one sample of each in turn. Whatever work the tenant's first
+/// keys request does, no timed request is that first one. Nothing is timed unless that first
+/// keys request answers 200. Each time ends when the listener closes the connection, before
+/// the task checks the response.
+fn requests_to(
+    listeners: &impl Listeners,
+    samples: usize,
+    measurements: &mut Measurements,
+) -> Result<(), Box<dyn Error>> {
+    import(listeners, tenant!())?;
+    let keys = &REQUESTS[2];
+    let response = listeners.send(keys.service, "GET", keys.path, "")?;
+    expect(keys, response.status)?;
+    for _ in 0..samples {
+        for request in &REQUESTS {
+            timed(listeners, request, measurements)?;
+        }
+    }
+    Ok(())
+}
+
+/// Times the first signing-keys request for each of `samples` tenants, each imported just
+/// before its request.
+pub(super) fn first_keys(
+    executable: &Path,
+    samples: usize,
+    measurements: &mut Measurements,
+) -> Result<(), Box<dyn Error>> {
+    let instance = Instance::start(executable)?;
+    for sample in 0..samples {
+        let tenant = format!("00000000-0000-4000-9000-{sample:012x}");
+        import(&instance, &tenant)?;
+        let path = format!("/{tenant}/discovery/v2.0/keys");
+        let request = Request {
+            name: FIRST_KEYS,
+            service: "authority",
+            path: &path,
+            status: 200,
+        };
+        timed(&instance, &request, measurements)?;
+    }
+    Ok(())
+}
+
+/// Sends `request` as a `GET`, checks its status, and only then adds the time from sending it
+/// until the listener closed the connection.
+fn timed(
+    listeners: &impl Listeners,
+    request: &Request<'_>,
+    measurements: &mut Measurements,
+) -> Result<(), Box<dyn Error>> {
+    let started = Moment::now();
+    let response = listeners.send(request.service, "GET", request.path, "")?;
+    expect(request, response.status)?;
+    measurements.add(request.name, started.until(response.ended));
+    Ok(())
+}
+
+/// Imports a tenant with only an organization ID.
+fn import(instance: &impl Listeners, tenant: &str) -> Result<(), Box<dyn Error>> {
+    let document = format!(r#"{{"document":{{"organization":{{"id":"{tenant}"}}}}}}"#);
+    let response = instance.send("portal", "POST", "/api/management/tenants", &document)?;
+    let status = response.status;
+    if status == 200 {
+        Ok(())
+    } else {
+        Err(format!("importing tenant {tenant} answered {status}").into())
+    }
+}
+
+fn expect(request: &Request<'_>, status: u16) -> Result<(), Box<dyn Error>> {
+    if status == request.status {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: GET {} answered {status}, expected {}",
+            request.name, request.path, request.status
+        )
+        .into())
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -483,7 +666,7 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "GET /api/status answered 500, expected 200"
+            "request: portal status: GET /api/status answered 500, expected 200"
         );
         server.join().expect("the listener ends");
     }
@@ -536,6 +719,93 @@ mod tests {
             "azure-double's ready line ends without a line terminator"
         );
         assert!(!running(&process), "the process still runs");
+    }
+
+    /// Records each request in order and answers it with the status its request expects, except
+    /// that requests for `fails` answer 500.
+    struct Recorder {
+        sent: std::cell::RefCell<Vec<String>>,
+        fails: &'static str,
+    }
+
+    impl Recorder {
+        fn failing(fails: &'static str) -> Self {
+            Self {
+                sent: std::cell::RefCell::default(),
+                fails,
+            }
+        }
+    }
+
+    impl Listeners for Recorder {
+        fn send(
+            &self,
+            service: &str,
+            method: &str,
+            path: &str,
+            _: &str,
+        ) -> Result<Response, Box<dyn Error>> {
+            self.sent
+                .borrow_mut()
+                .push(format!("{method} {service} {path}"));
+            let expected = REQUESTS.iter().find(|request| request.path == path);
+            let status = if path == self.fails {
+                500
+            } else {
+                expected.map_or(200, |request| request.status)
+            };
+            Ok(Response {
+                status,
+                ended: Moment::now(),
+            })
+        }
+    }
+
+    const KEYS: &str = concat!("GET authority /", tenant!(), "/discovery/v2.0/keys");
+
+    #[test]
+    fn the_tenant_is_imported_and_its_keys_requested_before_any_timed_request() {
+        let recorder = Recorder::failing("");
+        let mut measurements = Measurements::default();
+
+        requests_to(&recorder, 2, &mut measurements).expect("every request answers as expected");
+
+        let round: Vec<String> = REQUESTS
+            .iter()
+            .map(|request| format!("GET {} {}", request.service, request.path))
+            .collect();
+        let mut expected = vec![
+            "POST portal /api/management/tenants".to_owned(),
+            KEYS.to_owned(),
+        ];
+        expected.extend(round.iter().cloned());
+        expected.extend(round);
+        assert_eq!(*recorder.sent.borrow(), expected);
+        // The request before the first round is not a sample.
+        let samples: Vec<usize> = measurements
+            .0
+            .iter()
+            .map(|measurement| measurement.samples.len())
+            .collect();
+        assert_eq!(samples, [2; REQUESTS.len()]);
+    }
+
+    #[test]
+    fn nothing_is_timed_when_the_first_keys_request_fails() {
+        let recorder = Recorder::failing(REQUESTS[2].path);
+        let mut measurements = Measurements::default();
+
+        let error = requests_to(&recorder, 2, &mut measurements).expect_err("the keys answer 500");
+
+        assert!(
+            error.to_string().contains("answered 500, expected 200"),
+            "{error}"
+        );
+        assert_eq!(
+            *recorder.sent.borrow(),
+            ["POST portal /api/management/tenants", KEYS]
+        );
+        assert!(measurements.0.is_empty());
     }
 
     #[test]
