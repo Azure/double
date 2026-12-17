@@ -21,6 +21,7 @@ mod guests;
 mod instance;
 pub mod issuance;
 mod metadata;
+mod pages;
 mod protocol;
 mod redemption;
 mod respond;
@@ -210,7 +211,9 @@ impl<D: DirectoryRead> Entra<D> {
         } else if let Some(session) = self.session(call, tenant_id, now) {
             (session.user.clone(), session.account.clone())
         } else {
-            return Ok(respond::sign_in_form(&call.request.uri().to_string()));
+            return Ok(pages::picker(call, app.graph(), [tenant], |guest| {
+                guests::picker_home(&*self.directory, tenant, guest).is_some()
+            }));
         };
         self.issue_code(&query, tenant, user, account, now)
     }
@@ -482,10 +485,14 @@ fn sole<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 
 fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> Option<String> {
     let user = tenant.user_by_principal_name(value(fields, "username"))?;
-    (tenant.password(user.id()) == Some(value(fields, "password"))
-        && user.graph().get("accountEnabled") == Some(&Value::Bool(true))
-        && matches!(text(user.graph(), "userType"), "Member" | "Guest"))
-    .then(|| user.id().to_owned())
+    let checked = match value(fields, "path") {
+        "pick" => !fields.contains_key("password") && text(user.graph(), "userType") == "Member",
+        "" | "password" => tenant
+            .password(user.id())
+            .is_some_and(|p| Some(p) == fields.get("password").map(String::as_str)),
+        _ => false,
+    };
+    (checked && pages::enabled(user.graph())).then(|| user.id().to_owned())
 }
 
 /// Whether a request asks for `client_info`, as MSAL.NET's authorization and token requests do
