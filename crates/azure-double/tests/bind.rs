@@ -225,7 +225,7 @@ fn probe_child(pid: u32, address: &str, port: u16) -> bool {
     let ip = address.parse::<IpAddr>().expect("a numeric probe address");
     let target = std::net::SocketAddr::new(ip, port);
     match TcpStream::connect_timeout(&target, HANG_LIMIT) {
-        Ok(_stream) => listener_is_owned(pid, ip, port, read_tcp6),
+        Ok(_stream) => listener_is_owned(pid, ip, port, read_tcp_table),
         Err(error)
             if error.kind() == ErrorKind::ConnectionRefused
                 || (ip == Ipv6Addr::LOCALHOST
@@ -263,8 +263,12 @@ fn tcp6_table(
 }
 
 #[cfg(target_os = "linux")]
-fn read_tcp6(path: &Path) -> io::Result<Option<String>> {
-    tcp6_table(fs::read_to_string(path), || {
+fn read_tcp_table(path: &Path, ipv6: bool) -> io::Result<Option<String>> {
+    let table = fs::read_to_string(path);
+    if !ipv6 {
+        return table.map(Some);
+    }
+    tcp6_table(table, || {
         Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP)).map(drop)
     })
 }
@@ -275,22 +279,19 @@ fn listener_is_owned(
     pid: u32,
     ip: IpAddr,
     port: u16,
-    tcp6: impl Fn(&Path) -> io::Result<Option<String>>,
+    read_table: impl Fn(&Path, bool) -> io::Result<Option<String>>,
 ) -> bool {
     let process = PathBuf::from(format!("/proc/{pid}"));
     let sockets = child_sockets(&process);
     let net = process.join("net");
-    let mut matching = Vec::new();
+    let mut matching = HashSet::new();
+    let mut matching_owned = false;
     let mut child_listens_on_port = false;
     let mut child_v6_wildcard = false;
     for (file, ipv6) in [("tcp", false), ("tcp6", true)] {
         let path = net.join(file);
-        let table = if ipv6 {
-            tcp6(&path)
-        } else {
-            fs::read_to_string(&path).map(Some)
-        }
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let table = read_table(&path, ipv6)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
         let Some(table) = table else { continue };
         for line in table.lines().skip(1) {
             let mut columns = line.split_ascii_whitespace();
@@ -307,7 +308,14 @@ fn listener_is_owned(
             child_listens_on_port |= owned;
             let address = proc_ip(address, ipv6);
             if address == ip || (address.is_unspecified() && address.is_ipv4() == ip.is_ipv4()) {
-                matching.push(owned);
+                // A paginated procfs read can repeat a row when other listeners change.
+                // Count distinct sockets, not rows or ownership flags.
+                matching.insert(
+                    inode
+                        .parse::<std::num::NonZeroU64>()
+                        .expect("a matching listener has a nonzero inode"),
+                );
+                matching_owned |= owned;
             } else if ip.is_ipv4() && address == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
                 child_v6_wildcard |= owned;
             }
@@ -321,9 +329,9 @@ fn listener_is_owned(
     // An IPv4 listener takes precedence. Without one, procfs cannot tell us whether the child's
     // `::` socket accepted the IPv4 connection or is IPv6-only. Don't turn that ambiguity into
     // a passing negative check.
-    match matching.as_slice() {
-        [owned] => *owned,
-        [] if !child_v6_wildcard => false,
+    match matching.len() {
+        1 => matching_owned,
+        0 if !child_v6_wildcard => false,
         _ => panic!("ambiguous TCP listener for {ip}:{port} probing child {pid}"),
     }
 }
@@ -756,6 +764,58 @@ fn a_negative_probe_rejects_an_exited_child() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn repeated_procfs_rows_do_not_add_listeners() {
+    let address = std::net::Ipv4Addr::new(127, 0, 11, 1);
+    let peer = std::net::Ipv4Addr::new(127, 0, 11, 2);
+    let server = Server::start(&["--bind", "127.0.11.1"]);
+    let pid = server.child.borrow().id();
+    let target_port = port(server.hosts()[1]);
+    let foreign = TcpListener::bind((peer, target_port)).expect("same-port foreign listener");
+    let _intended = TcpStream::connect((address, target_port)).expect("the child answers");
+    let _foreign = TcpStream::connect(foreign.local_addr().unwrap()).expect("the peer answers");
+    let tcp = fs::read_to_string(format!("/proc/{pid}/net/tcp")).expect("the kernel TCP table");
+    let endpoint = |ip: std::net::Ipv4Addr| {
+        format!("{:08X}:{target_port:04X}", u32::from_ne_bytes(ip.octets()))
+    };
+    let row = |ip| {
+        let local = endpoint(ip);
+        tcp.lines()
+            .find(|row| {
+                let mut fields = row.split_ascii_whitespace();
+                fields.nth(1) == Some(local.as_str()) && fields.nth(1) == Some("0A")
+            })
+            .expect("a real listener row")
+    };
+    let owned_row = row(address);
+    let foreign_row = row(peer);
+    let sockets = child_sockets(&PathBuf::from(format!("/proc/{pid}")));
+    assert!(sockets.contains(owned_row.split_ascii_whitespace().nth(9).unwrap()));
+    assert!(!sockets.contains(foreign_row.split_ascii_whitespace().nth(9).unwrap()));
+    let probe = |ip, extra| {
+        listener_is_owned(pid, IpAddr::V4(ip), target_port, |path, ipv6| {
+            if ipv6 {
+                read_tcp_table(path, ipv6)
+            } else {
+                Ok(Some(format!("{}\n{extra}\n", tcp.trim_end())))
+            }
+        })
+    };
+    // Reproduce a repeated row without depending on where a kernel read splits its output.
+    assert!(probe(address, owned_row));
+    assert!(!probe(peer, foreign_row));
+    // Distinct inodes for the same endpoint remain ambiguous, regardless of ownership.
+    let competing = foreign_row.replace(&endpoint(peer), &endpoint(address));
+    let failure = std::panic::catch_unwind(|| probe(address, &competing))
+        .expect_err("distinct listeners must remain ambiguous");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .is_some_and(|message| message.contains("ambiguous TCP listener"))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn only_a_confirmed_unavailable_ipv6_family_allows_a_missing_tcp6_table() {
     let missing = || Err(io::Error::from(ErrorKind::NotFound));
     let unsupported = || {
@@ -773,7 +833,11 @@ fn only_a_confirmed_unavailable_ipv6_family_allows_a_missing_tcp6_table() {
         server.child.borrow().id(),
         IpAddr::V4(address),
         port,
-        |_| tcp6_table(missing(), unsupported)
+        |path, ipv6| if ipv6 {
+            tcp6_table(missing(), unsupported)
+        } else {
+            read_tcp_table(path, ipv6)
+        }
     ));
     assert_eq!(
         tcp6_table(missing(), || Ok(()))
