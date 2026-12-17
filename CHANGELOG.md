@@ -11,6 +11,7 @@ These changes are waiting for the next release.
 ### Added
 
 - A [proposal for a shared Resource Manager control plane](docs/design/arm-control-plane.md) describes how providers register resource types and handle requests after access checks. ([#199](https://github.com/Azure/double/pull/199) by [@nihaue](https://github.com/nihaue))
+- `cargo xtask lint` checks the changelog in a new `content` step: each entry under Unreleased ends with its pull request and contributor links, each pull request link's text and URL carry the same number, and no link uses a placeholder number. `cargo xtask lint --staged` checks only the staged files, and the pre-commit hook runs it. ([#238](https://github.com/Azure/double/pull/238) by [@dblock](https://github.com/dblock))
 - On the local sign-in page, choose **Use a password** to select a test account without signing in immediately. ([#233](https://github.com/Azure/double/pull/233) by [@nihaue](https://github.com/nihaue))
 - Azure CLI can register Azure Double as a local cloud using the Resource Manager address alone. ([#232](https://github.com/Azure/double/pull/232) by [@nihaue](https://github.com/nihaue))
 - `app-input inventory` records declared resource types and API versions from local Bicep without deploying resources. ([#230](https://github.com/Azure/double/pull/230) by [@nihaue](https://github.com/nihaue))

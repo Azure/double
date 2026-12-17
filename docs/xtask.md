@@ -33,14 +33,21 @@ Tasks:
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  lint           Run the lint steps of ci, which build no executable and run
-                 no test: fmt, clippy, doc, lint-fixtures, lint-map, and deny
+  lint [--staged]
+                 Run the lint steps of ci, which build no executable and run
+                 no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
+                 and deny. --staged runs only the content rules, on the files
+                 staged for the next commit
+  lint-content [--staged]
+                 Check the changelog's entries and pull request links in the
+                 tracked files, or with --staged in the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
                  Check that the guideline-to-lint map in the contribution-review
                  Rust reference, or in <file>, lists exactly the lints in
-                 [workspace.lints] and cites no source the review checklist cites
+                 [workspace.lints] and that no link in the review checklist's
+                 Source column also appears in the map's Source column
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
@@ -207,7 +214,7 @@ The `portal-assets` step needs Node.js on `PATH` and the portal's locked package
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all ten steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all eleven steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -338,11 +345,43 @@ but the command printed
 ```
 ## cargo xtask lint
 
-This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
+This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
 
-The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all six steps pass, the last line is `all 6 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1. The task takes no arguments.
+The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all seven steps pass, the last line is `all 7 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
 
-The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, or dependency-policy failure without waiting for the whole suite.
+`cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](../CONTRIBUTING.md#check-each-commit) runs it.
+
+The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, content, or dependency-policy failure without waiting for the whole suite.
+
+## cargo xtask lint-content
+
+This task checks rules about the repository's text content. It lists every file that Git tracks, in the repository that contains the current directory, and reads each file that a rule covers, as the working tree holds it. With `--staged`, it lists only the files staged for the next commit and reads them as the index holds them, so unstaged edits don't change the result. It uses no network, so it runs in the offline CI lint job. It prints one line per finding, with the file, the line when the finding concerns one line, and the fix, then a summary line. It exits with status 1 when any finding is an error, and with status 0 otherwise.
+
+The rules for [CHANGELOG.md](../CHANGELOG.md) are:
+
+- The file exists. The full check reports a missing file without a line number. The staged check doesn't, because a commit can leave the file unchanged. A file without a `## [Unreleased]` section passes, as in a release commit.
+- Each entry under `## [Unreleased]` ends with `([#<number>](https://github.com/Azure/double/pull/<number>) by [@<handle>](https://github.com/<handle>))`. An entry that records a merge commit is an error.
+- In every pull request link in the file, the text after `#` and the number in the URL are the same.
+- No pull request link uses a placeholder number: a number from 9900 to 9999, or text that isn't a whole number written in digits without a leading zero, such as `99xx`, `+41`, or `041`. A contributor writes a placeholder before the pull request has a number. The range sits far above the repository's pull request numbers. Move `PLACEHOLDERS` in [xtask/src/content/changelog.rs](../xtask/src/content/changelog.rs) before they reach 9900, or real links in that range fail. A placeholder is a warning with `--staged`, so the commit goes ahead, and an error in the full check, so CI fails until the link carries the pull request's number.
+
+The lint can't know which pull request a branch belongs to. The [contribution review](../.github/skills/contribution-review/SKILL.md) checks that the new entry credits the pull request's own number.
+
+In this run, the staged changelog has an entry with the placeholder number 9907. The staged check warns and exits with status 0, and the full check fails:
+
+```console
+$ cargo xtask lint --staged
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask lint --staged`
+warning: CHANGELOG.md:13: The pull request link [#9907](https://github.com/Azure/double/pull/9907) uses a placeholder number. Replace it with the pull request's number in the text and the URL.
+The staged files pass the content rules, with 1 warning.
+$ cargo xtask lint-content
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask lint-content`
+error: CHANGELOG.md:13: The pull request link [#9907](https://github.com/Azure/double/pull/9907) uses a placeholder number. Replace it with the pull request's number in the text and the URL.
+The tracked files break the content rules in 1 place.
+$ echo "exit $?"
+exit 1
+```
 
 ## cargo xtask lint-fixtures
 The [lint policy](architecture.md#lint-policy) works only while each lint in it still fires. This task proves that it does. It runs Clippy with the workspace lint configuration on the [lint fixtures](../tests/lint-fixtures), a crate of deliberately incorrect code outside the workspace. Each fixture file names every lint it expects on its own `// expect-lint:` line. The task fails when Clippy reports a different set for any file, so a missing lint is a failure even when another file produces the same lint.
