@@ -1,14 +1,53 @@
 # Azure Double portal
 
-The Azure Double portal is the local browser view of Azure Double. Run `azure-double portal start` to serve its built pages on a loopback-only HTTP listener and expose live runtime status; the [CLI guide](cli.md#start-the-portal) describes launch options and output. The portal makes no outbound calls and accepts no credentials.
+The Azure Double portal is the local browser view of Azure Double. Use it to inspect runtime status and work with the emulated services. [Start only the portal](#start-the-portal) to open its local pages, or [start Azure Double](start-azure-double.md) to run the portal and the service listeners together.
 
 The [portal README](../portal/README.md) explains how to build the embedded assets and run the browser checks. The [emulator architecture](architecture.md#workspace) links the server and its embedded assets to their source files.
+
+## Start the portal
+
+`azure-double portal start` runs only the portal listener, with no other Azure Double service. It binds only to `127.0.0.1`, chooses a free port by default, and prints its URL when the listener is ready. Open that URL in a browser. Press Ctrl+C, or send SIGINT or SIGTERM on Unix, to stop the server; the command then exits with status `0`.
+
+The command serves the portal pages and scripts embedded in the executable. It reads no portal files at run time, contacts no CDN, and makes no outbound calls. Browser navigation stays on the loopback origin.
+
+| Command | Behavior |
+|---|---|
+| `azure-double portal start` | Choose a free port and print a human-readable readiness line. |
+| `azure-double portal start --port <port>` | Bind the selected local port. Use `0` to let the operating system choose one. |
+| `azure-double portal start --output json` | Print one JSON readiness object containing `url` and `ready: true`. |
+
+If the selected port is already in use, the command prints an error to standard error and exits with status `1`. Choose a different port or omit `--port` to let the operating system choose one.
+
+In this run, the portal starts on a free port, which differs on each run:
+
+```console
+$ ./target/debug/azure-double portal start
+Portal ready at http://127.0.0.1:34449/ (press Ctrl+C to stop)
+```
+
+With `--output json`, the readiness line is one JSON object:
+
+```console
+$ ./target/debug/azure-double portal start --output json
+{"url":"http://127.0.0.1:39373/","ready":true}
+```
+
+In this run, a second command asks for the port that the first portal already uses. Standard output stays empty, and the error names the port:
+
+```console
+$ ./target/debug/azure-double portal start --port 34449
+Port 34449 is already in use. Stop the program that uses it, or choose another port with --port.
+$ echo "exit $?"
+exit 1
+```
 
 ## Pages, navigation, and status
 
 The portal has six pages: **Overview**, **Management**, **Directory**, **Faults**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
+
+For portal pages and built assets, `GET` serves the content and `HEAD` returns the same status and headers without the body. Unknown paths return `404`; other methods return `405` with `Allow: GET, HEAD`.
 
 The portal's origin also serves the [management API](management.md) under `/api/management`. `GET /api/management` lists every management operation with its HTTP request, its `azure-double` command, and its inputs. A portal page that reads or changes Azure Double's data sends the same request as the matching command, so a change made in the portal can also be made from the command line or a script, and each sees the result of the other. The API refuses a change sent from any other origin, as [who can call it](management.md#who-can-call-it) describes.
 

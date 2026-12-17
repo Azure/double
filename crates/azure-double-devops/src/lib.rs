@@ -76,6 +76,11 @@ impl Provider for DevOps {
                 "/{organization}/_apis/projects",
             ),
             (
+                "devops.projects.list",
+                Method::GET,
+                "/{organization}/_apis/projects",
+            ),
+            (
                 "devops.projects.get",
                 Method::GET,
                 "/{organization}/_apis/projects/{projectId}",
@@ -169,6 +174,11 @@ impl Provider for DevOps {
         if let Err(response) = protocol::check_version(call) {
             return response;
         }
+        let params = self.projects.named_project_params(call);
+        let call = &Call {
+            params: params.as_deref().unwrap_or(call.params),
+            ..*call
+        };
         match call.route {
             "devops.locations" => protocol::locations(false),
             "devops.coreLocations" => protocol::locations(true),
@@ -189,6 +199,7 @@ impl Provider for DevOps {
                 }),
             ),
             "devops.projects.create" => self.projects.create(call),
+            "devops.projects.list" => self.projects.list(call),
             "devops.projects.get" => self.projects.get(call),
             "devops.operations.get" => self.projects.operation(call),
             "devops.repositories.create"

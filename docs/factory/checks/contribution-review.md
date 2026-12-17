@@ -2,7 +2,7 @@
 
 The contribution-review check reads the commits between two revisions and reports two things a reviewer needs before reading any code. First, it lists each changed file that sets rules for agents or contributors, such as `AGENTS.md`, an agent definition, or a CI workflow. A maintainer approves those changes, because a change to a rule changes how every later change is made. Second, for each package whose code changed, it names the test and documentation updates in the same change and says which of the two is missing.
 
-The check looks only at file paths. It confirms that a test update and a documentation update are present. Whether they cover the changed behavior is for the reviewer to decide by reading them. The check is one of the [factory checks](../../design/factory.md#checks-and-required-artifacts), and its code is in [factory/checks/contribution-review](../../../factory/checks/contribution-review).
+The check looks only at file paths. It confirms that a test update and a documentation update are present. Whether they cover the changed behavior is for the reviewer to decide by reading them. The check is one of the [factory checks](../README.md#checks-and-required-artifacts), and its code is in [factory/checks/contribution-review](../../../factory/checks/contribution-review).
 
 ## Run the check
 
@@ -57,7 +57,7 @@ PS> $LASTEXITCODE
 1
 ```
 
-**Maintainer review required** lists each changed rule file with what happened to it and the kind of rule it holds. This table is the complete list of paths the check flags. [.github/CODEOWNERS](../../../.github/CODEOWNERS) names maintainers for the same paths, so a change to this list also changes that file. Step 4 of the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md#review-the-contribution) names the same kinds of rule files in general terms for a reviewer.
+**Maintainer review required** lists each changed rule file with what happened to it and the kind of rule it holds. This table is the complete list of paths the check flags. Step 4 of the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md#review-the-contribution) names the same kinds of rule files in general terms for a reviewer.
 
 | Kind | Paths |
 |---|---|

@@ -99,6 +99,8 @@ A released client reaches the emulator through its vault URL, the Key Vault list
 
 ## Coverage
 
+The generated matrix below describes the Key Vault test environment. Its `501` entries for Resource Manager do not describe the separate [cloud discovery route](../arm/README.md). Registering a cloud does not create a vault.
+
 The coverage matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides. An Unverified row has no passing released-client result against the Key Vault data plane. The pack describes fifteen .NET cases and four Python cases. With the fixture's `https://localhost` endpoint, the .NET and Python Secrets clients reject the `localhost` bearer challenge resource before completing the HTTPS cases. The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener. See [Client settings](configure.md#client-settings) for the local authority and supported endpoint configuration. These checks do not establish live Azure parity.
 
 The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable.
@@ -187,15 +189,7 @@ The `created` and `updated` times come from the instance's [service time](../../
 - `SecretNotFound` and `InvalidRequest` errors carry a `message` in the provider's own words that identifies the operation. The pinned specification's `Error` definition includes `message` but gives no fixed text, so the wording isn't Azure's. Compare `code` and status instead of message text.
 - The provider sends only `x-ms-request-id` on responses, as a seeded GUID. It doesn't send `x-ms-keyvault-region`, `x-ms-keyvault-service-version` or `x-ms-keyvault-network-info`, because it has no region concept.
 - The vault's `401` bearer challenge and the audience it accepts come from the Key Vault listener's origin instead of Azure Key Vault's `https://vault.azure.net`. For a `vault.azure-double.localhost` origin they're the parent origin, such as `https://azure-double.localhost:7404`. For any other origin they're its scheme and host, such as `https://localhost`. The vault accepts a token whose audience is that value or the Key Vault application ID `cfa8b339-82a2-471a-a3c9-0fc0be7a4093`, and rejects any other audience, including `https://vault.azure.net`. [Client settings](configure.md#client-settings) lists which origins pass released clients' default challenge-resource verification.
-- Vaults_CreateOrUpdate: the provider serves no Azure Resource Manager route. The vault exists once `azure-double key vault configure` configures it.
-- Vaults_Get: the provider serves no Azure Resource Manager route; `azure-double key vault show` reads the configuration instead.
-- Vaults_ListByResourceGroup: the provider serves no Azure Resource Manager route, and the instance has one vault.
-- Vaults_ListBySubscription: the provider serves no Azure Resource Manager route, and the instance has one vault.
-- Vaults_Delete: the provider serves no Azure Resource Manager route; the vault lasts as long as the instance.
-- Vaults_GetDeleted: the provider serves no Azure Resource Manager route and keeps no deleted vaults.
-- Vaults_PurgeDeleted: the provider serves no Azure Resource Manager route and keeps no deleted vaults.
-- Vaults_UpdateAccessPolicy: the vault's `grants` in its configuration document set each caller's permissions instead of access policies.
-- Create, get, list and delete vaults; inspect or purge deleted vaults; update access policies; use the returned vaultUri. The test configures one vault through `azure-double key vault configure` and uses the listener's origin as the vault URL.
+- The Key Vault listener does not serve Azure Resource Manager vault operations. Each instance exposes one configured vault at a time and keeps no deleted-vault records. [Configure the local vault or read its configuration](configure.md) with `azure-double key vault configure` or `azure-double key vault show`. The configuration's `grants` set permissions instead of Azure Resource Manager access policies. Use the listener's origin as the vault URL.
 - Register an Azure CLI cloud, sign in, create a resource group and manage vaults and secrets with az commands. The Azure CLI isn't a supported client of this provider; tests call the data plane with the released client libraries or HTTP.
 - Sign in through the identity emulator and look up group membership through Microsoft Graph. The vault resolves callers through the shared directory that the tenant document seeds.
 - Inspect the same vault and secret state through the portal, CLI and API. The secrets are visible through the data-plane API only.

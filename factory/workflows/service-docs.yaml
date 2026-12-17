@@ -1,6 +1,6 @@
 # Writes the service's documentation for a service-build run that finished without the
 # write-service-docs step, because its workflow predates the step:
-# docs/design/workflows/service-build.md#document-a-finished-run.
+# docs/factory/workflows/service-build.md#document-a-finished-run.
 # Each input is the finished run's last accepted output of the step with the same name. The
 # workflow shares the service-build name so the runner dispatches the production prompt,
 # factory/prompts/service-build/write-service-docs.md, and the step's validation is the

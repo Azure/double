@@ -39,6 +39,8 @@ obj/x86/
 
 [Ww][Ii][Nn]32/
 [Aa][Rr][Mm]/
+!/docs/services/arm/
+!/tests/acceptance/arm/
 [Aa][Rr][Mm]64/
 [Aa][Rr][Mm]64[Ee][Cc]/
 bld/

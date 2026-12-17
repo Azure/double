@@ -352,3 +352,36 @@ fn a_plain_provider_call_answers_within_the_desirable_response_time() {
     );
     assert!(at(100) < DESIRABLE, "slowest plain call took {:?}", at(100));
 }
+
+/// A provider that reports each [`Provider::serving`] call it gets.
+struct Told(mpsc::Sender<Vec<Host>>);
+
+impl Provider for Told {
+    fn routes(&self) -> Vec<Route> {
+        Vec::new()
+    }
+
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        answer(StatusCode::NOT_FOUND, "no route")
+    }
+
+    fn serving(&self, hosts: &[Host]) {
+        let _ = self.0.send(hosts.to_vec());
+    }
+}
+
+#[test]
+fn a_provider_is_told_once_which_hosts_the_server_serves_before_the_first_request() {
+    let (sender, receiver) = mpsc::channel();
+    let server = start(vec![Arc::new(Manager), Arc::new(Told(sender))]);
+
+    // The server accepts a connection only after it has told every provider.
+    let (status, _) = get(server.manager, "/plain");
+
+    assert_eq!(status, "HTTP/1.1 200 OK");
+
+    assert_eq!(
+        receiver.try_iter().collect::<Vec<_>>(),
+        [vec![Host::ResourceManager, Host::Authority]]
+    );
+}

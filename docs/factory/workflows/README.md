@@ -1,6 +1,6 @@
 # How the factory chooses a workflow
 
-Loading the plugin makes the factory available in a contributor's session. It does not start a build. A request or a named command supplies the intent. The plugin identifies the matching entry below; the runner starts it with the requested scope and the permissions already granted. A question about how the factory works does not start a run. The workflow pages describe the intended design of the [factory](../factory.md).
+Loading the plugin makes the factory available in a contributor's session. It does not start a build. A request or a named command supplies the intent. The plugin identifies the matching entry below; the runner starts it with the requested scope and the permissions already granted. A question about how the factory works does not start a run. The workflow pages describe the intended design of the [factory](../README.md).
 
 ## Entry points
 
@@ -40,4 +40,4 @@ flowchart TD
 3. The runner publishes tested changes in the plan's review order. For this request, the Service Bus pull request targets the project base (or the shared change); the Key Vault pull request targets the Service Bus branch. Key Vault can build in parallel, but it must pass its checks on that base before publication. Review order does not create a runtime dependency between the services.
 4. If review changes the base, the runner updates affected open and unpublished branches and reruns the affected checks. The plan reports both coverage results and, when publication is authorized, both pull requests. A missing Key Vault result stays visible even if Service Bus passes. Opening the stack does not merge or release it.
 
-The [runner](../factory.md#workflow-execution) records the current step, its inputs, checked outputs, and next step. A child returns its result to its caller. Time, attempt, and spending limits apply across the request; starting a child does not grant another budget. The [restart rules](../factory.md#recovery-and-spending) apply to every workflow.
+The [runner](../README.md#workflow-execution) records the current step, its inputs, checked outputs, and next step. A child returns its result to its caller. Time, attempt, and spending limits apply across the request; starting a child does not grant another budget. The [restart rules](../README.md#recovery-and-spending) apply to every workflow.

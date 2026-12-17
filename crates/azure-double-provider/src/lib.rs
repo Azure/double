@@ -62,6 +62,14 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Tells the provider that the server is about to serve `hosts`, the hosts of its bound
+    /// listeners. The server calls this once, after it reports that it's ready and before it
+    /// accepts a connection, so the work started here doesn't delay readiness. Work that only
+    /// a serving provider needs, such as a background thread, starts here and not when the
+    /// provider is created, because commands that serve nothing, such as `--help`, create every
+    /// provider too. The default does nothing.
+    fn serving(&self, _hosts: &[Host]) {}
+
     /// The command group this provider adds to the `azure-double` command line, if any.
     fn command_group(&self) -> Option<CommandGroup> {
         None

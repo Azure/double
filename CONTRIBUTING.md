@@ -29,12 +29,12 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 
 ### The factory
 
-The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](docs/design/factory.md#delivering-services-in-a-pull-request-stack), which merge as [how a pull request merges](#how-a-pull-request-merges) describes.
+The factory reads published Azure specifications, service documentation, and the behavior that released clients expect. It writes behavioral tests, checks them against real Azure, and builds an emulator that passes them. Contributors run the factory as a Copilot plugin, and it delivers each service as a [stack of small pull requests](docs/factory/README.md#delivering-services-in-a-pull-request-stack), which merge as [how a pull request merges](#how-a-pull-request-merges) describes.
 
 | Page | What it covers |
 |---|---|
-| [Factory design](docs/design/factory.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
-| [Factory workflows](docs/design/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
+| [Factory design](docs/factory/README.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
+| [Factory workflows](docs/factory/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
 | [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
 | [Copilot dispatch](docs/factory/copilot-dispatch.md) | How `runner run` carries out each agent step with one call to the GitHub Copilot command-line program, how to choose each agent's model, and how the call's AI credits become the step's spending |
 | [Client endpoint probes](docs/client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |
@@ -218,32 +218,22 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 2. Keep the change focused and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the [pull request instructions](.github/instructions/pull-requests.instructions.md) require.
-5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/design/factory.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
+5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 6. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
 
 A documentation-only contribution needs no build dependencies installed. It still needs the contribution review that the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, which also say what to do when you can't run an AI agent. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
 ### How a pull request merges
 
-An AI review decides whether a pull request needs a person. A person reviews only the cases listed below. Three things are separate: the contribution review's report, an approving review on GitHub, and permission to merge. The report is text that an agent returns. It doesn't submit a GitHub review or grant permission to merge.
+The contribution review decides whether a pull request needs a person. A pull request merges when all of these hold:
 
-A pull request may merge when all of these hold:
+- The latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed finding is fixed, and a maintainer other than the author records a decision on each disputed finding and answers each open question on the current head, then approves that head.
+- If a maintainer asked to review, that maintainer approved the current head.
+- The CLA check and the CI checks pass, and the branch is up to date with its base.
 
-- The latest [contribution review](#review-your-change-with-the-contribution-review-agent) names the pull request's current head and the base it targets. It reports `no problems found`; or it reports `ready for maintainer review`, or only disputed findings remain under **What to fix**, and a maintainer recorded a decision on the current head for each case below that applies. A push, or a rebase onto a newer base, needs a new review.
-- The CLA check, `cargo xtask ci`, `cargo xtask lint`, and each `runtime` job of [CI](.github/workflows/ci.yml) pass on the current head, and the branch is up to date with its base.
-- When the pull request changes a file that [CODEOWNERS](.github/CODEOWNERS) lists, a code owner other than the author approved the current head on GitHub.
+When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
 
-No check records the report's result or a decision in a comment, so whoever merges confirms the first condition by reading the report and the decisions in the pull request. Only people with write access to `Azure/double` can merge. A contributor without write access asks a maintainer to merge.
-
-A maintainer reviews a pull request in these cases, and records the decision on the current head:
-
-- The review reports `ready for maintainer review`, for a change to agent definitions, skills, contributor instructions, permissions, principles, or other project rules, or for an open question. CODEOWNERS names the maintainers who review rule files, and GitHub requests their review. A code owner's approving review records the decision. For an open question, the maintainer answers it in the pull request and approves.
-- The author disputes a finding that the review keeps repeating. The author lists the finding in the pull request with the reason. A maintainer decides it in a pull request comment that names the head, and approves when the finding doesn't hold.
-- A maintainer asks to review a pull request before it merges. That maintainer's approving review records the decision.
-
-A push dismisses earlier approvals, so a pull request that changes a file CODEOWNERS lists needs a code owner's approval again. CODEOWNERS follows the rule files that the [contribution-review check](docs/factory/checks/contribution-review.md) flags, so a change to that check's list of rule files also changes CODEOWNERS.
-
-The intended rules for `main` live in [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json). They block deleting `main` and force pushes to it. They require a pull request, squash merges, linear history, resolved review threads, a code owner's approval for files that CODEOWNERS lists, and a branch that's up to date with `main`. They require the CLA status and the seven CI checks, and they require each CI check from the GitHub Actions app. They don't require any other approving review. The file proposes rules and doesn't change them. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) creates another ruleset, and GitHub [applies every ruleset that matches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file, or imports it and deletes the old one. `gh api repos/Azure/double/rules/branches/main` lists the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`.
+[.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) holds the intended rules for `main`. It requires a pull request, squash merges, linear history, resolved review threads, the CLA check, the seven CI checks from GitHub Actions, and an up-to-date branch. It blocks deleting and force pushing `main`, and requires no approval. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) adds a second one and GitHub [applies both](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file. The file itself doesn't change the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`. `gh api repos/Azure/double/rules/branches/main` shows the rules in effect.
 
 ## Review your change with the contribution review agent
 
@@ -270,7 +260,7 @@ To review in a session instead:
 3. Ask for the review and name the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. The agent replies with a report headed `Contribution review: <result>`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`.
 4. Follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) for the rows under **What to fix**, then start a new session and ask again.
 
-A `no problems found` result on the current head means no maintainer needs to review the pull request, unless it changes a file that CODEOWNERS lists. `ready for maintainer review` means a maintainer still needs to look at it. [How a pull request merges](#how-a-pull-request-merges) gives the whole rule.
+`no problems found` means no maintainer needs to review the pull request unless one asked to, as [how a pull request merges](#how-a-pull-request-merges) describes.
 
 ## Contributor License Agreement
 

@@ -105,6 +105,7 @@ dependencies = [
  "arc-swap",
  "aws-lc-rs",
  "azure-double-ambient",
+ "azure-double-arm",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
@@ -134,6 +135,14 @@ name = "azure-double-ambient"
 version = "0.1.0"
 dependencies = [
  "azure-double-state",
+]
+
+[[package]]
+name = "azure-double-arm"
+version = "0.1.0"
+dependencies = [
+ "azure-double-provider",
+ "serde_json",
 ]
 
 [[package]]
@@ -252,6 +261,7 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "socket2",
 ]
 
 [[package]]

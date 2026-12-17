@@ -1,6 +1,6 @@
 ---
 name: contribution-review
-description: Reviews a pull request, local change, feature request, or selected Rust files and returns findings. Its result is one of the conditions in CONTRIBUTING.md's How a pull request merges.
+description: Reviews a pull request, local change, feature request, or selected Rust files and returns findings. CONTRIBUTING.md's How a pull request merges says what its result means.
 tools: ["read", "search", "execute"]
 ---
 

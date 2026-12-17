@@ -63,6 +63,8 @@ Use a separate fixture issuer when the test needs to control token claims and si
 
 ## Coverage
 
+The matrix describes the supplied Graph test cases. [Differences from Azure](#differences-from-azure) explains how tenant import differs from the Graph API surface.
+
 <!-- coverage-matrix:start -->
 Each required row cites the contract and the executable assertion in the Microsoft.Graph 5.99.0 acceptance suite. The suite's [required list](../../../tests/acceptance/graph/suite.toml) and [locked expectations](../../../tests/acceptance/graph/pack.json) define the cases. The citations identify tests, not run results. No revision-specific run result is verified here, and no scenario has been compared against a live Azure tenant.
 
@@ -196,5 +198,5 @@ A change made through the management API, such as `azure-double tenant resource 
 - `checkMemberGroups` and `getMemberGroups` return no continuation link.
 - A missing user returns `404` with a Graph error. The exact error code for a missing membership action target isn't established.
 - Route-specific permission checks and conditional access challenges aren't emulated.
-- Directory roles, `wids`, `federatedIdentityCredentials`, and `signInSessionsValidFromDateTime` aren't modeled, so memberships never include directory roles.
+- Membership responses never include directory roles, and the Graph listener does not expose `wids`, `signInSessionsValidFromDateTime`, or `federatedIdentityCredentials`. Tenant import accepts `federatedIdentityCredentials` on an application, but the authority does not accept federated client assertions.
 - The Portal has no Microsoft Graph page.

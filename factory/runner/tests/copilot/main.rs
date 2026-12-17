@@ -10,16 +10,18 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod dispatch;
+#[path = "../shared/harness.rs"]
+mod harness;
 mod models;
 mod replies;
 mod stand_in;
 mod streams;
 mod support;
 
-use std::{env, panic, path::Path, process::ExitCode};
+use std::{env, path::Path, process::ExitCode};
 
 /// Each test, by name.
-const TESTS: &[(&str, fn())] = &[
+const TESTS: &[harness::Test] = &[
     (
         "runs_the_step_agent_with_its_prompt",
         dispatch::runs_the_step_agent_with_its_prompt,
@@ -112,34 +114,5 @@ fn main() -> ExitCode {
         return stand_in::copilot(Path::new(&dir));
     }
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.iter().any(|arg| arg == "--list") {
-        for (name, _) in TESTS {
-            println!("{name}: test");
-        }
-        return ExitCode::SUCCESS;
-    }
-    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
-    let selected: Vec<_> = TESTS
-        .iter()
-        .filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())))
-        .collect();
-    println!("running {} tests", selected.len());
-    let mut failed = Vec::new();
-    for (name, test) in &selected {
-        let outcome = panic::catch_unwind(test);
-        println!(
-            "test {name} ... {}",
-            if outcome.is_ok() { "ok" } else { "FAILED" }
-        );
-        if outcome.is_err() {
-            failed.push(*name);
-        }
-    }
-    let passed = selected.len() - failed.len();
-    println!("test result: {passed} passed; {} failed", failed.len());
-    if failed.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    harness::main(TESTS, &args)
 }

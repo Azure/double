@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 arc-swap = "1.9.5"
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-arm = { version = "0.1.0", path = "../azure-double-arm" }
 azure-double-devops = { version = "0.1.0", path = "../azure-double-devops" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
