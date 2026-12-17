@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- On the local sign-in page, choose **Use a password** to select a test account without signing in immediately. ([#233](https://github.com/Azure/double/pull/233) by [@nihaue](https://github.com/nihaue))
 - `app-input inventory` records declared resource types and API versions from local Bicep without deploying resources. ([#230](https://github.com/Azure/double/pull/230) by [@nihaue](https://github.com/nihaue))
 - `app-input inventory` turns reviewed SDK call sites into a source inventory and leaves resource types and resource API versions unknown without compiled resource evidence. ([#223](https://github.com/Azure/double/pull/223) by [@nihaue](https://github.com/nihaue))
 - Azure DevOps clients can list projects in an organization and use a project's name or ID for Git operations. ([#224](https://github.com/Azure/double/pull/224) by [@nihaue](https://github.com/nihaue))
