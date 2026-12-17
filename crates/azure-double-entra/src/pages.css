@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; color: #242424; background: #faf9f7; font: 14px/1.5 "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 header { padding: 12px; background: #fff4ce; text-align: center; font-weight: 600; }
 main { max-width: 440px; margin: 6vh auto; padding: 32px; background: white; border-radius: 8px; box-shadow: 0 2px 8px #0002; }
@@ -12,6 +13,10 @@ button:hover, summary:hover { background: #f0f6ff; }
 :focus-visible { outline: 3px solid #0f548c; outline-offset: 2px; }
 input { border: 1px solid #616161; margin-bottom: 12px; }
 #submit { color: white; background: #0f6cbd; }
+#show:focus-visible, #back:focus-visible { outline-offset: -5px; }
 .account { display: flex; align-items: center; gap: 12px; text-align: left; color: inherit; }
 .account span:first-child { flex: none; width: 40px; line-height: 40px; text-align: center; background: #ebf3fc; color: #0f548c; border-radius: 50%; }
-@media (forced-colors: active) { :focus-visible { outline-color: Highlight; } }
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  #submit { color: ButtonText; background: ButtonFace; border-color: ButtonText; }
+}

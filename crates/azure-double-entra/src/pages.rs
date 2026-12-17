@@ -26,9 +26,14 @@ fn label(object: &Map<String, Value>, fallback: &str) -> String {
     })
 }
 
-fn row(user: &Map<String, Value>) -> String {
+fn row(user: &Map<String, Value>, local_password: bool) -> String {
     let name = label(user, "userPrincipalName");
     let address = html(text(user, "userPrincipalName"));
+    let login = if text(user, "userType") == "Guest" && !local_password {
+        html(text(user, "mail"))
+    } else {
+        address.clone()
+    };
     let initials: String = text(user, "displayName")
         .split_whitespace()
         .filter_map(|word| word.chars().next())
@@ -36,7 +41,7 @@ fn row(user: &Map<String, Value>) -> String {
         .collect();
     let initials = html(&initials);
     format!(
-        r#"<button class="account" name="username" value="{address}" aria-label="Sign in as {name}, {address}">
+        r#"<button class="account" name="username" value="{address}" data-login="{login}" aria-label="Sign in as {name}, {address}">
         <span aria-hidden="true">{initials}</span><span><strong>{name}</strong><br>{address}</span></button>"#
     )
 }
@@ -64,7 +69,7 @@ pub(super) fn picker<'a, T: TenantRead + 'a>(
         for user in tenant.users().into_iter().filter(|u| enabled(u.graph())) {
             has_accounts = true;
             if text(user.graph(), "userType") == "Member" || offer_guest(user) {
-                rows.push_str(&row(user.graph()));
+                rows.push_str(&row(user.graph(), tenant.password(user.id()).is_some()));
             }
         }
     }
@@ -78,18 +83,23 @@ pub(super) fn picker<'a, T: TenantRead + 'a>(
         format!("<p>No accounts available for one-click sign-in.</p>{links}")
     } else {
         format!(
-            r#"<p>Select an account to sign in immediately.</p>
-        <form method="post" action="{action}"><input type="hidden" name="path" value="pick">{rows}</form>"#
+            r#"<p id="helper">Select an account to sign in immediately.</p>
+        <form id="accounts" method="post" action="{action}"><input type="hidden" name="path" value="pick">{rows}</form>"#
         )
     };
     if has_accounts {
+        let script = include_str!("password.js");
         write!(
             choices,
             r#"<hr><details><summary>Use a password</summary>
+        <p>Test password only. Never enter a real password.</p>
         <form method="post" action="{action}" autocomplete="off">
         <label for="username">Test user name</label><input id="username" name="username" title="Local test address" required>
         <label for="password">Test password</label><input id="password" name="password" title="Test password only" type="password" required>
-        <button id="submit" type="submit">Sign in</button></form></details>"#
+        <button id="show" type="button" aria-controls="password" hidden>Show</button>
+        <button id="submit" type="submit">Sign in</button>
+        <button id="back" type="button" hidden>Back</button></form></details>
+        <script>{script}</script>"#
         )
         .expect("write to string");
     }

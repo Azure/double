@@ -58,7 +58,15 @@ Start the application's [authorization-code flow](https://learn.microsoft.com/en
 ![Local sign-in page with fictional accounts and the Use a password option](images/account-picker.png)
 
 1. Select an enabled test account to sign in without typing a password. This local shortcut selects a synthetic identity. It neither verifies a password nor models how Microsoft Entra ID authenticates a person.
-2. Open **Use a password** to enter the test user's imported password. Never enter a real password.
+2. To check an imported test password instead, open **Use a password** first. Select a row (1) to fill the test user name without signing in, or type the name in the form below the list.
+
+![Password mode with a fictional account marked 1 and a blank form for manual entry](images/password-choice.png)
+
+Enter only the imported test password (2). **Show** and **Hide** change its visibility. **Sign in** submits the form. **Back** (3) clears the password and returns focus to the selected row. From the list, **Back** restores one-click sign-in.
+
+![Blank test password field marked 2 and Back marked 3 for a fictional account](images/password-entry.png)
+
+For a guest without a password in the inviting tenant, selecting the row fills the home sign-in name from the guest's `mail`. For a guest with a local test password, it fills the inviting tenant's principal name.
 
 If no accounts appear, open **Users** in the local portal, enable a test account with a user principal name and reload the picker. To select a B2B guest, use the inviting tenant's authority. The guest's `mail` must match the principal name of an enabled member in another imported tenant that verifies the address domain. Set the guest's `@azureDouble.homeTenantId` to that tenant's ID. The picker omits guests it can't match. At `common` and `organizations`, select the home member instead.
 
