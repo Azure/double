@@ -116,6 +116,11 @@ test("nested_groups_and_groups_that_share_a_name", async (t) => {
   ]);
   await press(page, page.getByRole("button", { name: "Edit Portal Readers" }));
   const editor = region(page, "Edit Portal Readers");
+  // The admin center's New group offers the Microsoft 365 group type, which this page doesn't make:
+  // https://learn.microsoft.com/en-us/entra/fundamentals/how-to-manage-groups#create-a-basic-group-and-add-members
+  const kindHint = await editor.getByLabel("Kind", { exact: true })
+    .evaluate((select) => document.getElementById(select.getAttribute("aria-describedby"))?.textContent);
+  assert.equal(kindHint, "The Microsoft Entra admin center also offers the Microsoft 365 group type. This page doesn't make Microsoft 365 groups.");
   const members = editor.getByRole("group", { name: "Direct members" });
   const checked = await members.getByRole("checkbox", { checked: true }).evaluateAll((boxes) => boxes.map((box) => box.labels[0].textContent));
   assert.deepEqual(checked, ["Riley Reader · user · ded2defb-c2bf-4711-8e60-3473f73e3b6a", "Gina Guest · user · 1998e93e-4baa-4034-8942-e2fa1562aece"]);
