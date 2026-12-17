@@ -126,6 +126,7 @@ These changes are waiting for the next release.
 
 ### Fixed
 
+- The factory accepts client versions with compact prerelease suffixes, such as `1.0.0b1`, in discovery and scope outputs. ([#216](https://github.com/Azure/double/pull/216) by [@nihaue](https://github.com/nihaue))
 - The coverage matrix credits an SDK only when the scenario's runner reports the package and version locked for that case. ([#213](https://github.com/Azure/double/pull/213) by [@nihaue](https://github.com/nihaue))
 - The contribution review template identifies all four What to fix columns, shows a filled-in example finding that renders on GitHub, and requires matching cell counts and escaped pipes before returning a report. ([#193](https://github.com/Azure/double/pull/193) by [@dblock](https://github.com/dblock))
 - The runner's repair test passes on a machine whose git converts line endings: it checks the failed validator's status line instead of the whole repair text, and prints the whole text when it fails. ([#93](https://github.com/Azure/double/pull/93) by [@nihaue](https://github.com/nihaue))
