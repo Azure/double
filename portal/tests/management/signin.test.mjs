@@ -3,10 +3,10 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { contrast, readRing } from "../focus.mjs";
-import { resetDirectory, seed, TENANT } from "./directory.mjs";
-import { launch, startInstance, WAIT } from "./harness.mjs";
+import { change, resetDirectory, seed, TENANT } from "./directory.mjs";
+import { launch, PREFIX, startInstance, WAIT } from "./harness.mjs";
 
-async function signIn(t) {
+async function signIn(t, { guest, home } = {}) {
   const { portal, endpoints } = await startInstance(t, [], process.env.AZURE_DOUBLE);
   const document = await seed();
   const client = document.applications[0];
@@ -15,7 +15,13 @@ async function signIn(t) {
   client.publicClient = { redirectUris: [callback] };
   const password = randomUUID();
   document.users[0].passwordProfile = { password };
-  await resetDirectory(portal, document);
+  if (guest) {
+    document.users.push(guest);
+    await resetDirectory(portal, home);
+    await change(portal, "POST", `${PREFIX}/tenants`, { document });
+  } else {
+    await resetDirectory(portal, document);
+  }
   const page = await (await launch(t)).newPage();
   page.setDefaultTimeout(WAIT);
   await page.setViewportSize({ width: 320, height: 600 });
@@ -98,6 +104,49 @@ test("password mode selects an account without signing in and clears the entry o
   assert.ok(params.get("code"));
   assert.deepEqual(params.getAll("state"), ["a+b"]);
 });
+
+for (const [source, login] of [
+  ["inviting tenant", "guest_fabrikam.example#EXT#@contoso.example"],
+  ["home tenant", "guest@fabrikam.example"],
+]) {
+  test(`guest password selection uses the ${source} login and returns once`, async (t) => {
+    const mail = "guest@fabrikam.example";
+    const homePassword = randomUUID();
+    const home = {
+      organization: { id: randomUUID(), displayName: "Fabrikam", verifiedDomains: [{ name: "fabrikam.example", isDefault: true }] },
+      users: [{
+        id: randomUUID(), accountEnabled: true, userType: "Member", displayName: "Home member",
+        userPrincipalName: mail, mail, passwordProfile: { password: homePassword },
+      }],
+    };
+    const guest = {
+      id: randomUUID(), accountEnabled: true, userType: "Guest", displayName: "Invited guest",
+      userPrincipalName: "guest_fabrikam.example#EXT#@contoso.example", mail, "@azureDouble.homeTenantId": home.organization.id,
+    };
+    const password = source === "inviting tenant" ? randomUUID() : homePassword;
+    if (source === "inviting tenant") guest.passwordProfile = { password };
+    const { page, button, callback } = await signIn(t, { guest, home });
+    let submissions = 0;
+    let callbacks = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST") submissions++;
+      if (request.isNavigationRequest() && request.url().startsWith(`${callback}?`)) callbacks++;
+    });
+    await page.getByText("Use a password", { exact: true }).click();
+    await button(/Invited guest/).click();
+    assert.equal(submissions, 0);
+    assert.equal(callbacks, 0);
+    assert.equal(await page.getByLabel("Test user name").inputValue(), login);
+    await page.getByLabel("Test password", { exact: true }).fill(password);
+    await button(/^Sign in$/).click();
+    await page.waitForURL(`${callback}?**`);
+    assert.equal(submissions, 1);
+    assert.equal(callbacks, 1);
+    const params = new URL(page.url()).searchParams;
+    assert.ok(params.get("code"));
+    assert.deepEqual(params.getAll("state"), ["a+b"]);
+  });
+}
 
 test("password controls keep their contrast around Sign in", async (t) => {
   const { page, button } = await signIn(t);
