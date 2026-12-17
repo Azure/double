@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Observed app SDK inventory",
+  "type": "object",
+  "required": ["services", "observed", "unknowns"],
+  "additionalProperties": false,
+  "properties": {
+    "services": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "observed": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
+    "unknowns": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "target": {
+      "type": "object",
+      "required": ["kind", "service", "package", "package_version", "symbol"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "sdk"},
+        "service": {"type": "string"},
+        "package": {"type": "string"},
+        "package_version": {"type": "string"},
+        "symbol": {"type": "string"},
+        "api_version": {"type": "string"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["path", "line"],
+        "additionalProperties": false,
+        "properties": {"path": {"type": "string"}, "line": {"type": "integer", "minimum": 1}}
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": ["target", "evidence"],
+      "additionalProperties": false,
+      "properties": {
+        "target": {"$ref": "#/$defs/target"},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    }
+  }
+}

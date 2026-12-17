@@ -95,12 +95,29 @@ fn every_schema_accepts_a_passing_output() {
         accepted(schema, &value);
         covered.insert(schema.to_owned());
     }
+    let bytes =
+        fs::read(repo().join("factory/fixtures/workflows/app-input/inventory.json")).unwrap();
+    accepted(
+        "app-inventory.schema.json",
+        &serde_json::from_slice(&bytes).unwrap(),
+    );
+    covered.insert("app-inventory.schema.json".to_owned());
 
     let all: BTreeSet<String> = fs::read_dir(workflows().join("schemas"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(covered, all, "a schema has no passing output to check");
+}
+
+#[test]
+fn app_inventory_schema_accepts_only_reviewed_sdk_evidence() {
+    let bytes =
+        fs::read(repo().join("factory/fixtures/workflows/app-input/inventory.json")).unwrap();
+    let mut inventory: Value = serde_json::from_slice(&bytes).unwrap();
+    accepted("app-inventory.schema.json", &inventory);
+    inventory["observed"][0]["evidence"][0] = json!({"path": "main.bicep", "pointer": "/resources/0"});
+    rejected("app-inventory.schema.json", &inventory);
 }
 
 #[test]
