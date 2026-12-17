@@ -347,15 +347,25 @@ fn starts(command: &[String]) -> bool {
     })
 }
 
-/// The program's name without its directory or extension, such as `runner`. The recorded
-/// path can use either separator, regardless of where the summary is printed.
+/// The program's name without its directory or final extension. An ASCII drive prefix takes
+/// precedence. A leading `/`, `./`, or `../` makes only `/` a separator; other paths can use
+/// either separator so an unprefixed Windows path such as `tools\runner.exe` still works.
 fn program(arg: &str) -> String {
-    let name = arg.rsplit(['/', '\\']).next().unwrap_or(arg);
-    Path::new(name)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(name)
-        .to_owned()
+    let name = match arg.as_bytes() {
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => {
+            let path = &arg[2..];
+            path.rsplit(['/', '\\']).next().unwrap_or(path)
+        }
+        _ if arg.starts_with('/') || arg.starts_with("./") || arg.starts_with("../") => {
+            arg.rsplit('/').next().unwrap_or(arg)
+        }
+        _ => arg.rsplit(['/', '\\']).next().unwrap_or(arg),
+    };
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() && name != ".." => stem,
+        _ => name,
+    }
+    .to_owned()
 }
 
 /// An argument for one line of code: in double quotes when it is empty or has whitespace, a
@@ -439,21 +449,39 @@ mod tests {
             (r"D:\build\tools\runner.exe", "runner"),
             (r"tools\run jobs.v2.exe", "\"run jobs.v2\""),
         ] {
-            let text = rendered(&[
-                path,
-                "run",
-                "--state",
-                "data",
-                "--workdir",
-                ".",
-                "--",
-                "dispatch",
-                "one",
-                "two",
-            ]);
-            let args = "run --state STATE --workdir WORKDIR -- dispatch (2 arguments not shown)";
-            assert_eq!(text, format!("1. Resumed the run:\n   `{name} {args}`"));
+            assert_rendered_program(path, name);
         }
+    }
+
+    #[test]
+    fn recorded_drive_relative_program_omits_the_drive() {
+        assert_rendered_program("D:runner.exe", "runner");
+    }
+
+    #[test]
+    fn recorded_unix_program_keeps_a_literal_backslash() {
+        assert_rendered_program(r"/example/bin/run\jobs.exe", r"run\jobs");
+    }
+
+    fn assert_rendered_program(path: &str, name: &str) {
+        let text = rendered(&[
+            path,
+            "run",
+            "--state",
+            "data",
+            "--workdir",
+            ".",
+            "--",
+            "dispatch",
+            "one",
+            "two",
+        ]);
+        let args = "run --state STATE --workdir WORKDIR -- dispatch (2 arguments not shown)";
+        assert_eq!(
+            text,
+            format!("1. Resumed the run:\n   `{name} {args}`"),
+            "{path}"
+        );
     }
 
     /// Arguments forwarded to the dispatch program, such as a token, are counted, not shown.

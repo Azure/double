@@ -183,7 +183,22 @@ The first pull request targets the project's base branch. Each later pull reques
 
 A service pull request shows how the factory built it. For each workflow run, its description includes the output of `runner summary`: the runner commands in the order they ran, the state the run ended in, and each action taken after it ended with the commit that action produced. The [evidence check](../../factory/checks/evidence/README.md) compares the description with the run's record and the pull request's commits.
 
-For example, in a copy of the [sample record](../../factory/checks/evidence/tests/fixtures/blocked-record.json), the second command starts with `D:\build\tools\runner.exe`. On Linux, `runner summary --state "$state" --run queue-messages-1` prints this [command line](../../factory/runner/README.md#show-what-happened-in-a-pull-request) without the Windows folder:
+To see how the [summary interprets recorded program paths](../../factory/runner/README.md#show-what-happened-in-a-pull-request), copy the [sample record](../../factory/checks/evidence/tests/fixtures/blocked-record.json) into a temporary state directory. From the repository root, run:
+
+```bash
+state=$(mktemp -d) &&
+  mkdir -p "$state/runs/queue-messages-1/record" &&
+  cp factory/checks/evidence/tests/fixtures/blocked-record.json \
+    "$state/runs/queue-messages-1/record/1.json"
+```
+
+In the copy, set `invocations[1].command[0]` to `"D:\\build\\tools\\runner.exe"` (JSON doubles the backslashes). Leave the other values unchanged. With `runner` on your `PATH`, print the summary:
+
+```bash
+runner summary --state "$state" --run queue-messages-1
+```
+
+The second command appears without the Windows folder:
 
 ```console
 ...
