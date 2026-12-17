@@ -99,6 +99,63 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
     }
 }
 
+#[test]
+fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
+    let server = Server::start(&[]);
+    let path = "/metadata/endpoints?api-version=2022-09-01";
+    let answer = server.send("resourceManager", "GET", path, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let cloud = answer.json();
+    assert_eq!(cloud["name"], "AzureDouble");
+    assert_eq!(cloud["resourceManager"], server.endpoint("resourceManager"));
+    assert_eq!(
+        cloud["authentication"]["loginEndpoint"],
+        server.endpoint("authority")
+    );
+    assert_eq!(cloud["microsoftGraphResourceId"], server.endpoint("graph"));
+    assert_eq!(
+        cloud["authentication"]["audiences"],
+        json!([server.endpoint("resourceManager")])
+    );
+    assert_eq!(
+        cloud["suffixes"]["keyVaultDns"],
+        format!("vault.localhost:{}", server.port("keyVault"))
+    );
+    let entries = server.list("?host=resourceManager");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["answeredBy"], "route:metadata");
+    assert_eq!(entries[0]["query"], "api-version=2022-09-01");
+    assert_eq!(
+        server.send("resourceManager", "POST", path, &[]).status,
+        405
+    );
+    assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
+}
+
+#[test]
+fn cloud_discovery_requires_a_supported_api_version() {
+    let server = Server::start(&[]);
+    for path in [
+        "/metadata/endpoints",
+        "/metadata/endpoints?api-version=",
+        "/metadata/endpoints?api-version=1900-01-01",
+        "/metadata/endpoints?other=api-version=2022-09-01",
+        "/metadata/endpoints?api-version=2022-09-01&api-version=2022-09-01",
+        "/metadata/endpoints?api-version=2022-09-01&api-version=1900-01-01",
+    ] {
+        let answer = server.send("resourceManager", "GET", path, &[]);
+        assert_eq!(answer.status, 400, "{path}: {}", answer.text());
+        let error = &answer.json()["error"];
+        assert_eq!(error["code"], "UnsupportedApiVersion");
+        assert_eq!(
+            error["message"],
+            "Azure Double requires api-version=2022-09-01 exactly once for GET /metadata/endpoints."
+        );
+        let headers = answer.head.to_ascii_lowercase();
+        assert!(!headers.contains("x-ms-failure-cause:"));
+    }
+}
+
 /// A request to a path no provider serves gets the `501`, and its entry says nothing answered it,
 /// with the listener's name as `start --output json` reports it.
 #[test]
