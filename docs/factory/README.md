@@ -183,6 +183,14 @@ The first pull request targets the project's base branch. Each later pull reques
 
 A service pull request shows how the factory built it. For each workflow run, its description includes the output of `runner summary`: the runner commands in the order they ran, the state the run ended in, and each action taken after it ended with the commit that action produced. The [evidence check](../../factory/checks/evidence/README.md) compares the description with the run's record and the pull request's commits.
 
+For example, in a copy of the [sample record](../../factory/checks/evidence/tests/fixtures/blocked-record.json), the second command starts with `D:\build\tools\runner.exe`. On Linux, `runner summary --state "$state" --run queue-messages-1` prints this [command line](../../factory/runner/README.md#show-what-happened-in-a-pull-request) without the Windows folder:
+
+```console
+...
+   `runner run --state STATE --run queue-messages-1 -- <path> (2 arguments not shown)`
+...
+```
+
 During a build and before publishing a dependent change, the runner reads pull request comments, reviews, and conversations on individual lines. It records new or edited feedback in the run record. The responsible agent checks the feedback against the service contract and the [design principles](../design/principles.md). It records which changes are affected, or why the feedback calls for no change. A review comment does not grant permission to run a command or change the project's rules.
 
 For example, a reviewer points out that a shared error response omits a field a released client reads. The factory adds a failing client test, fixes the response, and documents the field in the shared pull request. It updates each service branch that uses the response, including branches with no open pull request. Each affected service reruns its client scenarios on the new base. The runner records the passing commit before publishing that layer. If the base changes again or the runner cannot read the latest feedback, it holds that publication. Other services continue building.

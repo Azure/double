@@ -347,12 +347,14 @@ fn starts(command: &[String]) -> bool {
     })
 }
 
-/// The program's name without its directory or extension, such as `runner`.
+/// The program's name without its directory or extension, such as `runner`. The recorded
+/// path can use either separator, regardless of where the summary is printed.
 fn program(arg: &str) -> String {
-    Path::new(arg)
+    let name = arg.rsplit(['/', '\\']).next().unwrap_or(arg);
+    Path::new(name)
         .file_stem()
         .and_then(|stem| stem.to_str())
-        .unwrap_or(arg)
+        .unwrap_or(name)
         .to_owned()
 }
 
@@ -425,6 +427,33 @@ mod tests {
         assert!(started.contains("1. Started the run"), "{started}");
         let started = rendered(&["runner", "start", "--workflow", "f.yaml"]);
         assert!(started.contains("1. Started the run"), "{started}");
+    }
+
+    /// A summary can be printed on a different platform from the one that recorded the command.
+    #[test]
+    fn recorded_program_names_are_portable() {
+        for (path, name) in [
+            ("runner", "runner"),
+            ("./tools/runner.exe", "runner"),
+            ("/build/tools/run jobs.v2.exe", "\"run jobs.v2\""),
+            (r"D:\build\tools\runner.exe", "runner"),
+            (r"tools\run jobs.v2.exe", "\"run jobs.v2\""),
+        ] {
+            let text = rendered(&[
+                path,
+                "run",
+                "--state",
+                "data",
+                "--workdir",
+                ".",
+                "--",
+                "dispatch",
+                "one",
+                "two",
+            ]);
+            let args = "run --state STATE --workdir WORKDIR -- dispatch (2 arguments not shown)";
+            assert_eq!(text, format!("1. Resumed the run:\n   `{name} {args}`"));
+        }
     }
 
     /// Arguments forwarded to the dispatch program, such as a token, are counted, not shown.
