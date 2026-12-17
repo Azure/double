@@ -60,6 +60,7 @@ impl Server {
             "organization":{"id":TENANT,"verifiedDomains":[{"name":"tenant.example"}]},
             "users":[{"id":USER,"accountEnabled":true,"userType":"Member",
                 "displayName":"Synthetic Member","userPrincipalName":"member@tenant.example",
+                "mail":"member+tag@tenant.example",
                 "passwordProfile":{"password":server.password}}],
             "applications":[{"id":CLIENT,"appId":CLIENT,"web":{"redirectUris":[CALLBACK]},
                 "passwordCredentials":[{"keyId":"66666666-6666-4666-8666-666666666666",
@@ -155,13 +156,7 @@ fn claims(token: &str) -> Value {
     serde_json::from_slice(&decode(payload)).expect("claims")
 }
 
-/// A test that sets the service time past the lifetime of a token issued at the host's time
-/// still gets a token Microsoft Graph accepts, because the authority dates it in service time.
-#[test]
-fn graph_accepts_a_token_issued_in_service_time() {
-    let server = Server::start();
-    server.stop_at(SELECTED);
-
+fn graph_token(server: &Server) -> String {
     let issued = server.token(&[
         ("grant_type", "client_credentials"),
         ("client_id", CLIENT),
@@ -169,10 +164,56 @@ fn graph_accepts_a_token_issued_in_service_time() {
         ("scope", "https://graph.microsoft.com/.default"),
     ]);
     assert_eq!(issued.status, 200, "{}", issued.body);
-    let token = issued.json()["access_token"]
+    issued.json()["access_token"]
         .as_str()
         .expect("an access token")
-        .to_owned();
+        .to_owned()
+}
+
+#[test]
+fn graph_users_filter_distinguishes_spaces_from_encoded_plus() {
+    let server = Server::start();
+    server.stop_at(SELECTED);
+    let authorization = format!("Bearer {}", graph_token(&server));
+    let get = |path: &str| {
+        send(
+            server.instance.endpoint("graph"),
+            "GET",
+            path,
+            "",
+            &[("Authorization", &authorization)],
+        )
+    };
+    for filter in [
+        "userPrincipalName%20eq%20'member@tenant.example'",
+        "mail%20eq%20'member%2Btag@tenant.example'",
+        "userPrincipalName+eq+'member@tenant.example'",
+        "displayName+eq+'Synthetic+Member'",
+    ] {
+        let users = get(&format!("/v1.0/users?$filter={filter}&$select=id"));
+        assert_eq!(users.status, 200, "{filter}: {}", users.body);
+        let body = users.json();
+        assert_eq!(body["value"].as_array().expect("user list").len(), 1);
+        assert_eq!(body["value"][0]["id"], USER);
+    }
+    let absent = get("/v1.0/users?$filter=mail+eq+'member+tag@tenant.example'");
+    assert_eq!(absent.status, 200);
+    assert_eq!(absent.json()["value"], json!([]));
+    for path in [
+        "/v1.0/users?$filter=mail+eq+'bad%2G'",
+        "/v1.0/users/member@tenant.example?$filter=displayName+eq+'Synthetic+Member'",
+    ] {
+        assert_eq!(get(path).status, 501, "{path}");
+    }
+}
+
+/// A test that sets the service time past the lifetime of a token issued at the host's time
+/// still gets a token Microsoft Graph accepts, because the authority dates it in service time.
+#[test]
+fn graph_accepts_a_token_issued_in_service_time() {
+    let server = Server::start();
+    server.stop_at(SELECTED);
+    let token = graph_token(&server);
     let users = send(
         server.instance.endpoint("graph"),
         "GET",
