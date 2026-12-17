@@ -138,7 +138,7 @@ The report is one JSON object with these fields:
 |---|---|
 | `run` | The run ID. Absent when a required scenario doesn't trace, since no run starts. |
 | `engine` | The `podman --version` output. Absent when no run starts. |
-| `suite`, `product`, `clients` | The suite's name, version, and file, the `--image` value, and each client's name, image, and versions. |
+| `suite`, `product`, `clients` | The suite's name, version, and file, the `--image` value, and each client's declared name, image, and versions. |
 | `pack`, `trace` | The specification pack's path, and for each required scenario that has a case, its source, API version, client release, expected result, and evidence level from the validator. |
 | `images` | Each image reference and the image ID the check ran. |
 | `environment` | What each probe observed: local ports, external connections, the public name lookup, and its findings. |
@@ -146,7 +146,7 @@ The report is one JSON object with these fields:
 | `inventory` | Each container's mount destinations and environment variable names. Values aren't recorded. |
 | `destinations` | Each name the clients looked up, with its record type and the recorder's answer. Lookups the boundary probe made are left out. |
 | `required`, `passed`, `failed`, `skipped`, `errors`, `missing`, `excluded` | The scenario counts. Every report has them. When a required scenario doesn't trace, no client runs, so every required scenario counts as missing and the reasons name the trace failures. |
-| `scenarios` | Each required scenario with its outcome, detail, and the `tests` its runner reported, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. |
+| `scenarios` | Each required scenario with its outcome, detail, and the `tests` its runner reported, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. For an observed result, `runner` records the reporting client's name, resolved image ID, and package versions verified in that image. A missing or duplicate required result has no `runner`. |
 | `control` | With `--control`, the control run's ID and each required scenario's outcome under control. Absent when the control didn't start, or when the product's run already had reasons. |
 | `accepted`, `reasons` | The verdict and the reasons for it. |
 
@@ -158,7 +158,7 @@ The inventory adds a reason for any mount, for a variable that gives a client th
 
 - The check confirms `versions` with the suite's `version_command`. It trusts that the command reads the installed package metadata.
 - The control shows that a test reaches the product, not that it checks every part of the answer. A test that reaches the product but ignores a token's signature passes the control, so a scenario that uses a token checks its signature against the served keys itself, as the [build-the-fake prompt](../../prompts/service-build/build-the-fake.md) requires.
-- A scenario's client release can match any client in the suite, including a client other than the runner that reports the scenario.
+- The pack trace checks that the scenario's target release is declared in the suite. This is separate from the observed `runner` on a result. The coverage matrix lists releases only from the runner of a unique passing, non-excluded result whose ID matches a locked case and whose verified versions include that case's client package at the exact locked version. Otherwise the matrix shows the outcome without attributing packages. It doesn't infer releases from the suite's `clients` list, including for reports that predate `runner`.
 - The recorder answers UDP only. A client that looks up names over TCP gets no answer.
 - The destinations list names, but not which container looked each one up.
 - A connection to an IP address involves no lookup, so it doesn't appear in the destinations. With no network, every address other than loopback is unreachable.
