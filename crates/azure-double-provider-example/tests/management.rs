@@ -16,6 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use socket2::{Domain, Protocol, Socket, Type};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
@@ -1146,7 +1147,7 @@ fn help_lists_the_generated_commands() {
 /// A command with no running instance to call says how to start one.
 #[test]
 fn a_command_without_a_running_instance_says_how_to_start_one() {
-    let url = unused_portal();
+    let (_reservation, url) = unused_portal();
     let output = run(&["example", "item", "list", "--portal", &url]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
@@ -1260,29 +1261,37 @@ fn run_with(bin: &str, args: &[&str]) -> Output {
         .expect("azure-double-example starts")
 }
 
-/// A fixed block below the OS ephemeral range, so no `bind(0)` anywhere in this process can ever
-/// be handed a number from it.
-static NEXT_UNUSED_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(10_000);
+/// Reserves an OS-assigned loopback port until the returned socket is dropped.
+/// The socket never listens, so the real CLI gets connection refused.
+fn unused_portal() -> (Socket, String) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))
+        .expect("create the portal reservation socket");
+    socket
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .expect("reserve an ephemeral loopback port");
+    let address = socket
+        .local_addr()
+        .expect("read the reserved address")
+        .as_socket()
+        .expect("an IPv4 socket address");
+    (socket, format!("http://{address}/"))
+}
 
-/// The portal address of a port nothing listens on, as before the first start.
-///
-/// A plain `bind(0)` then `drop` races every other test (in this process or a concurrent one)
-/// that binds an ephemeral port: the OS can hand the just-freed number straight back out before
-/// the command under test gets to it. Drawing from a fixed block this test binary owns alone
-/// removes that race instead of relying on timing.
-fn unused_portal() -> String {
-    let port = NEXT_UNUSED_PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Confirm the port is actually free (an earlier run's process could in principle still be
-    // holding it, however briefly) and release it immediately: nothing else in this binary will
-    // ever be handed this exact port number afterwards, for the reasons above.
-    drop(
-        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|error| {
-            panic!(
-                "port {port}, reserved for this process alone, is somehow already in use: {error}"
-            )
-        }),
+#[test]
+fn unused_portal_stays_reserved_without_listening() {
+    let (_reservation, url) = unused_portal();
+    let address: SocketAddr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .parse()
+        .expect("a loopback socket address in the portal URL");
+    let bind = std::net::TcpListener::bind(address);
+    assert!(
+        matches!(&bind, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse),
+        "the fixture must still own its advertised address: {bind:?}"
     );
-    format!("http://127.0.0.1:{port}/")
+    let error = TcpStream::connect(address).expect_err("the reservation must not listen");
+    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
 }
 
 /// An instance started by a test, with the JSON object from its first line. Dropping it kills

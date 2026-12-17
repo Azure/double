@@ -40,7 +40,7 @@ With azure-identity 1.27.1 and MSAL for Python 1.40.0, the [Python certificate c
 
 The [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [client-credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow), and [OpenID Connect documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) define the protocol fields.
 
-The v2.0 discovery documents for a tenant, `organizations`, and `common` list `client_secret_post` and `private_key_jwt` in `token_endpoint_auth_methods_supported`. Use `private_key_jwt` with an assertion signed by a certificate registered for the client. This field lists client authentication methods. For the `client_credentials` grant, use a tenant-specific endpoint.
+The v2.0 discovery documents for a tenant, `organizations`, and `common` list `client_secret_post` and `private_key_jwt` in `token_endpoint_auth_methods_supported`. Use `private_key_jwt` with an assertion signed by a certificate registered for the client. This field lists only authentication methods. For the `client_credentials` grant, use a tenant-specific endpoint.
 
 | Method and path | Behavior |
 |---|---|
@@ -62,7 +62,22 @@ The v2.0 discovery documents for a tenant, `organizations`, and `common` list `c
 
 Authorization codes bind to tenant, client, callback, user, scopes, nonce, and S256 challenge. A code expires after 60 seconds and redeems once. The [authorization-code documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#successful-response) states: "Authorization codes are short lived. Typically, they expire after about 1 minute." Refresh records bind to tenant, client, user, and scopes. A refresh response supplies a new refresh token without revoking the previous one. Unknown, expired, cross-tenant, and incorrectly bound grants return errors without tokens.
 
-The browser form exposes stable selectors `#username`, `#password`, and `#submit`. Its action preserves the authorization query. A form_post response has hidden `code` and `state` fields, plus `client_info` when requested, an automatic submit script, and a `#continue` button. State values survive percent decoding, including literal plus signs and spaces.
+### Local sign-in
+
+The picker and password form sign test users into the application under test through the local Entra emulator. Neither gives a test user access to the local operator portal. The portal's **Users** page manages the test directory; the portal doesn't use those accounts to grant access.
+
+Start the application's [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) in a fresh browser. Check the application and test tenant under **LOCAL EMULATOR**. The application needs a registered callback, an S256 challenge and imported consent.
+
+![Local sign-in page with fictional accounts and the Use a password option](images/account-picker.png)
+
+1. Select an enabled test account to sign in without typing a password. This local shortcut selects a synthetic identity. It neither verifies a password nor models how Microsoft Entra ID authenticates a person.
+2. Open **Use a password** to enter the test user's imported password. Never enter a real password.
+
+If no accounts appear, open **Users** in the local portal, enable a test account with a user principal name and reload the picker. To select a B2B guest, use the inviting tenant's authority. The guest's `mail` must match the principal name of an enabled member in another imported tenant that verifies the address domain. Set the guest's `@azureDouble.homeTenantId` to that tenant's ID. The picker omits guests it can't match. At `common` and `organizations`, select the home member instead.
+
+When the application requests `client_info=1` at authorization and redemption, picking the guest returns the home member's `uid` and home tenant's `utid` both times. The tokens still identify the inviting tenant and its guest object. The ID token's `idp` identifies the home issuer.
+
+The password form uses `#username`, `#password`, and `#submit` and preserves the authorization query. A form_post response has hidden `code` and `state` fields, plus `client_info` when requested, an automatic submit script, and a `#continue` button. State values survive percent decoding, including literal plus signs and spaces.
 
 An authorization or token request that carries `client_info=1`, as MSAL.NET's do, receives `client_info`: base64url JSON whose `uid` is the signed-in user's object ID and whose `utid` is the ID of the tenant that holds the account. These are the home account identifiers MSAL.NET's [`ClientInfo`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Internal/ClientInfo.cs) parses and its [`AccountId`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/AccountId.cs) describes. A query response appends it to the redirect, and a form_post response posts it beside the code, where [Microsoft.Identity.Web reads it](https://github.com/AzureAD/microsoft-identity-web/blob/9c5066ed6c05c352295afbcf45d9c45472f82d5a/src/Microsoft.Identity.Web.TokenAcquisition/AspNetCore/TokenAcquisition-AspnetCore.cs#L171) before it redeems the code. Code redemption and refresh responses include it too. A request without `client_info=1` receives none.
 
@@ -92,13 +107,15 @@ sequenceDiagram
     end
 ```
 
+### Tokens and claims
+
 Tokens are compact RS256 JWS values. Each `kid` selects the private key behind the tenant's published public key. An initial delegated response includes an ID token only for `openid` and a refresh token only for `offline_access`. The refresh path issues no ID token. The [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference) defines the identity fields. When the code's scopes include `profile`, the ID token adds `name` from the user's imported `displayName` and `preferred_username` from its `userPrincipalName`. A guest's `preferred_username` is its resource-tenant principal name. The claims reference doesn't say which name a guest's token carries. A claim whose property isn't imported is omitted. Without `profile`, the ID token has neither claim. MSAL.NET takes the account username from `preferred_username`. Microsoft.Identity.Web names the signed-in user from it.
 
-A delegated request identifies its resource through its scopes, as the [scopes and permissions reference](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc) describes. A scope without a resource identifier, such as `User.Read`, is a Microsoft Graph permission. The sign-in scopes `openid`, `profile`, `email`, and `offline_access` don't change the resource another scope names. A request for sign-in scopes alone asks Microsoft Graph for them, so the imported consent must list them. The `offline_access` scope requests a refresh token and grants no additional permission. A request whose scopes name two resources has no consent and is refused.
+The scopes in a delegated request identify its resource, as the [scopes and permissions reference](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc) describes. A scope without a resource identifier, such as `User.Read`, is a Microsoft Graph permission. The sign-in scopes `openid`, `profile`, `email`, and `offline_access` don't change the resource another scope identifies. A request for sign-in scopes alone asks Microsoft Graph for them, so the imported consent must list them. The `offline_access` scope requests a refresh token without granting an API permission. A request whose scopes identify two resources has no consent and is refused.
 
 Application tokens select a resource from its requested `/.default` scope. Roles come from that resource's direct and transitive-group assignments. A resource allowing ACL-based access can receive a role-less token. A resource application requesting the optional `idtyp` access-token claim receives `idtyp=app`. Application responses have no refresh token. Graph, Azure Monitor, and other resource operations remain separate services. This authority issues their tokens.
 
-The resource selects the [access token format](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#token-formats) regardless of which endpoint the client calls. A resource application whose `api.requestedAccessTokenVersion` is `2` receives v2.0 tokens: issuer `{authority}/{tenant-id}/v2.0`, `aud` set to the resource's application ID, and `azp` for the client. A null value, `1`, or a resource with no imported application object receives v1.0 tokens: issuer `https://sts.windows.net/{tenant-id}/`, `aud` set to the requested resource identifier, and `appid` for the client. ID tokens are always v2.0. Validate a v1.0 token against the v1.0 metadata issuer.
+The resource determines the [access token format](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#token-formats) regardless of which endpoint the client calls. A resource application whose `api.requestedAccessTokenVersion` is `2` receives v2.0 tokens: issuer `{authority}/{tenant-id}/v2.0`, `aud` set to the resource's application ID, and `azp` for the client. A null value, `1`, or a resource with no imported application object receives v1.0 tokens: issuer `https://sts.windows.net/{tenant-id}/`, `aud` set to the requested resource identifier, and `appid` for the client. ID tokens are always v2.0. Validate a v1.0 token against the v1.0 metadata issuer.
 
 Signing keys, codes, refresh records, and browser sessions stay in provider memory, isolated by tenant. Restarting discards them. Credential dates, grant expiry, token times, and error timestamps follow the instance's [service time](../../management.md#service-time), the one clock Microsoft Graph and the other providers read. A test that sets or stops it with `azure-double time` expires a code or token without waiting, as [Reproduce token expiry without waiting](../../management.md#reproduce-token-expiry-without-waiting) describes, and Microsoft Graph accepts the tokens the authority issues after it. In an embedded host, `Entra::with_clock` takes that shared `ServiceClock`; `Entra::new` gives the authority its own clock that follows host time.
 
@@ -106,7 +123,15 @@ Token errors contain `error`, `error_description`, `error_codes`, `timestamp`, `
 
 ## Local coverage
 
-The Rust authority fixtures exercise protocol behavior on local endpoints. The [certificate client cases](#certificate-client-credentials) check application sign-in separately from browser sign-in and authorization-code redemption.
+The Rust fixtures exercise local endpoints. Separate browser runs use [Microsoft.Identity.Web 4.18.0](https://www.nuget.org/packages/Microsoft.Identity.Web/4.18.0) and [MSAL.NET 4.90.1](https://www.nuget.org/packages/Microsoft.Identity.Client/4.90.1) with a tenant-specific authority. These runs check the [local shortcut](#local-sign-in) and the application's return from sign-in. They don't test Microsoft Entra ID's sign-in page or Microsoft Graph access.
+
+| Scenario | Local check |
+|---|---|
+| Member selection with the released clients | Passed. One selection returned the browser to the application (HTTP 302). The application [redeemed the authorization code](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) (HTTP 200) and showed its signed-in home page. |
+| [Guest selection](https://learn.microsoft.com/en-us/entra/external-id/user-properties) with the released clients | Passed. One selection returned the browser to the application (HTTP 302) and redemption succeeded (HTTP 200). A separate observer verified the home account's object and tenant IDs, the inviting tenant's guest object and tenant IDs, and both issuers. |
+| [Guest account picker](../../../crates/azure-double/tests/entra_tenancy.rs) | The HTTP tests submit the local picker, compare `client_info` on the callback and code redemption with the home account, and verify the inviting tenant's token claims and the ID token's `idp`. They also check a mismatched home tenant and the home member choice at both aliases. |
+
+The [certificate client cases](#certificate-client-credentials) check application sign-in separately from browser sign-in and authorization-code redemption.
 
 ## Differences from Azure
 

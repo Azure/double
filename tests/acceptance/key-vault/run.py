@@ -98,9 +98,12 @@ class Observe(RequestsTransport):
         self.calls = []
 
     def send(self, request, **kwargs):
+        destination = urlparse(request.url)
         call = {
-            "method": request.method, "host": urlparse(request.url).hostname, "path": urlparse(request.url).path,
-            "query": parse_qs(urlparse(request.url).query),
+            "method": request.method, "scheme": destination.scheme,
+            "host": destination.hostname, "path": destination.path,
+            "port": destination.port,
+            "query": parse_qs(destination.query),
             "authenticated": "Authorization" in request.headers,
             "content": bool(request.body),
         }
@@ -802,12 +805,20 @@ class Cases(unittest.TestCase):
         for authority, request in routes:
             with self.subTest(authority=authority):
                 client, sign_in, vault = self.certificate_client(pem, authority)
-                with self.assertRaises(ClientAuthenticationError) as refusal:
+                with self.assertRaises(ClientAuthenticationError):
                     client.set_secret("certificate-secret", "synthetic-certificate")
-                print(f"{request[0]}{request[1]}: ClientAuthenticationError: {refusal.exception}", file=sys.stderr)
-                self.assertEqual([(call["method"], call["host"], call["path"], call["query"], call.get("status"))
-                                  for call in sign_in.calls], [("GET", *request)])
+                self.assertEqual([(call["method"], call["scheme"], call["host"], call["path"],
+                                   call["query"], call.get("status")) for call in sign_in.calls],
+                                 [("GET", "https", *request)])
                 self.assertFalse(any(call["authenticated"] for call in vault.calls))
+                for call in sign_in.calls:
+                    port = f":{call['port']}" if call["port"] else ""
+                    evidence = {
+                        "destination": f"{call['scheme']}://{call['host']}{port}", "method": call["method"],
+                        "path": call["path"].replace(tenant, "/{tenant}"), "status": call.get("status"),
+                        "authenticated": call["authenticated"],
+                    }
+                    print(f"request-evidence: {json.dumps(evidence)}")
 
 
 if __name__ == "__main__":

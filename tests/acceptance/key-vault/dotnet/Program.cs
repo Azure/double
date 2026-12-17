@@ -25,10 +25,17 @@ if (args.Length is 1 or 2 && args[0] is "issuer" or "issuer-oidc")
   return;
 }
 if (args.Length != 1) throw new ArgumentException("Supply one named test or issuer.");
-try { await Tests.Run(args[0]); }
+try
+{
+  if (args[0] == "test_certificate_trace") await Tests.TestCertificateTrace();
+  else await Tests.Run(args[0]);
+}
 catch (Exception error)
 {
-  Console.Error.WriteLine($"{args[0]}: failed ({error.GetType().Name}: {error.Message})");
+  if (args[0] is "test_dotnet_certificate_client_credentials" or "test_dotnet_unregistered_certificate")
+    Console.Error.WriteLine($"{args[0]}: failed ({error.GetType().Name})");
+  else
+    Console.Error.WriteLine($"{args[0]}: failed ({error.GetType().Name}: {error.Message})");
   Environment.ExitCode = 1;
 }
 
@@ -43,7 +50,9 @@ static partial class Tests
     if (!condition) throw new InvalidOperationException(message);
   }
 
-  internal static HttpClient Trust(params string[] roots)
+  internal static HttpClient Trust(params string[] roots) => Trust(new TraceHandler(), roots);
+
+  internal static HttpClient Trust(DelegatingHandler observer, params string[] roots)
   {
     var policy = new X509ChainPolicy
     {
@@ -52,7 +61,7 @@ static partial class Tests
     };
     foreach (var root in roots)
       policy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(root));
-    return new HttpClient(new TraceHandler(new SocketsHttpHandler
+    observer.InnerHandler = new SocketsHttpHandler
     {
       UseProxy = false,
       ConnectCallback = async (context, cancellationToken) =>
@@ -70,7 +79,8 @@ static partial class Tests
         catch { socket.Dispose(); throw; }
       },
       SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = policy }
-    }))
+    };
+    return new HttpClient(observer)
     { Timeout = TimeSpan.FromSeconds(20) };
   }
 
@@ -220,7 +230,7 @@ static partial class Tests
         "Version lists preserve bindings.");
   }
 
-  sealed class TraceHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+  sealed class TraceHandler : DelegatingHandler
   {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {

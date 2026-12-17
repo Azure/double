@@ -18,23 +18,36 @@ static partial class Tests
   {
     using var certificate = ThrowawayCertificate();
     await RegisterCertificateClient(server, http, certificate);
-    var client = CertificateClientFor(server, http, certificate);
-    var written = await client.SetSecretAsync("certificate-secret", "synthetic-certificate");
-    Check(written.GetRawResponse().Status == 200, "The certificate client sets a secret.");
-    var read = await client.GetSecretAsync("certificate-secret");
-    Check(read.GetRawResponse().Status == 200, "The certificate client's GET returns HTTP 200.");
-    Check(read.Value.Value == "synthetic-certificate", "The certificate client reads the secret back.");
-    CheckInstanceDiscoveryRefused();
     var authority = new Uri(server.AuthorityOrigin);
-    var signIn = Responses.Where(response => response.Uri.Authority == authority.Authority).ToList();
-    Check(signIn.Count > 0 && signIn.All(response =>
-        response.Uri.AbsolutePath == $"/{CertificateTenant}/oauth2/v2.0/token" && response.Status == 200),
-        "Every sign-in response is a successful token response from the local authority.");
-    var vault = new Uri(server.Vault).Port;
-    Check(Responses.All(response => response.Uri.Authority == authority.Authority || response.Uri.Port == vault),
-        "Only the local authority and vault respond to the released clients.");
-    Check(Responses.Any(response => response.Uri.Port == vault && response.Authenticated && response.Status == 200),
-        "The vault accepts the token the local authority issued.");
+    var vault = new Uri(server.Vault);
+    var trace = new CertificateTrace(vault, authority);
+    using var transport = Trust(trace, server.Root);
+    var client = CertificateClientFor(server, transport, certificate);
+    try
+    {
+      var written = await client.SetSecretAsync("certificate-secret", "synthetic-certificate");
+      Check(written.GetRawResponse().Status == 200, "The certificate client sets a secret.");
+      var read = await client.GetSecretAsync("certificate-secret");
+      Check(read.GetRawResponse().Status == 200, "The certificate client's GET returns HTTP 200.");
+      Check(read.Value.Value == "synthetic-certificate", "The certificate client reads the secret back.");
+      CheckInstanceDiscoveryRefused(trace);
+      var signIn = trace.Attempts.Where(attempt => attempt.Destination == CertificateTrace.Origin(authority)).ToList();
+      Check(signIn.Count > 0 && signIn.All(attempt =>
+          attempt is { Method: "POST", Path: "/{tenant}/oauth2/v2.0/token", Status: 200 }),
+          "Every local sign-in attempt is a successful token request.");
+      Check(trace.Attempts.All(attempt => attempt.Status is null
+          || attempt.Destination == CertificateTrace.Origin(authority)
+          || attempt.Destination == CertificateTrace.Origin(vault)),
+          "Only the local authority and vault respond to the released clients.");
+      var operations = trace.Attempts.Where(attempt =>
+          attempt.Destination == CertificateTrace.Origin(vault)
+          && attempt is { Authenticated: true, Status: 200 }).ToList();
+      Check(operations.Any(attempt => attempt.Method == "PUT") && operations.Any(attempt => attempt.Method == "GET")
+          && operations.All(attempt => attempt.Path is CertificateTrace.SecretPath or CertificateTrace.UnversionedSecretPath)
+          && !trace.UnexpectedSuccessfulVaultVersion,
+          "The authenticated vault PUT and GET return 200 using api-version 2026-04-01.");
+    }
+    finally { trace.WriteEvidence(); }
   }
 
   static async Task test_dotnet_unregistered_certificate(Product server, HttpClient http)
@@ -42,38 +55,47 @@ static partial class Tests
     using var registered = ThrowawayCertificate();
     using var unregistered = ThrowawayCertificate();
     await RegisterCertificateClient(server, http, registered);
-    var client = CertificateClientFor(server, http, unregistered);
+    var authority = new Uri(server.AuthorityOrigin);
+    var vault = new Uri(server.Vault);
+    var trace = new CertificateTrace(vault, authority);
+    using var transport = Trust(trace, server.Root);
+    var client = CertificateClientFor(server, transport, unregistered);
     try
     {
-      await client.GetSecretAsync("certificate-secret");
-      throw new InvalidOperationException("An unregistered certificate authenticated.");
+      try
+      {
+        await client.GetSecretAsync("certificate-secret");
+        throw new InvalidOperationException("An unregistered certificate authenticated.");
+      }
+      catch (AuthenticationFailedException error) when (error.InnerException is MsalServiceException refusal)
+      {
+        Check(refusal.ErrorCode == "invalid_client" && refusal.StatusCode == 401,
+            "MSAL reports invalid_client with HTTP 401.");
+        var body = JsonNode.Parse(refusal.ResponseBody)!;
+        Check(body["error_codes"] is JsonArray codes && codes.Count == 1 && codes[0]!.GetValue<int>() == 700027,
+            "The refusal carries code 700027.");
+        Check(body["access_token"] is null, "The refusal carries no token.");
+      }
+      CheckInstanceDiscoveryRefused(trace);
+      Check(trace.Attempts.Any(attempt => attempt.Destination == CertificateTrace.Origin(authority)
+          && attempt is { Method: "POST", Path: "/{tenant}/oauth2/v2.0/token", Status: 401 }),
+          "The transport observes the local token refusal.");
+      Check(!trace.HasAuthenticatedAttempt(CertificateTrace.Origin(vault)),
+          "No authenticated request is attempted at the vault origin, even without a response.");
     }
-    catch (AuthenticationFailedException error) when (error.InnerException is MsalServiceException refusal)
-    {
-      Check(refusal.ErrorCode == "invalid_client" && refusal.StatusCode == 401,
-          "MSAL reports invalid_client with HTTP 401.");
-      var body = JsonNode.Parse(refusal.ResponseBody)!;
-      Check(body["error_codes"] is JsonArray codes && codes.Count == 1 && codes[0]!.GetValue<int>() == 700027,
-          "The refusal carries code 700027.");
-      Check(body["access_token"] is null, "The refusal carries no token.");
-    }
-    CheckInstanceDiscoveryRefused();
-    var vault = new Uri(server.Vault).Port;
-    Check(!Responses.Any(response => response.Uri.Port == vault && response.Authenticated),
-        "No authenticated request reaches the vault.");
+    finally { trace.WriteEvidence(); }
   }
 
   /// MSAL.NET 4.90.0 validates an authority it doesn't know by asking login.microsoftonline.com
   /// on the authority's port. The loopback-only transport refuses that request before it leaves
   /// the machine, so it gets no response, and MSAL continues without network instance metadata.
-  static void CheckInstanceDiscoveryRefused()
+  static void CheckInstanceDiscoveryRefused(CertificateTrace trace)
   {
-    var discovery = Requests.Where(uri => uri.Host == "login.microsoftonline.com").ToList();
-    Check(discovery.Count > 0 && discovery.All(uri => uri.AbsolutePath == "/common/discovery/instance"),
-        "MSAL requests instance discovery from login.microsoftonline.com.");
-    Check(!Responses.Any(response => response.Uri.Host == "login.microsoftonline.com"),
-        "The instance discovery request gets no response.");
-    Console.Error.WriteLine($"{discovery[0].GetLeftPart(UriPartial.Path)}: requests {discovery.Count}, responses 0");
+    var discovery = trace.Attempts.Where(attempt =>
+        attempt.Destination.StartsWith("https://login.microsoftonline.com", StringComparison.Ordinal)).ToList();
+    Check(discovery.Count > 0 && discovery.All(attempt =>
+        attempt is { Method: "GET", Path: "/common/discovery/instance", Status: null }),
+        "MSAL attempts instance discovery and gets no response.");
   }
 
   /// A self-signed RSA certificate with its private key, made for one test run and never stored.
@@ -140,8 +162,6 @@ static partial class Tests
       configuration["authorityCertificate"] = server.Root;
       configuration["grants"] = new JsonObject { [CertificatePrincipal] = new JsonArray("set", "get") };
     });
-    Requests.Clear();
-    Responses.Clear();
   }
 
   /// A Secrets client whose released certificate credential signs in at the product's authority.
@@ -153,7 +173,8 @@ static partial class Tests
           AuthorityHost = new Uri(server.AuthorityOrigin),
           Transport = new HttpClientTransport(http)
         });
-    var options = new SecretClientOptions { Transport = new HttpClientTransport(http) };
+    var options = new SecretClientOptions(SecretClientOptions.ServiceVersion.V2026_04_01)
+    { Transport = new HttpClientTransport(http) };
     return new SecretClient(new Uri(server.Vault), credential, options);
   }
 }
