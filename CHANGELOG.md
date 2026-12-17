@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- Each Key Vault vault created through Resource Manager gets its own local endpoint at its `vaultUri`, which serves that vault's secrets until the vault is deleted, so a released Key Vault client can create a vault and then set and read its secrets at that address. ([#252](https://github.com/Azure/double/pull/252) by [@nihaue](https://github.com/nihaue))
 - A [proposal for a shared Resource Manager control plane](docs/design/arm-control-plane.md) describes how providers register resource types and handle requests after access checks. ([#199](https://github.com/Azure/double/pull/199) by [@nihaue](https://github.com/nihaue))
 - On the local sign-in page, choose **Use a password** to select a test account without signing in immediately. ([#233](https://github.com/Azure/double/pull/233) by [@nihaue](https://github.com/nihaue))
 - Azure CLI can register Azure Double as a local cloud using the Resource Manager address alone. ([#232](https://github.com/Azure/double/pull/232) by [@nihaue](https://github.com/nihaue))
