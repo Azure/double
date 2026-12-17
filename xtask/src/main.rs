@@ -32,9 +32,10 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
-  bench          Time the state store's operations and print a summary.
-                 --samples <count> sets the samples per measurement
-                 (default 100)
+  bench          Time the startup of an optimized azure-double and the state
+                 store's operations, and print a summary. --exe <path> times
+                 another build, --samples <count> sets the samples per
+                 measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
