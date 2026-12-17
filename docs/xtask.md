@@ -40,8 +40,9 @@ Tasks:
                  and deny. --staged runs only the content rules, on the files
                  staged for the next commit
   lint-content [--staged]
-                 Check that text files end with a newline, in the tracked
-                 files, or with --staged in the staged files
+                 Check that text files end with a newline and the wording of
+                 the documentation, in the tracked files, or with --staged in
+                 the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -394,6 +395,12 @@ This task checks rules about the repository's text content. It lists every file 
 
 The task reports a text file that doesn't end with a newline when [.editorconfig](../.editorconfig) sets `insert_final_newline = true` for it. With `--staged`, it reads `.editorconfig` and `.gitattributes` as the index holds them. The last section of `.editorconfig` that matches the file's name and sets the property decides, and `unset` there means no newline is required. Property names and values ignore case. The task supports the section forms `*`, `?`, and one `{a,b}` group without `/`, and fails on any other form rather than guess what it matches. The rules read only regular files, and skip symbolic links and submodules. They also skip a path that isn't UTF-8, which Git allows, because they name files as text. The final newline rule skips an empty file, a file with a NUL byte, and a file whose [.gitattributes](../.gitattributes) entry sets `-text`, `-whitespace`, or `linguist-generated`. Those attributes mark binary files, byte-for-byte copies, and files that a tool writes, such as NuGet's `packages.lock.json`. The task reads them as `git check-attr` does, so `.git/info/attributes`, a personal attributes file, and the system one count too. A setting there can skip a file in the hook that CI still checks.
 
+The wording rules apply to the pages that the [documentation instructions](../.github/instructions/documentation.instructions.md) cover: Markdown under `docs/`, each `README.md`, `CONTRIBUTING.md`, and `AGENTS.md`, except files under a `fixtures` folder, which hold test data. They skip fenced code blocks, inline code, and lines that start with `>`, and read the rest of each line, including link targets and HTML comments. A line fails when it has:
+
+- One of the words `yet`, `currently`, `for now`, or `today`, in any case. The documentation instructions say to describe the product as it is, in present tense, and not to describe temporary conditions.
+- A sentence that opens with `There is`, `There's`, or `There are`, which the [contribution review](../.github/skills/contribution-review/SKILL.md#review-the-contribution) lists among the writing rules.
+- A curly quote, which the same writing rules exclude.
+
 In this run, a staged page doesn't end with a newline, so the staged check fails:
 
 ```console
@@ -477,7 +484,7 @@ Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed
 
 This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and target that [xtask/src/release.rs](../xtask/src/release.rs) names, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
 
-The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates yet, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
+The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
 The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task prints `SHA256SUMS`, then the output directory:
 

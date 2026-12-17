@@ -124,7 +124,7 @@ $ head -1 azure-double-root.pem
 -----BEGIN CERTIFICATE-----
 ```
 
-The command creates the installation root, `/tmp/azure-double`, owned by `65532:65532` with mode `0700`, if the container has not made it yet.
+The command creates the installation root, `/tmp/azure-double`, owned by `65532:65532` with mode `0700`, if the container doesn't already have it.
 
 ## Import a tenant
 

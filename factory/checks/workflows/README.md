@@ -46,6 +46,6 @@ Each action is a JSON object with one key, the action's name.
 | `{"budget": {"authorized": 8, "spent": 6, "reserved": 0}}` | Compares the run's budget with each amount given. |
 | `{"interrupt": "publish"}` | Stops the runner while it runs a command step, after the command takes effect. |
 
-The `interrupt` action works only when the run is about to start the named command step. The step must have no kept output yet. The check creates a file where the runner keeps the step's outputs, `runs/<run>/steps/<step>` under the state directory. The command runs, but the runner can't save its output and exits with an error, which leaves the attempt pending as a crash would. The check then removes the file, so the next `next` recovers the step by following its `after_interruption` rule.
+The `interrupt` action works only when the run is about to start the named command step. The step must have no kept output. The check creates a file where the runner keeps the step's outputs, `runs/<run>/steps/<step>` under the state directory. The command runs, but the runner can't save its output and exits with an error, which leaves the attempt pending as a crash would. The check then removes the file, so the next `next` recovers the step by following its `after_interruption` rule.
 
 After every runner command, the check also reads the run record. It fails the case if a retained output changed after the runner recorded it, or if the runner reused a step without a passing result for the step's current inputs.

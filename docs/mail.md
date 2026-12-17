@@ -2,13 +2,13 @@
 
 Azure Double has a fake email system. Code that has something to tell a person, such as an alert that fired, sends a message to the *mailbox*, and the message lands in the *inbox* of each recipient's email address. A test or a provider reads the inboxes through the Rust `Mailbox`: it lists an inbox in pages, reads, marks, and deletes messages the way a mail client does, and fills the inboxes from a JSON document and exports them as one. Nothing leaves the machine: the mailbox speaks no Simple Mail Transfer Protocol (SMTP), opens no connection, and sends no real mail.
 
-This page describes the Rust contract of the [`azure-double-mail` crate](../crates/azure-double-mail), which is a library. The crate also has `Mail`, a [provider](providers.md) that declares the mailbox's management operations, which [The `Mail` provider](#the-mail-provider) lists. The `azure-double` program creates the mailbox and serves `Mail` through the crate's [declaration](registry.md), but no emulator sends mail through one yet, so every example here is Rust code that creates its own mailbox.
+This page describes the Rust contract of the [`azure-double-mail` crate](../crates/azure-double-mail), which is a library. The crate also has `Mail`, a [provider](providers.md) that declares the mailbox's management operations, which [The `Mail` provider](#the-mail-provider) lists. The `azure-double` program creates the mailbox and serves `Mail` through the crate's [declaration](registry.md), but no emulator sends mail through one, so every example here is Rust code that creates its own mailbox.
 
 A test that checks a notification reads the inbox instead of waiting for a delivery. The message is there when `deliver` returns, with the instant of the [service clock](management.md#service-time) as its received time, so a test that moves the clock gets the time it chose.
 
 ## How mail moves
 
-A `Mailbox` is a handle on one set of inboxes, and it stamps each message with the time of the `ServiceClock` it was created with. A provider that sends mail takes a clone of the same `Mailbox` in its constructor, as a provider can take a clone of the clock. There is no global mailbox, and no provider's code changes to let another provider send mail.
+A `Mailbox` is a handle on one set of inboxes, and it stamps each message with the time of the `ServiceClock` it was created with. A provider that sends mail takes a clone of the same `Mailbox` in its constructor, as a provider can take a clone of the clock. Azure Double has no global mailbox, and no provider's code changes to let another provider send mail.
 
 ```mermaid
 graph LR
@@ -182,7 +182,7 @@ A provider sends mail through the `Mailbox` it was constructed with. This takes 
 2. Keep a `Mailbox` in the provider and take it in its constructor.
 3. Call `Mailbox::deliver` with a `Draft` where the provider has something to tell a person.
 
-The code that creates the provider decides which `Mailbox` to pass. No `azure-double` code does that yet.
+The code that creates the provider decides which `Mailbox` to pass. No `azure-double` code does that.
 
 The example is a stand-in. `Monitor` is defined here to show how a sender holds a `Mailbox`: it isn't the Azure Monitor emulator and it implements no Azure operation.
 
@@ -234,11 +234,11 @@ See [writes to several inboxes](#writes-to-several-inboxes) for what happens whe
 
 A message keeps no version, so the provider names each write in `Provider::unversioned_operations`, a read needs no entry, and no operation takes an `If-Match`. An address or ID that isn't valid, or a `limit` or `before` out of range, answers an `InvalidInput` error that says which value to change, and a message that isn't in the inbox answers `NotFound`.
 
-The tests in `crates/azure-double-mail/tests/manage.rs` call each operation through the provider contract and check the JSON it returns. A build serves these operations when it constructs `Mail` from a mailbox and lists it with its other providers. The `azure-double` program doesn't do that yet.
+The tests in `crates/azure-double-mail/tests/manage.rs` call each operation through the provider contract and check the JSON it returns. A build serves these operations when it constructs `Mail` from a mailbox and lists it with its other providers. Start Azure Double with `azure-double start --service mail` to use these operations.
 
 ## What the mail system emulates
 
-Azure Double states what each feature covers on five surfaces: the control plane, the data plane, observable side effects, simulated external triggers, and cross-cutting interactions. The mail system is the side-effect surface for the other emulators: a provider can send the message that a real service would have emailed, and the mailbox keeps it for review. No emulator sends mail through the mailbox yet. The concrete Azure scenario it is built for is the Azure Monitor action group email receiver, which emails a person when an alert fires ([Create and manage action groups](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups)), and the Azure Monitor emulator doesn't produce that message yet. This page therefore claims the Rust contract of the mailbox and the results of the built crate, and no Azure behavior. Each surface below says what is emulated, what the sources describe that Azure Double doesn't cover, and what doesn't apply.
+Azure Double states what each feature covers on five surfaces: the control plane, the data plane, observable side effects, simulated external triggers, and cross-cutting interactions. The mail system is the side-effect surface for the other emulators: a provider can send the message that a real service would have emailed, and the mailbox keeps it for review. No emulator sends mail through the mailbox. The concrete Azure scenario it is built for is the Azure Monitor action group email receiver, which emails a person when an alert fires ([Create and manage action groups](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups)), and the Azure Monitor emulator doesn't produce that message. This page therefore claims the Rust contract of the mailbox and the results of the built crate, and no Azure behavior. Each surface below says what is emulated, what the sources describe that Azure Double doesn't cover, and what doesn't apply.
 
 ### Control plane
 
@@ -268,6 +268,6 @@ What a person does with a real message isn't covered: replying, forwarding, or f
 
 ### Cross-cutting interactions
 
-A provider that is created with a clone of the `Mailbox` can deliver an alert's email to each recipient with `source` and `related` set. No alerting emulator does yet. Email is the only action-group notification the mailbox can hold. SMS, voice, push notification, and the automated action types have no mailbox counterpart ([action groups](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups)).
+A provider that is created with a clone of the `Mailbox` can deliver an alert's email to each recipient with `source` and `related` set. No alerting emulator does. Email is the only action-group notification the mailbox can hold. SMS, voice, push notification, and the automated action types have no mailbox counterpart ([action groups](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups)).
 
 The mailbox has no access control and doesn't read the directory or Azure role assignments. An address isn't looked up in the directory, and any code that holds a clone of the `Mailbox` reads and changes every inbox. The action group's *Email Azure Resource Manager role* notification, which emails the subscription members that hold a role, needs the role assignments and each user's email address. The sending provider resolves them and puts the addresses in the draft.

@@ -1,6 +1,6 @@
 # Portal extensions design
 
-An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and uses it to draw the extensions. Its tests use a fixture server; the Azure Double executable does not register these routes yet.
+An installed provider can declare tabs for a resource's panel, pages for the portal's navigation, one header action, and places for portal search to look. The [`azure-double-portal-extension` crate](../../crates/azure-double-portal-extension) checks those declarations and builds a descriptor and a file lookup for installed providers. The [browser host](portal-extension-host.md) reads the descriptor and uses it to draw the extensions. Its tests use a fixture server; the Azure Double executable doesn't register these routes.
 
 The design follows [Beautiful, accessible interface](principles.md#p12-beautiful-accessible-interface) and keeps the core closed and the extension open: a provider adds to the portal through the declarations on this page, and the shell, the server, and `main` change only by the registration lines listed under [Register extensions in the executable](#register-extensions-in-the-executable).
 
@@ -22,7 +22,7 @@ A module is a script. A declaration that gives a header action's, a page's, a ta
 
 An extension page is part of the portal, so a person meets it in the same visual language and with the same keyboard and screen reader behavior as the rest of the portal. The crate doesn't draw or run a module, so the requirements below are what a provider's module must meet. The crate's tests don't check them.
 
-- **Components and tokens.** The portal publishes two Fluent pieces today. The first is the [Fluent 2](https://fluent2.microsoft.design/) design tokens, which `themeCss()` in [`portal/build.mjs`](../../portal/build.mjs) writes into `shell.css` as CSS custom properties. The second is the [Fluent UI](https://github.com/microsoft/fluentui) link component, which the build bundles into `navigation.js`. A module takes its colors, strokes, and sizes from those tokens and doesn't hard-code a color that would not follow the theme. A module that needs any other Fluent component brings the published `@fluentui/web-components` define module it needs, pinned to the same version the portal's lockfile pins. The portal doesn't bundle other components for it.
+- **Components and tokens.** The portal publishes two Fluent pieces. The first is the [Fluent 2](https://fluent2.microsoft.design/) design tokens, which `themeCss()` in [`portal/build.mjs`](../../portal/build.mjs) writes into `shell.css` as CSS custom properties. The second is the [Fluent UI](https://github.com/microsoft/fluentui) link component, which the build bundles into `navigation.js`. A module takes its colors, strokes, and sizes from those tokens and doesn't hard-code a color that would not follow the theme. A module that needs any other Fluent component brings the published `@fluentui/web-components` define module it needs, pinned to the same version the portal's lockfile pins. The portal doesn't bundle other components for it.
 - **Both themes.** The page follows the operating system's light or dark setting, as [Appearance](../portal.md#appearance) describes, and text meets the contrast ratio that [WCAG 2.1 Level AA](https://www.w3.org/TR/WCAG21/) sets for its size. Contrast is measured, not judged by eye.
 - **Keyboard.** Every control is reached with the Tab key in the order it appears on screen, works with the keyboard alone, and shows a visible focus indicator. A tab, a page, or the header action doesn't trap focus.
 - **Names.** Each control has a name that assistive technology reads. The header action's `label` is that name, and a page's or tab's `title` names its region.
@@ -40,7 +40,7 @@ The registry checks each declaration before it lists or serves anything. It refu
 - Each module is a script and is one of the provider's own files.
 - File paths are plain relative paths: each segment starts with a letter or a digit, with no `..`, scheme, or query, and no path is listed twice.
 
-There are two ways to build the registry from the providers the executable installs, and they differ in what a refusal does.
+The registry can be built from the providers the executable installs in two ways, which differ in what a refusal does.
 
 | Function | A refused provider | Use |
 |---|---|---|
