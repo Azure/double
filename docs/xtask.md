@@ -18,9 +18,10 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
-  bench          Time the state store's operations and print a summary.
-                 --samples <count> sets the samples per measurement
-                 (default 100)
+  bench          Time the startup of an optimized azure-double and the state
+                 store's operations, and print a summary. --exe <path> times
+                 another build, --samples <count> sets the samples per
+                 measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -136,15 +137,19 @@ cargo test --locked -p xtask --features engine --test artifact
 
 ## cargo xtask bench
 
-This task is a measurement tool. It times the [state store](design/state-store.md)'s operations, takes each measurement the number of times `--samples` sets, 100 by default, and prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. It doesn't compare a timing with a budget. It exits with status 1 only when a measurement can't be taken, such as when a check of the store's results fails, and never because a measurement is slow.
+This task is a measurement tool. It builds `azure-double` with the release profile, the build that ships, and times how fast it starts. It also times the [state store](design/state-store.md)'s operations. It takes each measurement the number of times `--samples` sets, 100 by default, and prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. It doesn't compare a timing with a budget. It exits with status 1 only when a measurement can't be taken, and never because a measurement is slow. A measurement can't be taken when the executable doesn't start, or doesn't print a ready line that ends with a line terminator and lists its listeners within 10 seconds; when a request gets no complete response within 10 seconds, or gets an incomplete response or an unexpected status; when the release build or the benchmark's build fails; or when the store benchmark fails a check of its results, exits with an error, or prints other rows than one of each per sample.
 
 | Measurement | What it times |
 |---|---|
+| `startup: ready line` | Starting `azure-double start --output json` with each default listener's port set to `0`, until its whole ready line, with the line terminator, arrives |
+| `startup: first response` | The same start, through parsing the ready line and sending `GET /api/status`, until the portal closes the connection after its response, which answers 200 |
 | `store: put` | One write to a store holding 1,000 entries of 1 KiB |
 | `store: get` | One read from that store |
 | `store: snapshot` | Taking a snapshot of that store |
 | `store: restore after one write` | Restoring that snapshot after one write |
 | `store: reset` | Emptying the store of its 1,000 entries |
+
+Each request opens a new connection on loopback and sends `Connection: close`. A timed request includes connecting, sending the request, and reading the whole response until the listener closes the connection, and the time ends at that close. The task accepts a response only when it is complete: its body is as long as its `Content-Length` declares, or ends with the last chunk of a chunked body, any trailer fields, and the empty line after them, with nothing after that line, or the response declares neither and ends when the connection closes. The task also checks the status, so a row never times an incomplete response or an error the request wasn't meant to get. A request that gets no complete response in 10 seconds fails the task. The startup rows start a new process for each sample. Both rows start their time as the task starts the process. The ready line row ends when the ready line's terminator arrives, so it excludes parsing the line's JSON. The first response row includes parsing that JSON to find the portal's port, connecting, and sending the request, and ends when the portal closes the connection. Neither row includes checking the response's framing and status after that close.
 
 The store rows come from the `store` benchmark in [crates/azure-double-state/benches/store.rs](../crates/azure-double-state/benches/store.rs). `cargo bench --no-run` builds it with optimizations, and the task then runs it. The benchmark uses one store for the whole run. Each sample loads the 1,000 entries into it again before it times the five operations, so every sample after the first refills the store that the previous sample reset. Reset doesn't rewind the store's version counter, so the versions keep increasing from sample to sample. The benchmark drops the snapshot before it times the reset, so the reset frees the entries rather than leaving the snapshot holding them. The rows time the `Store` type in the benchmark's own process. They don't time a request to a running `azure-double`, so they don't show how long the packaged executable takes to reset or restore its state.
 
@@ -152,26 +157,31 @@ The benchmark checks each result outside the timed intervals: the put stores its
 
 The timer is the platform's monotonic clock, read through Rust's `std::time::Instant`. Its resolution depends on the platform. On the Apple silicon machine that printed the following output, it advances in steps of about 42 ns, which is why readings such as 41 ns, 83 ns, and 125 ns repeat. A reading of 0 ns means that the operation finished within one step, not that it costs nothing.
 
-The following output comes from a run after the benchmark was already built. A first run also compiles it:
+To time another build, such as one from another branch, pass its executable with `--exe <path>`. `--exe` changes only the startup rows. The store rows always come from the checkout the task runs in, whose store benchmark the task still builds. To compare the store rows of two revisions, run the task in a checkout of each.
+
+The following output comes from a run after the release executable and the benchmark were already built. A first run also compiles them:
 
 ```console
 $ cargo xtask bench
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask bench`
-    Finished `bench` profile [optimized] target(s) in 0.04s
+    Finished `release` profile [optimized] target(s) in 0.04s
+    Finished `bench` profile [optimized] target(s) in 0.03s
 benchmark                       samples     median        p90        min        max
-store: put                          100     9.5 µs    10.5 µs     8.9 µs    11.2 µs
-store: get                          100      84 ns     125 ns      83 ns     250 ns
-store: snapshot                     100      41 ns      42 ns       0 ns      42 ns
-store: restore after one write      100     5.2 µs     5.8 µs     4.8 µs     6.5 µs
-store: reset                        100    35.4 µs    40.2 µs    34.8 µs    46.4 µs
+startup: ready line                 100    1.69 ms    2.05 ms    1.66 ms  104.32 ms
+startup: first response             100    1.97 ms    2.33 ms    1.92 ms  105.13 ms
+store: put                          100     9.2 µs     9.7 µs     8.8 µs    14.9 µs
+store: get                          100      83 ns     125 ns      83 ns     292 ns
+store: snapshot                     100      41 ns      42 ns       0 ns     125 ns
+store: restore after one write      100     5.1 µs     5.7 µs     4.8 µs     5.8 µs
+store: reset                        100    35.4 µs    35.7 µs    34.8 µs    37.3 µs
 $ echo "exit $?"
 exit 0
 ```
 
 Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. To compare two revisions, run the task several times for each, alternating between them, on the same idle machine, and report how each row's median varies between the runs of each revision. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
 
-The task's argument tests run with the other `xtask` tests. The tests that build the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end and checks its five rows. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
+The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end against a debug build and checks its seven rows. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
 
 ## cargo xtask ci
 

@@ -1,20 +1,24 @@
 //! Measures Azure Double, as `cargo xtask bench`.
 //!
-//! The task runs the state store's benchmark and prints the median, 90th percentile, minimum,
-//! and maximum of each measurement. It is a measurement tool: it fails when a measurement can't
-//! be taken, never because one is slow. Continuous integration doesn't run it, because shared
-//! runners give timings too noisy to compare.
+//! The task times the startup of an optimized `azure-double` executable, then runs the state
+//! store's benchmark, and prints the median, 90th percentile, minimum, and maximum of each
+//! measurement. It is a measurement tool: it fails when a measurement can't be taken, never
+//! because one is slow. Continuous integration doesn't run it, because shared runners give
+//! timings too noisy to compare.
+
+mod server;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use crate::{cargo, package};
 
-const USAGE: &str = "Usage: cargo xtask bench [--samples <count>]";
+const USAGE: &str = "Usage: cargo xtask bench [--exe <path>] [--samples <count>]";
 const DEFAULT_SAMPLES: usize = 100;
 /// The measurements the store benchmark takes, in the order it prints them in each sample.
 const STORE_ROWS: [&str; 5] = [
@@ -73,26 +77,44 @@ struct Summary {
     max: Duration,
 }
 
+/// The options of one run.
+#[derive(Debug)]
+struct Options {
+    executable: Option<PathBuf>,
+    samples: usize,
+}
+
 /// Runs every benchmark and prints the summary table.
 ///
 /// # Errors
 ///
 /// Returns the usage for invalid arguments, or an error when a benchmark can't run.
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let samples = samples(args)?;
+    let options = options(args)?;
+    let executable = match options.executable {
+        Some(executable) => executable,
+        None => package::build(&cargo(), &[])?,
+    };
     let mut measurements = Measurements::default();
-    store(&cargo(), samples, &mut measurements)?;
+    server::startup(&executable, options.samples, &mut measurements)?;
+    store(&cargo(), options.samples, &mut measurements)?;
     let mut out = io::stdout().lock();
     out.write_all(table(&measurements).as_bytes())?;
     Ok(())
 }
 
-fn samples(mut args: impl Iterator<Item = OsString>) -> Result<usize, Box<dyn Error>> {
-    let mut samples = DEFAULT_SAMPLES;
+fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Box<dyn Error>> {
+    let mut options = Options {
+        executable: None,
+        samples: DEFAULT_SAMPLES,
+    };
     while let Some(arg) = args.next() {
         match (arg.to_str(), args.next()) {
+            (Some("--exe"), Some(path)) if options.executable.is_none() => {
+                options.executable = Some(path.into());
+            }
             (Some("--samples"), Some(count)) => {
-                samples = count
+                options.samples = count
                     .to_str()
                     .and_then(|count| count.parse::<usize>().ok())
                     // The task expects one row per measurement per sample, so a count whose
@@ -103,7 +125,7 @@ fn samples(mut args: impl Iterator<Item = OsString>) -> Result<usize, Box<dyn Er
             _ => return Err(USAGE.into()),
         }
     }
-    Ok(samples)
+    Ok(options)
 }
 
 /// Builds the state store's benchmark, runs it, and adds each line it prints as a sample.
@@ -243,7 +265,7 @@ mod tests {
     /// Returns a command that runs a shell script, and the file the script's process writes its
     /// ID to before anything else. The name keeps each test's file apart.
     #[cfg(unix)]
-    fn shell(name: &str, script: &str) -> (Command, std::path::PathBuf) {
+    pub(super) fn shell(name: &str, script: &str) -> (Command, PathBuf) {
         let process =
             std::env::temp_dir().join(format!("xtask-bench-{}-{name}", std::process::id()));
         let mut command = Command::new("/bin/sh");
@@ -256,7 +278,7 @@ mod tests {
     /// Whether the process that wrote its ID to the file still exists, running or ended but
     /// not waited for. Removes the file.
     #[cfg(unix)]
-    fn running(process: &std::path::Path) -> bool {
+    pub(super) fn running(process: &std::path::Path) -> bool {
         let id = std::fs::read_to_string(process).expect("the script wrote its process ID");
         std::fs::remove_file(process).expect("the process ID file is removed");
         Command::new("/bin/sh")

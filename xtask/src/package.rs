@@ -187,7 +187,7 @@ fn fetch() -> Result<(), Box<dyn Error>> {
 
 /// Builds the release executable with `cargo` and the extra `cargo build` arguments, such as
 /// a `--target`, and returns the path Cargo reports for it.
-fn build(cargo: &OsStr, extra: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn build(cargo: &OsStr, extra: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
     let mut command = Command::new(cargo);
     command
         .args(["build", "--release", "--locked", "--package", PACKAGE])
