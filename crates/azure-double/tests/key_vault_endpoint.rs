@@ -628,3 +628,44 @@ fn a_vault_named_for_the_listeners_own_host_is_refused() {
         "{body}"
     );
 }
+
+/// Purge protection can't be turned off once it's on: the published `enablePurgeProtection`
+/// property doesn't accept `false` for such a vault, and leaving it out keeps it on.
+#[test]
+fn purge_protection_once_on_stays_on() {
+    let server = Server::start();
+    let with_protection = |enabled: Option<bool>| {
+        let mut vault = properties(TENANT, &all_secrets());
+        if let Some(enabled) = enabled {
+            vault["properties"]["enablePurgeProtection"] = json!(enabled);
+        }
+        vault
+    };
+    let (status, body) = server.arm(
+        "PUT",
+        "sample-group",
+        "kept-vault",
+        &with_protection(Some(true)),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["properties"]["enablePurgeProtection"], true, "{body}");
+
+    let (status, body) = server.arm(
+        "PUT",
+        "sample-group",
+        "kept-vault",
+        &with_protection(Some(false)),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "BadRequest", "{body}");
+    let (status, body) = server.arm("GET", "sample-group", "kept-vault", &Value::Null);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["properties"]["enablePurgeProtection"], true,
+        "the refused update leaves the vault unchanged: {body}"
+    );
+
+    let (status, body) = server.arm("PUT", "sample-group", "kept-vault", &with_protection(None));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["properties"]["enablePurgeProtection"], true, "{body}");
+}
