@@ -105,6 +105,38 @@ test("password mode selects an account without signing in and clears the entry o
   assert.deepEqual(params.getAll("state"), ["a+b"]);
 });
 
+test("a second Back restores one-click sign-in in the same page", async (t) => {
+  const { page, button, callback } = await signIn(t);
+  const heading = page.getByRole("heading");
+  const back = button(/^Back$/);
+  const authorize = page.url();
+  let submissions = 0;
+  let callbacks = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST") submissions++;
+    if (request.isNavigationRequest() && request.url().startsWith(`${callback}?`)) callbacks++;
+  });
+
+  await page.getByText("Use a password", { exact: true }).click();
+  await button(/Select Alex Admin/).click();
+  assert.equal(await heading.innerText(), "Enter password");
+  await back.click();
+  assert.equal(await heading.innerText(), "Choose an account for password");
+  await back.click();
+  assert.equal(await heading.innerText(), "Pick an account");
+  assert.ok(page.url() === authorize, "Back should stay on the original authorization page");
+  assert.equal(submissions, 0);
+  assert.equal(callbacks, 0);
+
+  await button(/Sign in as Alex Admin/).click();
+  await page.waitForURL(`${callback}?**`);
+  assert.equal(submissions, 1);
+  assert.equal(callbacks, 1);
+  const params = new URL(page.url()).searchParams;
+  assert.ok(params.get("code"));
+  assert.deepEqual(params.getAll("state"), ["a+b"]);
+});
+
 for (const [source, login] of [
   ["inviting tenant", "guest_fabrikam.example#EXT#@contoso.example"],
   ["home tenant", "guest@fabrikam.example"],
