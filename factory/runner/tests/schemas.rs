@@ -33,6 +33,10 @@ fn fixture(file: &str) -> Value {
 
 /// Validates `value` against `schema`, a file in `factory/workflows/schemas`.
 fn validate(schema: &str, value: &Value) -> Result<(), String> {
+    compiled_validator(schema)(value)
+}
+
+fn compiled_validator(schema: &str) -> impl Fn(&Value) -> Result<(), String> {
     let path = fs::canonicalize(workflows().join("schemas").join(schema)).unwrap();
     let mut schemas = Schemas::new();
     let mut compiler = Compiler::new();
@@ -40,9 +44,11 @@ fn validate(schema: &str, value: &Value) -> Result<(), String> {
     let index = compiler
         .compile(path.to_str().unwrap(), &mut schemas)
         .unwrap_or_else(|error| panic!("{schema} doesn't compile: {error:#}"));
-    schemas
-        .validate(value, index)
-        .map_err(|error| format!("{error:#}"))
+    move |value| {
+        schemas
+            .validate(value, index)
+            .map_err(|error| format!("{error:#}"))
+    }
 }
 
 fn accepted(schema: &str, value: &Value) {
@@ -111,14 +117,68 @@ fn every_schema_accepts_a_passing_output() {
 }
 
 #[test]
+fn inline_deployment_evidence_is_typed() {
+    let wrapper = json!([{
+        "resource_type": "Microsoft.Resources/deployments",
+        "api_version": "2022-09-01",
+        "path": "main.bicep",
+        "pointer": "/resources/1",
+        "mode": "Incremental",
+        "depends_on": ["[subscriptionResourceId('Microsoft.Resources/resourceGroups', parameters('groupName'))]"]
+    }]);
+    let mut inventory = json!({
+        "services": [], "observed": [], "unknowns": [], "provisioning_evidence": wrapper
+    });
+    accepted("app-inventory.schema.json", &inventory);
+    inventory["provisioning_evidence"][0]["depends_on"][0] = json!({"evaluated": true});
+    rejected("app-inventory.schema.json", &inventory);
+}
+
+#[test]
 fn app_inventory_schema_accepts_only_reviewed_sdk_evidence() {
-    let bytes =
-        fs::read(repo().join("factory/fixtures/workflows/app-input/inventory.json")).unwrap();
-    let mut inventory: Value = serde_json::from_slice(&bytes).unwrap();
+    let fixture = repo().join("factory/fixtures/workflows/app-input/inventory.json");
+    let bytes = fs::read(fixture).expect("read source inventory fixture");
+    let mut inventory: Value =
+        serde_json::from_slice(&bytes).expect("parse source inventory fixture");
     accepted("app-inventory.schema.json", &inventory);
     inventory["observed"][0]["evidence"][0] =
         json!({"path": "main.bicep", "pointer": "/resources/0"});
     rejected("app-inventory.schema.json", &inventory);
+}
+
+#[test]
+fn app_inventory_schema_checks_literal_resource_and_anchor() {
+    let fixture = repo().join("factory/fixtures/workflows/app-input/inventory-with-bicep.json");
+    let bytes = fs::read(fixture).expect("read resource inventory fixture");
+    let inventory: Value =
+        serde_json::from_slice(&bytes).expect("parse resource inventory fixture");
+    let validate = compiled_validator("app-inventory.schema.json");
+    validate(&inventory).expect("accept literal resource and anchor");
+    for (field, invalid) in [
+        ("resource_type", "Microsoft.KeyVault//vaults"),
+        ("resource_type", "[parameters('type')]"),
+        ("api_version", "2023/07/01"),
+    ] {
+        let mut changed = inventory.clone();
+        changed["observed"][0]["target"][field] = json!(invalid);
+        assert!(
+            validate(&changed).is_err(),
+            "accepted invalid {field}: {invalid}"
+        );
+    }
+    for (field, invalid) in [
+        ("path", ""),
+        ("path", "   "),
+        ("pointer", "resources/0"),
+        ("pointer", "/resources/bad~2escape"),
+    ] {
+        let mut changed = inventory.clone();
+        changed["observed"][0]["evidence"][0][field] = json!(invalid);
+        assert!(
+            validate(&changed).is_err(),
+            "accepted invalid {field}: {invalid}"
+        );
+    }
 }
 
 #[test]
