@@ -732,7 +732,8 @@ fn a_create_answers_once_finished_and_checks_the_name_and_the_document() {
 }
 
 /// A vault request needs exactly one supported api-version and a Resource Manager token, and the
-/// vault operations Azure Double doesn't serve answer 501.
+/// vault operations Azure Double doesn't serve, listing, deleted vaults and access-policy updates,
+/// answer 501.
 #[test]
 fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() {
     let server = Server::start();
@@ -768,16 +769,41 @@ fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() 
         "{headers}"
     );
 
-    let list = format!(
-        "/subscriptions/{SUBSCRIPTION}/resourceGroups/sample-group/providers/Microsoft.KeyVault/vaults?api-version={API_VERSION}"
+    let provider = format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.KeyVault");
+    let group = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/sample-group/providers/Microsoft.KeyVault"
     );
-    let (status, _, body) = exchange(
-        &server.resource_manager,
-        &server.resource_manager,
-        "GET",
-        &list,
-        &Value::Null,
-        Some(&server.arm_token),
-    );
-    assert_eq!(status, 501, "listing vaults isn't served: {body}");
+    let version = format!("api-version={API_VERSION}");
+    for (method, target) in [
+        ("GET", format!("{group}/vaults?{version}")),
+        ("GET", format!("{provider}/vaults?{version}")),
+        (
+            "GET",
+            format!(
+                "/subscriptions/{SUBSCRIPTION}/resources?$filter=resourceType%20eq%20%27Microsoft.KeyVault%2Fvaults%27&api-version=2015-11-01"
+            ),
+        ),
+        (
+            "GET",
+            format!("{provider}/locations/eastus/deletedVaults/versioned-vault?{version}"),
+        ),
+        (
+            "POST",
+            format!("{provider}/locations/eastus/deletedVaults/versioned-vault/purge?{version}"),
+        ),
+        (
+            "PUT",
+            format!("{group}/vaults/versioned-vault/accessPolicies/add?{version}"),
+        ),
+    ] {
+        let (status, _, body) = exchange(
+            &server.resource_manager,
+            &server.resource_manager,
+            method,
+            &target,
+            &Value::Null,
+            Some(&server.arm_token),
+        );
+        assert_eq!(status, 501, "{method} {target} isn't served: {body}");
+    }
 }
