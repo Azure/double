@@ -1,6 +1,10 @@
 # Create repositories and pull requests
 
-The Git client discovers its resource area and negotiates API version `7.1` through `OPTIONS /_apis/git`. Use the [local organization URL and fictional marker](projects.md) and a project ID returned by the Core client.
+Configure `WebApi` with the [local organization URL and fictional marker](projects.md). For the `dev.azure.com/{organization}/{project}` address format, replace the service origin with the local listener and pass the project separately to Git methods. The client discovers Git and negotiates API version `7.1` through `OPTIONS /{organization}/_apis/git`.
+
+For example, with `http://127.0.0.1:<port>/fabrikam/` as the organization URL, `git.getRepositories("Review Sandbox")` reads `/fabrikam/Review%20Sandbox/_apis/git/repositories` on that listener.
+
+Pass either the exact project name or its Core ID. Both forms use the same repository and review state and return links with the project ID. For example, you can record a reviewer vote by project name and read it by ID. A project with the same name in another organization has separate state. The tests don't cover a project name that matches another project's ID.
 
 Repository names are unique within a project, compared without ASCII case. Creation accepts `name` and an optional matching `project: {id}`; other fields fail explicitly. A push accepts one `refUpdates` entry with `name` and `oldObjectId`, and 1 to 16 `commits`. Each commit has a nonempty `comment` up to 4096 bytes and 1 to 256 file `changes`. The supported change types are add, edit and delete. Add/edit supply `newContent` with raw text or base64-encoded UTF-8 text. Files are limited to 1 MiB each; a snapshot holds at most 1024 files and 16 MiB. Paths are absolute repository paths without traversal segments or `.git` directories.
 

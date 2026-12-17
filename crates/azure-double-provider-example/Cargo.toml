@@ -30,6 +30,7 @@ pem = { version = "4.0.0", default-features = false, features = ["std"] }
 rcgen = { version = "0.14.12", default-features = false }
 ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+socket2 = "0.6.5"
 
 [lints]
 workspace = true

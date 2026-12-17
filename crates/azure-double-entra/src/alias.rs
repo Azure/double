@@ -22,7 +22,7 @@ use super::{
     json_response, metadata,
     redemption::claims_refused,
     refused_request,
-    respond::{coded_error, sign_in_form, unknown_client},
+    respond::{coded_error, unknown_client},
     tenancy, text, value,
 };
 
@@ -121,7 +121,13 @@ impl<D: DirectoryRead> Entra<D> {
                     .map(|home| (home, session.user.clone(), session.account.clone()))
             });
             let Some(resumed) = resumed else {
-                return Ok(sign_in_form(&call.request.uri().to_string()));
+                let tenants = self.directory.tenants();
+                return Ok(super::pages::picker(
+                    call,
+                    app.graph(),
+                    tenants.iter().map(AsRef::as_ref),
+                    |_| false,
+                ));
             };
             resumed
         };

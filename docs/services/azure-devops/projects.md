@@ -17,7 +17,9 @@ The listener is off by default. `--devops-port <port>` selects plain HTTP; `--de
 
 ## Create and read a project
 
-The request contains a nonempty `name`, an optional string `description`, optional private `visibility`, and these exact capabilities from Microsoft's [project-create example](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/create?view=azure-devops-rest-7.1):
+Keep the client at the organization URL. `core.getProjects()` lists that organization's projects at `/{organization}/_apis/projects` without a project segment. `core.getProject("Review Sandbox")` and `core.getProject(projectId)` retrieve the same project when the name and ID match. Use the returned ID or the exact name for [project-scoped Git requests](git.md).
+
+The project creation request contains a nonempty `name`, an optional string `description`, optional private `visibility`, and these exact capabilities from Microsoft's [project-create example](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/create?view=azure-devops-rest-7.1):
 
 ```json
 {
@@ -50,5 +52,38 @@ sequenceDiagram
     SDK->>Server: GET projects/{id}
     Server-->>SDK: Stored project metadata
 ```
+
+## Check organization isolation
+
+The [Git client test](../../../tests/clients/azure-devops/git.test.js) creates `Review Sandbox` in both `fabrikam` and `contoso`. Each organization lists only its own project. The test also reads the same repository by project name and ID.
+
+To try the project lookup, [prepare the Node client](evidence.md#run-the-client-tests) and start a fresh listener. Open a second Bash terminal at the repository root. Set `PORT` to the port number in `endpoints.devOps`. The [client setup](../../../tests/clients/azure-devops/scenario-client.js) uses the released SDK and the fictional marker.
+
+```bash
+cd tests/clients/azure-devops
+export DEVOPS="http://127.0.0.1:${PORT}/"
+contoso_id=$(node --input-type=module -e '
+  import { client, createProject } from "./scenario-client.js";
+  for (const org of ["fabrikam", "contoso"]) {
+    const core = await client(process.env.DEVOPS, org).getCoreApi();
+    const id = await createProject(core, "Review Sandbox");
+    if (org === "contoso") console.log(id);
+  }
+')
+curl -q -siS --noproxy '*' -H 'Authorization: Bearer azure-double-local' \
+  "${DEVOPS}fabrikam/_apis/projects/${contoso_id}?api-version=7.1"
+```
+
+This excerpt from the curl response omits two headers:
+
+```console
+HTTP/1.1 404 Not Found
+content-type: application/json
+...
+
+{"message":"No project with this ID exists in this organization.","typeKey":"AzureDoubleProjectNotFound"}
+```
+
+The request uses Contoso's project ID in Fabrikam. The listener returns `404` even though both projects have the same name. Use Fabrikam's project ID to retrieve its project.
 
 See [operation coverage](operations.md) and [client evidence](evidence.md).
