@@ -8,14 +8,16 @@
 //! directory, and neither uses the network.
 
 mod changelog;
+mod final_newline;
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::succeeded;
 
@@ -120,16 +122,36 @@ fn count(number: usize, noun: &str) -> String {
 /// Runs every rule on the files that `scope` selects in the repository at
 /// `root`. The full check also fails when the changelog is missing.
 fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
+    // The rules and their findings name files as text, so they skip a path
+    // that isn't UTF-8.
+    let paths: Vec<String> = paths(root, scope)?
+        .into_iter()
+        .filter_map(|path| String::from_utf8(path).ok())
+        .collect();
+    let editorconfig = read(root, scope, final_newline::EDITORCONFIG)?.unwrap_or_default();
+    let sections = final_newline::sections(&String::from_utf8_lossy(&editorconfig))?;
+    let exempt = exempt(root, scope, &paths)?;
     let mut findings = Vec::new();
     let mut changelog_read = false;
-    for path in paths(root, scope)? {
-        if path == changelog::PATH.as_bytes() {
-            let Some(bytes) = read(root, scope, changelog::PATH)? else {
-                continue;
-            };
+    for path in &paths {
+        let newline = final_newline::required(&sections, path) && !exempt.contains(path);
+        let is_changelog = path == changelog::PATH;
+        if !newline && !is_changelog {
+            continue;
+        }
+        let Some(bytes) = read(root, scope, path)? else {
+            continue;
+        };
+        if newline {
+            findings.extend(final_newline::check(path, &bytes));
+        }
+        if is_changelog {
             changelog_read = true;
-            let text = String::from_utf8_lossy(&bytes);
-            findings.extend(changelog::check(changelog::PATH, &text, scope));
+            findings.extend(changelog::check(
+                path,
+                &String::from_utf8_lossy(&bytes),
+                scope,
+            ));
         }
     }
     if scope == Scope::Tree && !changelog_read {
@@ -140,6 +162,47 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         ));
     }
     Ok(findings)
+}
+
+/// Returns the paths that the final newline rule skips: binary files
+/// (`-text`), byte-for-byte copies (`-whitespace`), and generated files
+/// (`linguist-generated`).
+fn exempt(root: &Path, scope: Scope, paths: &[String]) -> Result<HashSet<String>, Box<dyn Error>> {
+    let mut command = git(root);
+    command.arg("check-attr").arg("-z").arg("--stdin");
+    if scope == Scope::Staged {
+        command.arg("--cached");
+    }
+    let mut child = command
+        .args(["text", "whitespace", "linguist-generated"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or("git check-attr has no standard input")?;
+    let input = paths.join("\0");
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output()?;
+    writer
+        .join()
+        .map_err(|panic| format!("writing to git check-attr panicked: {panic:?}"))??;
+    let text = succeeded(output, "git check-attr")?;
+    let fields: Vec<&str> = text.split('\0').collect();
+    Ok(fields
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|[_, attribute, value]| {
+            matches!(
+                (*attribute, *value),
+                ("text" | "whitespace", "unset") | ("linguist-generated", "set" | "true")
+            )
+        })
+        .map(|[path, _, _]| (*path).to_owned())
+        .collect())
 }
 
 /// Returns the top directory of the repository that contains the current
@@ -169,7 +232,7 @@ fn paths(root: &Path, scope: Scope) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
             "--cached",
             "--name-only",
             "-z",
-            "--diff-filter=ACMR",
+            "--diff-filter=ACMRT",
         ],
     };
     let output = git(root).args(args).output()?;
@@ -190,22 +253,47 @@ fn paths(root: &Path, scope: Scope) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
         .collect())
 }
 
-/// Reads a selected file, or returns `None` for a tracked file that the working
-/// tree no longer has.
+/// Reads a regular file, or returns `None` when the working tree or the index
+/// doesn't have it, or has a symbolic link or a submodule at its path.
 fn read(root: &Path, scope: Scope, path: &str) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
     match scope {
-        Scope::Tree => match fs::read(root.join(path)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("could not read {path}: {error}").into()),
-        },
+        Scope::Tree => {
+            let file = root.join(path);
+            match fs::symlink_metadata(&file) {
+                Ok(metadata) if !metadata.is_file() => return Ok(None),
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(format!("could not read {path}: {error}").into()),
+                Ok(_) => {}
+            }
+            fs::read(&file)
+                .map(Some)
+                .map_err(|error| format!("could not read {path}: {error}").into())
+        }
         Scope::Staged => {
-            let output = git(root).arg("show").arg(format!(":{path}")).output()?;
+            // Each entry is `<mode> <object> <stage>\t<path>`; none means the
+            // index doesn't have the file, and a Git failure is an error.
+            let entry = git(root)
+                .args(["ls-files", "--stage", "-z", "--"])
+                .arg(format!(":(literal){path}"))
+                .output()?;
+            let entry = succeeded(entry, &format!("git ls-files --stage -- {path}"))?;
+            let mut fields = entry.split(' ');
+            let (Some(mode), Some(blob)) = (fields.next(), fields.next()) else {
+                return Ok(None);
+            };
+            if !mode.starts_with("100") {
+                return Ok(None);
+            }
+            let output = git(root).args(["cat-file", "blob", blob]).output()?;
             if output.status.success() {
                 Ok(Some(output.stdout))
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                Err(format!("git show :{path} failed with {}:\n{stderr}", output.status).into())
+                Err(format!(
+                    "git cat-file blob :{path} failed with {}:\n{stderr}",
+                    output.status
+                )
+                .into())
             }
         }
     }

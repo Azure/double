@@ -32,6 +32,7 @@ impl Scratch {
             ("user.email", "dev@example.com"),
             ("commit.gpgsign", "false"),
             ("core.hooksPath", "no-hooks"),
+            ("core.attributesFile", "/dev/null"),
         ] {
             scratch.git(["config", "--local", key, value]);
         }
@@ -44,6 +45,7 @@ impl Scratch {
             .current_dir(&self.dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
             .env_remove("GIT_DIR")
             .env_remove("GIT_INDEX_FILE")
             .env_remove("GIT_WORK_TREE");
@@ -264,4 +266,183 @@ fn content_rejects_unknown_arguments() {
             text(&output)
         );
     }
+}
+
+#[test]
+fn a_text_file_without_a_final_newline_fails_unless_exempt() {
+    let scratch = Scratch::new("newline");
+    scratch.stage(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n\n[*.snap]\ninsert_final_newline = false\n",
+    );
+    scratch.stage(
+        ".gitattributes",
+        "*.lock linguist-generated\n*.bin -text\ncopies/** -whitespace\n",
+    );
+    for path in ["output.snap", "packages.lock", "image.bin"] {
+        scratch.stage(path, "no newline");
+    }
+    fs::create_dir_all(scratch.dir.join("copies")).expect("the directory is created");
+    scratch.stage("copies/advisory.md", "no newline");
+    scratch.stage("notes.md", "first\nsecond");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: notes.md:2: The file doesn't end with a newline, which .editorconfig requires. Add one after the last line."),
+        "{output}"
+    );
+    assert!(
+        output.contains("The staged files break the content rules in 1 place."),
+        "{output}"
+    );
+
+    scratch.stage("notes.md", "first\nsecond\n");
+
+    let fixed = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+
+    // Unstaged edits to both files change only the full check, which reads
+    // the working tree's copies.
+    scratch.write(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n",
+    );
+    scratch.write(".gitattributes", "*.bin -text\ncopies/** -whitespace\n");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for path in ["output.snap", "packages.lock"] {
+        assert!(output.contains(&format!("error: {path}:1:")), "{output}");
+    }
+}
+
+/// A committed file breaks the rule in the full check, which CI runs, but not in
+/// the staged check of a commit that leaves the file unchanged.
+#[test]
+fn the_full_check_reports_a_committed_file_that_the_staged_check_skips() {
+    let scratch = Scratch::new("committed");
+    let finding = "error: notes.md:2: The file doesn't end with a newline, which .editorconfig requires. Add one after the last line.";
+    scratch.stage(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n",
+    );
+    scratch.stage("CHANGELOG.md", &changelog(ENTRY));
+    scratch.stage("notes.md", "first\nsecond");
+    scratch.git(["commit", "--quiet", "--message", "Start"]);
+    scratch.stage("README.md", "# Readme\n");
+
+    let tree = scratch.xtask(&["lint-content"]);
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(output.contains(finding), "{output}");
+    assert!(
+        output.contains("The tracked files break the content rules in 1 place."),
+        "{output}"
+    );
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+
+    scratch.stage("notes.md", "first\nsecond\n");
+
+    let fixed = scratch.xtask(&["lint-content"]);
+
+    let output = text(&fixed);
+    assert_eq!(fixed.status.code(), Some(0), "{output}");
+    assert!(!output.contains("notes.md"), "{output}");
+}
+
+#[test]
+fn without_an_editorconfig_no_final_newline_is_required() {
+    let scratch = Scratch::new("no-editorconfig");
+    scratch.stage("notes.md", "no newline");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_rules_skip_symbolic_links() {
+    let scratch = Scratch::new("symlink");
+    scratch.stage(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n",
+    );
+    scratch.stage("CHANGELOG.md", &changelog(ENTRY));
+    // Neither the link's staged text nor its untracked target ends with a
+    // newline, so reading either one would fail.
+    scratch.write("target.md", "no newline");
+    std::os::unix::fs::symlink("target.md", scratch.dir.join("link.md"))
+        .expect("the link is created");
+    scratch.git(["add", "link.md"]);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+    assert_eq!(tree.status.code(), Some(0), "{}", text(&tree));
+
+    // A committed link that becomes a regular file is checked when staged.
+    scratch.git(["commit", "--quiet", "--message", "Add the link"]);
+    fs::remove_file(scratch.dir.join("link.md")).expect("the link is removed");
+    scratch.stage("link.md", "no newline");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(output.contains("error: link.md:1:"), "{output}");
+}
+
+#[test]
+fn the_rules_skip_submodules() {
+    let scratch = Scratch::new("submodule");
+    scratch.stage(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n",
+    );
+    scratch.stage("CHANGELOG.md", &changelog(ENTRY));
+    fs::create_dir_all(scratch.dir.join("sub")).expect("the directory is created");
+    scratch.git([
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000,1111111111111111111111111111111111111111,sub",
+    ]);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+    assert_eq!(tree.status.code(), Some(0), "{}", text(&tree));
+}
+
+#[test]
+fn a_staged_file_git_cannot_read_is_an_error() {
+    let scratch = Scratch::new("unreadable");
+    scratch.git([
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "100644,1111111111111111111111111111111111111111,CHANGELOG.md",
+    ]);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("git cat-file blob :CHANGELOG.md failed"),
+        "{output}"
+    );
 }

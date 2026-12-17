@@ -39,8 +39,9 @@ Tasks:
                  and deny. --staged runs only the content rules, on the files
                  staged for the next commit
   lint-content [--staged]
-                 Check the changelog's entries and pull request links in the
-                 tracked files, or with --staged in the staged files
+                 Check that text files end with a newline and check the
+                 changelog's entries and pull request links, in the tracked
+                 files, or with --staged in the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -356,6 +357,8 @@ The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at
 ## cargo xtask lint-content
 
 This task checks rules about the repository's text content. It lists every file that Git tracks, in the repository that contains the current directory, and reads each file that a rule covers, as the working tree holds it. With `--staged`, it lists only the files staged for the next commit and reads them as the index holds them, so unstaged edits don't change the result. It uses no network, so it runs in the offline CI lint job. It prints one line per finding, with the file, the line when the finding concerns one line, and the fix, then a summary line. It exits with status 1 when any finding is an error, and with status 0 otherwise.
+
+The task reports a text file that doesn't end with a newline when [.editorconfig](../.editorconfig) sets `insert_final_newline = true` for it. With `--staged`, it reads `.editorconfig` and `.gitattributes` as the index holds them. The last section of `.editorconfig` that matches the file's name and sets the property decides, and `unset` there means no newline is required. Property names and values ignore case. The task supports the section forms `*`, `?`, and one `{a,b}` group without `/`, and fails on any other form rather than guess what it matches. The rules read only regular files, and skip symbolic links and submodules. They also skip a path that isn't UTF-8, which Git allows, because they name files as text. The final newline rule skips an empty file, a file with a NUL byte, and a file whose [.gitattributes](../.gitattributes) entry sets `-text`, `-whitespace`, or `linguist-generated`. Those attributes mark binary files, byte-for-byte copies, and files that a tool writes, such as NuGet's `packages.lock.json`. The task reads them as `git check-attr` does, so `.git/info/attributes`, a personal attributes file, and the system one count too. A setting there can skip a file in the hook that CI still checks.
 
 The rules for [CHANGELOG.md](../CHANGELOG.md) are:
 
