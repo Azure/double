@@ -8,6 +8,7 @@
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
@@ -52,30 +53,40 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
-        let mut child = Running(
-            Command::new(env!("CARGO_BIN_EXE_azure-double"))
-                .args([
-                    "start",
-                    "--portal-port",
-                    "0",
-                    "--resource-manager-port",
-                    "0",
-                    "--authority-port",
-                    "0",
-                    "--graph-port",
-                    "0",
-                    "--key-vault-port",
-                    "0",
-                    "--devops-port",
-                    "0",
-                    "--output",
-                    "json",
-                ])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("the product starts"),
-        );
+        Self::launch(&["--key-vault-port", "0"], None)
+    }
+
+    /// Starts the Key Vault listener at the HTTPS origin `origin`, with an empty state directory
+    /// named for `test` whose installation root issues the listener's certificate.
+    fn start_at(origin: &str, test: &str) -> Self {
+        Self::launch(&["--key-vault-origin", origin], Some(state_home(test)))
+    }
+
+    fn launch(key_vault: &[&str], state: Option<PathBuf>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_azure-double"));
+        command
+            .args([
+                "start",
+                "--portal-port",
+                "0",
+                "--resource-manager-port",
+                "0",
+                "--authority-port",
+                "0",
+                "--graph-port",
+                "0",
+                "--devops-port",
+                "0",
+                "--output",
+                "json",
+            ])
+            .args(key_vault)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        if let Some(state) = state {
+            command.env("XDG_STATE_HOME", state);
+        }
+        let mut child = Running(command.spawn().expect("the product starts"));
         let mut line = String::new();
         BufReader::new(child.0.stdout.take().expect("server stdout"))
             .read_line(&mut line)
@@ -85,8 +96,9 @@ impl Server {
             ready["endpoints"][name]
                 .as_str()
                 .unwrap_or_else(|| panic!("{name} endpoint"))
-                .strip_prefix("http://")
-                .expect("HTTP test endpoint")
+                .split_once("://")
+                .expect("an origin")
+                .1
                 .trim_end_matches('/')
                 .to_owned()
         };
@@ -151,6 +163,23 @@ impl Server {
             token,
         )
     }
+}
+
+/// An empty state home for one test, openable only by its owner.
+fn state_home(test: &str) -> PathBuf {
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let state_home =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("key-vault-endpoint-{test}"));
+    if state_home.exists() {
+        fs::remove_dir_all(&state_home).expect("the old state is removable");
+    }
+    fs::create_dir_all(&state_home).expect("the state home is created");
+    #[cfg(unix)]
+    fs::set_permissions(&state_home, fs::Permissions::from_mode(0o700)).expect("mode 0700");
+    state_home
 }
 
 fn properties(tenant: &str, policies: &Value) -> Value {
@@ -566,4 +595,36 @@ fn a_created_vault_grants_only_what_its_access_policies_name() {
         token,
     );
     assert_eq!(status, 403, "{body}");
+}
+
+/// The listener's own host keeps reaching the configured vault, so a vault whose endpoint would be
+/// that host could never be reached. Creating it is refused and leaves no vault.
+#[test]
+fn a_vault_named_for_the_listeners_own_host_is_refused() {
+    let server = Server::start_at("https://contoso.vault.localhost:0", "own-host");
+    for name in ["contoso", "Contoso"] {
+        let (status, body) = server.arm(
+            "PUT",
+            "sample-group",
+            name,
+            &properties(TENANT, &all_secrets()),
+        );
+        assert_eq!(status, 409, "{name}: {body}");
+        assert_eq!(body["error"]["code"], "Conflict", "{body}");
+    }
+    let (status, body) = server.arm("GET", "sample-group", "contoso", &Value::Null);
+    assert_eq!(status, 404, "a refused create leaves no vault: {body}");
+
+    let (status, body) = server.arm(
+        "PUT",
+        "sample-group",
+        "sample-vault",
+        &properties(TENANT, &all_secrets()),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        body["properties"]["vaultUri"],
+        format!("https://sample-vault.vault.localhost:{}/", server.port),
+        "{body}"
+    );
 }
