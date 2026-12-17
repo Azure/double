@@ -125,7 +125,7 @@ Each answer below comes from a local test run. The Source column links the Micro
 | A secret request to a vault endpoint without a token | `401` with the challenge shown above | [Key Vault authentication](https://learn.microsoft.com/en-us/azure/key-vault/general/authentication-requests-and-responses) |
 | A secret request to the endpoint of a vault that doesn't exist | `404 VaultNotFound` | Defined by Azure Double. |
 
-The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0.
+The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
 
 ## Differences from Azure
 
