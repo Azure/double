@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use azure_double_directory::Resource;
-use azure_double_provider::{Call, Host, Response};
+use azure_double_provider::{Call, Host, Response, http::StatusCode};
 use serde_json::{Map, Value};
 
 use super::{
@@ -75,7 +75,6 @@ pub(super) fn picker<'a, T: TenantRead + 'a>(
     }
     let app = label(app, "appId");
     let names = names.join(", ");
-    let style = include_str!("pages.css");
     let action = html(&call.request.uri().to_string());
     let mut choices = if !has_accounts {
         format!("<p>No enabled test accounts</p>{links}")
@@ -103,13 +102,37 @@ pub(super) fn picker<'a, T: TenantRead + 'a>(
         )
         .expect("write to string");
     }
+    choices.push_str("<p>Test accounts only. Never enter a real password.</p>");
+    card(&app, &names, "Pick an account", &choices)
+}
+
+pub(super) fn redirect_error(
+    app: &Map<String, Value>,
+    tenant: &Map<String, Value>,
+    message: &str,
+) -> Response {
+    let mut page = card(
+        &label(app, "appId"),
+        &label(tenant, "id"),
+        "Can't continue",
+        &format!(
+            r#"<p role="alert">{}</p>
+    <p>Check the redirect URI in the local app registration. Start sign-in again from the app with a matching address.</p>"#,
+            html(message)
+        ),
+    );
+    *page.status_mut() = StatusCode::BAD_REQUEST;
+    page
+}
+
+fn card(app: &str, names: &str, heading: &str, content: &str) -> Response {
+    let style = include_str!("pages.css");
     html_response(format!(
         r#"<!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Local test sign-in</title><style>{style}</style>
     <header>Azure Double - experimental and not for production use</header>
     <main><b>LOCAL EMULATOR</b><p>{app} · {names}</p>
-    <h1 tabindex="-1" autofocus>Pick an account</h1>{choices}
-    <p>Test accounts only. Never enter a real password.</p></main></html>"#
+    <h1 tabindex="-1" autofocus>{heading}</h1>{content}</main></html>"#
     ))
 }
