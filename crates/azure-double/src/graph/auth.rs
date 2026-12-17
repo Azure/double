@@ -4,13 +4,12 @@
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_bearer as bearer;
 use azure_double_directory::{Directory, Tenant};
 use azure_double_provider::{Call, Host, http};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
-
-use crate::bearer;
 
 pub(super) struct Identity {
     pub tenant: Arc<Tenant>,
