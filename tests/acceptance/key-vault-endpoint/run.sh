@@ -44,19 +44,23 @@ python3 -c 'import json, sys; d = json.load(open(sys.argv[1]))["dependencies"]["
   "$here/dotnet/packages.lock.json" "$(dotnet --version)"
 
 "$product" --version
-"$product" start --portal-port 18440 --resource-manager-origin https://localhost:18441 \
-  --authority-origin https://localhost:18442 --graph-port 0 \
-  --key-vault-origin https://localhost:18444 --output json >"$work/ready.json" 2>"$work/product.log" &
+# Every listener takes a free port; the readiness line names the ports it got.
+"$product" start --portal-port 0 --resource-manager-origin https://localhost:0 \
+  --authority-origin https://localhost:0 --graph-port 0 \
+  --key-vault-origin https://localhost:0 --output json >"$work/ready.json" 2>"$work/product.log" &
 pid=$!
 trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null' EXIT
-for _ in $(seq 1 600); do [ -s "$work/ready.json" ] && break; kill -0 $pid 2>/dev/null || break; sleep 0.1; done
-if [ ! -s "$work/ready.json" ]; then tail -20 "$work/product.log"; echo "FAIL setup: Azure Double did not start"; exit 2; fi
+for _ in $(seq 1 600); do grep -q '"ready":true' "$work/ready.json" 2>/dev/null && break; kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+if ! grep -q '"ready":true' "$work/ready.json" 2>/dev/null; then tail -20 "$work/product.log"; echo "FAIL setup: Azure Double did not start"; exit 2; fi
 echo "ready: $(head -c 800 "$work/ready.json")"
+read -r portal resource_manager authority vault_port < <(python3 -c 'import json, sys, urllib.parse; e = json.load(open(sys.argv[1]))["endpoints"]; print(e["portal"], e["resourceManager"], e["authority"], urllib.parse.urlsplit(e["keyVault"]).port)' "$work/ready.json")
+if [ -z "$vault_port" ]; then echo "FAIL setup: no Key Vault port in the readiness line"; exit 2; fi
+export PORTAL="$portal" VAULT_PORT="$vault_port"
 "$product" certificate export >"$work/root.pem"
 export SSL_CERT_FILE="$work/root.pem" CLIENT_SECRET=synthetic-client-secret
 
 python3 - <<'EOF' || { echo "FAIL setup: tenant import"; exit 2; }
-import json, urllib.request
+import json, os, urllib.request
 tenant = "11111111-1111-4111-8111-111111111111"
 document = {"document": {
     "organization": {"id": tenant, "displayName": "Synthetic Tenant"},
@@ -67,14 +71,14 @@ document = {"document": {
     "servicePrincipals": [
         {"id": "33333333-3333-4333-8333-333333333333", "appId": "22222222-2222-4222-8222-222222222222"},
         {"id": "55555555-5555-4555-8555-555555555555", "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
-         "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://vault.localhost:18444"]},
+         "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://vault.localhost:" + os.environ["VAULT_PORT"]]},
         {"id": "77777777-7777-4777-8777-777777777777", "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013"}]}}
-request = urllib.request.Request("http://127.0.0.1:18440/api/management/tenants",
+request = urllib.request.Request(os.environ["PORTAL"] + "api/management/tenants",
     data=json.dumps(document).encode(), headers={"Content-Type": "application/json"}, method="POST")
 print("tenant import:", urllib.request.urlopen(request, timeout=10).status)
 EOF
 
 rc=0
-dotnet "$work/dotnet/bin/Release/net10.0/EndpointAcceptance.dll" https://localhost:18441/ https://localhost:18442/ || rc=1
+dotnet "$work/dotnet/bin/Release/net10.0/EndpointAcceptance.dll" "$resource_manager" "$authority" || rc=1
 echo "result: $([ $rc -eq 0 ] && echo passed || echo failed)"
 exit $rc
