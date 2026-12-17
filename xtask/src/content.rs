@@ -8,6 +8,7 @@
 //! directory, and neither uses the network.
 
 mod final_newline;
+mod wording;
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -117,11 +118,19 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     let exempt = exempt(root, scope, &paths)?;
     let mut findings = Vec::new();
     for path in &paths {
-        if !final_newline::required(&sections, path) || exempt.contains(path) {
+        let newline = final_newline::required(&sections, path) && !exempt.contains(path);
+        let documentation = wording::applies(path);
+        if !newline && !documentation {
             continue;
         }
-        if let Some(bytes) = read(root, scope, path)? {
+        let Some(bytes) = read(root, scope, path)? else {
+            continue;
+        };
+        if newline {
             findings.extend(final_newline::check(path, &bytes));
+        }
+        if documentation {
+            findings.extend(wording::check(path, &String::from_utf8_lossy(&bytes)));
         }
     }
     Ok(findings)

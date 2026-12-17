@@ -25,7 +25,7 @@ The numbered markers in the Graph picture: 1 the experimental notice, 2 the vers
 1. The experimental notice, repeated in the drawer. The Portal's own banner stays visible beside it.
 2. The API or SDK version drop-down. It defaults to the latest released API version; pre-release versions (beta, preview, rc) are never the default. A tooltip describes it, and a screen reader reads the same description.
 3. The service tabs, one per service.
-4. Three counts, each its own kind of row: **Fully emulated** (a released client has a recorded pass on it), **Served, no client result recorded** (Azure Double answers it and no released-client result is recorded) and **Discovered, not yet covered** (documentation or client code shows the capability exists and Azure Double does not emulate it).
+4. Three counts, each its own kind of row: **`Fully emulated`** (a released client has a recorded pass on it), **`Served, no client result recorded`** (Azure Double answers it and no released-client result is recorded) and **`Discovered, not yet covered`** (documentation or client code shows the capability exists and Azure Double does not emulate it).
 5. Released-client acceptance, on its own line and never added into the counts.
 6. A "Surfaces classified by hand" notice when no factory record placed the rows.
 7. Rows grouped under the surface headings.
@@ -86,7 +86,7 @@ A service has a record when its id is a key of `records`. The page reads only th
 
 A version 1 record is `{ service, title, classifiedBy, surfaceNotes, entries[], acceptance }`. Each entry is `{ service, apiVersion | sdkVersion, surface, operation, state, source, acceptance }`. `state` is `emulated` or `discovered`. `acceptance` is its own field, and the service-level acceptance block is `{ requiredScenarios, passedRecorded, clients }`. Nothing in the Portal sums acceptance into coverage. `classifiedBy` is `factory` when the surfaces came from a coverage record and `hand` otherwise. `surfaceNotes` carries the record's reason for a surface that is not applicable or not covered.
 
-What a row claims comes from its acceptance and nothing else. A row with a recorded released-client pass is **Fully emulated**. A row Azure Double serves with no such pass is **Served, no client result recorded**. A discovered row is **Discovered, not yet covered**. A test covers one row of each kind.
+What a row claims comes from its acceptance and nothing else. A row with a recorded released-client pass is **`Fully emulated`**. A row Azure Double serves with no such pass is **`Served, no client result recorded`**. A discovered row is **`Discovered, not yet covered`**. A test covers one row of each kind.
 
 Every empty group says why it is empty, from the surface state in the record: not applicable to this service (with the record's reason), discovered and not covered (with the reason), covered but listing no rows, no row for the selected version, or no statement either way.
 
@@ -106,7 +106,7 @@ Rows are always generated from the sources above, never typed by hand. One small
 
 The catalog changes one core test: `crates/azure-double-portal-extension/tests/host.rs`. The test used to skip every folder under `portal/extensions/dist`, which hid a built catalog that nothing served. It now asserts that `dist` holds no folder, and the catalog builds into `portal/extensions/modules`. No other core crate changes.
 
-No provider declares the catalog's files yet, so the host serves nothing from `modules`. The tests install a sample `DESCRIPTOR` that points at the built module, and the fixture server serves the `modules` folder. Wiring a provider that declares the catalog belongs with the extension wiring work, tracked in an issue.
+No provider declares the catalog's files, so the host serves nothing from `modules`. The tests install a sample `DESCRIPTOR` that points at the built module, and the fixture server serves the `modules` folder. Wiring a provider that declares the catalog belongs with the extension wiring work, tracked in an issue.
 
 ## Verification
 
@@ -157,7 +157,7 @@ The generated schema owns the canonical field names; `adapt()` in `coverage-v2.j
 2. Applicability is an explicit list of pairs (`target.tuples`), never the product of an API list and an SDK list. A pair naming a release the row does not list is left out and diagnosed. The reader derives no status.
 3. `full`, `none` and `partial` stay in the data and render as icons with a visible word and an accessible name in both the table and the details.
 4. Four applicability states: not applicable (not a cell), unknown (its own "release not recorded" state), applicable with no evidence (partial, with the reason shown), applicable with evidence.
-5. Version domains are per service and plane (capabilities and roles are their own domains). There is no majority default; a domain mixing schemes has no default release.
+5. Version domains are per service and plane (capabilities and roles are their own domains). No majority default applies; a domain mixing schemes has no default release.
 6. Each domain has its own API and SDK drop-downs, offered only where its releases differ.
 7. The only count is known target rows, and the page says it is not an icon or support count.
 8. A broken anchor or link is diagnosed on the page and rejects the record; it is never silently accepted.
@@ -166,7 +166,7 @@ The generated schema owns the canonical field names; `adapt()` in `coverage-v2.j
 11. A collision shows neither row; only a source-backed resolution may choose, and the format defines none.
 12. A full icon needs the packaged-product assertion and the negative control; a shared-service row must name the owner's row, version and evidence, and cannot be full on the join alone.
 13. A built-in role is one row per definition ID with its pinned definition and assignable scopes. Control plane comes from `actions` or `notActions`, data plane from `dataActions` or `notDataActions`. A role is partial until enforcement evidence exists per plane. `roleDefinitions()` lists roles for assignment with `description`, intact `permissions` and `enforcement` entries `{plane, scope, state, evidence}`. A plane or assignable scope with no entry is listed as not enforced, an `enforced` entry without evidence is diagnosed and not counted, and a role with no enforced entry is labelled "Listed, not enforced". The shape is the shared role-row contract; the catalog's role rows are the only source and the IAM blade is a view over them. Roles appear in the catalog under "Built-in roles" in the shared platform concept, with the same evidence-link rules as every other row.
-14. A known gap ships only with its exact reason, pinned sources and issue link; the gap row shows the link, and a missing link is shown as "No issue link yet" and diagnosed.
+14. A known gap ships only with its exact reason, pinned sources and issue link; the gap row shows the link, and a missing link is shown as `No issue link yet` and diagnosed.
 
 ### Choices made where the format is silent
 
