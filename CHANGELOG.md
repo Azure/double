@@ -116,6 +116,7 @@ These changes are waiting for the next release.
 
 ### Changed
 
+- A browser that opens a local sign-in request with a redirect URI the app doesn't register gets a page that names the app and tenant and explains how to start again. Protocol clients still get HTTP 400 with `invalid_request` in JSON. ([#247](https://github.com/Azure/double/pull/247) by [@nihaue](https://github.com/nihaue))
 - The Directory editor explains which kinds of groups you can create and how to edit an imported Microsoft 365 group. ([#237](https://github.com/Azure/double/pull/237) by [@nihaue](https://github.com/nihaue))
 - The portal accessibility check uses Playwright and axe-core with the same rules and themes, removing the Accessibility Insights scanner's development dependencies. ([#243](https://github.com/Azure/double/pull/243) by [@nihaue](https://github.com/nihaue))
 - Providers can share the bearer token check. Microsoft Graph still decides which callers it accepts. ([#235](https://github.com/Azure/double/pull/235) by [@nihaue](https://github.com/nihaue))
