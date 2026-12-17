@@ -19,6 +19,10 @@ path = "src/copilot.rs"
 name = "runner"
 path = "src/runner.rs"
 
+[[bin]]
+name = "app-input"
+path = "src/app_input.rs"
+
 [[test]]
 name = "copilot"
 path = "tests/copilot/main.rs"
