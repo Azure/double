@@ -136,6 +136,7 @@ These changes are waiting for the next release.
 ### Fixed
 
 - Microsoft Graph `$filter` values accept `+` as a space and keep `%2B` as a literal plus sign. ([#231](https://github.com/Azure/double/pull/231) by [@nihaue](https://github.com/nihaue))
+- When `cargo xtask package` can't read a line of Cargo's output, it stops the Cargo process it started and waits for it to exit, instead of leaving it running. ([#226](https://github.com/Azure/double/pull/226) by [@dblock](https://github.com/dblock))
 - The provider example's no-instance CLI test holds its loopback port through the command, so another test cannot bind that address and answer in its place. ([#220](https://github.com/Azure/double/pull/220) by [@nihaue](https://github.com/nihaue))
 - `runner summary` on Linux shows the program name without its Windows directory when you inspect a workflow recorded on Windows. ([#215](https://github.com/Azure/double/pull/215) by [@nihaue](https://github.com/nihaue))
 - The factory accepts client versions with compact prerelease suffixes, such as `1.0.0b1`, in discovery and scope outputs. ([#216](https://github.com/Azure/double/pull/216) by [@nihaue](https://github.com/nihaue))
