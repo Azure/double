@@ -1,0 +1,22 @@
+{
+  "services": ["Azure Blob Storage", "Microsoft.KeyVault", "Microsoft.Storage"],
+  "observed": [
+    {
+      "target": {"kind": "resource", "resource_type": "Microsoft.KeyVault/vaults", "api_version": "2023-07-01"},
+      "evidence": [{"path": "main.bicep", "pointer": "/resources/1"}]
+    },
+    {
+      "target": {"kind": "resource", "resource_type": "Microsoft.Storage/storageAccounts", "api_version": "2023-05-01"},
+      "evidence": [{"path": "main.bicep", "pointer": "/resources/0"}]
+    },
+    {
+      "target": {"kind": "sdk", "service": "Azure Blob Storage", "package": "Azure.Storage.Blobs", "package_version": "12.23.0", "symbol": "Azure.Storage.Blobs.BlobClient.DeleteIfExistsAsync"},
+      "evidence": [{"path": "DocumentStore.cs", "line": 6}]
+    },
+    {
+      "target": {"kind": "sdk", "service": "Azure Blob Storage", "package": "Azure.Storage.Blobs", "package_version": "12.23.0", "symbol": "Azure.Storage.Blobs.BlobClient.DownloadContentAsync"},
+      "evidence": [{"path": "DocumentStore.cs", "line": 5}]
+    }
+  ],
+  "unknowns": []
+}

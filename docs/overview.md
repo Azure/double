@@ -2,7 +2,7 @@
 
 Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who test an application with Azure Double. It says what the emulators are and links each user page and each service. People who change Azure Double start from the [contribution guide](../CONTRIBUTING.md#documentation-for-contributors).
 
-[Supported functionality](supported-functionality.md) lists each emulated service and its status.
+[Why Azure Double?](motivation.md) explains why the project pairs local emulators with a factory that checks their behavior. [Supported functionality](supported-functionality.md) lists each emulated service and its status.
 
 The [README](../README.md) shows how to install Azure Double and start it, and carries the warning that it is for development and testing only.
 
@@ -26,9 +26,10 @@ Each emulated service has a page for test authors. It lists the operations the e
 | Page | What it covers |
 |---|---|
 | [Microsoft Entra ID authority](services/entra/README.md) | [Pick a local test account](services/entra/README.md#local-sign-in), HTTPS sign-in, application tokens, signing keys, and local protocol tests |
+| [Azure Resource Manager](services/arm/README.md) | Discover local service endpoints when registering a cloud with the Azure CLI |
 | [Microsoft Graph](services/graph/README.md) | Directory reads, membership checks, and released-client coverage |
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
-| [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows, PR fixtures, and local extension hosting |
+| [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
 
 ## Project scope
 

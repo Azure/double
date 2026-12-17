@@ -13,14 +13,14 @@ Each provider's pages for test authors are its [service guide](overview.md#servi
 | [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
 | [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |
 | Managed identity listener | None | Listener only | Refuses requests without the App Service secret or the IMDS `Metadata` header; otherwise answers `501`, because no provider serves its token routes |
-| Resource Manager listener | None | Listener only | Answers every request with `501` `unrouted`, because no provider serves Azure Resource Manager |
+| [Azure Resource Manager](services/arm/README.md) | [azure-double arm](../crates/azure-double/src/arm.rs) | Yes | Returns cloud metadata for Azure CLI registration |
 
 ## Add a provider
 
 The steps for adding a provider to the `azure-double` executable are:
 
 1. Create a crate under `crates/` that depends on `azure-double-provider`, and give it the workspace lints with `[lints] workspace = true`.
-2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one. If people or agents manage the provider's data, `management` declares those operations and `manage` runs them, as [management operations](#management-operations) describes.
+2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one. If people or agents manage the provider's data, `management` declares those operations and `manage` runs them, as [management operations](#management-operations) describes. `serving` is a startup notification. The server calls it once with the hosts it is about to serve, after it reports that it's ready and before it accepts a connection. It must return promptly, so a provider that needs longer work, such as a background thread, starts that work there and returns. The server doesn't wait for work that a provider detaches when it shuts down, so that work must be safe to stop at any point. Commands that serve nothing create every provider too, so creating a provider starts no such work.
 3. In `crates/azure-double/Cargo.toml`, add the new crate as a dependency.
 4. In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), add `Box::new(<provider type>)` to the list that `providers()` returns.
 5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`, and it lists the provider's management commands under `Management commands`.

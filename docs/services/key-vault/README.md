@@ -99,6 +99,8 @@ A released client reaches the emulator through its vault URL, the Key Vault list
 
 ## Coverage
 
+The generated matrix below describes the Key Vault test environment. Its `501` entries for Resource Manager do not describe the separate [cloud discovery route](../arm/README.md). Registering a cloud does not create a vault.
+
 The coverage matrix reflects the service build. **Unverified** means that the build has no passing released-client result against the Key Vault data plane for that scenario. The separate [acceptance suite](../../../tests/acceptance/key-vault/README.md#what-the-client-results-establish) runs 17 .NET cases and five Python cases. Its clients keep challenge verification on, unlike the shared `localhost` conditions in the pack. The .NET plain-HTTP case uses the portal listener and never reaches Key Vault. These checks do not establish live Azure parity.
 
 The certificate cases use the [local vault name and loopback transport](configure.md#client-settings). Azure.Identity 1.21.0 and Azure.Security.KeyVault.Secrets 4.12.0 set and read a secret with a registered test certificate. An unregistered certificate gets HTTP 401 with code `700027`. With azure-identity 1.27.1 and azure-keyvault-secrets 4.12.0, Python stops before requesting a token. Neither client proves [cloud authority validation](../entra/README.md#certificate-client-credentials).

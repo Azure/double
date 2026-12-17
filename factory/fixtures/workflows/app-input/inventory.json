@@ -1,0 +1,14 @@
+{
+  "services": ["Azure Blob Storage"],
+  "observed": [
+    {
+      "target": {"kind": "sdk", "service": "Azure Blob Storage", "package": "Azure.Storage.Blobs", "package_version": "12.23.0", "symbol": "Azure.Storage.Blobs.BlobClient.DeleteIfExistsAsync"},
+      "evidence": [{"path": "DocumentStore.cs", "line": 6}]
+    },
+    {
+      "target": {"kind": "sdk", "service": "Azure Blob Storage", "package": "Azure.Storage.Blobs", "package_version": "12.23.0", "symbol": "Azure.Storage.Blobs.BlobClient.DownloadContentAsync"},
+      "evidence": [{"path": "DocumentStore.cs", "line": 5}]
+    }
+  ],
+  "unknowns": ["No Bicep entry point supplied; resource types and API versions remain unknown."]
+}

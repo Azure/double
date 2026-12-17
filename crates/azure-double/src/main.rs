@@ -11,6 +11,8 @@ use azure_double_entra::Entra;
 use azure_double_keyvault::KeyVault;
 use azure_double_provider::Provider;
 
+mod arm;
+mod bearer;
 mod graph;
 
 /// The providers this build serves. Adding a provider adds one entry here.
@@ -24,6 +26,7 @@ fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
     let faults = Faults::with_service_clock(clock.clone(), Randomness::new());
     vec![
+        Box::new(arm::ResourceManager),
         Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
         Box::new(Management::new(Arc::clone(&directory))),
         Box::new(graph::Graph::with_clock(
