@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- The Key Vault acceptance suite checks registered and unregistered certificates with the .NET client and an offline discovery refusal with the Python client. ([#225](https://github.com/Azure/double/pull/225) by [@nihaue](https://github.com/nihaue))
 - On the local sign-in page, choose **Use a password** to select a test account without signing in immediately. ([#233](https://github.com/Azure/double/pull/233) by [@nihaue](https://github.com/nihaue))
 - Azure CLI can register Azure Double as a local cloud using the Resource Manager address alone. ([#232](https://github.com/Azure/double/pull/232) by [@nihaue](https://github.com/nihaue))
 - `app-input inventory` records declared resource types and API versions from local Bicep without deploying resources. ([#230](https://github.com/Azure/double/pull/230) by [@nihaue](https://github.com/nihaue))

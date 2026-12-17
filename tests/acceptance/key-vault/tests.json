@@ -56,6 +56,15 @@
   "purge-protection-preserves-recovery": [
     "tests/acceptance/key-vault/dotnet/Scenarios.cs::test_dotnet_purge_protection_preserves_recovery"
   ],
+  "certificate-client-credentials": [
+    "tests/acceptance/key-vault/dotnet/Certificates.cs::test_dotnet_certificate_client_credentials"
+  ],
+  "unregistered-certificate-refused": [
+    "tests/acceptance/key-vault/dotnet/Certificates.cs::test_dotnet_unregistered_certificate"
+  ],
+  "python-certificate-needs-instance-discovery": [
+    "tests/acceptance/key-vault/run.py::test_python_certificate_needs_instance_discovery"
+  ],
   "advanced-authorization-evidence": [],
   "api-version-rejection-details": [],
   "authority-key-selection-and-audience-alias": []

@@ -25,10 +25,17 @@ if (args.Length is 1 or 2 && args[0] is "issuer" or "issuer-oidc")
   return;
 }
 if (args.Length != 1) throw new ArgumentException("Supply one named test or issuer.");
-try { await Tests.Run(args[0]); }
+try
+{
+  if (args[0] == "test_certificate_trace") await Tests.TestCertificateTrace();
+  else await Tests.Run(args[0]);
+}
 catch (Exception error)
 {
-  Console.Error.WriteLine($"{args[0]}: failed ({error.GetType().Name}: {error.Message})");
+  if (args[0] is "test_dotnet_certificate_client_credentials" or "test_dotnet_unregistered_certificate")
+    Console.Error.WriteLine($"{args[0]}: failed ({error.GetType().Name})");
+  else
+    Console.Error.WriteLine($"{args[0]}: failed ({error.GetType().Name}: {error.Message})");
   Environment.ExitCode = 1;
 }
 
@@ -43,7 +50,9 @@ static partial class Tests
     if (!condition) throw new InvalidOperationException(message);
   }
 
-  internal static HttpClient Trust(params string[] roots)
+  internal static HttpClient Trust(params string[] roots) => Trust(new TraceHandler(), roots);
+
+  internal static HttpClient Trust(DelegatingHandler observer, params string[] roots)
   {
     var policy = new X509ChainPolicy
     {
@@ -52,7 +61,7 @@ static partial class Tests
     };
     foreach (var root in roots)
       policy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(root));
-    return new HttpClient(new TraceHandler(new SocketsHttpHandler
+    observer.InnerHandler = new SocketsHttpHandler
     {
       UseProxy = false,
       ConnectCallback = async (context, cancellationToken) =>
@@ -70,7 +79,8 @@ static partial class Tests
         catch { socket.Dispose(); throw; }
       },
       SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = policy }
-    }))
+    };
+    return new HttpClient(observer)
     { Timeout = TimeSpan.FromSeconds(20) };
   }
 
@@ -150,6 +160,10 @@ static partial class Tests
         await test_version_two_access_token(client); break;
       case "test_dotnet_refuses_http_authentication":
         await test_dotnet_refuses_http_authentication(server, credential, http); break;
+      case "test_dotnet_certificate_client_credentials":
+        await test_dotnet_certificate_client_credentials(server, http); break;
+      case "test_dotnet_unregistered_certificate":
+        await test_dotnet_unregistered_certificate(server, http); break;
       default: throw new ArgumentException($"Unknown test: {test}");
     }
     Console.WriteLine($"{test}: passed");
@@ -216,7 +230,7 @@ static partial class Tests
         "Version lists preserve bindings.");
   }
 
-  sealed class TraceHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+  sealed class TraceHandler : DelegatingHandler
   {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -228,9 +242,11 @@ static partial class Tests
       if ((int)response.StatusCode is 401 or 403)
       {
         var document = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        // An OAuth token error sets `error` to a string; a Key Vault error sets it to an object.
         ErrorResponses.Add(((int)response.StatusCode,
-            document?["error"]?["code"] is JsonValue code && code.TryGetValue<string>(out _)
-            && document?["error"]?["message"] is JsonValue message && message.TryGetValue<string>(out _)));
+            document?["error"] is JsonObject error
+            && error["code"] is JsonValue code && code.TryGetValue<string>(out _)
+            && error["message"] is JsonValue message && message.TryGetValue<string>(out _)));
       }
       if ((int)response.StatusCode is 429 or 503)
       {
@@ -382,6 +398,7 @@ sealed class Product : IDisposable
   readonly string state = Path.Combine(Environment.CurrentDirectory, "target", $"key-vault-{Guid.NewGuid():N}");
   internal string Vault { get; }
   internal string Portal { get; }
+  internal string AuthorityOrigin { get; }
   internal string HttpVault => Portal;
   internal string Root { get; }
   internal string GrantPrincipal { get; set; } = Authority.Principal;
@@ -391,7 +408,7 @@ sealed class Product : IDisposable
   {
     var start = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var arg in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
-            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
+            "--authority-origin", "https://localhost:0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
             "--host-certificate", authority.ExportHostCertificate(state),
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;
@@ -402,6 +419,7 @@ sealed class Product : IDisposable
     var ready = JsonNode.Parse(line)!;
     Vault = ready["endpoints"]!["keyVault"]!.GetValue<string>();
     Portal = ready["endpoints"]!["portal"]!.GetValue<string>();
+    AuthorityOrigin = ready["endpoints"]!["authority"]!.GetValue<string>();
     var export = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
     export.ArgumentList.Add("certificate");
     export.ArgumentList.Add("export");
