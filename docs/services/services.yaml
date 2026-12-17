@@ -8,8 +8,8 @@
 # the files a build of the service may change, beside the shared files the service-build
 # workflow passes to the build-the-fake check as `--shared`. Each path is relative to the
 # repository: a file, or a directory followed by `/**` for every file under it. A
-# `provider_crate` gives one crate directory under `crates/`; it applies only when the build's
-# base has its package manifest and the executable declares it as a path dependency.
+# `provider_crate` gives one crate directory under `crates/`. See
+# ../factory/workflows/service-build.md for when the build can edit that crate.
 services:
   - short: entra
     name: Microsoft Entra ID
