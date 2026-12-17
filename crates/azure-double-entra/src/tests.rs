@@ -33,14 +33,13 @@ fn post(entra: &Entra, route: &'static str, uri: &str, body: String) -> Response
     })
 }
 
-#[test]
-fn authorization_code_expires_after_one_minute() {
+fn scenario(enabled: bool) -> (Entra, ServiceClock, String, String) {
     let directory = Arc::new(Directory::new());
     let password = opaque().expect("synthetic password");
     let document = json!({
         "organization": {"id": TENANT, "verifiedDomains": [{"name": "tenant.example"}]},
         "users": [{"id": USER, "userPrincipalName": "member@tenant.example",
-            "userType": "Member", "accountEnabled": true,
+            "displayName": "Alice Example", "userType": "Member", "accountEnabled": enabled,
             "passwordProfile": {"password": password}}],
         "applications": [{"id": CLIENT, "appId": CLIENT,
             "publicClient": {"redirectUris": [CALLBACK]}}],
@@ -65,6 +64,49 @@ fn authorization_code_expires_after_one_minute() {
         encode(CALLBACK),
         encode("api://synthetic/read openid offline_access")
     );
+    (entra, clock, uri, password)
+}
+
+fn page(entra: &Entra, uri: &str) -> String {
+    let request = Request::builder().uri(uri).body(Bytes::new()).expect("get");
+    let response = entra.handle(&Call {
+        route: "authorize",
+        params: &[("tenant", TENANT.to_owned())],
+        request: &request,
+        origins: &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
+    });
+    assert_eq!(response.status(), StatusCode::OK);
+    String::from_utf8(response.body().to_vec()).expect("page")
+}
+
+#[test]
+fn picker_posts_one_enabled_account_without_a_password() {
+    let (entra, _, uri, password) = scenario(true);
+    let html = page(&entra, &uri);
+    assert!(html.contains("Alice Example") && !html.contains(&password));
+    let choice = "path=pick&username=member%40tenant.example";
+    let response = post(
+        &entra,
+        "authorize",
+        &format!("{uri}&state=abc"),
+        choice.into(),
+    );
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let location = response.headers()[LOCATION].to_str().expect("callback");
+    assert!(location.starts_with(&format!("{CALLBACK}?code=")) && location.ends_with("&state=abc"));
+
+    let (disabled, _, uri, _) = scenario(false);
+    let empty = page(&disabled, &uri);
+    assert!(empty.contains("No enabled test accounts") && !empty.contains("Alice Example"));
+    let rejected = post(&disabled, "authorize", &uri, choice.into());
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert!(!rejected.headers().contains_key(SET_COOKIE));
+}
+
+#[test]
+fn authorization_code_expires_after_one_minute() {
+    let (entra, clock, uri, password) = scenario(true);
+    let issued = UNIX_EPOCH + Duration::from_hours(500_000);
     let codes: Vec<_> = (0..2)
         .map(|_| {
             let response = post(
