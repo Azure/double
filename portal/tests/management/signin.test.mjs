@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { contrast, readRing } from "../focus.mjs";
 import { resetDirectory, seed, TENANT } from "./directory.mjs";
 import { launch, startInstance, WAIT } from "./harness.mjs";
 
@@ -59,4 +61,60 @@ test("Use a password opens the test form and returns once to the registered call
   const params = new URL(page.url()).searchParams;
   assert.ok(params.get("code"));
   assert.deepEqual(params.getAll("state"), ["a+b"]);
+});
+
+test("password mode selects an account without signing in and clears the entry on Back", async (t) => {
+  const { page, button, username, password, callback } = await signIn(t);
+  const heading = page.getByRole("heading");
+  const toggle = page.getByText("Use a password", { exact: true });
+  const selected = button(/Select Alex Admin/);
+  const entry = page.getByLabel("Test password", { exact: true });
+  let submissions = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST") submissions++;
+  });
+  await toggle.click();
+  assert.equal(await heading.innerText(), "Choose an account for password");
+  await selected.press("Enter");
+  assert.equal(await heading.innerText(), "Enter password");
+  assert.equal(await page.getByLabel("Test user name").inputValue(), username);
+  assert.equal(await entry.getAttribute("type"), "password");
+  await entry.fill(randomUUID());
+  await button("Show").click();
+  assert.equal(await entry.getAttribute("type"), "text");
+  await button("Hide").click();
+  assert.equal(await entry.getAttribute("type"), "password");
+  await button("Back").click();
+  assert.ok(await selected.evaluate((row) => row === document.activeElement));
+  await selected.click();
+  assert.equal(await entry.inputValue(), "");
+  assert.equal(submissions, 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await entry.fill(password);
+  await button(/^Sign in$/).click();
+  await page.waitForURL(`${callback}?**`);
+  assert.equal(submissions, 1);
+  const params = new URL(page.url()).searchParams;
+  assert.ok(params.get("code"));
+  assert.deepEqual(params.getAll("state"), ["a+b"]);
+});
+
+test("password controls keep their contrast around Sign in", async (t) => {
+  const { page, button } = await signIn(t);
+  await page.getByText("Use a password", { exact: true }).click();
+  await button(/Select Alex Admin/).click();
+  await page.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+  const violations = await page.evaluate(async () => (await window.axe.run(document)).violations.map((v) => v.id));
+  await page.emulateMedia({ forcedColors: "none", reducedMotion: "reduce" });
+  await page.getByLabel("Test password", { exact: true }).focus();
+  const ratios = [];
+  for (const name of ["Show", "Sign in", "Back"]) {
+    await page.keyboard.press("Tab");
+    const ring = await page.evaluate(readRing);
+    assert.equal(ring.label, name);
+    assert.ok(ring.edges.length > 0);
+    ratios.push(...ring.edges.map((edge) => contrast(ring.outline, edge.background)));
+  }
+  assert.ok(Math.min(...ratios) >= 3, `Minimum focus contrast: ${Math.min(...ratios)}`);
+  assert.deepEqual(violations, []);
 });
