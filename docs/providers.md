@@ -13,7 +13,7 @@ Each provider's pages for test authors are its [service guide](overview.md#servi
 | [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
 | [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |
 | Managed identity listener | None | Listener only | Refuses requests without the App Service secret or the IMDS `Metadata` header; otherwise answers `501`, because no provider serves its token routes |
-| Resource Manager listener | None | Listener only | Answers every request with `501` `unrouted`, because no provider serves Azure Resource Manager |
+| [Azure Resource Manager](services/arm/README.md) | [azure-double arm](../crates/azure-double/src/arm.rs) | Yes | Returns cloud metadata for Azure CLI registration |
 
 ## Add a provider
 

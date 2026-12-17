@@ -11,7 +11,7 @@ Each row names an emulated service, its status, the listener that receives its r
 | Microsoft Entra ID authority (sign-in, tokens, discovery and sign-out) | Partially implemented: the flows that the authority page describes | Authority listener, port 7402 | [Microsoft Entra ID authority](services/entra/README.md) |
 | Microsoft Graph (v1.0 directory reads and membership checks) | Partially implemented: the directory reads that the Graph page describes | Microsoft Graph listener, port 7403 | [Microsoft Graph](services/graph/README.md) |
 | Managed identity (IMDS and App Service token endpoints) | Not implemented: no provider serves its token routes, so the listener answers `501` to every path it doesn't check first | Managed identity listener, at the origin that `--managed-identity-origin` names | [Run the managed identity listener](start-azure-double.md#run-the-managed-identity-listener) |
-| Azure Resource Manager | Not implemented: every request gets `501` with the request log's `unrouted` answer | Resource Manager listener, port 7401 | [Request log](management.md#request-log) |
+| Azure Resource Manager | Cloud discovery only. Resource operations return `501` | Resource Manager listener, port 7401 | [Register a local cloud](services/arm/README.md) |
 
 ## Not emulated
 
