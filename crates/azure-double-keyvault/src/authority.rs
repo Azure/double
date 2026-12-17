@@ -5,6 +5,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
+use azure_double_provider::Origins;
 use azure_double_provider::http::Uri;
 use azure_double_state::{Precondition, Store};
 use rustls::pki_types::CertificateDer;
@@ -73,6 +74,35 @@ pub(crate) fn fetch_with_ttl(
     // A lost race against a concurrent fetch for the same URL just overwrites with an equally
     // fresh value; the store's own compare-and-swap loop handles the race without a lock.
     let _ = cache.put(url, (value.clone(), now + ttl_seconds), Precondition::None);
+    Ok(value)
+}
+
+/// Returns the metadata at `url` on one of Azure Double's own listeners, cached as [`fetch`]
+/// caches. A vault created through the Resource Manager checks tokens this way: it trusts the
+/// sign-in authority Azure Double runs, over the TLS trust Azure Double recorded for it.
+pub(crate) fn fetch_own(
+    cache: &Store<(Value, i64)>,
+    origins: &Origins,
+    url: &str,
+    now: i64,
+) -> Result<Value, String> {
+    if let Some(entry) = cache.get(url) {
+        let (value, expires_at) = &*entry.value;
+        if *expires_at > now {
+            return Ok(value.clone());
+        }
+    }
+    let response = origins.fetch(url).map_err(|error| error.to_string())?;
+    if response.status() != 200 {
+        return Err("Authority metadata request did not return 200.".to_owned());
+    }
+    let value: Value =
+        serde_json::from_slice(response.body()).map_err(|error| error.to_string())?;
+    let _ = cache.put(
+        url,
+        (value.clone(), now + DEFAULT_TTL_SECONDS),
+        Precondition::None,
+    );
     Ok(value)
 }
 

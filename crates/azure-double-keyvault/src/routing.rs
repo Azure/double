@@ -112,6 +112,23 @@ pub(crate) fn routes() -> Vec<Route> {
 }
 
 pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
+    // A request to one vault's own name goes to the vault created with that name, or is refused
+    // when there is none. Any other name reaches the configured vault.
+    if vault.endpoint.is_none()
+        && let Some(name) = crate::vaults::Domain::of(call.origins).vault_name(call)
+    {
+        return match vault.vaults.get(&name) {
+            Some(entry) => serve(&entry.value.child, call),
+            None => vault.response(
+                azure_double_provider::http::StatusCode::NOT_FOUND,
+                &serde_json::json!({"error":{"code":"VaultNotFound","message":format!("No vault named '{name}' exists in Azure Double. Create it through the Resource Manager first.")}}),
+            ),
+        };
+    }
+    serve(vault, call)
+}
+
+fn serve(vault: &KeyVault, call: &Call<'_>) -> Response {
     let configuration = vault.configuration.get("vault");
     let configuration = configuration
         .as_ref()

@@ -21,7 +21,7 @@ pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value
         .or_else(|| call.origins.get(Host::Authority))
         .unwrap_or("http://localhost/");
     let tenant = configuration["tenant"].as_str().unwrap_or("common");
-    let resource = KeyVault::audience(call);
+    let resource = vault.audience(call);
     let mut response = vault.response(
         StatusCode::UNAUTHORIZED,
         &json!({"error":{"code":"Unauthorized","message":"The bearer token was not accepted."}}),
@@ -100,7 +100,7 @@ fn validate(
     }
     let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
-    let audience = KeyVault::audience(call);
+    let audience = vault.audience(call);
     if header["alg"] != "RS256"
         || claims["tid"].as_str()? != configuration["tenant"].as_str()?
         || !matches!(claims["aud"].as_str(), Some(aud) if aud == audience || aud == AUDIENCE_ALIAS)
@@ -113,15 +113,24 @@ fn validate(
     let origin = configuration["authority"]
         .as_str()
         .or_else(|| call.origins.get(Host::Authority))?;
-    let metadata = authority::fetch(
-        &vault.authority_cache,
-        &format!(
-            "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
-            origin.trim_end_matches('/')
-        ),
-        configuration["authorityCertificate"].as_str(),
-        now,
-    )
+    // A vault the operator configured names its authority; a vault created through the Resource
+    // Manager trusts the sign-in authority Azure Double runs.
+    let fetch = |url: &str| {
+        if configuration["authority"].is_string() {
+            authority::fetch(
+                &vault.authority_cache,
+                url,
+                configuration["authorityCertificate"].as_str(),
+                now,
+            )
+        } else {
+            authority::fetch_own(&vault.authority_cache, call.origins, url, now)
+        }
+    };
+    let metadata = fetch(&format!(
+        "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
+        origin.trim_end_matches('/')
+    ))
     .ok()?;
     let issuer = match claims["ver"].as_str()? {
         "2.0" => metadata["issuer"].as_str()?.to_owned(),
@@ -131,13 +140,7 @@ fn validate(
     if claims["iss"] != issuer {
         return None;
     }
-    let keys = authority::fetch(
-        &vault.authority_cache,
-        metadata["jwks_uri"].as_str()?,
-        configuration["authorityCertificate"].as_str(),
-        now,
-    )
-    .ok()?;
+    let keys = fetch(metadata["jwks_uri"].as_str()?).ok()?;
     let key = keys["keys"].as_array()?.iter().find(|key| {
         key["kid"] == header["kid"]
             && key["kty"] == "RSA"

@@ -1,6 +1,6 @@
 # Azure Resource Manager
 
-The [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener lets the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) discover local service addresses when you register Azure Double as a cloud. Registration changes the CLI configuration. It does not sign you in or create any resources.
+The [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener lets the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) discover local service addresses when you register Azure Double as a cloud. Registration changes the CLI configuration. It does not sign you in or create any resources. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](../key-vault/vaults.md).
 
 ## Register a local cloud
 
@@ -42,6 +42,10 @@ For HTTPS, use the HTTPS address and set `REQUESTS_CA_BUNDLE` in the subshell to
 Azure CLI 2.94.1 keeps the address you pass to `az cloud register` in `endpoints.resourceManager`, without a trailing slash. Azure Double returns the same local address with a trailing slash as the only token audience. The CLI copies that value into `endpoints.management` and `endpoints.activeDirectoryResourceId`.
 
 Specify `api-version=2022-09-01` exactly once. Azure Double returns `400 UnsupportedApiVersion` for a missing, empty, repeated or unsupported version. A `POST` to this path returns `405`. Azure Double defines both errors locally. Look for `route:metadata` in the [request log](../../management.md#request-log).
+
+## Key Vault vaults
+
+The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Each request needs a bearer token from the local authority for the Resource Manager, from the tenant that owns the subscription. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Every other Resource Manager path still answers `501`.
 
 ## Scope and evidence
 

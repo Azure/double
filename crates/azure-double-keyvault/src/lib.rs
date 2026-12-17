@@ -21,6 +21,9 @@ mod backup;
 mod paging;
 mod routing;
 mod store;
+mod vaults;
+
+pub use vaults::{Vaults, VaultsReply};
 
 const DOCUMENT: Field = Field {
     name: "document",
@@ -80,6 +83,12 @@ pub struct KeyVault {
     seed: u64,
     identifiers: AtomicU64,
     request_ids: AtomicU64,
+    /// The vaults created through the Resource Manager, by lowercase name. Each one is a vault of
+    /// its own, served at its own local name.
+    vaults: Arc<Store<vaults::Vault>>,
+    /// The `vaultUri` of a vault created through the Resource Manager, or `None` for the vault the
+    /// `key-vault-configure` operation configures.
+    endpoint: Option<String>,
 }
 
 impl KeyVault {
@@ -103,7 +112,20 @@ impl KeyVault {
             seed: Randomness::new().seed(),
             identifiers: AtomicU64::new(0),
             request_ids: AtomicU64::new(0),
+            vaults: Arc::new(Store::new()),
+            endpoint: None,
         }
+    }
+
+    /// Returns the vaults created through the Resource Manager, which the Resource Manager
+    /// provider creates, reads and deletes, and which this provider serves at their local names.
+    #[must_use]
+    pub fn vaults(&self) -> Vaults {
+        Vaults::new(
+            Arc::clone(&self.vaults),
+            Arc::clone(&self.directory),
+            self.clock.clone(),
+        )
     }
 
     /// Returns the next version identifier: 32 lowercase hexadecimal digits, as Azure's version
@@ -194,29 +216,41 @@ impl KeyVault {
             .expect("static response builder is valid")
     }
 
-    fn origin<'a>(call: &'a Call<'_>) -> &'a str {
-        call.origins
-            .get(Host::KeyVault)
-            .unwrap_or("http://127.0.0.1/")
+    /// The origin this vault's identifiers start with: a created vault's `vaultUri`, or else the
+    /// Key Vault listener's origin.
+    fn origin<'a>(&'a self, call: &'a Call<'_>) -> &'a str {
+        self.endpoint.as_deref().unwrap_or_else(|| {
+            call.origins
+                .get(Host::KeyVault)
+                .unwrap_or("http://127.0.0.1/")
+        })
     }
 
-    fn uri(call: &Call<'_>, name: &str, version: &str) -> String {
-        format!("{}secrets/{name}/{version}", Self::origin(call))
+    fn uri(&self, call: &Call<'_>, name: &str, version: &str) -> String {
+        format!("{}secrets/{name}/{version}", self.origin(call))
     }
 
     /// The unversioned identifier `ListSecrets` uses for each secret: no version segment, as the
     /// published REST spec's example shows (`GetSecrets-example.json`, whose `value[].id` carries
     /// no version segment, unlike `GetSecret-example.json`'s single-item response).
-    fn unversioned_uri(call: &Call<'_>, name: &str) -> String {
-        format!("{}secrets/{name}", Self::origin(call))
+    fn unversioned_uri(&self, call: &Call<'_>, name: &str) -> String {
+        format!("{}secrets/{name}", self.origin(call))
     }
 
     /// The scheme and host (no port, no trailing slash) this vault's own listener answers requests
     /// on, derived from `call.origins` rather than any fixed string, so the bearer challenge's
     /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
     /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds).
-    pub(crate) fn audience(call: &Call<'_>) -> String {
-        let origin: azure_double_provider::http::Uri = Self::origin(call)
+    ///
+    /// A vault created through the Resource Manager uses the parent of every vault name instead,
+    /// such as `https://vault.localhost:8443`, because a released client accepts a challenge only
+    /// for a parent of the name it called.
+    pub(crate) fn audience(&self, call: &Call<'_>) -> String {
+        if self.endpoint.is_some() {
+            return vaults::Domain::of(call.origins).resource();
+        }
+        let origin: azure_double_provider::http::Uri = self
+            .origin(call)
             .parse()
             .expect("the vault's own configured/bound origin is a valid URI");
         let host = origin.host().unwrap_or("localhost");
@@ -274,9 +308,9 @@ impl KeyVault {
         versioned: bool,
     ) -> Value {
         let id = if versioned {
-            Self::uri(call, &secret.name, &version.version)
+            self.uri(call, &secret.name, &version.version)
         } else {
-            Self::unversioned_uri(call, &secret.name)
+            self.unversioned_uri(call, &secret.name)
         };
         let mut attributes = serde_json::Map::new();
         attributes.insert("enabled".to_owned(), json!(version.enabled));
