@@ -53,7 +53,7 @@ Authorization codes bind to tenant, client, callback, user, scopes, nonce, and S
 
 The picker and password form sign test users into the application under test through the local Entra emulator. Neither gives a test user access to the local operator portal. The portal's **Users** page manages the test directory; the portal doesn't use those accounts to grant access.
 
-Start the application's [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) in a fresh browser. Check the application and test tenant under **LOCAL EMULATOR**. The application needs a registered callback, an S256 challenge and imported consent.
+Use the sign-in authority URL from the [startup output](../../start-azure-double.md#read-startup-output) to configure the application, and [import a test tenant](../../management.md#tenants) with the application registration and its consent. The application needs a registered callback and an S256 challenge. Start its [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) in a fresh browser and check the application and test tenant under **LOCAL EMULATOR**.
 
 ![Local sign-in page with fictional accounts and the Use a password option](images/account-picker.png)
 
