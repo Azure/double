@@ -111,6 +111,7 @@ These changes are waiting for the next release.
 
 ### Changed
 
+- Providers can share the bearer token check. Microsoft Graph still decides which callers it accepts. ([#235](https://github.com/Azure/double/pull/235) by [@nihaue](https://github.com/nihaue))
 - The local sign-in guide explains where to find the sign-in authority address and how to import a test tenant. ([#234](https://github.com/Azure/double/pull/234) by [@nihaue](https://github.com/nihaue))
 - Update the factory model checker to stateright 0.31 and compatible Rust dependencies in the workspace lockfile. ([#174](https://github.com/Azure/double/pull/174) by [@dblock](https://github.com/dblock))
 - The README explains the project's purpose, scope, and tech stack. ([#9](https://github.com/Azure/double/pull/9) by [@nihaue](https://github.com/nihaue))

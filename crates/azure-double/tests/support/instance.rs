@@ -37,6 +37,7 @@ impl Instance {
         args.extend(["--output", "json"]);
         let mut child = Command::new(bin)
             .args(&args)
+            .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

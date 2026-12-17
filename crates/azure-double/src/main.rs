@@ -12,6 +12,7 @@ use azure_double_keyvault::KeyVault;
 use azure_double_provider::Provider;
 
 mod arm;
+mod bearer;
 mod graph;
 
 /// The providers this build serves. Adding a provider adds one entry here.
