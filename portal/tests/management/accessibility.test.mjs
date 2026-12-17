@@ -1,6 +1,6 @@
 // Checks the management pages with content in them, in each operating system theme: every control
 // is reached by keyboard with a focus ring of at least 3:1 against what is next to it (WCAG 2.2
-// SC 1.4.11 and 2.4.7), axe-core finds nothing after each interaction, and AI-Scan passes every page.
+// SC 1.4.11 and 2.4.7), axe-core finds nothing after each interaction, and the scanner passes every page.
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -167,13 +167,17 @@ test("axe_finds_nothing_after_each_interaction", async (t) => {
 test("ai_scan_passes_pages_with_content", async (t) => {
   const instance = await startWithSubscription(t);
   const { scan } = await import("../../ai-scan.mjs");
-  const report = await scan(new URL("../../ai-scan-report/with-content/", import.meta.url), instance.portal);
+  const report = await scan(new URL("../../ai-scan-report/with-content/", import.meta.url), {
+    origin: instance.portal,
+  });
+  const editors = (await seed()).users.map(({ id }) =>
+    `/directory.html?${new URLSearchParams({ tenant: TENANT, collection: "users", id })}`);
   assert.deepEqual(report.errors, []);
   for (const [theme, results] of Object.entries(report.themes)) {
-    for (const file of PAGES) {
-      const result = results.find((entry) => entry.path === `/${file}`);
-      assert.equal(result?.succeeded, true, `${theme} ${file}`);
-      assert.deepEqual(result.violations, [], `${theme} ${file}`);
+    for (const path of [...PAGES.map((file) => `/${file}`), ...editors]) {
+      const result = results.find((entry) => entry.path === path);
+      assert.equal(result?.succeeded, true, `${theme} ${path}`);
+      assert.deepEqual(result.violations, [], `${theme} ${path}`);
     }
   }
 });
