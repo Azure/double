@@ -24,6 +24,9 @@ required = [
     "dotnet-refuses-http-authentication",
     "python-https-and-http-authentication",
     "purge-protection-preserves-recovery",
+    "certificate-client-credentials",
+    "unregistered-certificate-refused",
+    "python-certificate-needs-instance-discovery",
 ]
 
 [excluded]

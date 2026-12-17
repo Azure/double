@@ -1,11 +1,21 @@
-FROM mcr.microsoft.com/dotnet/sdk@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS dotnet
-FROM sha256:aa01c5520202c108011a6f34a52e6deb4368c40c6094a71c7dcfe74c72819a33
-COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+ARG SDK_IMAGE
+FROM ${SDK_IMAGE} AS build
+USER dev
+COPY --chown=dev:dev tests/acceptance/key-vault/dotnet/ /tmp/harness/
+WORKDIR /tmp/harness
+RUN . /etc/os-release && test "$ID:$VERSION_ID" = azurelinux:4.0 && \
+    dotnet restore --locked-mode --source /nuget-packages && \
+    dotnet build --no-restore --output /tmp/client/dotnet && \
+    mkdir -m 700 /tmp/client/target
+
+FROM ${SDK_IMAGE}
+USER dev
+ENV AZURE_DOUBLE_BIN=/acceptance/product-client.py KEY_VAULT_ISSUER_DLL=/acceptance/dotnet/KeyVaultAcceptance.dll
 COPY tests/acceptance/key-vault/requirements-lock.txt /acceptance/requirements-lock.txt
-RUN python3 -m venv /locked && /locked/bin/python -m pip install --quiet --require-hashes -r /acceptance/requirements-lock.txt && /locked/bin/python -m pip check
-ENV PATH=/usr/share/dotnet:/locked/bin:${PATH} DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 AZURE_DOUBLE_BIN=/acceptance/product-client.py KEY_VAULT_ISSUER_DLL=/acceptance/dotnet/KeyVaultAcceptance.dll
-COPY tests/acceptance/key-vault/run.py tests/acceptance/key-vault/product-client.py tests/acceptance/key-vault/run_suite.py tests/acceptance/key-vault/pack.json tests/acceptance/key-vault/tests.json /acceptance/
-COPY dotnet /acceptance/dotnet
-RUN chmod 755 /acceptance/product-client.py
+COPY tests/acceptance/key-vault/run.py tests/acceptance/key-vault/run_suite.py tests/acceptance/key-vault/pack.json tests/acceptance/key-vault/tests.json /acceptance/
+COPY --chmod=0755 tests/acceptance/key-vault/product-client.py /acceptance/product-client.py
+COPY --from=build --chown=dev:dev /tmp/client/ /acceptance/
 WORKDIR /acceptance
-ENTRYPOINT ["python3", "/acceptance/run_suite.py"]
+RUN test -w target && /locked/bin/python -I -c 'from pathlib import Path; import sys; sys.exit(Path("/locked-requirements.txt").read_text() != Path("requirements-lock.txt").read_text())' && \
+    /locked/bin/python -m pip check && ! command -v azure-double
+ENTRYPOINT ["/locked/bin/python", "/acceptance/run_suite.py"]

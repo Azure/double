@@ -51,6 +51,7 @@ sealed class Authority : IDisposable
         HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
     rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+    rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
     using var root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1),
         DateTimeOffset.UtcNow.AddDays(2));
     var request = new CertificateRequest("CN=localhost", tlsKey,
@@ -62,6 +63,9 @@ sealed class Authority : IDisposable
     names.AddDnsName("vault.azure-double.localhost");
     names.AddIpAddress(IPAddress.Loopback);
     request.CertificateExtensions.Add(names.Build());
+    // Python 3.13 and later verify with VERIFY_X509_STRICT, which requires the issued certificate
+    // to name its issuer's key, as RFC 5280 section 4.2.1.1 says a conforming CA does.
+    request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(root, true, false));
     using var leaf = request.Create(root, DateTimeOffset.UtcNow.AddMinutes(-30),
         DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
     using var ephemeral = leaf.CopyWithPrivateKey(tlsKey);
