@@ -3,10 +3,11 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { contrast, readRing } from "../focus.mjs";
-import { change, resetDirectory, seed, TENANT } from "./directory.mjs";
+import { change, documentOf, resetDirectory, seed, TENANT } from "./directory.mjs";
 import { launch, PREFIX, startInstance, WAIT } from "./harness.mjs";
+import { press, settled } from "./pages.mjs";
 
-async function signIn(t, { guest, home } = {}) {
+async function prepareSignIn(t, { guest, home } = {}) {
   const { portal, endpoints } = await startInstance(t, [], process.env.AZURE_DOUBLE);
   const document = await seed();
   const client = document.applications[0];
@@ -31,10 +32,47 @@ async function signIn(t, { guest, home } = {}) {
     client_id: client.appId, redirect_uri: callback, response_type: "code", scope: "openid User.Read",
     code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256", state: "a+b",
   });
-  await page.goto(url.href);
   const button = (name) => page.getByRole("button", { name });
-  return { page, button, username: document.users[0].userPrincipalName, password, callback };
+  return { page, button, username: document.users[0].userPrincipalName, password, callback, portal, authorize: url.href };
 }
+
+async function signIn(t, options) {
+  const setup = await prepareSignIn(t, options);
+  await setup.page.goto(setup.authorize);
+  return setup;
+}
+
+test("the operator can edit a directory user before and after application sign-in", async (t) => {
+  const { page, button, portal, authorize, callback } = await prepareSignIn(t);
+  let callbacks = 0;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.url().startsWith(`${callback}?`)) callbacks++;
+  });
+  const editUser = async (before, after) => {
+    await page.goto(new URL("directory.html", portal).href);
+    await settled(page);
+    await page.getByLabel("Collection", { exact: true }).selectOption({ label: "Users" });
+    await settled(page);
+    await press(page, button(`Edit ${before}`));
+    const editor = page.getByRole("region", { name: `Edit ${before}`, exact: true });
+    await editor.getByLabel("Display name", { exact: true }).fill(after);
+    await press(page, editor.getByRole("button", { name: "Save" }));
+    assert.equal(await editor.getByRole("status").innerText(), `Saved ${after}.`);
+    const riley = (await documentOf({ portal })).users.find((user) => user.userPrincipalName === "riley.reader@contoso.example");
+    assert.equal(riley?.displayName, after);
+  };
+
+  await editUser("Riley Reader", "Riley Before Sign-in");
+  assert.equal(callbacks, 0);
+  await page.goto(authorize);
+  await button(/Sign in as Alex Admin/).click();
+  await page.waitForURL(`${callback}?**`);
+  const params = new URL(page.url()).searchParams;
+  assert.ok(params.get("code"));
+  assert.equal(params.get("state"), "a+b");
+  await editUser("Riley Before Sign-in", "Riley After Sign-in");
+  assert.equal(callbacks, 1);
+});
 
 test("one keyboard activation selects a local account and returns to the app", async (t) => {
   const { page, callback } = await signIn(t);
