@@ -132,6 +132,18 @@ fn check_unregistered_redirect(alias: &str) {
     assert_eq!(protocol.header("content-type"), Some("application/json"));
     assert_eq!(protocol.json()["error"], "invalid_request");
 
+    let fetched = send(
+        &server.authority,
+        "GET",
+        &path,
+        "",
+        &[("Sec-Fetch-Dest", "empty")],
+    );
+    assert_eq!(fetched.status, 400);
+    assert_eq!(fetched.header("location"), None);
+    assert_eq!(fetched.header("content-type"), Some("application/json"));
+    assert_eq!(fetched.json()["error"], "invalid_request");
+
     let page = send(
         &server.authority,
         "GET",
