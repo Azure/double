@@ -18,6 +18,9 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
+  bench          Time the state store's operations and print a summary.
+                 --samples <count> sets the samples per measurement
+                 (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -130,6 +133,45 @@ The [artifact tests](../xtask/tests/artifact.rs) build a release and run this ta
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
 ```
+
+## cargo xtask bench
+
+This task is a measurement tool. It times the [state store](design/state-store.md)'s operations, takes each measurement the number of times `--samples` sets, 100 by default, and prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. It doesn't compare a timing with a budget. It exits with status 1 only when a measurement can't be taken, such as when a check of the store's results fails, and never because a measurement is slow.
+
+| Measurement | What it times |
+|---|---|
+| `store: put` | One write to a store holding 1,000 entries of 1 KiB |
+| `store: get` | One read from that store |
+| `store: snapshot` | Taking a snapshot of that store |
+| `store: restore after one write` | Restoring that snapshot after one write |
+| `store: reset` | Emptying the store of its 1,000 entries |
+
+The store rows come from the `store` benchmark in [crates/azure-double-state/benches/store.rs](../crates/azure-double-state/benches/store.rs). `cargo bench --no-run` builds it with optimizations, and the task then runs it. The benchmark uses one store for the whole run. Each sample loads the 1,000 entries into it again before it times the five operations, so every sample after the first refills the store that the previous sample reset. Reset doesn't rewind the store's version counter, so the versions keep increasing from sample to sample. The benchmark drops the snapshot before it times the reset, so the reset frees the entries rather than leaving the snapshot holding them. The rows time the `Store` type in the benchmark's own process. They don't time a request to a running `azure-double`, so they don't show how long the packaged executable takes to reset or restore its state.
+
+The benchmark checks each result outside the timed intervals: the put stores its value at the version it returns, the read returns the loaded value, the snapshot holds every entry with its value, the write before the restore changes its entry, the restore brings that entry back, and the reset leaves no entry. When a check fails, the benchmark exits with an error before it prints that sample's timings, and the task fails without printing a summary. The task also fails unless each sample prints the five rows once each, in the order of the table, and the benchmark prints exactly the number of samples it was asked for. A `--samples` count too large for the task to count its rows is an argument error, which the task reports before it builds or starts anything.
+
+The timer is the platform's monotonic clock, read through Rust's `std::time::Instant`. Its resolution depends on the platform. On the Apple silicon machine that printed the following output, it advances in steps of about 42 ns, which is why readings such as 41 ns, 83 ns, and 125 ns repeat. A reading of 0 ns means that the operation finished within one step, not that it costs nothing.
+
+The following output comes from a run after the benchmark was already built. A first run also compiles it:
+
+```console
+$ cargo xtask bench
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask bench`
+    Finished `bench` profile [optimized] target(s) in 0.04s
+benchmark                       samples     median        p90        min        max
+store: put                          100     9.5 µs    10.5 µs     8.9 µs    11.2 µs
+store: get                          100      84 ns     125 ns      83 ns     250 ns
+store: snapshot                     100      41 ns      42 ns       0 ns      42 ns
+store: restore after one write      100     5.2 µs     5.8 µs     4.8 µs     6.5 µs
+store: reset                        100    35.4 µs    40.2 µs    34.8 µs    46.4 µs
+$ echo "exit $?"
+exit 0
+```
+
+Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. To compare two revisions, run the task several times for each, alternating between them, on the same idle machine, and report how each row's median varies between the runs of each revision. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
+
+The task's argument tests run with the other `xtask` tests. The tests that build the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end and checks its five rows. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
 
 ## cargo xtask ci
 

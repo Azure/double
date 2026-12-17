@@ -197,7 +197,7 @@ fn build(cargo: &OsStr, extra: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
 
 /// Runs a Cargo command that builds the target named `target`, and returns the path Cargo
 /// reports for its executable. The Cargo process has ended when this returns.
-fn run_build(mut command: Command, target: &str) -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn run_build(mut command: Command, target: &str) -> Result<PathBuf, Box<dyn Error>> {
     let mut child = command
         .args(["--message-format", "json-render-diagnostics"])
         .current_dir(workspace_root())
