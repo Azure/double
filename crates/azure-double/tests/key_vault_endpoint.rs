@@ -696,14 +696,31 @@ fn a_create_answers_once_finished_and_checks_the_name_and_the_document() {
         Some(&server.arm_token),
     );
     assert_eq!(status, 201, "{body}");
-    assert_eq!(body["properties"]["provisioningState"], "Succeeded", "{body}");
+    assert_eq!(
+        body["properties"]["provisioningState"], "Succeeded",
+        "{body}"
+    );
     for name in ["Location", "Azure-AsyncOperation"] {
-        assert_eq!(header_named(&headers, name), Vec::<String>::new(), "{headers}");
+        assert_eq!(
+            header_named(&headers, name),
+            Vec::<String>::new(),
+            "{headers}"
+        );
     }
 
-    for name in ["ab", "1-vault", "vault-", "double--hyphen", "a-name-longer-than-24-chars"] {
-        let (status, body) =
-            server.arm("PUT", "sample-group", name, &properties(TENANT, &all_secrets()));
+    for name in [
+        "ab",
+        "1-vault",
+        "vault-",
+        "double--hyphen",
+        "a-name-longer-than-24-chars",
+    ] {
+        let (status, body) = server.arm(
+            "PUT",
+            "sample-group",
+            name,
+            &properties(TENANT, &all_secrets()),
+        );
         assert_eq!(status, 400, "{name}: {body}");
         assert_eq!(body["error"]["code"], "BadRequest", "{body}");
     }
@@ -762,7 +779,10 @@ fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() 
         None,
     );
     assert_eq!(status, 401, "{body}");
-    assert_eq!(body["error"]["code"], "InvalidAuthenticationToken", "{body}");
+    assert_eq!(
+        body["error"]["code"], "InvalidAuthenticationToken",
+        "{body}"
+    );
     assert_eq!(
         header_named(&headers, "WWW-Authenticate"),
         Vec::<String>::new(),
