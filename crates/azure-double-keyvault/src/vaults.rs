@@ -134,14 +134,11 @@ impl Vaults {
                     &format!("The vault name '{name}' is already in use."),
                 );
             }
-            let rbac = current
+            let existing = current
                 .as_ref()
-                .and_then(|entry| {
-                    entry.value.resource["properties"]["enableRbacAuthorization"].as_bool()
-                })
-                .unwrap_or(true);
+                .map(|entry| &entry.value.resource["properties"]);
             let (resource, configuration) =
-                match document(&input, id, name, tenant, &vault_uri, rbac) {
+                match document(&input, id, name, tenant, &vault_uri, existing) {
                     Ok(built) => built,
                     Err(message) => {
                         return VaultsReply::error(StatusCode::BAD_REQUEST, "BadRequest", &message);
@@ -257,18 +254,26 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// Builds a vault's resource and the configuration of the vault that serves it from a
-/// `VaultCreateOrUpdateParameters` body. `rbac` is `enableRbacAuthorization` when the body omits
-/// it: `true` for a new vault, as vaults created at api-version 2026-02-01 and later default to
-/// Azure RBAC (<https://learn.microsoft.com/en-us/azure/key-vault/general/access-control-default>),
-/// and the existing value for an update.
+/// `VaultCreateOrUpdateParameters` body. `existing` is the current vault's properties for an
+/// update. When the body omits `enableRbacAuthorization`, a new vault uses `true`, as vaults
+/// created at api-version 2026-02-01 and later default to Azure RBAC
+/// (<https://learn.microsoft.com/en-us/azure/key-vault/general/access-control-default>), and an
+/// update keeps the existing value. Purge protection, once on, stays on: the published
+/// `enablePurgeProtection` "does not accept false" after it's enabled, so `false` is refused and an
+/// omitted value keeps it on.
 fn document(
     input: &Value,
     id: &str,
     name: &str,
     tenant: &str,
     vault_uri: &str,
-    rbac: bool,
+    existing: Option<&Value>,
 ) -> Result<(Value, Value), String> {
+    let rbac = existing
+        .and_then(|properties| properties["enableRbacAuthorization"].as_bool())
+        .unwrap_or(true);
+    let protected = existing
+        .is_some_and(|properties| properties["enablePurgeProtection"].as_bool() == Some(true));
     let location = input["location"]
         .as_str()
         .filter(|location| !location.is_empty())
@@ -321,10 +326,20 @@ fn document(
         Some(_) => return Err("properties.enableRbacAuthorization must be a boolean.".to_owned()),
     };
     let purge_protection = match properties.get("enablePurgeProtection") {
-        None => false,
-        Some(Value::Bool(protected)) => *protected,
+        None => protected,
+        Some(Value::Bool(false)) if protected => {
+            return Err(
+                "Purge protection is on for this vault and can't be turned off, so \
+                 properties.enablePurgeProtection can't be false."
+                    .to_owned(),
+            );
+        }
+        Some(Value::Bool(enabled)) => *enabled,
         Some(_) => return Err("properties.enablePurgeProtection must be a boolean.".to_owned()),
     };
+    if purge_protection {
+        properties.insert("enablePurgeProtection".to_owned(), json!(true));
+    }
     let grants = secret_grants(policies, &vault_tenant, rbac)?;
     properties.insert("accessPolicies".to_owned(), Value::Array(policies.clone()));
     properties.insert("enableRbacAuthorization".to_owned(), json!(rbac));
