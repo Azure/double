@@ -109,6 +109,14 @@ fn reasons(report: &Value) -> Vec<&str> {
 fn local_works_external_fails() {
     let pass = check(&fixture("pass.toml"), "boundary");
     assert!(pass.status.success(), "{}", pass.stderr);
+    for scenario in pass.report["scenarios"].as_array().unwrap() {
+        assert_eq!(
+            scenario["runner"],
+            json!({"name": "runner", "image": pass.report["images"][IMAGE],
+                "versions": {"python": "3.12.16"}}),
+            "{scenario}"
+        );
+    }
     let observed = &pass.report["environment"]["boundary"]["observed"];
     assert_eq!(observed["local"]["8080"], "connected");
     for address in ["1.1.1.1", "2606:4700:4700::1111"] {

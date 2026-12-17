@@ -40,6 +40,31 @@ image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
+version_command = ["/locked/bin/python", "-c", '''
+import json, sys
+from pathlib import Path
+
+root = Path("/acceptance/dotnet")
+assembly = root / "KeyVaultAcceptance.dll"
+if not assembly.is_file():
+    assembly = root / "bin/Debug/net10.0/KeyVaultAcceptance.dll"
+if not assembly.is_file():
+    raise SystemExit(f"missing runner assembly: {assembly}")
+deps = json.loads(assembly.with_suffix(".deps.json").read_text())
+target = deps["targets"][deps["runtimeTarget"]["name"]]
+for name in sys.argv[1:]:
+    matches = [
+        key.split("/", 1)[1]
+        for key, entry in target.items()
+        if key.startswith(name + "/")
+        and deps["libraries"][key]["type"] == "package"
+        and any(assembly.with_name(Path(asset).name).is_file()
+                for asset in entry.get("runtime", {}))
+    ]
+    if len(matches) != 1:
+        raise SystemExit(f"expected one installed runtime package for {name}, got {matches}")
+    print(matches[0])
+''']
 
 [[client]]
 name = "python-secrets"
@@ -47,3 +72,10 @@ image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
 versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']

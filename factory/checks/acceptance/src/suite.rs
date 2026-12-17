@@ -126,3 +126,14 @@ pub fn parse(text: &str) -> Result<Suite, String> {
     }
     Ok(suite)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn key_vault_suite_accepts_installed_version_probes() {
+        super::parse(include_str!(
+            "../../../../tests/acceptance/key-vault/suite.toml"
+        ))
+        .expect("the pinned Key Vault suite must pass the acceptance parser");
+    }
+}

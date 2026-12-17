@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::engine::{Run, output, podman};
 use crate::suite::Suite;
-use crate::verdict::{self, Case};
+use crate::verdict::{self, Case, Runner};
 use crate::versions;
 
 /// The program in the `tools` image that runs the name recorder, the probes, and the control
@@ -82,6 +82,19 @@ pub fn run(product: &Product<'_>, suite: &Suite, timeout: &str) -> Result<Sessio
     })
 }
 
+/// Resolves each image once so verification and execution use the same image IDs.
+fn resolve_images(product: &str, suite: &Suite) -> Result<BTreeMap<String, String>, String> {
+    let mut images = BTreeMap::new();
+    let references = [product, suite.tools.as_str()].into_iter();
+    for reference in references.chain(suite.client.iter().map(|c| c.image.as_str())) {
+        if !images.contains_key(reference) {
+            let id = podman(&["image", "inspect", "--format", "{{.Id}}", reference])?;
+            images.insert(reference.to_owned(), id);
+        }
+    }
+    Ok(images)
+}
+
 /// Starts the product and clients, confirms the network boundary, and collects runner results.
 pub fn exercise(
     product: &Product<'_>,
@@ -91,14 +104,7 @@ pub fn exercise(
     report: &mut Value,
     reasons: &mut Vec<String>,
 ) -> Result<Vec<Case>, String> {
-    let mut images = BTreeMap::new();
-    let references = [product.image, suite.tools.as_str()].into_iter();
-    for reference in references.chain(suite.client.iter().map(|c| c.image.as_str())) {
-        if !images.contains_key(reference) {
-            let id = podman(&["image", "inspect", "--format", "{{.Id}}", reference])?;
-            images.insert(reference.to_owned(), id);
-        }
-    }
+    let images = resolve_images(product.image, suite)?;
     report["images"] = json!(images);
     let none = BTreeMap::new();
     let mut started = run.container("product", "none", product.env)?;
@@ -118,14 +124,14 @@ pub fn exercise(
 
     // No client runs unless each image holds the versions the suite declares.
     let mut mismatched = Vec::new();
+    let mut installed = BTreeMap::new();
     for client in &suite.client {
         let image = images[&client.image].as_str();
         match versions::verify(run, client, image, timeout) {
-            Ok(found) => mismatched.extend(found),
-            Err(error) => mismatched.push(format!(
-                "the version command of client {} failed: {error}",
-                client.name
-            )),
+            Ok(found) => {
+                installed.insert(client.name.as_str(), found);
+            }
+            Err(reasons) => mismatched.extend(reasons),
         }
     }
     if !mismatched.is_empty() {
@@ -166,8 +172,9 @@ pub fn exercise(
         let Some(results) = &client.results else {
             continue;
         };
+        let image = &images[&client.image];
         let mut command = run.container(&client.name, &shared, &client.env)?;
-        command.args(["-d", "--timeout", timeout, images[&client.image].as_str()]);
+        command.args(["-d", "--timeout", timeout, image]);
         output(command.args(&client.args))?;
         let name = run.started.last().map_or("", String::as_str);
         let status = podman(&["wait", name])?;
@@ -184,7 +191,12 @@ pub fn exercise(
                 .arg(&file),
         );
         let read = copied.and_then(|_| fs::read_to_string(&file).map_err(|e| e.to_string()));
-        match read.and_then(|text| verdict::parse(&text)) {
+        let runner = Runner {
+            name: client.name.clone(),
+            image: image.clone(),
+            versions: installed.remove(client.name.as_str()).unwrap_or_default(),
+        };
+        match read.and_then(|text| verdict::parse(&text, Some(&runner))) {
             Ok(found) => cases.extend(found),
             Err(error) => reasons.push(format!("{} gave no results: {error}", client.name)),
         }

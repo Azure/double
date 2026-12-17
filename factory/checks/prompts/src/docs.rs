@@ -113,35 +113,30 @@ pub(crate) fn matrix(
     registry: &Registry,
     [scope, discovery, scenarios, build, acceptance]: [&Value; 5],
 ) -> (String, Vec<Defect>) {
-    let required: BTreeMap<&str, bool> = items(scenarios, "scenarios")
+    let cases: BTreeMap<&str, &Value> = items(scenarios, "scenarios")
         .iter()
-        .map(|entry| {
-            let id = text(&entry["case"], "id");
-            (id, entry["required"].as_bool() == Some(true))
-        })
+        .map(|entry| (text(&entry["case"], "id"), entry))
         .collect();
-    let outcomes: BTreeMap<&str, &str> = items(acceptance, "scenarios")
-        .iter()
-        .map(|entry| (text(entry, "id"), text(entry, "outcome")))
-        .collect();
-    let clients = items(acceptance, "clients")
-        .iter()
-        .flat_map(|client| client["versions"].as_object().into_iter().flatten())
-        .map(|(package, version)| format!("{package} {}", version.as_str().unwrap_or_default()))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let mut results = BTreeMap::new();
+    for entry in items(acceptance, "scenarios") {
+        results
+            .entry(text(entry, "id"))
+            .and_modify(|result| *result = None)
+            .or_insert(Some(entry));
+    }
     let mut out = String::from("| Behavior | Status | Evidence or reason |\n|---|---|---|\n");
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
         if text(entry, "status") == "implemented" {
-            let need = if required.get(id) == Some(&true) {
-                "Required"
-            } else {
-                "Optional"
-            };
-            let acceptance = match outcomes.get(id) {
-                Some(&"passed") if !clients.is_empty() => format!("passed with {clients}"),
-                Some(outcome) => (*outcome).to_owned(),
+            let scenario = cases.get(id);
+            let required = scenario.is_some_and(|entry| entry["required"].as_bool() == Some(true));
+            let need = if required { "Required" } else { "Optional" };
+            let client = scenario
+                .filter(|entry| entry["locked"].as_bool() == Some(true))
+                .map(|entry| &entry["case"]["client"]);
+            let acceptance = match results.get(id) {
+                Some(Some(result)) => acceptance_evidence(result, client),
+                Some(None) => "ambiguous result".to_owned(),
                 None => "not run".to_owned(),
             };
             let evidence = cell(&format!("{need}. Acceptance: {acceptance}."));
@@ -169,6 +164,38 @@ pub(crate) fn matrix(
         );
     }
     (out, defects)
+}
+
+/// Attributes releases only if the pinned runner carries the locked case's exact client release.
+fn acceptance_evidence(result: &Value, client: Option<&Value>) -> String {
+    let outcome = text(result, "outcome");
+    let runner = &result["runner"];
+    let image = text(runner, "image");
+    let digest = image.strip_prefix("sha256:").unwrap_or(image);
+    if outcome == "passed"
+        && result.get("excluded").is_none()
+        && !text(runner, "name").trim().is_empty()
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && let Some(versions) = runner["versions"].as_object()
+        && let Some(client) = client
+        && let Some(package) = client["name"].as_str()
+        && let Some(version) = client["version"].as_str()
+        && versions.get(package).and_then(Value::as_str) == Some(version)
+        && let Some(releases) = versions
+            .iter()
+            .map(|(package, version)| {
+                let version = version.as_str()?;
+                (!package.trim().is_empty() && !version.trim().is_empty())
+                    .then(|| format!("{package} {version}"))
+            })
+            .collect::<Option<Vec<_>>>()
+    {
+        return format!("passed with {}", releases.join(", "));
+    }
+    outcome.to_owned()
 }
 
 /// The status cell of a Provided by row for the provider `given`,

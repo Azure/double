@@ -1,6 +1,6 @@
 {
   "doc": "docs/services/resource-groups/README.md",
-  "matrix_sha256": "ee2414a875e74d2ab36f3b45b69b05546593a35293db475994edf3657d5c62f2",
+  "matrix_sha256": "40021f4c5cde1fa6a68219ca7904dc8d21ee4610f1ff3d37d766e282fef5d00f",
   "screenshots": [
     {
       "path": "docs/services/resource-groups/images/resource-groups-light.png",

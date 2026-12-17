@@ -102,6 +102,86 @@ pub(crate) fn coverage_matrix_links_resolve_from_the_page() {
     }
 }
 
+/// Only a unique passing result from a runner with the case's required release credits packages.
+pub(crate) fn coverage_credits_only_the_observed_runner() {
+    let tree = Tree::new("docs-runner-provenance");
+    let dotnet = json!({
+        "name": "dotnet-secrets",
+        "image": format!("sha256:{}", "a".repeat(64)),
+        "versions": {"Azure.Security.KeyVault.Secrets": "4.12.0", "Azure.Core": "1.64.0"}
+    });
+    let python = json!({
+        "name": "python-secrets",
+        "image": dotnet["image"],
+        "versions": {"azure-keyvault-secrets": "4.12.0", "azure-core": "1.41.0"}
+    });
+    let mut different_release = python.clone();
+    different_release["versions"]["azure-keyvault-secrets"] = json!("4.11.0");
+    let acceptance = json!({
+        "clients": [&dotnet, &python],
+        "scenarios": [
+            {"id": "dotnet-only", "outcome": "passed", "runner": &dotnet},
+            {"id": "python-only", "outcome": "passed", "runner": &python},
+            {"id": "wrong-runner", "outcome": "passed", "runner": &python},
+            {"id": "wrong-version", "outcome": "passed", "runner": &different_release},
+            {"id": "legacy", "outcome": "passed"},
+            {"id": "ambiguous", "outcome": "passed", "runner": &dotnet},
+            {"id": "ambiguous", "outcome": "passed", "runner": &python},
+            {"id": "unresolved-image", "outcome": "passed",
+                "runner": {"name": "python-secrets", "image": "latest",
+                    "versions": python["versions"]}},
+            {"id": "failed", "outcome": "failed", "runner": &python}
+        ]
+    });
+    let cases = [
+        ("dotnet-only", "Azure.Security.KeyVault.Secrets"),
+        ("python-only", "azure-keyvault-secrets"),
+        ("wrong-runner", "Azure.Security.KeyVault.Secrets"),
+        ("wrong-version", "azure-keyvault-secrets"),
+        ("legacy", "azure-keyvault-secrets"),
+        ("ambiguous", "azure-keyvault-secrets"),
+        ("unresolved-image", "azure-keyvault-secrets"),
+        ("failed", "azure-keyvault-secrets"),
+    ];
+    let scenarios = json!({"scenarios": cases.map(|(id, package)| json!({
+        "locked": true, "required": true,
+        "case": {"id": id, "client": {"name": package, "version": "4.12.0"}}
+    }))});
+    let build =
+        json!({"scenarios": cases.map(|(id, _)| json!({"id": id, "status": "implemented"}))});
+    let (code, matrix) = generated(
+        &tree,
+        &[
+            ("write-and-validate-scenarios", &scenarios),
+            ("build-the-fake", &build),
+            ("run-acceptance", &acceptance),
+        ],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    for (id, evidence) in [
+        (
+            "dotnet-only",
+            "passed with Azure.Core 1.64.0, Azure.Security.KeyVault.Secrets 4.12.0",
+        ),
+        (
+            "python-only",
+            "passed with azure-core 1.41.0, azure-keyvault-secrets 4.12.0",
+        ),
+        ("wrong-runner", "passed"),
+        ("wrong-version", "passed"),
+        ("legacy", "passed"),
+        ("ambiguous", "ambiguous result"),
+        ("unresolved-image", "passed"),
+        ("failed", "failed"),
+    ] {
+        let expected = format!("| `{id}` | Supported | Required. Acceptance: {evidence}. |");
+        assert!(
+            matrix.lines().any(|line| line == expected),
+            "{expected}\n{matrix}"
+        );
+    }
+}
+
 /// The matrix in the fixture page is the one the command generates from the step's inputs, and
 /// the output records its hash.
 pub(crate) fn coverage_matrix_is_generated() {
@@ -111,7 +191,7 @@ pub(crate) fn coverage_matrix_is_generated() {
     let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
     assert!(page.contains(&matrix), "the fixture page holds:\n{page}");
     for line in [
-        "| `rg-delete` | Supported | Required. Acceptance: passed with azure-mgmt-resource 23.1.1. |",
+        "| `rg-delete` | Supported | Required. Acceptance: passed. |",
         "| `rg-created-vs-existing` | Not implemented | Open in the locked scenarios",
         "| Unsupported | The use case deletes an empty group",
     ] {
