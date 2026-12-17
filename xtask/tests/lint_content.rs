@@ -446,3 +446,28 @@ fn a_staged_file_git_cannot_read_is_an_error() {
         "{output}"
     );
 }
+
+#[test]
+fn documentation_wording_is_checked_only_in_documentation() {
+    let scratch = Scratch::new("wording");
+    fs::create_dir_all(scratch.dir.join("docs")).expect("the directory is created");
+    fs::create_dir_all(scratch.dir.join("notes")).expect("the directory is created");
+    scratch.stage("docs/page.md", "The task doesn't run yet.\n");
+    scratch.stage("notes/page.md", "The task doesn't run yet.\n");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: docs/page.md:1: \"yet\" dates the statement."),
+        "{output}"
+    );
+    assert!(!output.contains("notes/page.md"), "{output}");
+
+    scratch.stage("docs/page.md", "The task doesn't run.\n");
+
+    let fixed = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+}

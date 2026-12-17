@@ -9,6 +9,7 @@
 
 mod changelog;
 mod final_newline;
+mod wording;
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -136,7 +137,8 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     for path in &paths {
         let newline = final_newline::required(&sections, path) && !exempt.contains(path);
         let is_changelog = path == changelog::PATH;
-        if !newline && !is_changelog {
+        let documentation = wording::applies(path);
+        if !newline && !is_changelog && !documentation {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -145,13 +147,13 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
+        let text = String::from_utf8_lossy(&bytes);
         if is_changelog {
             changelog_read = true;
-            findings.extend(changelog::check(
-                path,
-                &String::from_utf8_lossy(&bytes),
-                scope,
-            ));
+            findings.extend(changelog::check(path, &text, scope));
+        }
+        if documentation {
+            findings.extend(wording::check(path, &text));
         }
     }
     if scope == Scope::Tree && !changelog_read {

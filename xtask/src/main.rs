@@ -54,9 +54,10 @@ Tasks:
                  and deny. --staged runs only the content rules, on the files
                  staged for the next commit
   lint-content [--staged]
-                 Check that text files end with a newline and check the
-                 changelog's entries and pull request links, in the tracked
-                 files, or with --staged in the staged files
+                 Check that text files end with a newline, the changelog's
+                 entries and pull request links, and the wording of the
+                 documentation, in the tracked files, or with --staged in the
+                 staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]

@@ -98,7 +98,7 @@ The repository asks for Rust 1.100.1 in `rust-toolchain.toml`, and the first `ca
 
 ## Install
 
-There's no published release to download, so you build Azure Double from the source code.
+Azure Double has no published release to download, so you build it from the source code.
 
 ### Install on Linux
 
