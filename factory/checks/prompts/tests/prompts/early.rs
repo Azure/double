@@ -24,6 +24,26 @@ pub(crate) fn every_step_fixture_passes() {
     }
 }
 
+/// Scope accepts a published compact prerelease without changing the existing version rules.
+pub(crate) fn scope_client_version_accepts_compact_prerelease() {
+    let tree = Tree::new("scope-client-version");
+    let step = "select-scope";
+    let mut scope = fixture(step);
+
+    scope["clients"][0]["version"] = json!("2.0.0-preview.4");
+    tree.check(step, &scope).passes(step);
+
+    for version in [json!("1.0.0b"), json!(123)] {
+        scope["clients"][0]["version"] = version;
+        let checked = tree.check(step, &scope);
+        checked.names("select-scope: schema-invalid: /clients/0/version: ");
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+    }
+
+    scope["clients"][0]["version"] = json!("1.0.0b1");
+    tree.check(step, &scope).passes(step);
+}
+
 pub(crate) fn usage_errors_exit_2() {
     let tree = Tree::new("usage");
     let unknown = tree.check("no-such-step", &json!({}));

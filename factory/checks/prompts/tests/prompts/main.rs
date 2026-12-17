@@ -48,6 +48,10 @@ const TESTS: &[harness::Test] = &[
         "every_step_fixture_passes",
         early::every_step_fixture_passes,
     ),
+    (
+        "scope_client_version_accepts_compact_prerelease",
+        early::scope_client_version_accepts_compact_prerelease,
+    ),
     ("usage_errors_exit_2", early::usage_errors_exit_2),
     (
         "official_runtime_routes_to_integration",
