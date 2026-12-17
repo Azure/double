@@ -114,6 +114,7 @@ These changes are waiting for the next release.
 
 ### Changed
 
+- The portal accessibility check uses Playwright and axe-core with the same rules and themes, removing the Accessibility Insights scanner's development dependencies. ([#243](https://github.com/Azure/double/pull/243) by [@nihaue](https://github.com/nihaue))
 - Providers can share the bearer token check. Microsoft Graph still decides which callers it accepts. ([#235](https://github.com/Azure/double/pull/235) by [@nihaue](https://github.com/nihaue))
 - The local sign-in guide explains where to find the sign-in authority address and how to import a test tenant. ([#234](https://github.com/Azure/double/pull/234) by [@nihaue](https://github.com/nihaue))
 - Update the factory model checker to stateright 0.31 and compatible Rust dependencies in the workspace lockfile. ([#174](https://github.com/Azure/double/pull/174) by [@dblock](https://github.com/dblock))
