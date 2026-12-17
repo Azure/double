@@ -669,3 +669,115 @@ fn purge_protection_once_on_stays_on() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["properties"]["enablePurgeProtection"], true, "{body}");
 }
+
+/// The header lines of `headers` whose name is `name`, in any letter case.
+fn header_named(headers: &str, name: &str) -> Vec<String> {
+    headers
+        .lines()
+        .filter(|line| {
+            line.split_once(':')
+                .is_some_and(|(found, _)| found.trim().eq_ignore_ascii_case(name))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A create finishes before it answers, the vault name follows the published rules, and the
+/// document names its location and tenant; a delete answers with an empty body.
+#[test]
+fn a_create_answers_once_finished_and_checks_the_name_and_the_document() {
+    let server = Server::start();
+    let (status, headers, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "PUT",
+        &Server::vault_path("sample-group", "finished-vault"),
+        &properties(TENANT, &all_secrets()),
+        Some(&server.arm_token),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["properties"]["provisioningState"], "Succeeded", "{body}");
+    for name in ["Location", "Azure-AsyncOperation"] {
+        assert_eq!(header_named(&headers, name), Vec::<String>::new(), "{headers}");
+    }
+
+    for name in ["ab", "1-vault", "vault-", "double--hyphen", "a-name-longer-than-24-chars"] {
+        let (status, body) =
+            server.arm("PUT", "sample-group", name, &properties(TENANT, &all_secrets()));
+        assert_eq!(status, 400, "{name}: {body}");
+        assert_eq!(body["error"]["code"], "BadRequest", "{body}");
+    }
+
+    for missing in ["location", "tenantId"] {
+        let mut vault = properties(TENANT, &all_secrets());
+        if missing == "location" {
+            vault.as_object_mut().expect("vault").remove("location");
+        } else {
+            vault["properties"]
+                .as_object_mut()
+                .expect("properties")
+                .remove("tenantId");
+        }
+        let (status, body) = server.arm("PUT", "sample-group", "incomplete-vault", &vault);
+        assert_eq!(status, 400, "without {missing}: {body}");
+        assert_eq!(body["error"]["code"], "BadRequest", "{body}");
+    }
+    let (status, body) = server.arm("GET", "sample-group", "incomplete-vault", &Value::Null);
+    assert_eq!(status, 404, "a refused create leaves no vault: {body}");
+
+    let (status, body) = server.arm("DELETE", "sample-group", "finished-vault", &Value::Null);
+    assert_eq!((status, body), (200, Value::Null));
+    let (status, body) = server.arm("DELETE", "sample-group", "finished-vault", &Value::Null);
+    assert_eq!((status, body), (204, Value::Null));
+}
+
+/// A vault request needs exactly one supported api-version and a Resource Manager token, and the
+/// vault operations Azure Double doesn't serve answer 501.
+#[test]
+fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() {
+    let server = Server::start();
+    let path = Server::vault_path("sample-group", "versioned-vault");
+    let without = path.split_once('?').expect("a query").0.to_owned();
+    let repeated = format!("{path}&api-version={API_VERSION}");
+    for target in [&without, &repeated] {
+        let (status, _, body) = exchange(
+            &server.resource_manager,
+            &server.resource_manager,
+            "GET",
+            target,
+            &Value::Null,
+            Some(&server.arm_token),
+        );
+        assert_eq!(status, 400, "{target}: {body}");
+        assert_eq!(body["error"]["code"], "UnsupportedApiVersion", "{body}");
+    }
+
+    let (status, headers, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "GET",
+        &path,
+        &Value::Null,
+        None,
+    );
+    assert_eq!(status, 401, "{body}");
+    assert_eq!(body["error"]["code"], "InvalidAuthenticationToken", "{body}");
+    assert_eq!(
+        header_named(&headers, "WWW-Authenticate"),
+        Vec::<String>::new(),
+        "{headers}"
+    );
+
+    let list = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/sample-group/providers/Microsoft.KeyVault/vaults?api-version={API_VERSION}"
+    );
+    let (status, _, body) = exchange(
+        &server.resource_manager,
+        &server.resource_manager,
+        "GET",
+        &list,
+        &Value::Null,
+        Some(&server.arm_token),
+    );
+    assert_eq!(status, 501, "listing vaults isn't served: {body}");
+}
