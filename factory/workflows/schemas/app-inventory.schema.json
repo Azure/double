@@ -1,36 +1,79 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Observed app SDK inventory",
+  "title": "Observed app resource and SDK inventory",
   "type": "object",
   "required": ["services", "observed", "unknowns"],
   "additionalProperties": false,
   "properties": {
     "services": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
     "observed": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
-    "unknowns": {"type": "array", "items": {"type": "string"}}
+    "unknowns": {"type": "array", "items": {"type": "string"}},
+    "provisioning_evidence": {"type": "array", "items": {"$ref": "#/$defs/inline_deployment"}}
   },
   "$defs": {
-    "target": {
+    "path": {"type": "string", "pattern": "\\S"},
+    "pointer": {"type": "string", "pattern": "^/(?:[^~]|~[01])*$"},
+    "resource_type": {"type": "string", "pattern": "^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+$"},
+    "api_version": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+    "inline_deployment": {
       "type": "object",
-      "required": ["kind", "service", "package", "package_version", "symbol"],
+      "required": ["resource_type", "api_version", "path", "pointer"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"const": "sdk"},
-        "service": {"type": "string"},
-        "package": {"type": "string"},
-        "package_version": {"type": "string"},
-        "symbol": {"type": "string"},
-        "api_version": {"type": "string"}
+        "resource_type": {"$ref": "#/$defs/resource_type"},
+        "api_version": {"$ref": "#/$defs/api_version"},
+        "path": {"$ref": "#/$defs/path"},
+        "pointer": {"$ref": "#/$defs/pointer"},
+        "mode": {"type": "string"},
+        "depends_on": {"type": "array", "items": {"type": "string"}}
       }
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "resource_type", "api_version"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"const": "resource"},
+            "resource_type": {"$ref": "#/$defs/resource_type"},
+            "api_version": {"$ref": "#/$defs/api_version"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "service", "package", "package_version", "symbol"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"const": "sdk"},
+            "service": {"type": "string"},
+            "package": {"type": "string"},
+            "package_version": {"type": "string"},
+            "symbol": {"type": "string"},
+            "api_version": {"type": "string"}
+          }
+        }
+      ]
+    },
+    "source_evidence": {
+      "type": "object",
+      "required": ["path", "line"],
+      "additionalProperties": false,
+      "properties": {"path": {"$ref": "#/$defs/path"}, "line": {"type": "integer", "minimum": 1}}
     },
     "evidence": {
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "object",
-        "required": ["path", "line"],
-        "additionalProperties": false,
-        "properties": {"path": {"type": "string"}, "line": {"type": "integer", "minimum": 1}}
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["path", "pointer"],
+            "additionalProperties": false,
+            "properties": {"path": {"$ref": "#/$defs/path"}, "pointer": {"$ref": "#/$defs/pointer"}}
+          },
+          {"$ref": "#/$defs/source_evidence"}
+        ]
       }
     },
     "observation": {
@@ -40,7 +83,9 @@
       "properties": {
         "target": {"$ref": "#/$defs/target"},
         "evidence": {"$ref": "#/$defs/evidence"}
-      }
+      },
+      "if": {"properties": {"target": {"properties": {"kind": {"const": "sdk"}}}}},
+      "then": {"properties": {"evidence": {"items": {"$ref": "#/$defs/source_evidence"}}}}
     }
   }
 }

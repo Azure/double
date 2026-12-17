@@ -1,0 +1,25 @@
+{
+  "bicep": "main.bicep",
+  "reviewed_sources": ["DocumentStore.cs"],
+  "sdk_calls": [
+    {
+      "service": "Azure Blob Storage",
+      "package": "Azure.Storage.Blobs",
+      "package_version": "12.23.0",
+      "symbol": "Azure.Storage.Blobs.BlobClient.DownloadContentAsync",
+      "path": "DocumentStore.cs",
+      "line": 5,
+      "call": "client.DownloadContentAsync()"
+    },
+    {
+      "service": "Azure Blob Storage",
+      "package": "Azure.Storage.Blobs",
+      "package_version": "12.23.0",
+      "symbol": "Azure.Storage.Blobs.BlobClient.DeleteIfExistsAsync",
+      "path": "DocumentStore.cs",
+      "line": 6,
+      "call": "client.DeleteIfExistsAsync()"
+    }
+  ],
+  "unknowns": []
+}
