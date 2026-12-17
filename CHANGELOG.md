@@ -126,6 +126,7 @@ These changes are waiting for the next release.
 
 ### Fixed
 
+- `runner summary` on Linux shows the program name without its Windows directory when you inspect a workflow recorded on Windows. ([#215](https://github.com/Azure/double/pull/215) by [@nihaue](https://github.com/nihaue))
 - The factory accepts client versions with compact prerelease suffixes, such as `1.0.0b1`, in discovery and scope outputs. ([#216](https://github.com/Azure/double/pull/216) by [@nihaue](https://github.com/nihaue))
 - The coverage matrix credits an SDK only when the scenario's runner reports the package and version locked for that case. ([#213](https://github.com/Azure/double/pull/213) by [@nihaue](https://github.com/nihaue))
 - The contribution review template identifies all four What to fix columns, shows a filled-in example finding that renders on GitHub, and requires matching cell counts and escaped pipes before returning a report. ([#193](https://github.com/Azure/double/pull/193) by [@dblock](https://github.com/dblock))
