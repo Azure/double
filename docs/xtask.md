@@ -34,14 +34,21 @@ Tasks:
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  lint           Run the lint steps of ci, which build no executable and run
-                 no test: fmt, clippy, doc, lint-fixtures, lint-map, and deny
+  lint [--staged]
+                 Run the lint steps of ci, which build no executable and run
+                 no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
+                 and deny. --staged runs only the content rules, on the files
+                 staged for the next commit
+  lint-content [--staged]
+                 Check that text files end with a newline, in the tracked
+                 files, or with --staged in the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
                  Check that the guideline-to-lint map in the contribution-review
                  Rust reference, or in <file>, lists exactly the lints in
-                 [workspace.lints] and cites no source the review checklist cites
+                 [workspace.lints] and that no link in the review checklist's
+                 Source column also appears in the map's Source column
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
@@ -221,7 +228,7 @@ The `portal-assets` step needs Node.js on `PATH` and the portal's locked package
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all ten steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all eleven steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -352,11 +359,31 @@ but the command printed
 ```
 ## cargo xtask lint
 
-This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
+This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
 
-The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all six steps pass, the last line is `all 6 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1. The task takes no arguments.
+The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all seven steps pass, the last line is `all 7 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
 
-The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, or dependency-policy failure without waiting for the whole suite.
+`cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](../CONTRIBUTING.md#check-each-commit) runs it.
+
+The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, content, or dependency-policy failure without waiting for the whole suite.
+
+## cargo xtask lint-content
+
+This task checks rules about the repository's text content. It lists every file that Git tracks, in the repository that contains the current directory, and reads each file that a rule covers, as the working tree holds it. With `--staged`, it lists only the files staged for the next commit and reads them as the index holds them, so unstaged edits don't change the result. It uses no network, so it runs in the offline CI lint job. It prints one line per finding, with the file, the line, and the fix, then a summary line. It exits with status 1 when it finds a problem, and with status 0 otherwise.
+
+The task reports a text file that doesn't end with a newline when [.editorconfig](../.editorconfig) sets `insert_final_newline = true` for it. With `--staged`, it reads `.editorconfig` and `.gitattributes` as the index holds them. The last section of `.editorconfig` that matches the file's name and sets the property decides, and `unset` there means no newline is required. Property names and values ignore case. The task supports the section forms `*`, `?`, and one `{a,b}` group without `/`, and fails on any other form rather than guess what it matches. The rules read only regular files, and skip symbolic links and submodules. They also skip a path that isn't UTF-8, which Git allows, because they name files as text. The final newline rule skips an empty file, a file with a NUL byte, and a file whose [.gitattributes](../.gitattributes) entry sets `-text`, `-whitespace`, or `linguist-generated`. Those attributes mark binary files, byte-for-byte copies, and files that a tool writes, such as NuGet's `packages.lock.json`. The task reads them as `git check-attr` does, so `.git/info/attributes`, a personal attributes file, and the system one count too. A setting there can skip a file in the hook that CI still checks.
+
+In this run, a staged page doesn't end with a newline, so the staged check fails:
+
+```console
+$ cargo xtask lint --staged
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask lint --staged`
+error: docs/scratch.md:2: The file doesn't end with a newline, which .editorconfig requires. Add one after the last line.
+The staged files break the content rules in 1 place.
+$ echo "exit $?"
+exit 1
+```
 
 ## cargo xtask lint-fixtures
 The [lint policy](architecture.md#lint-policy) works only while each lint in it still fires. This task proves that it does. It runs Clippy with the workspace lint configuration on the [lint fixtures](../tests/lint-fixtures), a crate of deliberately incorrect code outside the workspace. Each fixture file names every lint it expects on its own `// expect-lint:` line. The task fails when Clippy reports a different set for any file, so a missing lint is a failure even when another file produces the same lint.
