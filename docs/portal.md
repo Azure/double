@@ -90,6 +90,8 @@ The **Management** page lists every management operation the running instance de
 
 The fault rule's **header** input takes a JSON object of header names and text values, which is what the request sends. **Command** shows each header as its own `--header name=value`, which is what `azure-double fault set` takes, and **Run** refuses text that isn't such an object before sending anything.
 
+For JSON documents in **Management** and **Faults**, use integers from `-9007199254740991` through `9007199254740991`. Outside that range, the portal refuses the document before sending it or shows an error instead of a rounded answer. Use the CLI to send the original JSON file or read the answer with `--output json`. If a field takes a text identifier, you can keep all its digits by quoting it, as in `"9007199254740993"`.
+
 A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count.
 
 To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**.
@@ -167,6 +169,14 @@ The **Faults** page sets rules that make a listener answer the next matching req
 Each refused request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
 
 **Command** shows each answer header as its own `--header name=value`, which is what `azure-double fault set` takes.
+
+To see how the portal handles a large integer, enter `sample-users` for **Name**, `/v1.0/users` for **Path** and `2` for **Requests to refuse**.
+
+![Fictional fault rule with callouts on a large numeric ID, Save rule and the integer range error.](images/portal-fault-integer-refusal.png)
+
+1. In **Answer body (JSON)**, enter `{"error":{"id":9007199254740993}}`.
+2. Select **Save rule**.
+3. The error explains why the portal cannot send the number. The portal leaves the rule list unchanged. For a text ID, enter `{"error":{"id":"9007199254740993"}}` instead. Save the rule and select **Edit** to see all the digits.
 
 ### Portal actions and their commands
 
