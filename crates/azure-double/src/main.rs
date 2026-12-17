@@ -25,15 +25,20 @@ mod graph;
 fn providers(clock: &ServiceClock) -> Vec<Box<dyn Provider>> {
     let directory = Arc::new(Directory::new());
     let faults = Faults::with_service_clock(clock.clone(), Randomness::new());
+    let key_vault = KeyVault::with_clock(Arc::clone(&directory), clock.clone());
     vec![
-        Box::new(arm::ResourceManager),
+        Box::new(arm::ResourceManager::new(
+            Arc::clone(&directory),
+            clock.clone(),
+            key_vault.vaults(),
+        )),
         Box::new(Entra::with_clock(Arc::clone(&directory), clock.clone())),
         Box::new(Management::new(Arc::clone(&directory))),
         Box::new(graph::Graph::with_clock(
             Arc::clone(&directory),
             clock.clone(),
         )),
-        Box::new(KeyVault::with_clock(directory, clock.clone())),
+        Box::new(key_vault),
         Box::new(faults),
         Box::new(DevOps::with_clock(Randomness::new(), clock.clone())),
     ]

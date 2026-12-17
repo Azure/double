@@ -21,6 +21,9 @@ mod backup;
 mod paging;
 mod routing;
 mod store;
+mod vaults;
+
+pub use vaults::{Vaults, VaultsReply};
 
 const DOCUMENT: Field = Field {
     name: "document",
@@ -80,6 +83,8 @@ pub struct KeyVault {
     seed: u64,
     identifiers: AtomicU64,
     request_ids: AtomicU64,
+    /// The vaults created through the Resource Manager, by lowercase name.
+    vaults: Arc<Store<vaults::Vault>>,
 }
 
 impl KeyVault {
@@ -103,7 +108,15 @@ impl KeyVault {
             seed: Randomness::new().seed(),
             identifiers: AtomicU64::new(0),
             request_ids: AtomicU64::new(0),
+            vaults: Arc::new(Store::new()),
         }
+    }
+
+    /// Returns the vaults created through the Resource Manager, which the Resource Manager
+    /// provider creates, reads and deletes.
+    #[must_use]
+    pub fn vaults(&self) -> Vaults {
+        Vaults::new(Arc::clone(&self.vaults))
     }
 
     /// Returns the next version identifier: 32 lowercase hexadecimal digits, as Azure's version
