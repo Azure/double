@@ -14,7 +14,7 @@
 
 **Local test doubles for Azure applications.**
 
-Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints.
+Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints. For more details on its motivation, see [Why Azure Double?](docs/motivation.md).
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
@@ -96,6 +96,7 @@ To use Azure Double from your own application, open the [guide of the service](d
 
 | Page | What it covers |
 |---|---|
+| [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, and prior art |
 | [Get started](docs/getting-started.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Supported functionality](docs/supported-functionality.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
 | [Services](docs/overview.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
