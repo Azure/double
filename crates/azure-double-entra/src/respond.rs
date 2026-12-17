@@ -99,8 +99,15 @@ pub(super) fn json_response(status: StatusCode, body: &Value) -> Response {
     response
 }
 
-fn html_response(body: String) -> Response {
+pub(super) fn html_response(body: String) -> Response {
     let mut response = Response::new(Bytes::from(body));
+    response
+        .headers_mut()
+        .insert("cache-control", "no-store".parse().expect("static policy"));
+    response.headers_mut().insert(
+        "referrer-policy",
+        "no-referrer".parse().expect("static policy"),
+    );
     response.headers_mut().insert(
         CONTENT_TYPE,
         "text/html; charset=utf-8".parse().expect("static type"),
@@ -111,13 +118,6 @@ fn html_response(body: String) -> Response {
 fn diagnostic_id() -> String {
     let mut random = azure_double_ambient::Randomness::new();
     random.next_guid().to_string()
-}
-
-pub(super) fn sign_in_form(uri: &str) -> Response {
-    let action = html(uri);
-    html_response(format!(
-        "<!doctype html><html lang=\"en\"><title>Local test sign-in</title><form method=\"post\" action=\"{action}\"><label for=\"username\">Test user name</label><input id=\"username\" name=\"username\" autocomplete=\"username\" required><label for=\"password\">Test password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required><button id=\"submit\" type=\"submit\">Sign in</button></form></html>"
-    ))
 }
 
 pub(super) fn append(uri: &str, name: &str, value: &str) -> String {

@@ -88,8 +88,11 @@ test("the released client resolves project names within each local organization"
   for (const { core, git, id, repo } of scopes) {
     const other = scopes.find(scope => scope.id !== id);
     assert.equal((await core.getProject(name)).id, id);
+    assert.equal(await core.getProject(other.id), null);
     await checkProjectList(core, id);
-    assert.deepEqual((await git.getRepositories(name)).map(item => item.id), [repo.id]);
+    const repositories = await git.getRepositories(name);
+    assert.deepEqual(repositories.map(item => item.id), [repo.id]);
+    assert.deepEqual(repositories, await git.getRepositories(id));
     assert.equal((await git.getRepository(repo.id, id)).id, repo.id);
     assert.equal(await git.getRepository(other.repo.id, name), null);
     await assert.rejects(git.createRepository({ name: "shared" }, id), { statusCode: 409 });
