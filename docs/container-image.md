@@ -98,6 +98,7 @@ The response body includes the provider roster:
     "notStarted": [],
     "running": [
       {"name": "clock", "reason": "core", "summary": "The instance's one service clock."},
+      {"name": "arm", "reason": "asked", "summary": "Azure Resource Manager cloud metadata."},
       {"name": "devops", "reason": "asked", "summary": "The Azure DevOps emulator."},
       {"name": "directory", "reason": "asked", "summary": "The tenant store, and the tenant management operations."},
       {"name": "authority", "reason": "asked", "summary": "The Microsoft Entra sign-in authority."},
