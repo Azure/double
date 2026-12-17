@@ -9,16 +9,24 @@
 //! waits and no thread generates one. A fill writes [`Slot::Generating`] only when no entry
 //! exists, and its thread replaces that entry with the key in one write. A take removes the key's
 //! entry, so the next fill can start as soon as a tenant has the key.
+//!
+//! The spare owns its fill thread and waits for it when dropped, so no thread generates a key
+//! after the authority that started it is gone. A thread still generating when the process exits
+//! can make aws-lc abort the process: aws-lc frees its global entropy state at exit, and a
+//! thread that asks for its first random bytes after that aborts.
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
-use azure_double_state::{Precondition, Store};
+use azure_double_state::{Precondition, Store, Versioned};
 
 use crate::signing::SigningKey;
 
 /// The slot's one key name.
 const SLOT: &str = "spare";
+
+/// The key name of the latest fill's thread.
+const FILL: &str = "fill";
 
 /// What the slot's entry holds.
 #[derive(Debug)]
@@ -33,6 +41,9 @@ enum Slot {
 #[derive(Debug, Default)]
 pub(crate) struct Spare {
     slot: Arc<Store<Slot>>,
+    /// The latest fill's thread. The next fill replaces it and waits for it, and dropping the
+    /// spare waits for it.
+    fill: Store<JoinHandle<()>>,
 }
 
 impl Spare {
@@ -56,8 +67,8 @@ impl Spare {
     }
 
     /// Starts generating a spare key on a background thread, unless one waits or another thread
-    /// is generating one, and returns the thread.
-    pub(crate) fn fill(&self) -> Option<JoinHandle<()>> {
+    /// is generating one, and returns whether it started.
+    pub(crate) fn fill(&self) -> bool {
         self.fill_with(SigningKey::generate)
     }
 
@@ -66,19 +77,48 @@ impl Spare {
     fn fill_with<E>(
         &self,
         generate: impl FnOnce() -> Result<SigningKey, E> + Send + 'static,
-    ) -> Option<JoinHandle<()>> {
+    ) -> bool {
         // Only an empty slot accepts the entry, so at most one thread generates a key.
-        self.slot
+        if self
+            .slot
             .put(SLOT, Slot::Generating, Precondition::Absent)
-            .ok()?;
+            .is_err()
+        {
+            return false;
+        }
         let slot = Arc::clone(&self.slot);
+        // The thread settles only after its handle is stored, and the next fill starts only after
+        // it settles, so one fill at a time stores its handle, in the order the fills start.
+        let (stored, go) = mpsc::channel();
         let started = thread::Builder::new()
             .name("signing-key".to_owned())
-            .spawn(move || settle(&slot, generate().ok()));
-        if started.is_err() {
+            .spawn(move || {
+                let key = go.recv().ok().and_then(|()| generate().ok());
+                settle(&slot, key);
+            });
+        let Ok(started) = started else {
             settle(&self.slot, None);
+            return false;
+        };
+        let previous = self.fill.get(FILL);
+        let precondition = previous.as_ref().map_or(Precondition::Absent, |entry| {
+            Precondition::Matches(entry.version)
+        });
+        // No other fill stores a handle now, so the write finds the entry it read.
+        let _ = self.fill.put(FILL, started, precondition);
+        let _ = stored.send(());
+        // The empty slot means the previous fill has settled, so its thread is returning.
+        join(previous);
+        true
+    }
+
+    /// Waits for the latest fill's thread to finish.
+    fn finish(&self) {
+        let latest = self.fill.get(FILL);
+        if let Some(entry) = &latest {
+            let _ = self.fill.delete(FILL, Precondition::Matches(entry.version));
         }
-        started.ok()
+        join(latest);
     }
 
     /// Whether no key waits and no thread generates one.
@@ -94,6 +134,22 @@ impl Spare {
             Slot::Ready(key) => Some(key.jwk()["kid"].clone()),
             Slot::Generating => None,
         }
+    }
+}
+
+/// Waits for a fill's thread whose handle the store no longer holds.
+fn join(fill: Option<Versioned<JoinHandle<()>>>) {
+    // Only the fill or drop that replaced or removed the entry holds the handle by then.
+    if let Some(Ok(fill)) = fill.map(|entry| Arc::try_unwrap(entry.value)) {
+        // A thread that panicked has nothing more to clean up.
+        let _ = fill.join();
+    }
+}
+
+impl Drop for Spare {
+    /// Waits for a fill that is still generating, so its thread doesn't outlive the spare.
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
@@ -114,30 +170,34 @@ fn settle(slot: &Store<Slot>, key: Option<SigningKey>) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::mpsc;
-
     use super::*;
 
     fn filled() -> Spare {
         let spare = Spare::default();
-        spare
-            .fill()
-            .expect("an empty spare starts a fill")
-            .join()
-            .expect("the fill finishes");
+        fill(&spare);
         spare
     }
 
+    /// Fills an empty spare and waits for the fill to finish.
+    pub(crate) fn fill(spare: &Spare) {
+        assert!(spare.fill(), "an empty spare starts a fill");
+        spare.finish();
+    }
+
+    /// Waits for the latest fill's thread to finish.
+    pub(crate) fn finish(spare: &Spare) {
+        spare.finish();
+    }
+
     /// Starts a fill that generates its key only after the returned sender sends.
-    pub(crate) fn held(spare: &Spare) -> (mpsc::Sender<()>, JoinHandle<()>) {
+    pub(crate) fn held(spare: &Spare) -> mpsc::Sender<()> {
         let (release, released) = mpsc::channel();
-        let fill = spare
-            .fill_with(move || {
-                released.recv().map_err(|error| error.to_string())?;
-                SigningKey::generate()
-            })
-            .expect("an empty spare starts a fill");
-        (release, fill)
+        let started = spare.fill_with(move || {
+            released.recv().map_err(|error| error.to_string())?;
+            SigningKey::generate()
+        });
+        assert!(started, "an empty spare starts a fill");
+        release
     }
 
     #[test]
@@ -152,19 +212,19 @@ pub(crate) mod tests {
     fn a_fill_starts_nothing_while_a_key_waits() {
         let spare = filled();
 
-        assert!(spare.fill().is_none());
+        assert!(!spare.fill());
     }
 
     #[test]
     fn a_fill_that_is_generating_gives_no_key_and_starts_no_second_fill() {
         let spare = Spare::default();
-        let (release, first) = held(&spare);
+        let release = held(&spare);
 
         assert!(spare.take().is_none());
-        assert!(spare.fill().is_none());
+        assert!(!spare.fill());
 
         release.send(()).expect("the fill waits for the release");
-        first.join().expect("the fill finishes");
+        spare.finish();
         assert!(spare.take().is_some());
     }
 
@@ -182,9 +242,9 @@ pub(crate) mod tests {
             Some(SigningKey::generate().expect("a signing key")),
         );
         let first = spare.take().expect("the published key");
-        let refill = spare.fill().expect("a taken key lets the next fill start");
+        assert!(spare.fill(), "a taken key lets the next fill start");
 
-        refill.join().expect("the fill finishes");
+        spare.finish();
         let second = spare.take().expect("a new spare key");
         assert_ne!(first.jwk()["kid"], second.jwk()["kid"]);
     }
@@ -192,14 +252,18 @@ pub(crate) mod tests {
     #[test]
     fn a_key_taken_while_its_fill_thread_still_runs_starts_the_next_fill() {
         let spare = Spare::default();
-        let first = spare.fill().expect("an empty spare starts a fill");
+        assert!(spare.fill(), "an empty spare starts a fill");
 
         // Take the key as soon as the thread publishes it, without waiting for the thread.
         let key = loop {
             if let Some(key) = spare.take() {
                 break Some(key);
             }
-            if first.is_finished() {
+            let first_finished = spare
+                .fill
+                .get(FILL)
+                .is_none_or(|entry| entry.value.is_finished());
+            if first_finished {
                 break spare.take();
             }
             thread::yield_now();
@@ -207,26 +271,53 @@ pub(crate) mod tests {
         let refill = spare.fill();
 
         assert!(key.is_some(), "the fill published no key");
-        assert!(refill.is_some(), "the taken key started no fill");
-        first.join().expect("the fill finishes");
-        refill
-            .expect("the next fill")
+        assert!(refill, "the taken key started no fill");
+        spare.finish();
+    }
+
+    /// A fill thread that outlives its spare can still be generating when the process exits,
+    /// and aws-lc aborts a thread whose first random bytes come after its exit cleanup ran.
+    #[test]
+    fn dropping_the_spare_waits_for_its_fill_thread() {
+        let spare = Spare::default();
+        let (release, released) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let started = spare.fill_with(move || {
+            released.recv().map_err(|error| error.to_string())?;
+            let key = SigningKey::generate();
+            done.send(()).map_err(|error| error.to_string())?;
+            key
+        });
+        assert!(started, "an empty spare starts a fill");
+        let later = thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(100));
+            release.send(())
+        });
+
+        drop(spare);
+
+        assert!(
+            finished.try_recv().is_ok(),
+            "the fill thread outlived its spare"
+        );
+        later
             .join()
-            .expect("the fill finishes");
+            .expect("the release thread finishes")
+            .expect("the fill waits for the release");
     }
 
     #[test]
     fn a_fill_that_generates_no_key_leaves_the_slot_empty() {
         let spare = Spare::default();
 
-        spare
-            .fill_with(|| Err("no key"))
-            .expect("an empty spare starts a fill")
-            .join()
-            .expect("the fill finishes");
+        assert!(
+            spare.fill_with(|| Err("no key")),
+            "an empty spare starts a fill"
+        );
+        spare.finish();
 
         assert!(spare.is_empty());
         assert!(spare.take().is_none());
-        assert!(spare.fill().is_some());
+        assert!(spare.fill());
     }
 }
