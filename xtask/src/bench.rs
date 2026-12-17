@@ -1,10 +1,10 @@
 //! Measures Azure Double, as `cargo xtask bench`.
 //!
-//! The task times the startup of an optimized `azure-double` executable, then runs the state
-//! store's benchmark, and prints the median, 90th percentile, minimum, and maximum of each
-//! measurement. It is a measurement tool: it fails when a measurement can't be taken, never
-//! because one is slow. Continuous integration doesn't run it, because shared runners give
-//! timings too noisy to compare.
+//! The task times the startup and the requests of an optimized `azure-double` executable, then
+//! runs the state store's benchmark, and prints the median, 90th percentile, minimum, and
+//! maximum of each measurement. It is a measurement tool: it fails when a measurement can't be
+//! taken, never because one is slow. Continuous integration doesn't run it, because shared
+//! runners give timings too noisy to compare.
 
 mod server;
 
@@ -97,6 +97,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     };
     let mut measurements = Measurements::default();
     server::startup(&executable, options.samples, &mut measurements)?;
+    server::requests(&executable, options.samples, &mut measurements)?;
+    server::first_keys(&executable, options.samples, &mut measurements)?;
     store(&cargo(), options.samples, &mut measurements)?;
     let mut out = io::stdout().lock();
     out.write_all(table(&measurements).as_bytes())?;
