@@ -16,11 +16,12 @@ Paths are relative to the organization URL.
 | `OPTIONS /_apis/git` | Advertise the repository, push, commit, ref, item, PR, reviewer and thread routes used by the released client's `GitApi.js` | Client-tested; live-service comparison unresolved | [Git suite](../../../tests/clients/azure-devops/git.test.js) |
 | `POST /_apis/projects` | Store private project metadata and a completed operation atomically; return a `202` queued operation reference; [Projects - Create](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/create?view=azure-devops-rest-7.1) | Client-tested; `200` versus `202` response contract unresolved | [Project suite](../../../tests/clients/azure-devops/projects.test.js) |
 | `GET /_apis/operations/{operationId}` | Return the completed operation and a local project-result URL; [Operations - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/operations/operations/get?view=azure-devops-rest-7.1) | Client-tested; live-service comparison unresolved | [Project suite](../../../tests/clients/azure-devops/projects.test.js) |
-| `GET /_apis/projects/{projectId}` | Retrieve this organization's stored metadata by ID; include capabilities only with `includeCapabilities=true`; [Projects - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/get?view=azure-devops-rest-7.1) | Client-tested; live-service comparison unresolved | [Project suite](../../../tests/clients/azure-devops/projects.test.js) |
+| `GET /_apis/projects` | List only the current organization's projects, without capabilities, filters or pagination; [Projects - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/list?view=azure-devops-rest-7.1) | Client-tested; live-service comparison unresolved | [Git suite](../../../tests/clients/azure-devops/git.test.js) |
+| `GET /_apis/projects/{projectId}` | Retrieve this organization's stored metadata by ID or exact name; include capabilities only with `includeCapabilities=true`; [Projects - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/get?view=azure-devops-rest-7.1) | Client-tested; live-service comparison unresolved | [Project suite](../../../tests/clients/azure-devops/projects.test.js), [Git suite](../../../tests/clients/azure-devops/git.test.js) |
 
 ## Git and review
 
-Paths are relative to `/{organization}/{projectId}/_apis/git`. The [Git task](git.md) describes the SDK sequence. Other Git operations, filters, transports, and request shapes are outside this subset.
+Paths are relative to `/{organization}/{project}/_apis/git`. The [Git task](git.md) describes project addressing and the SDK sequence. Other Git operations, filters, transports, and request shapes are outside this subset.
 
 | Method and path or suffix | Local behavior and source | Status | Evidence |
 |---|---|---|---|

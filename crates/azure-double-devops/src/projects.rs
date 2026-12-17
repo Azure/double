@@ -30,6 +30,36 @@ struct Organization {
 }
 
 impl Projects {
+    /// Resolve a REST name once so Git, reviews and generated URLs use the same stored ID.
+    pub(crate) fn named_project_params(
+        &self,
+        call: &Call<'_>,
+    ) -> Option<Vec<(&'static str, String)>> {
+        let index = call
+            .params
+            .iter()
+            .position(|(key, _)| *key == "projectId")?;
+        let segment = &call.params[index].1;
+        let current = self.store.get(KEY)?;
+        let org = current
+            .value
+            .organizations
+            .get(call.param("organization")?)?;
+        if org.projects.contains_key(segment) {
+            return None;
+        }
+        let name = percent_encoding::percent_decode_str(segment)
+            .decode_utf8()
+            .ok()?;
+        let (id, _) = org
+            .projects
+            .iter()
+            .find(|(_, project)| project["name"] == name.as_ref())?;
+        let mut params = call.params.to_vec();
+        params[index].1.clone_from(id);
+        Some(params)
+    }
+
     pub(crate) fn metadata(&self, organization: &str, id: &str) -> Option<Value> {
         self.store
             .get(KEY)?
@@ -120,6 +150,24 @@ impl Projects {
         }
     }
 
+    pub(crate) fn list(&self, call: &Call<'_>) -> Response {
+        let current = self.store.get(KEY).expect("the database is initialized");
+        let organization = call.param("organization").expect("organization");
+        let values: Vec<_> = current
+            .value
+            .organizations
+            .get(organization)
+            .into_iter()
+            .flat_map(|org| org.projects.values())
+            .cloned()
+            .map(without_capabilities)
+            .collect();
+        json_response(
+            StatusCode::OK,
+            &json!({ "count": values.len(), "value": values }),
+        )
+    }
+
     pub(crate) fn get(&self, call: &Call<'_>) -> Response {
         if query(call, "includeHistory").is_some_and(|value| value != "false")
             || query(call, "includeCapabilities")
@@ -137,10 +185,7 @@ impl Projects {
             );
         };
         if query(call, "includeCapabilities") != Some("true") {
-            project
-                .as_object_mut()
-                .expect("a stored project is an object")
-                .remove("capabilities");
+            project = without_capabilities(project);
         }
         json_response(StatusCode::OK, &project)
     }
@@ -177,6 +222,14 @@ impl Projects {
             .get(call.param("organization")?)?;
         entries(org).get(call.param(parameter)?).cloned()
     }
+}
+
+fn without_capabilities(mut project: Value) -> Value {
+    project
+        .as_object_mut()
+        .expect("a stored project is an object")
+        .remove("capabilities");
+    project
 }
 
 fn check_input(input: &Value) -> Result<(), Response> {

@@ -28,7 +28,7 @@ Each emulated service has a page for test authors. It lists the operations the e
 | [Microsoft Entra ID authority](services/entra/README.md) | HTTPS sign-in, application tokens, signing keys, and local protocol tests |
 | [Microsoft Graph](services/graph/README.md) | Directory reads, membership checks, and released-client coverage |
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
-| [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows, PR fixtures, and local extension hosting |
+| [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
 
 ## Project scope
 

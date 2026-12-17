@@ -36,6 +36,68 @@ const item = (git, id, project, version, path = "/README.md") =>
   git.getItem(id, path, project, undefined, undefined, undefined, undefined, undefined,
     { version, versionType: types.GitVersionType.Commit }, true);
 
+async function checkProjectList(core, id) {
+  const projects = await core.getProjects();
+  assert.deepEqual(projects.map(project => project.id), [id]);
+  assert.equal(Object.hasOwn(projects[0], "capabilities"), false);
+}
+
+test("the released client lists only local projects without capabilities", { timeout: 30000 }, async (t) => {
+  const { devOps } = await start(t);
+  const fabrikam = await client(devOps, "fabrikam").getCoreApi();
+  const contoso = await client(devOps, "contoso").getCoreApi();
+  const first = await createProject(fabrikam);
+  const second = await createProject(contoso);
+  assert.notEqual(first, second);
+  await checkProjectList(fabrikam, first);
+  await checkProjectList(contoso, second);
+});
+
+test("the released client writes a reviewer vote by project name and reads it by ID only in that organization", { timeout: 30000 }, async (t) => {
+  const { git, core, id, project, devOps } = await setup(t);
+  await history(git, id, project);
+  const { pullRequestId } = await git.createPullRequest({
+    title: "Review the checklist", sourceRefName: feature, targetRefName: main,
+  }, id, project);
+  const { name } = await core.getProject(project);
+  const other = client(devOps, "contoso");
+  await createProject(await other.getCoreApi(), name);
+  const vote = await git.createPullRequestReviewer({ ...reviewer, vote: 10 }, id, pullRequestId, reviewer.id, name);
+  assert.equal(vote?.vote, 10, "the project name must address the pull request created by ID");
+  const saved = await git.getPullRequestReviewer(id, pullRequestId, reviewer.id, project);
+  assert.equal(saved.vote, 10);
+  const otherGit = await other.getGitApi();
+  assert.equal(await otherGit.getPullRequestReviewer(id, pullRequestId, reviewer.id, name), null);
+});
+
+test("the released client resolves project names within each local organization", { timeout: 30000 }, async (t) => {
+  const { devOps } = await start(t);
+  const name = "Review Sandbox";
+  const scopes = [];
+  for (const organization of ["fabrikam", "contoso"]) {
+    const api = client(devOps, organization);
+    const core = await api.getCoreApi();
+    const id = await createProject(core, name);
+    const git = await api.getGitApi();
+    const repo = await git.createRepository({ name: "shared", project: { id } }, name);
+    assert.equal(repo.project.id, id);
+    assert.equal(repo.url, new URL(`${organization}/${id}/_apis/git/repositories/${repo.id}`, devOps).href);
+    scopes.push({ core, git, id, repo });
+  }
+  assert.notEqual(scopes[0].id, scopes[1].id);
+  for (const { core, git, id, repo } of scopes) {
+    const other = scopes.find(scope => scope.id !== id);
+    assert.equal((await core.getProject(name)).id, id);
+    await checkProjectList(core, id);
+    assert.deepEqual((await git.getRepositories(name)).map(item => item.id), [repo.id]);
+    assert.equal((await git.getRepository(repo.id, id)).id, repo.id);
+    assert.equal(await git.getRepository(other.repo.id, name), null);
+    await assert.rejects(git.createRepository({ name: "shared" }, id), { statusCode: 409 });
+    const { commit } = await history(git, repo.id, name);
+    assert.equal((await git.getCommit(commit, repo.id, id)).commitId, commit);
+  }
+});
+
 test("the released Git SDK stores isolated repositories, canonical commits and immutable file versions", { timeout: 30000 }, async (t) => {
   const { git, id, project, repository, core, devOps } = await setup(t);
   assert.equal(repository.name, "review-demo");
