@@ -31,6 +31,17 @@ export function uuid() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+// Check nested numbers before the portal can send or display a rounded integer.
+// Quoted identifiers stay strings, even if they contain only digits.
+function parseDocument(text) {
+  return JSON.parse(text, (_, value) => {
+    if (typeof value === "number" && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
+      throw new RangeError("This number is outside the portal's safe integer range. Use the CLI to read or send the original JSON.");
+    }
+    return value;
+  });
+}
+
 // Sends one management request with the headers the command line sends, beneath the page's own
 // address so a portal served under a path prefix reaches it through the prefix. Returns the
 // answer's JSON, or throws the management error as `Code: message`.
@@ -48,7 +59,11 @@ export async function send(method, path, body, ifMatch) {
   }
   const text = await response.text();
   let value = null;
-  try { value = text ? JSON.parse(text) : null; } catch { value = null; }
+  try {
+    if (text) value = parseDocument(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
   if (response.ok) return value;
   const error = value?.error;
   throw new Error(error ? `${error.code}: ${error.message}` : `Azure Double answered ${response.status} ${response.statusText}.`);
@@ -85,7 +100,7 @@ function pairs(input, value) {
   let parsed = value;
   if (typeof value === "string") {
     try {
-      parsed = JSON.parse(value.replace(/^\uFEFF/, ""));
+      parsed = parseDocument(value.replace(/^\uFEFF/, ""));
     } catch (error) {
       throw refuse(error.message);
     }
@@ -115,8 +130,9 @@ export function request(operation, values, ifMatch) {
       continue;
     }
     try {
-      value.set(input.name, JSON.parse(text.replace(/^\uFEFF/, "")));
+      value.set(input.name, parseDocument(text.replace(/^\uFEFF/, "")));
     } catch (error) {
+      if (error instanceof RangeError) throw error;
       throw new Error(`${input.option} needs a JSON file (${error.message}).`);
     }
   }

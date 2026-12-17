@@ -139,6 +139,7 @@ These changes are waiting for the next release.
 
 ### Fixed
 
+- The portal reports integers outside JavaScript's safe range instead of silently rounding them when it sends or displays JSON. ([#221](https://github.com/Azure/double/pull/221) by [@nihaue](https://github.com/nihaue))
 - Microsoft Graph `$filter` values accept `+` as a space and keep `%2B` as a literal plus sign. ([#231](https://github.com/Azure/double/pull/231) by [@nihaue](https://github.com/nihaue))
 - When `cargo xtask package` can't read a line of Cargo's output, it stops the Cargo process it started and waits for it to exit, instead of leaving it running. ([#226](https://github.com/Azure/double/pull/226) by [@dblock](https://github.com/dblock))
 - The provider example's no-instance CLI test holds its loopback port through the command, so another test cannot bind that address and answer in its place. ([#220](https://github.com/Azure/double/pull/220) by [@nihaue](https://github.com/nihaue))
