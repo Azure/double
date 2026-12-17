@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- The local sign-in page lets you choose an enabled test account or use the password form. ([#217](https://github.com/Azure/double/pull/217) by [@nihaue](https://github.com/nihaue))
 - The Key Vault acceptance suite checks that a second purge of the same secret returns HTTP 404 with `SecretNotFound` through the released .NET client. ([#208](https://github.com/Azure/double/pull/208) by [@nihaue](https://github.com/nihaue))
 - `cargo xtask lint` runs the lint steps of the standard CI suite: rustfmt, Clippy, rustdoc, the lint fixtures, the lint map, and the dependency policy. CI runs it in its own job at the same time as `cargo xtask ci`, so the lint job reports its result without waiting for the whole suite. ([#180](https://github.com/Azure/double/pull/180) by [@dblock](https://github.com/dblock))
 - Azure DevOps Git REST experiments for SDK-created repositories, commits, branches, pushes, pull requests and reviewer votes, with repository-scoped state and shared immutable file contents. ([#161](https://github.com/Azure/double/pull/161) by [@dblock](https://github.com/dblock))

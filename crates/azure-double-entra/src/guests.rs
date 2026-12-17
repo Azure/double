@@ -8,15 +8,41 @@
 
 use std::collections::HashMap;
 
+use azure_double_directory::Resource;
 use azure_double_provider::{Call, Host, Response};
 use serde_json::Value;
 
 use super::{
     DirectoryRead, TenantRead, authenticate,
     issuance::v2_issuer,
+    pages,
     respond::{coded_error, error},
     text, value,
 };
+
+/// A local picker selects the inviting tenant's guest directly, so resolve its home
+/// account from the same domain, mail and tenant link used for password sign-in.
+pub(super) fn picker_home<D: DirectoryRead>(
+    directory: &D,
+    tenant: &D::Tenant,
+    guest: &Resource,
+) -> Option<(String, String)> {
+    if text(guest.graph(), "userType") != "Guest" || !pages::enabled(guest.graph()) {
+        return None;
+    }
+    let name = text(guest.graph(), "mail");
+    let (_, domain) = name.rsplit_once('@')?;
+    let home = directory.tenant_by_domain(domain)?;
+    let id = text(home.graph(), "id");
+    if id.eq_ignore_ascii_case(text(tenant.graph(), "id"))
+        || !id.eq_ignore_ascii_case(tenant.home_tenant(guest.id())?)
+    {
+        return None;
+    }
+    let member = home.user_by_principal_name(name)?;
+    (text(member.graph(), "userType") == "Member" && pages::enabled(member.graph()))
+        .then(|| (member.id().to_owned(), id.to_owned()))
+}
 
 /// The guest object `fields` signs in as at `tenant`, and the home account behind it: its object ID
 /// and tenant ID there. A refusal is the response to send instead.
@@ -29,6 +55,15 @@ pub(super) fn sign_in<D: DirectoryRead>(
     now: u64,
 ) -> Result<(String, (String, String)), Response> {
     let name = value(fields, "username");
+    if value(fields, "path") == "pick" {
+        return tenant
+            .user_by_principal_name(name)
+            .filter(|_| !fields.contains_key("password"))
+            .and_then(|guest| {
+                picker_home(directory, tenant, guest).map(|home| (guest.id().to_owned(), home))
+            })
+            .ok_or_else(|| error("access_denied", "The guest account is unavailable.", now));
+    }
     let tenant_id = text(tenant.graph(), "id");
     let signed_in = name
         .rsplit_once('@')
