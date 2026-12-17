@@ -14,6 +14,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+#[cfg(target_os = "linux")]
+#[path = "start/listeners.rs"]
+mod listeners;
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
@@ -758,6 +762,8 @@ fn interrupt_stops_start_and_releases_every_port() {
         .iter()
         .map(|name| port_of(&ready["endpoints"][name]))
         .collect();
+    #[cfg(target_os = "linux")]
+    let listeners = listeners::owned_by(server.id(), &ports);
     let idle = TcpStream::connect(("127.0.0.1", ports[0])).expect("the portal accepts");
 
     let sent = Command::new("sh")
@@ -769,6 +775,9 @@ fn interrupt_stops_start_and_releases_every_port() {
     let (status, _, stderr) = finish(server.take(), STOP_LIMIT);
     assert_eq!(status.code(), Some(0), "{stderr}");
     drop(idle);
+    #[cfg(target_os = "linux")]
+    listeners::assert_released(&listeners);
+    #[cfg(not(target_os = "linux"))]
     for port in ports {
         TcpListener::bind(("127.0.0.1", port))
             .unwrap_or_else(|error| panic!("port {port} is free again: {error}"));
