@@ -105,6 +105,7 @@ These changes are waiting for the next release.
 
 ### Changed
 
+- The factory allows service builds to edit their registered provider crate and reports invalid provider manifests. ([#212](https://github.com/Azure/double/pull/212) by [@nihaue](https://github.com/nihaue))
 - Update the factory model checker to stateright 0.31 and compatible Rust dependencies in the workspace lockfile. ([#174](https://github.com/Azure/double/pull/174) by [@dblock](https://github.com/dblock))
 - The README explains the project's purpose, scope, and tech stack. ([#9](https://github.com/Azure/double/pull/9) by [@nihaue](https://github.com/nihaue))
 - Contributor instructions start in `AGENTS.md`, which links to the instructions for each task. ([#11](https://github.com/Azure/double/pull/11) by [@nihaue](https://github.com/nihaue))
