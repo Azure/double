@@ -10,11 +10,17 @@ publish.workspace = true
 
 [features]
 engine = []
+# Runs the benchmark end to end in its test, which continuous integration doesn't do.
+bench = []
 
 [[test]]
 name = "hermetic_engine"
 path = "tests/hermetic_engine.rs"
 required-features = ["engine"]
+
+[[test]]
+name = "bench"
+required-features = ["bench"]
 
 [[test]]
 name = "ci_runtime"

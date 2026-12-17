@@ -57,7 +57,7 @@ PS> $LASTEXITCODE
 1
 ```
 
-**Maintainer review required** lists each changed rule file with what happened to it and the kind of rule it holds. This table is the complete list of paths the check flags. [.github/CODEOWNERS](../../../.github/CODEOWNERS) names maintainers for the same paths, so a change to this list also changes that file. Step 4 of the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md#review-the-contribution) names the same kinds of rule files in general terms for a reviewer.
+**Maintainer review required** lists each changed rule file with what happened to it and the kind of rule it holds. This table is the complete list of paths the check flags. Step 4 of the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md#review-the-contribution) names the same kinds of rule files in general terms for a reviewer.
 
 | Kind | Paths |
 |---|---|

@@ -2,7 +2,7 @@
 
 Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who test an application with Azure Double. It says what the emulators are and links each user page and each service. People who change Azure Double start from the [contribution guide](../CONTRIBUTING.md#documentation-for-contributors).
 
-[Supported functionality](supported-functionality.md) lists each emulated service and its status.
+[Why Azure Double?](motivation.md) explains why the project pairs local emulators with a factory that checks their behavior. [Supported functionality](supported-functionality.md) lists each emulated service and its status.
 
 The [README](../README.md) shows how to install Azure Double and start it, and carries the warning that it is for development and testing only.
 

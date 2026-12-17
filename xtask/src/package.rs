@@ -7,7 +7,7 @@
 //! works where `tar` and `gzip` aren't installed.
 
 use std::error::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -125,7 +125,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     fetch()?;
     // The notices come next, so stale notices stop the task before the build.
     let notices = notices::checked(&workspace_root().join("Cargo.toml"))?;
-    let binary = build()?;
+    let binary = build(&cargo(), &["--target", TARGET])?;
     let files = [
         File {
             path: "bin/azure-double",
@@ -185,39 +185,59 @@ fn fetch() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Builds the release executable and returns the path Cargo reports for it.
-fn build() -> Result<PathBuf, Box<dyn Error>> {
-    let mut child = Command::new(cargo())
+/// Builds the release executable with `cargo` and the extra `cargo build` arguments, such as
+/// a `--target`, and returns the path Cargo reports for it.
+pub(crate) fn build(cargo: &OsStr, extra: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
+    let mut command = Command::new(cargo);
+    command
         .args(["build", "--release", "--locked", "--package", PACKAGE])
-        .args([
-            "--target",
-            TARGET,
-            "--message-format",
-            "json-render-diagnostics",
-        ])
+        .args(extra);
+    run_build(command, PACKAGE)
+}
+
+/// Runs a Cargo command that builds the target named `target`, and returns the path Cargo
+/// reports for its executable. The Cargo process has ended when this returns.
+pub(crate) fn run_build(mut command: Command, target: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let mut child = command
+        .args(["--message-format", "json-render-diagnostics"])
         .current_dir(workspace_root())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("could not start cargo build: {error}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("cargo build has no standard output")?;
+        .map_err(|error| format!("could not start cargo to build {target}: {error}"))?;
+    let stdout = child.stdout.take().ok_or("cargo has no standard output")?;
     let mut executable = None;
+    let mut unread: Option<Box<dyn Error>> = None;
     for line in BufReader::new(stdout).lines() {
-        let message: Value = serde_json::from_str(&line?)?;
+        let message = match line
+            .map_err(Box::<dyn Error>::from)
+            .and_then(|line| Ok(serde_json::from_str::<Value>(&line)?))
+        {
+            Ok(message) => message,
+            Err(error) => {
+                unread = Some(error);
+                break;
+            }
+        };
         if message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == PACKAGE
+            && message["target"]["name"] == target
             && let Some(path) = message["executable"].as_str()
         {
             executable = Some(PathBuf::from(path));
         }
     }
+    if let Some(error) = unread {
+        // Cargo may still run, so end it before reporting the line that couldn't be read.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(
+            format!("could not read cargo's messages while building {target}: {error}").into(),
+        );
+    }
     let status = child.wait()?;
     if !status.success() {
-        return Err(format!("cargo build for {TARGET} failed: {status}").into());
+        return Err(format!("cargo build of {target} failed: {status}").into());
     }
-    executable.ok_or_else(|| format!("cargo build reported no {PACKAGE} executable").into())
+    executable.ok_or_else(|| format!("cargo build reported no {target} executable").into())
 }
 
 /// The installer: a shell script followed by each file's bytes. The script copies each file
@@ -386,4 +406,153 @@ fn octal(field: &mut [u8], value: u64) -> Result<(), Box<dyn Error>> {
     }
     field.copy_from_slice(digits.as_bytes());
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// A directory that no earlier run created. Dropping it ends the stand-in for Cargo whose
+    /// process ID is in `cargo.pid`, if any, and removes the directory, also when an assertion
+    /// fails.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            loop {
+                let index = NEXT.fetch_add(1, Ordering::Relaxed);
+                let dir = std::env::temp_dir().join(format!(
+                    "xtask-package-{}-{name}-{index}",
+                    std::process::id()
+                ));
+                match fs::create_dir(&dir) {
+                    Ok(()) => return Self(dir),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => panic!("could not create {}: {error}", dir.display()),
+                }
+            }
+        }
+
+        /// Writes an executable shell script. A child process writes it, so no process that
+        /// another test thread starts holds the file open for writing when the script runs.
+        fn script(&self, name: &str, text: &str) -> PathBuf {
+            let path = self.0.join(name);
+            let mut writer = Command::new("/bin/sh")
+                .args(["-c", r#"cat > "$0" && chmod 700 "$0""#])
+                .arg(&path)
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("the shell starts");
+            writer
+                .stdin
+                .take()
+                .expect("the shell reads the script")
+                .write_all(text.as_bytes())
+                .expect("the script is sent");
+            assert!(writer.wait().expect("the shell ends").success());
+            path
+        }
+
+        /// Whether the process whose ID is in `cargo.pid` still exists, running or ended but
+        /// not waited for. Fails when the file is missing or holds no process ID.
+        fn cargo_running(&self) -> bool {
+            let id = fs::read_to_string(self.0.join("cargo.pid"))
+                .expect("the stand-in for Cargo records its process ID");
+            let id: u32 = id
+                .trim()
+                .parse()
+                .unwrap_or_else(|error| panic!("{id:?} is no process ID: {error}"));
+            signal(id, "0")
+        }
+    }
+
+    /// Sends a signal to a process, and returns whether the process exists.
+    fn signal(id: u32, signal: &str) -> bool {
+        Command::new("/bin/sh")
+            .args(["-c", r#"kill -"$0" "$1" 2> /dev/null"#, signal])
+            .arg(id.to_string())
+            .status()
+            .expect("the shell starts")
+            .success()
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if let Some(id) = fs::read_to_string(self.0.join("cargo.pid"))
+                .ok()
+                .and_then(|id| id.trim().parse().ok())
+            {
+                signal(id, "9");
+            }
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn build_forwards_its_arguments_and_returns_the_package_executable() {
+        let scratch = Scratch::new("build");
+        // The stand-in records its arguments and reports an executable for the requested target
+        // between two others.
+        let messages = ["before", PACKAGE, "after"].map(|target| {
+            serde_json::json!({
+                "reason": "compiler-artifact",
+                "target": {"name": target},
+                "executable": scratch.0.join(target),
+            })
+            .to_string()
+        });
+        fs::write(scratch.0.join("cargo.json"), messages.join("\n") + "\n")
+            .expect("the messages are written");
+        let cargo = scratch.script(
+            "cargo",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\ncat \"$0.json\"\n",
+        );
+
+        let executable = build(
+            cargo.as_os_str(),
+            &["--target", TARGET, "--features", "marker"],
+        )
+        .expect("the build");
+
+        assert_eq!(executable, scratch.0.join(PACKAGE));
+        let args = fs::read_to_string(scratch.0.join("cargo.args")).expect("the arguments");
+        assert_eq!(
+            args.lines().collect::<Vec<_>>(),
+            [
+                "build",
+                "--release",
+                "--locked",
+                "--package",
+                PACKAGE,
+                "--target",
+                TARGET,
+                "--features",
+                "marker",
+                "--message-format",
+                "json-render-diagnostics",
+            ]
+        );
+    }
+
+    #[test]
+    fn run_build_ends_a_cargo_that_prints_a_line_that_is_not_a_message() {
+        let scratch = Scratch::new("unreadable");
+        let cargo = scratch.script(
+            "cargo",
+            "#!/bin/sh\necho $$ > \"$0.pid\"\necho 'not a message'\nexec sleep 600\n",
+        );
+
+        let result = run_build(Command::new(cargo), "azure-double");
+
+        let running = scratch.cargo_running();
+        let error = result.expect_err("the line is no message").to_string();
+        assert!(
+            error.starts_with("could not read cargo's messages while building azure-double: "),
+            "{error}"
+        );
+        assert!(!running, "the stand-in for Cargo still runs");
+    }
 }

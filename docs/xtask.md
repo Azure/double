@@ -18,6 +18,10 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener.
                  --dir <directory>
+  bench          Time the startup and requests of an optimized azure-double
+                 and the state store's operations, and print a summary.
+                 --exe <path> times another build, --samples <count> sets
+                 the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   deny           Check dependency licenses, bans, sources, and advisories
@@ -130,6 +134,68 @@ The [artifact tests](../xtask/tests/artifact.rs) build a release and run this ta
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
 ```
+
+## cargo xtask bench
+
+This task is a measurement tool. It builds `azure-double` with the release profile, the build that ships, and times how fast it starts and answers requests. It also times the [state store](design/state-store.md)'s operations. It takes each measurement the number of times `--samples` sets, 100 by default, and prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. It doesn't compare a timing with a budget. It exits with status 1 only when a measurement can't be taken, and never because a measurement is slow. A measurement can't be taken when the executable doesn't start, or doesn't print a ready line that ends with a line terminator and lists its listeners within 10 seconds; when importing a fictional tenant fails; when a request gets no complete response within 10 seconds, or gets an incomplete response or an unexpected status; when the release build or the benchmark's build fails; or when the store benchmark fails a check of its results, exits with an error, or prints other rows than one of each per sample.
+
+| Measurement | What it times |
+|---|---|
+| `startup: ready line` | Starting `azure-double start --output json` with each default listener's port set to `0`, until its whole ready line, with the line terminator, arrives |
+| `startup: first response` | The same start, through parsing the ready line and sending `GET /api/status`, until the portal closes the connection after its response, which answers 200 |
+| `request: portal status` | `GET /api/status` on the portal, which answers 200 |
+| `request: authority OpenID configuration` | `GET /<tenant>/v2.0/.well-known/openid-configuration` on the authority for a fictional tenant the task imports first, which answers 200 |
+| `request: authority signing keys` | `GET /<tenant>/discovery/v2.0/keys` on the authority for that tenant, after one untimed request for the same keys, which answers 200 |
+| `request: Graph without a token` | `GET /v1.0/users` on [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) without a token, which answers 401 |
+| `request: Key Vault without a token` | `GET /secrets/sample-secret?api-version=7.5` on [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) without a token, which answers 401 |
+| `request: Resource Manager without a route` | `GET /` on [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), which no provider routes, so it answers 501 |
+| `request: authority signing keys, first for a new tenant` | The first `GET /<tenant>/discovery/v2.0/keys` for a fictional tenant the task imports just before it, which answers 200 |
+| `store: put` | One write to a store holding 1,000 entries of 1 KiB |
+| `store: get` | One read from that store |
+| `store: snapshot` | Taking a snapshot of that store |
+| `store: restore after one write` | Restoring that snapshot after one write |
+| `store: reset` | Emptying the store of its 1,000 entries |
+
+Each request opens a new connection on loopback and sends `Connection: close`. A timed request includes connecting, sending the request, and reading the whole response until the listener closes the connection, and the time ends at that close. The task accepts a response only when it is complete: its body is as long as its `Content-Length` declares, or ends with the last chunk of a chunked body, any trailer fields, and the empty line after them, with nothing after that line, or the response declares neither and ends when the connection closes. The task also checks the status, so a row never times an incomplete response or an error the request wasn't meant to get. A request that gets no complete response in 10 seconds fails the task. The startup rows start a new process for each sample. Both startup rows start their time as the task starts the process. The ready line row ends when the ready line's terminator arrives, so it excludes parsing the line's JSON. The first response row includes parsing that JSON to find the portal's port, connecting, and sending the request, and ends when the portal closes the connection. Neither row includes checking the response's framing and status after that close. The request rows share one running process, which takes one sample of each request in turn, so the slower first requests after the process starts fall in the first sample of every row, not only in the first row's samples. Before the first sample, the task requests the tenant's signing keys once without timing it, so whatever work the first request for a tenant's keys does, the `request: authority signing keys` row never includes it. The `request: authority signing keys, first for a new tenant` row runs in a process of its own and imports a new tenant before each sample. It times the first request for that tenant's keys, and doesn't show whether the executable creates the tenant's signing key during that request or earlier.
+
+The store rows come from the `store` benchmark in [crates/azure-double-state/benches/store.rs](../crates/azure-double-state/benches/store.rs). `cargo bench --no-run` builds it with optimizations, and the task then runs it. The benchmark uses one store for the whole run. Each sample loads the 1,000 entries into it again before it times the five operations, so every sample after the first refills the store that the previous sample reset. Reset doesn't rewind the store's version counter, so the versions keep increasing from sample to sample. The benchmark drops the snapshot before it times the reset, so the reset frees the entries rather than leaving the snapshot holding them. The rows time the `Store` type in the benchmark's own process. They don't time a request to a running `azure-double`, so they don't show how long the packaged executable takes to reset or restore its state.
+
+The benchmark checks each result outside the timed intervals: the put stores its value at the version it returns, the read returns the loaded value, the snapshot holds every entry with its value, the write before the restore changes its entry, the restore brings that entry back, and the reset leaves no entry. When a check fails, the benchmark exits with an error before it prints that sample's timings, and the task fails without printing a summary. The task also fails unless each sample prints the five rows once each, in the order of the table, and the benchmark prints exactly the number of samples it was asked for. A `--samples` count too large for the task to count its rows is an argument error, which the task reports before it builds or starts anything.
+
+The timer is the platform's monotonic clock, read through Rust's `std::time::Instant`. Its resolution depends on the platform. On the Apple silicon machine that printed the following output, it advances in steps of about 42 ns, which is why readings such as 42 ns, 83 ns, and 125 ns repeat. A reading of 0 ns means that the operation finished within one step, not that it costs nothing.
+
+To time another build, such as one from another branch, pass its executable with `--exe <path>`. `--exe` changes only the startup and request rows. The store rows always come from the checkout the task runs in, whose store benchmark the task still builds. To compare the store rows of two revisions, run the task in a checkout of each.
+
+The following output comes from a run on macOS 27 on an Apple silicon Mac, at the commit that added this output, with 20 samples after the release executable and the benchmark were already built. A first run also compiles them:
+
+```console
+$ cargo xtask bench --samples 20
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask bench --samples 20`
+    Finished `release` profile [optimized] target(s) in 0.05s
+    Finished `bench` profile [optimized] target(s) in 0.04s
+benchmark                                                samples     median        p90        min        max
+startup: ready line                                           20    2.17 ms    3.04 ms    1.77 ms  106.79 ms
+startup: first response                                       20    2.54 ms    3.50 ms    2.12 ms  107.60 ms
+request: portal status                                        20   118.5 µs   204.4 µs    86.3 µs   278.0 µs
+request: authority OpenID configuration                       20   142.1 µs   206.3 µs   102.2 µs   249.2 µs
+request: authority signing keys                               20   142.9 µs   203.1 µs   102.0 µs   236.6 µs
+request: Graph without a token                                20   146.0 µs   214.2 µs   102.1 µs   247.9 µs
+request: Key Vault without a token                            20   159.6 µs   246.5 µs   105.8 µs   288.0 µs
+request: Resource Manager without a route                     20   119.5 µs   172.3 µs    84.6 µs   196.1 µs
+request: authority signing keys, first for a new tenant       20   39.52 ms   99.03 ms   13.09 ms  134.13 ms
+store: put                                                    20     9.9 µs    10.5 µs     9.5 µs    12.7 µs
+store: get                                                    20     125 ns     250 ns      83 ns     334 ns
+store: snapshot                                               20      42 ns      42 ns       0 ns      83 ns
+store: restore after one write                                20     5.6 µs     6.1 µs     5.3 µs     6.2 µs
+store: reset                                                  20    37.9 µs    38.7 µs    37.4 µs    40.5 µs
+$ echo "exit $?"
+exit 0
+```
+
+Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. To compare two revisions, run the task several times for each, alternating between them, on the same idle machine, and report how each row's median varies between the runs of each revision. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
+
+The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end against a debug build and checks its 14 rows. Another reads the request log of the `azure-double` it times and checks that the tenant's signing keys were requested once, with status 200, before the first timed round. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
 
 ## cargo xtask ci
 
@@ -349,7 +415,7 @@ Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed
 
 This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and target that [xtask/src/release.rs](../xtask/src/release.rs) names, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
 
-The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates yet, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache.
+The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates yet, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
 The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task prints `SHA256SUMS`, then the output directory:
 
