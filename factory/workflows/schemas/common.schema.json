@@ -40,7 +40,12 @@
       "properties": {
         "language": { "$ref": "#/$defs/text" },
         "package": { "$ref": "#/$defs/text" },
-        "version": { "$ref": "#/$defs/version" }
+        "version": {
+          "anyOf": [
+            { "$ref": "#/$defs/version" },
+            { "type": "string", "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?(a|b|rc)[0-9]+$" }
+          ]
+        }
       }
     },
     "finding": {

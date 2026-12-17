@@ -19,6 +19,8 @@ The [service-build workflow](../../../factory/workflows/service-build.yaml) runs
 
 **Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../README.md#building-a-service) shows the same sequence.
 
+In select-scope, record the client version as published. For example, use `"version": "1.0.0b1"` for a Python client published with that version. The [shared client schema](../../../factory/workflows/schemas/common.schema.json) checks the version string.
+
 ## Document a finished run
 
 A service-build run whose pinned workflow predates the write-service-docs step finishes without a service page. Its page is written afterwards by a separate one-step run, [`service-docs.yaml`](../../../factory/workflows/service-docs.yaml), in the same state folder. That run dispatches the production prompt and applies the production check, so the page meets the same rules as one written in a full run.
