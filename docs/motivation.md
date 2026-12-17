@@ -16,7 +16,7 @@ With Azure Double, the test can [set a fault rule](management.md) that returns `
 
 Run tests against Azure to find out how Azure behaves. But a test shouldn't generate enough traffic to trigger throttling just to check how the application handles it. Other tests running at the same time can get throttled too if they share the same quota. Even a successful request can depend on who last changed a shared test tenant.
 
-Local tests let each developer, continuous integration job, or coding agent start with its own directory and choose when a request fails. Running the same supported scenarios locally and in CI helps them find defects before deployment. An agent can repeat a failing test as it edits the application without a subscription, real credentials, or network access. A developer can reproduce the same case without first reconstructing the contents of a shared tenant.
+Two coding agents can run tests at the same time on one machine. Each starts a separate Azure Double instance and points its application at [that instance's local endpoints](start-azure-double.md#read-startup-output). Each instance has its own test state, so a group change or a throttling rule in one test doesn't affect the other. Developers and continuous integration jobs can run the same supported scenarios without a subscription, real credentials, or network access. An agent can repeat a failure as it edits the application, and a developer can reproduce it without reconstructing a shared tenant.
 
 An API emulator tests an application that calls the service; it doesn't run or validate the service's own implementation. Local tests complement testing against Azure. They don't replace production-scale, hardware, security, or distributed-systems validation.
 
