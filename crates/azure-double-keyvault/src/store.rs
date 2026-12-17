@@ -222,7 +222,7 @@ pub(crate) fn delete(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         };
         let deleted = DeletedSecret {
             secret,
-            recovery_id: format!("{}deletedsecrets/{name}", KeyVault::origin(call)),
+            recovery_id: format!("{}deletedsecrets/{name}", vault.origin(call)),
             deleted_date: vault.now(),
             scheduled_purge_date: vault.now() + 90 * 86_400,
         };

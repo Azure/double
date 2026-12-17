@@ -1,16 +1,23 @@
-//! Vaults created through the Resource Manager.
+//! Vaults created through the Resource Manager, each served at a local name of its own.
 //!
 //! The Resource Manager provider creates, reads and deletes vaults here as `Microsoft.KeyVault`'s
 //! `Vaults_CreateOrUpdate`, `Vaults_Get` and `Vaults_Delete` do at api-version 2026-05-15
-//! (<https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults>). Each vault's resource
-//! reports a `vaultUri` that is a single label under a local name, such as
-//! `https://sample-vault.vault.localhost:8443/`. Deleting a vault drops it and its name together.
+//! (<https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults>). Each vault is a
+//! [`KeyVault`] of its own, with its own secrets, reached at the `vaultUri` its resource reports:
+//! a single label under a local name, such as `https://sample-vault.vault.localhost:8443/`.
+//! Deleting a vault drops it, its secrets and its name together, so a vault created later with
+//! the same name starts empty.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
-use azure_double_provider::{Host, Origins, http::StatusCode};
+use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_directory::Directory;
+use azure_double_provider::{Call, Host, Origins, http::StatusCode};
 use azure_double_state::{Precondition, Store};
 use serde_json::{Map, Value, json};
+
+use crate::KeyVault;
 
 /// The resource type of a vault.
 const TYPE: &str = "Microsoft.KeyVault/vaults";
@@ -26,6 +33,8 @@ const SECRET_PERMISSIONS: [&str; 8] = [
 pub(crate) struct Vault {
     /// The vault's resource, as `Vaults_Get` returns it.
     resource: Value,
+    /// The vault that serves the vault's secrets at its `vaultUri`.
+    pub(crate) child: Arc<KeyVault>,
 }
 
 /// The answer to one vault request: a status and, unless it has none, a JSON body.
@@ -55,11 +64,21 @@ impl VaultsReply {
 #[derive(Debug, Clone)]
 pub struct Vaults {
     store: Arc<Store<Vault>>,
+    directory: Arc<Directory>,
+    clock: ServiceClock,
 }
 
 impl Vaults {
-    pub(crate) fn new(store: Arc<Store<Vault>>) -> Self {
-        Self { store }
+    pub(crate) fn new(
+        store: Arc<Store<Vault>>,
+        directory: Arc<Directory>,
+        clock: ServiceClock,
+    ) -> Self {
+        Self {
+            store,
+            directory,
+            clock,
+        }
     }
 
     /// Creates or updates vault `name` at resource ID `id` in `tenant`, the tenant that owns the
@@ -110,19 +129,31 @@ impl Vaults {
                     entry.value.resource["properties"]["enableRbacAuthorization"].as_bool()
                 })
                 .unwrap_or(true);
-            let (resource, _configuration) =
+            let (resource, configuration) =
                 match document(&input, id, name, tenant, &vault_uri, rbac) {
                     Ok(built) => built,
                     Err(message) => {
                         return VaultsReply::error(StatusCode::BAD_REQUEST, "BadRequest", &message);
                     }
                 };
-            let (precondition, status) = match &current {
-                Some(entry) => (Precondition::Matches(entry.version), StatusCode::OK),
-                None => (Precondition::Absent, StatusCode::CREATED),
+            let (child, precondition, status) = match &current {
+                Some(entry) => (
+                    Arc::clone(&entry.value.child),
+                    Precondition::Matches(entry.version),
+                    StatusCode::OK,
+                ),
+                None => (
+                    Arc::new(self.child(vault_uri.clone())),
+                    Precondition::Absent,
+                    StatusCode::CREATED,
+                ),
             };
+            let _ = child
+                .configuration
+                .put("vault", configuration, Precondition::None);
             let vault = Vault {
                 resource: resource.clone(),
+                child,
             };
             if self.store.put(&key, vault, precondition).is_ok() {
                 return VaultsReply::json(status, resource);
@@ -175,6 +206,22 @@ impl Vaults {
                 .as_str()
                 .is_some_and(|existing| existing.eq_ignore_ascii_case(id))
         })
+    }
+
+    /// A new, empty vault served at `endpoint`.
+    fn child(&self, endpoint: String) -> KeyVault {
+        KeyVault {
+            secrets: Store::new(),
+            directory: Arc::clone(&self.directory),
+            configuration: Store::new(),
+            authority_cache: Store::new(),
+            clock: self.clock.clone(),
+            seed: Randomness::new().seed(),
+            identifiers: AtomicU64::new(0),
+            request_ids: AtomicU64::new(0),
+            vaults: Arc::new(Store::new()),
+            endpoint: Some(endpoint),
+        }
     }
 }
 
@@ -348,26 +395,31 @@ fn secret_grants(
 /// listener's scheme and port. Every such name resolves to the loopback address without a
 /// hosts-file entry (RFC 6761, section 6.3), so a vault's endpoint never names a real Azure host.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Domain {
+pub(crate) struct Domain {
     scheme: String,
     port: Option<u16>,
+    /// The host of the listener's own origin, which keeps reaching the configured vault even when
+    /// it is a name under `vault.localhost`, such as `contoso.vault.localhost`.
+    own: String,
 }
 
 /// The parent of every created vault's name.
 const PARENT: &str = "vault.localhost";
 
 impl Domain {
-    fn of(origins: &Origins) -> Self {
+    pub(crate) fn of(origins: &Origins) -> Self {
         let origin = origins.get(Host::KeyVault).unwrap_or("http://127.0.0.1/");
         let (scheme, rest) = origin.split_once("://").unwrap_or(("https", origin));
         let authority = rest.split('/').next().unwrap_or_default();
-        let port = authority
-            .rsplit_once(':')
-            .and_then(|(_, port)| port.parse::<u16>().ok());
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) if port.parse::<u16>().is_ok() => (host, port.parse().ok()),
+            _ => (authority, None),
+        };
         let default = if scheme == "http" { 80 } else { 443 };
         Self {
             scheme: scheme.to_owned(),
             port: port.filter(|port| *port != default),
+            own: host.to_ascii_lowercase(),
         }
     }
 
@@ -376,9 +428,37 @@ impl Domain {
             .map_or_else(String::new, |port| format!(":{port}"))
     }
 
+    /// The challenge resource and token audience of every created vault, such as
+    /// `https://vault.localhost:8443`.
+    pub(crate) fn resource(&self) -> String {
+        format!("{}://{PARENT}{}", self.scheme, self.port())
+    }
+
     /// The `vaultUri` of the vault named `name`, such as `https://sample-vault.vault.localhost:8443/`.
-    fn vault_uri(&self, name: &str) -> String {
+    pub(crate) fn vault_uri(&self, name: &str) -> String {
         format!("{}://{name}.{PARENT}{}/", self.scheme, self.port())
+    }
+
+    /// The vault name a request targets, when its host is one label under this name.
+    pub(crate) fn vault_name(&self, call: &Call<'_>) -> Option<String> {
+        let authority = match call.request.uri().authority() {
+            Some(authority) => authority.as_str().to_owned(),
+            None => call
+                .request
+                .headers()
+                .get(azure_double_provider::http::header::HOST)?
+                .to_str()
+                .ok()?
+                .to_owned(),
+        };
+        let host = authority
+            .rsplit_once(':')
+            .filter(|(_, port)| port.parse::<u16>().is_ok())
+            .map_or(authority.as_str(), |(host, _)| host)
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let label = host.strip_suffix(&format!(".{PARENT}"))?;
+        (!label.is_empty() && !label.contains('.') && host != self.own).then(|| label.to_owned())
     }
 }
 
