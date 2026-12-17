@@ -70,12 +70,10 @@ fn scenario(enabled: bool) -> (Entra, ServiceClock, String, String) {
 
 fn page(entra: &Entra, uri: &str) -> String {
     let request = Request::builder().uri(uri).body(Bytes::new()).expect("get");
-    let response = entra.handle(&Call {
-        route: "authorize",
-        params: &[("tenant", TENANT.to_owned())],
-        request: &request,
-        origins: &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
-    });
+    let params = [("tenant", TENANT.to_owned())];
+    let origins = Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]);
+    let gate = Gate::standard();
+    let response = entra.handle(&Call::new("authorize", &params, &request, &origins, &gate));
     assert_eq!(response.status(), StatusCode::OK);
     String::from_utf8(response.body().to_vec()).expect("page")
 }

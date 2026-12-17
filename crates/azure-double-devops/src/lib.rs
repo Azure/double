@@ -175,10 +175,13 @@ impl Provider for DevOps {
             return response;
         }
         let params = self.projects.named_project_params(call);
-        let call = &Call {
-            params: params.as_deref().unwrap_or(call.params),
-            ..*call
-        };
+        let call = &Call::new(
+            call.route,
+            params.as_deref().unwrap_or(call.params),
+            call.request,
+            call.origins,
+            call.gate,
+        );
         match call.route {
             "devops.locations" => protocol::locations(false),
             "devops.coreLocations" => protocol::locations(true),
