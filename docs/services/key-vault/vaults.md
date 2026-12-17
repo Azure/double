@@ -15,9 +15,18 @@ Every vault endpoint is a name under `vault.localhost`, on the Key Vault listene
 
    Azure Double refuses a wildcard Key Vault origin such as `https://*.vault.localhost:7404`. Vault endpoints use the listener's port whatever host its origin names.
 
-2. Import a tenant that owns a subscription and has the Key Vault service principal. List `https://vault.localhost:7404`, the Key Vault listener's scheme, name and port, among the service principal's `servicePrincipalNames`, so the authority issues tokens for it. See [Configure the vault](configure.md) for the tenant document.
+2. Trust Azure Double's installation root in the shell that runs your client, so the client accepts the HTTPS listeners' certificates with its normal checks. In Bash, run `eval "$(azure-double certificate env)"`. See [Trust the root in one shell](../../manage-installation-root.md#trust-the-root-in-one-shell).
 
-3. Get a Resource Manager token from the local authority, with the scope `797f4846-ba00-4fd7-ba43-dac1f8f63013/.default` or the Resource Manager origin followed by `/.default`.
+3. Import a tenant that owns a subscription and has the Key Vault service principal. List `https://vault.localhost:7404`, the Key Vault listener's scheme, name and port, among the service principal's `servicePrincipalNames`, so the authority issues tokens for it. The service principal's entry in the tenant document's `servicePrincipals` looks like this:
+
+   ```json
+   {"id": "55555555-5555-4555-8555-555555555555", "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
+    "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://vault.localhost:7404"]}
+   ```
+
+   See [Configure the vault](configure.md) for the rest of the tenant document.
+
+4. Get a Resource Manager token from the local authority, with the scope `797f4846-ba00-4fd7-ba43-dac1f8f63013/.default` or the Resource Manager origin followed by `/.default`.
 
 ## Create a vault
 
