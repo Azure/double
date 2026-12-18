@@ -1,7 +1,10 @@
 // Measures a focus indicator: its outline color against what is painted next to it.
 
-// WCAG 2.2 contrast ratio of two opaque sRGB colors.
+// WCAG 2.2 contrast ratio against an opaque background, including the foreground's alpha.
 export function contrast(first, second) {
+  const [r, g, b, alpha = 1] = first.match(/[\d.]+/g).map(Number);
+  const background = second.match(/[\d.]+/g).map(Number);
+  const painted = [r, g, b].map((channel, index) => channel * alpha + background[index] * (1 - alpha));
   const luminance = (color) => {
     const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
       const channel = value / 255;
@@ -9,7 +12,7 @@ export function contrast(first, second) {
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  const [lighter, darker] = [luminance(`rgb(${painted.join(", ")})`), luminance(second)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
 }
 
