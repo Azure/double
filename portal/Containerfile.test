@@ -25,8 +25,8 @@ RUN rpm -qa | sort > /opt/base-rpms.txt && \
     rm /opt/edge.rpm /opt/microsoft.asc /opt/base-rpms.txt /opt/all-rpms.txt && tdnf clean all && \
     useradd --create-home dev && mkdir -p /home/dev/portal && chown dev:dev /home/dev/portal
 
-ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double AZURE_DOUBLE_EXAMPLE=/usr/local/bin/azure-double-example
-COPY --from=portal /src/target/release/azure-double /src/target/release/azure-double-example /usr/local/bin/
+ENV PORTAL_BROWSER=/usr/bin/microsoft-edge-stable AZURE_DOUBLE=/usr/local/bin/azure-double AZURE_DOUBLE_EXAMPLE=/usr/local/bin/azure-double-example-with-faults
+COPY --from=portal /src/target/release/azure-double /src/target/release/azure-double-example-with-faults /usr/local/bin/
 USER dev
 WORKDIR /home/dev/portal
 COPY --chown=dev:dev portal/package*.json ./

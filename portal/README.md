@@ -57,7 +57,7 @@ axe-core reports a rule as needing review when it can't decide the result automa
 
 ## Check the management pages
 
-The management pages have their own browser tests in [`tests/management`](tests/management). Run them from `portal` with `PORTAL_BROWSER` set to a Chromium-based browser, `AZURE_DOUBLE` set to the `azure-double` executable, and `AZURE_DOUBLE_EXAMPLE` set to the `azure-double-example` executable, both built from the same commit:
+The management pages have their own browser tests in [`tests/management`](tests/management). Run them from `portal` with `PORTAL_BROWSER` set to a Chromium-based browser, `AZURE_DOUBLE` set to the `azure-double` executable, and `AZURE_DOUBLE_EXAMPLE` set to the `azure-double-example-with-faults` executable, both built from the same commit. That example serves the example provider and the fault rules that the Management and Faults checks change:
 
 ```shell
 npm run build
@@ -76,7 +76,7 @@ The suite runs one test file at a time and takes about ten minutes.
 
 ## Check the built pages
 
-Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed and `CARGO_REGISTRY` to the sparse index URL of your approved crate mirror, starting with `sparse+`, before provisioning. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example` with the pinned Rust toolchain from the checked-in `portal/dist`, verifies the browser package's signature and checksum, then installs the locked npm packages. Only provisioning needs network access.
+Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed and `CARGO_REGISTRY` to the sparse index URL of your approved crate mirror, starting with `sparse+`, before provisioning. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example-with-faults` with the pinned Rust toolchain from the checked-in `portal/dist`, verifies the browser package's signature and checksum, then installs the locked npm packages. Only provisioning needs network access.
 
 ```shell
 rust=mcr.microsoft.com/devcontainers/rust:dev-1-bookworm@sha256:48ad73c5d45816d7869a6e69f7fbe5e282d60c6e6de28c0a27bd219f55e53cca
