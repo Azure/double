@@ -1,5 +1,4 @@
 publication = "github"
-release-notes = "pull-requests"
-changelog-format = "disabled"
+changelog-format = "github-release-notes"
 manifest = "crates/azure-double/Cargo.toml"
 validation = [["cargo", "xtask", "ci"]]

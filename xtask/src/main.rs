@@ -43,7 +43,8 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
                  Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, match the files CI reads them from
+                 or in <file>, and the release workflow's container match
+                 the files CI reads them from
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
