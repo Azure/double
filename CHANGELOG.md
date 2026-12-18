@@ -10,6 +10,7 @@ These changes are waiting for the next release.
 
 ### Added
 
+- Microsoft Graph answers service principal lookups from the imported tenant: `GET /v1.0/servicePrincipals` filtered on `appId` or `servicePrincipalNames/any(c:c eq '<name>')`, `GET /v1.0/servicePrincipals/{id}`, and `GET /v1.0/servicePrincipals(appId='{appId}')`, with `$select`. Azure CLI finds a service principal's object ID, and Microsoft.Graph reads service principals, as they do against Microsoft Graph. An application token without roles reads only its own service principal, and its other reads, apart from `/v1.0/me` and its membership forms, get `403 Authorization_RequestDenied`. The Graph acceptance suite runs through the acceptance check from its committed `suite.toml`. ([#263](https://github.com/Azure/double/pull/263) by [@nihaue](https://github.com/nihaue))
 - A [proposal for a shared Resource Manager control plane](docs/design/arm-control-plane.md) describes how providers register resource types and handle requests after access checks. ([#199](https://github.com/Azure/double/pull/199) by [@nihaue](https://github.com/nihaue))
 - On the local sign-in page, choose **Use a password** to select a test account without signing in immediately. ([#233](https://github.com/Azure/double/pull/233) by [@nihaue](https://github.com/nihaue))
 - Azure CLI can register Azure Double as a local cloud using the Resource Manager address alone. ([#232](https://github.com/Azure/double/pull/232) by [@nihaue](https://github.com/nihaue))
