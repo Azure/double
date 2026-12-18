@@ -2,9 +2,11 @@
 //!
 //! A provider is a crate that implements [`Provider`]. It declares its versioned HTTP routes,
 //! optionally one command group for the `azure-double` command line, and the management
-//! operations that let a person or an agent manage its configuration and data. The executable
-//! lists its providers in one place and passes them to the command line and the server, which
-//! serve every provider the same way. Adding a provider changes neither of them.
+//! operations that let a person or an agent manage its configuration and data. A provider crate
+//! also declares itself in the [`registry`], with what it needs, integrates with, and offers, and
+//! the executable starts the providers the registry resolves and passes them to the command line
+//! and the server, which serve every provider the same way. Adding a provider changes neither of
+//! them.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -16,10 +18,16 @@ pub use http;
 pub use rustls;
 pub use serde_json;
 
+pub mod authority;
+mod authorization;
 mod fetch;
 mod management;
+pub mod registry;
 mod trust;
 
+pub use authorization::{
+    Ask, Authorizer, Decision, Gate, Plane, Principal, Reason, Refusal, Stage, Standard, Verdict,
+};
 pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
@@ -73,6 +81,19 @@ pub trait Provider: Send + Sync {
     /// declaration is invalid, and names the operation and the problem.
     fn management(&self) -> Vec<Operation> {
         Vec::new()
+    }
+
+    /// The [`Operation::id`] of each of this provider's management operations that keeps no
+    /// version, such as one that only creates or one whose store has no version to read. Azure
+    /// Double reads this once, with [`Provider::management`], when it starts. The server, the
+    /// command line, and the portal all leave `If-Match` out for a named operation's command and
+    /// form, and the server answers `400 InvalidInput` to a request that sends the header to it
+    /// anyway, so no caller believes a check protects a write that it doesn't. A provider whose
+    /// writes all keep versions needs no declaration: the default list is empty, and an
+    /// [`Operation`] has no field for this, so a declaration that names the eight fields of an
+    /// `Operation` compiles as it is.
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[]
     }
 
     /// Runs one of this provider's management operations, whose input the server has checked
@@ -346,7 +367,11 @@ impl Origins {
 }
 
 /// A request matched to one of a provider's routes.
+///
+/// A new field can be added without breaking a provider: the struct is `#[non_exhaustive]`, so a
+/// provider reads its fields and builds one, in a test, with [`Call::new`].
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Call<'a> {
     /// The [`Route::id`] of the matched route.
     pub route: &'static str,
@@ -356,6 +381,33 @@ pub struct Call<'a> {
     pub request: &'a Request,
     /// The origin of every running host.
     pub origins: &'a Origins,
+    /// The one authorization point. A provider that decides who may call it hands the [`Gate`]
+    /// what its own checks found, and answers as the decision says.
+    pub gate: &'a Gate,
+}
+
+impl<'a> Call<'a> {
+    /// A call to `route` with the segments `params` captured, for `request`, with the origins of
+    /// the running hosts and the gate for this request.
+    ///
+    /// The server builds each call this way. A test that calls a provider without the server
+    /// does the same, and passes [`Gate::standard`] to get the provider's own checks.
+    #[must_use]
+    pub fn new(
+        route: &'static str,
+        params: &'a [(&'static str, String)],
+        request: &'a Request,
+        origins: &'a Origins,
+        gate: &'a Gate,
+    ) -> Self {
+        Self {
+            route,
+            params,
+            request,
+            origins,
+            gate,
+        }
+    }
 }
 
 impl Call<'_> {

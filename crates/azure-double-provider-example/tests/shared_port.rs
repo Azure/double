@@ -17,7 +17,7 @@ mod support;
 
 use support::{
     HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
-    refuses_https,
+    https_send, refuses_https,
 };
 
 #[path = "support/ports.rs"]
@@ -282,6 +282,52 @@ fn the_request_log_records_a_misdirected_request() {
     assert_eq!(entry["path"], "/example/v1.0/host", "{entry}");
     assert_eq!(entry["status"], 421, "{entry}");
     assert_eq!(entry["answeredBy"], "misdirected", "{entry}");
+}
+
+/// A write that the listener answers with 421 is in the request log, under the service the
+/// handshake named, and is no Activity Log event: nothing changed.
+#[test]
+fn a_misdirected_resource_manager_write_is_no_activity_log_event() {
+    const MANAGEMENT: &str = "resource-manager.localhost";
+    let state = Scratch::new("shared-port-misdirected-write");
+    let operator = OperatorAuthority::new();
+    let certificates = [MANAGEMENT, GRAPH].map(|name| operator.issue_files(&state, name));
+    let (server, [port]) = start_on_free_ports(&state, |[port]| {
+        let mut args = strings(&[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            &format!("https://{MANAGEMENT}:{port}"),
+            "--graph-origin",
+            &format!("https://{GRAPH}:{port}"),
+        ]);
+        for file in &certificates {
+            args.extend(strings(&["--host-certificate", file]));
+        }
+        args.extend(strings(&["--output", "json"]));
+        args
+    })
+    .expect("the test server serves HTTPS on Azure Linux");
+    let client = client(&[operator.certificate()]);
+
+    let path = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
+    let (status, head, _) =
+        https_send(&client, port, MANAGEMENT, GRAPH, "PUT", path).expect("the listener answers");
+    assert_eq!(status, 421, "{head}");
+
+    let portal = plain_port(&server.ready["endpoints"]["portal"]);
+    let (status, head, body) = http_get(portal, "/api/management/requests?status=421");
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the entries are JSON");
+    assert_eq!(entries[0]["host"], "resourceManager", "{entries}");
+    assert_eq!(entries[0]["method"], "PUT", "{entries}");
+    assert_eq!(entries[0]["answeredBy"], "misdirected", "{entries}");
+
+    let (status, head, body) = http_get(portal, "/api/management/monitor/activity-log");
+    assert_eq!(status, 200, "{head}");
+    let events: Value = serde_json::from_slice(&body).expect("the events are JSON");
+    assert_eq!(events, json!([]), "{events}");
 }
 
 /// The port of an endpoint written `http://127.0.0.1:<port>/`.

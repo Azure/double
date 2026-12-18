@@ -1,9 +1,24 @@
-//! Public cloud metadata used by `az cloud register` before sign-in.
+//! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
+//! reads before sign-in.
 
 use azure_double_provider::http::{self, Method, StatusCode, Uri};
+use azure_double_provider::registry::{Built, Declaration};
 use azure_double_provider::{Call, Host, Origins, Provider, Response, Route};
 use serde_json::{Value, json};
 
+/// Declares the Resource Manager provider. It needs no shared handle.
+#[must_use]
+pub fn declaration() -> Declaration {
+    Declaration::new(
+        "arm",
+        "Azure Resource Manager cloud metadata.",
+        |_handles| Ok(Built::new().provider(Box::new(ResourceManager))),
+    )
+    .hosts(&[Host::ResourceManager])
+}
+
+/// Serves the cloud metadata document at the Resource Manager listener.
+#[derive(Debug)]
 pub struct ResourceManager;
 
 impl Provider for ResourceManager {

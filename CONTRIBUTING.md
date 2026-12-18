@@ -17,8 +17,12 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | Page | What it covers |
 |---|---|
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
+| [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
 | [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
+| [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
+| [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
+| [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
 | [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
@@ -148,6 +152,15 @@ The check prints `ok` for each of its 12 checks and exits with status 0. [Develo
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
 ```
+
+The [`container_image`](xtask/tests/container_image.rs) test checks the [container image](docs/container-image.md) that [`container/Containerfile`](container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with `--network none` and a read-only root file system, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
+
+```shell
+cargo build --release --locked --package azure-double
+AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xtask --features engine --test container_image
+```
+
+The target reports `test result: ok. 1 passed`.
 
 After a change to the [getting-started guide](docs/getting-started.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
 

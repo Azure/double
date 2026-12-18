@@ -71,3 +71,4 @@ for (const [file, title, content, script] of pages) {
     .replace("{{content}}", content);
   await write(file, html);
 }
+if (!distOverride) await import("./extensions/build.mjs");

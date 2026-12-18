@@ -34,6 +34,8 @@ See [Check a tenant document](check-tenant-document.md) for a sample document an
 
 See [Start Azure Double](start-azure-double.md) for listeners and startup options, or [Request log](management.md#request-log) to record the requests they answer.
 
+By default every service starts. Repeat `--service <name>` to start selected services, their dependencies, and the platform services. `azure-double service show` lists what runs, why, and the listeners each service serves. See [Services](registry.md) for startup errors and responses for services that do not run.
+
 ### Serve a listener over HTTPS
 
 See [Serve a listener over HTTPS](start-azure-double.md#serve-a-listener-over-https) to set an HTTPS origin.

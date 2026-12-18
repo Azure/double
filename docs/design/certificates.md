@@ -139,11 +139,11 @@ The Azure CLI reaches a vault at its name followed by the cloud's Key Vault suff
 
 ## Host certificates
 
-For a service listener, an operator can supply a certificate and key for `localhost` or a concrete `.localhost` name. The startup plan refuses nonlocal names without resolving them. `HostCertificate::load_local` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) also checks the name before loading files. The checks run in the following order, and the first failure returns its error.
+For a service listener, an operator can supply a certificate and key for `localhost`, a concrete `.localhost` name, or a local wildcard: one leading `*.` label before a concrete `.localhost` name, such as `*.vault.localhost`. The startup plan refuses nonlocal names without resolving them. `HostCertificate::load_local` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) also checks the name before loading files. The checks run in the following order, and the first failure returns its error.
 
 | Check | Error |
 |---|---|
-| The name is `localhost` or a concrete `.localhost` DNS name. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NonLocalName` |
+| The name is `localhost`, a concrete `.localhost` DNS name, or a local wildcard such as `*.vault.localhost`, but not `*.localhost`. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NonLocalName` |
 | The certificate file can be read and holds valid PEM. | `Unreadable` |
 | The certificate file holds at least one certificate. | `NoCertificate` |
 | The key file can be read and holds valid PEM. | `Unreadable` |
@@ -153,7 +153,7 @@ For a service listener, an operator can supply a certificate and key for `localh
 | The key belongs to the first certificate. | `KeyMismatch` |
 | The certificate's subject alternative names cover the name. A wildcard name needs a certificate that lists the same wildcard. | `NameNotCovered` |
 
-Names are compared in lowercase, without a trailing dot. A wildcard name such as `*.keys.localhost` covers each name exactly one label below the rest of the name, such as `contoso.vault.azure.net`, but not `vault.azure.net` or `a.b.vault.azure.net` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). `host_matches` applies that rule everywhere a name meets a wildcard: in the resolver, and in the listener name matcher; startup accepts only concrete local names. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
+Names are compared in lowercase, without a trailing dot. A wildcard name such as `*.vault.localhost` covers each name exactly one label below the rest of the name, such as `contoso.vault.localhost`, but not `vault.localhost` or `a.b.vault.localhost` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). `host_matches` applies that rule everywhere a name meets a wildcard: in the resolver, in the checks that `azure-double start` runs on its origins, and in the listener that chooses a service by name. Startup accepts a wildcard only as a local wildcard, and as an origin only for Key Vault, whose provider puts the vault's name from the request in place of the `*` in identifiers and links. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
 
 ## Certificate selection
 

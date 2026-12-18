@@ -43,8 +43,8 @@ struct Step {
     body: Option<&'static str>,
 }
 
-/// Uses every management operation the plain example binary declares, and leaves one item behind.
-const STEPS: [Step; 13] = [
+/// Uses every management operation the plain example binary declares and leaves one item behind.
+const STEPS: [Step; 15] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -128,6 +128,14 @@ const STEPS: [Step; 13] = [
         if_match: None,
         body: None,
     },
+    // The Activity Log lists no event: no Resource Manager write has happened.
+    Step {
+        args: &["monitor", "activity-log", "list"],
+        method: "GET",
+        path: "/api/management/monitor/activity-log",
+        if_match: None,
+        body: None,
+    },
     // Each instance keeps its own service clock, which `steady_time` compares.
     Step {
         args: &["time", "stop"],
@@ -164,6 +172,13 @@ const STEPS: [Step; 13] = [
         if_match: None,
         body: Some("{}"),
     },
+    Step {
+        args: &["service", "show"],
+        method: "GET",
+        path: "/api/management/service",
+        if_match: None,
+        body: None,
+    },
 ];
 
 /// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
@@ -173,6 +188,11 @@ fn api_without_portal_or_cli() {
     let api = Server::start();
     let cli = Server::start();
     let declared = declared_commands(&api);
+    assert_eq!(
+        declared_commands(&cli),
+        declared,
+        "both instances declare the same"
+    );
     let mut exercised = BTreeSet::new();
     for step in &STEPS {
         let answer = api.call(step.method, step.path, step.if_match, step.body);
@@ -206,7 +226,7 @@ fn api_without_portal_or_cli() {
     let listed = api.call("GET", "/api/management/example/items", None, None);
     assert_eq!(
         listed.json(),
-        json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
+        json!([{ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" }])
     );
 }
 
@@ -514,7 +534,7 @@ fn actionable_errors() {
     let item = server.call("GET", "/api/management/example/items/alpha", None, None);
     assert_eq!(
         item.json(),
-        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+        json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
     );
 }
 
@@ -584,8 +604,8 @@ fn documents_come_from_a_file_or_standard_input() {
     assert_eq!(
         listed.json(),
         json!([
-            { "name": "delta", "value": "teal", "etag": "\"1\"" },
-            { "name": "gamma", "value": "gold", "etag": "\"2\"" },
+            { "name": "delta", "value": "teal", "tags": ["teal"], "etag": "\"1\"" },
+            { "name": "gamma", "value": "gold", "tags": ["gold"], "etag": "\"2\"" },
         ])
     );
 
@@ -639,7 +659,7 @@ fn conditional_write() {
     let read = server.call("GET", alpha, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+        json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
     );
 
     // The command line first, then HTTP, both from version 3.
@@ -665,7 +685,7 @@ fn conditional_write() {
     let read = server.call("GET", beta, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "beta", "value": "two", "etag": "\"4\"" })
+        json!({ "name": "beta", "value": "two", "tags": ["two"], "etag": "\"4\"" })
     );
 
     // Eight writers race from the same read version, and exactly one wins.
@@ -703,6 +723,89 @@ fn conditional_write() {
     let read = server.call("GET", gamma, None, None);
     assert_eq!(read.json()["value"], format!("writer-{}", winners[0]));
     assert_eq!(read.json()["etag"], "\"6\"");
+}
+
+/// An operation that keeps no versions says so, and offers no check it can't honor: the listing
+/// marks it, its command and its help leave `--if-match` out, and a request that sends
+/// `If-Match` to it, even `*`, gets `400 InvalidInput` that names the operation and changes
+/// nothing. An operation that does keep versions, and each read, are marked the other way.
+#[test]
+fn an_operation_without_versions_takes_no_if_match() {
+    let server = Server::start();
+    let listed = operations(&server);
+    for operation in &listed {
+        let command = operation["command"].as_str().expect("a command");
+        let versioned = operation["versioned"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{command} says whether it keeps versions"));
+        if operation["changesState"] == false {
+            assert!(!versioned, "{command} reads, so it takes no If-Match");
+        }
+    }
+    let without_versions: Vec<&str> = listed
+        .iter()
+        .filter(|operation| operation["changesState"] == true && operation["versioned"] == false)
+        .map(|operation| operation["command"].as_str().expect("a command"))
+        .collect();
+    assert_eq!(without_versions, ["azure-double example item import"]);
+    let versioned: Vec<&str> = listed
+        .iter()
+        .filter(|operation| operation["versioned"] == true)
+        .map(|operation| operation["command"].as_str().expect("a command"))
+        .collect();
+    assert!(versioned.contains(&"azure-double example item set"));
+    assert!(versioned.contains(&"azure-double example item delete"));
+
+    // The help of the command that keeps no versions leaves the option out; the help of one
+    // that keeps them offers it.
+    let help =
+        String::from_utf8(run(&["example", "item", "import", "--help"]).stdout).expect("UTF-8");
+    assert!(!help.contains("--if-match"), "{help}");
+    let help = String::from_utf8(run(&["example", "item", "set", "--help"]).stdout).expect("UTF-8");
+    assert!(help.contains("--if-match <etag>"), "{help}");
+
+    // The command refuses the option as it refuses any option it doesn't have.
+    let output = server.run(&[
+        "example",
+        "item",
+        "import",
+        "--items",
+        r#"{"zeta":"ash"}"#,
+        "--if-match",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        stderr.starts_with("Unexpected argument \"--if-match\". "),
+        "{stderr}"
+    );
+
+    // The API refuses the header, whatever it holds, before it creates anything.
+    let items = "/api/management/example/items";
+    for header in ["\"1\"", "1", "*"] {
+        let answer = server.call(
+            "POST",
+            items,
+            Some(header),
+            Some(r#"{"items":{"zeta":"ash"}}"#),
+        );
+        assert_eq!(answer.status, 400, "{header}: {}", answer.text());
+        assert_eq!(answer.header("etag"), None, "{header}");
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{header}");
+        let message = answer.json()["error"]["message"].clone();
+        assert!(
+            message.as_str().is_some_and(|text| text
+                .starts_with("'azure-double example item import' keeps no versions")
+                && text.contains("takes no If-Match")),
+            "{header}: {message}"
+        );
+    }
+    let read = server.call("GET", items, None, None);
+    assert_eq!(read.json(), json!([]), "a refused request changed nothing");
+    let created = server.call("POST", items, None, Some(r#"{"items":{"zeta":"ash"}}"#));
+    assert_eq!(created.status, 200, "{}", created.text());
 }
 
 /// Runs `azure-double example item set` from the version `if_match`.
@@ -864,7 +967,7 @@ fn other_origins_refused() {
     let read = server.call("GET", alpha, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "alpha", "value": "blue", "etag": "\"1\"" })
+        json!({ "name": "alpha", "value": "blue", "tags": ["blue"], "etag": "\"1\"" })
     );
     own_pages_get_through(port, alpha);
 }
@@ -991,8 +1094,9 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The plain example declares five provider operations and five service-clock operations and one request-log operation.
-    assert_eq!(operations(&server).len(), 11);
+    // The example and service clock declare five operations each; the request log, Activity
+    // Log, and service report each declare one.
+    assert_eq!(operations(&server).len(), 13);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
@@ -1074,7 +1178,7 @@ fn commands_print_text_by_default() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).expect("UTF-8"),
-        "name   alpha\nvalue  blue\netag   \"1\"\n"
+        "name   alpha\nvalue  blue\netag   \"1\"\n\ntags:\n  [\n    \"blue\"\n  ]\n"
     );
     let output = server.run(&[
         "example",

@@ -37,11 +37,13 @@ test("same_change_both_ways", async (t) => {
     ["azure-double fault list", {}],
     ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
+    ["azure-double service show", {}],
     ["azure-double time show", {}],
     ["azure-double time stop", {}],
     ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],
     ["azure-double time run", {}],
     ["azure-double time synchronize", {}],
+    ["azure-double monitor activity-log list", {}],
   ];
   for (const [command, inputs] of steps) {
     const shown = await portalRun(page, command, inputs);
@@ -58,7 +60,10 @@ test("same_change_both_ways", async (t) => {
   assert.deepEqual(sentByPortal, sentByCli);
 
   // The same final state.
-  const expected = [{ name: "alpha", value: "green", etag: '"2"' }, { name: "gamma", value: "teal", etag: '"4"' }];
+  const expected = [
+    { name: "alpha", value: "green", tags: ["green"], etag: '"2"' },
+    { name: "gamma", value: "teal", tags: ["teal"], etag: '"4"' },
+  ];
   for (const instance of [viaPortal, viaCli]) {
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
@@ -73,15 +78,19 @@ test("same_change_both_ways", async (t) => {
     assert.deepEqual(JSON.parse(ran.stdout), expected);
     await page.goto(new URL("management.html", instance.portal).href);
     await page.waitForFunction(() => document.querySelector("#operations-summary")?.dataset.state === "ready");
-    assert.deepEqual((await portalRun(page, LIST, {})).value, expected);
+    // The table shows a list as one line of JSON text, not as an array.
+    const shown = expected.map((item) => ({ ...item, tags: JSON.stringify(item.tags) }));
+    assert.deepEqual((await portalRun(page, LIST, {})).value, shown);
   }
 });
 
 // A fault rule's headers go on the command line one name and value per --header option, so the
 // command this page shows for them, run as shown, sends the request the page sends.
 test("headers_show_one_option_each", async (t) => {
-  const instance = await startInstance(t);
-  const viaCli = await startInstance(t);
+  const executable = process.env.AZURE_DOUBLE;
+  assert.ok(executable, "Set AZURE_DOUBLE to the azure-double executable.");
+  const instance = await startInstance(t, [], executable);
+  const viaCli = await startInstance(t, [], executable);
   const proxy = await recordingProxy(t, viaCli.portal);
   const { page, requests } = await openManagement(t, instance.portal);
   const command = "azure-double fault set";
@@ -96,7 +105,7 @@ test("headers_show_one_option_each", async (t) => {
     `--header x-ms-ratelimit-remaining-subscription-reads=0 --header 'x-test-note=it'"'"'s busy' --count 4`);
   const shown = await portalRun(page, command, inputs);
   assert.equal(shown.outcome, "ok", shown.text);
-  const ran = await runShown(line, proxy.url);
+  const ran = await runShown(line, proxy.url, executable);
   assert.equal(ran.code, 0, ran.stderr);
   const sentByPortal = (await Promise.all(requests.map(browserRequest))).map(requestShape);
   assert.equal(sentByPortal.length, 1);
@@ -211,7 +220,8 @@ test("conditional_write", async (t) => {
 
   const first = await portalRun(page, SET, { name: "alpha", value: "green", "if-match": '"1"' });
   assert.equal(first.outcome, "ok", first.text);
-  assert.deepEqual(first.value, { name: "alpha", value: "green", etag: '"2"' });
+  // The item view shows a list as indented JSON text, not as an array.
+  assert.deepEqual(first.value, { name: "alpha", value: "green", tags: '[\n  "green"\n]', etag: '"2"' });
   const second = await cli(["example", "item", "set", "--name", "alpha", "--value", "red", "--if-match", "1"], instance.portal);
   assert.equal(second.code, 1);
   assert.match(second.stderr, /^PreconditionFailed: .*version 2.*--if-match 2/);
@@ -224,7 +234,7 @@ test("conditional_write", async (t) => {
   const required = await portalRun(page, SET, { name: "alpha", value: "purple" });
   assert.match(required.text, /^VersionRequired: .*--if-match 3/);
   assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items/alpha`),
-    { status: 200, body: { name: "alpha", value: "red", etag: '"3"' } });
+    { status: 200, body: { name: "alpha", value: "red", tags: ["red"], etag: '"3"' } });
 });
 
 test("reference_page", async (t) => {
@@ -246,6 +256,6 @@ test("reference_page", async (t) => {
     for (const input of operation.input) {
       assert.equal(await form.getByLabel(input.name, { exact: false }).count() >= 1, true, `${operation.command} ${input.name}`);
     }
-    assert.equal(await form.locator('input[name="if-match"]').count(), operation.changesState ? 1 : 0, operation.command);
+    assert.equal(await form.locator('input[name="if-match"]').count(), operation.versioned ? 1 : 0, operation.command);
   }
 });

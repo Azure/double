@@ -4,9 +4,11 @@ This page describes the code of the Azure Double emulators and Portal as it exis
 
 ## Workspace
 
-The [Resource Manager provider](../crates/azure-double/src/arm.rs) builds [cloud metadata](services/arm/README.md) from the running listeners. Registration precedes sign-in, so this public route needs neither a token nor a tenant.
+The [Resource Manager provider](../crates/azure-double-arm/src/lib.rs) builds [cloud metadata](services/arm/README.md) from the running listeners. Registration precedes sign-in, so this public route needs neither a token nor a tenant.
 
 The [Microsoft Graph provider](services/graph/routes.md) in [src/graph.rs](../crates/azure-double/src/graph.rs) reads the same `Arc<Directory>` as the management API. Each request retains one tenant snapshot. [Graph's authentication module](../crates/azure-double/src/graph/auth.rs) selects the authority and applies [Graph's audience and caller rules](services/graph/routes.md#local-authentication). The [shared bearer check](../crates/azure-double/src/bearer.rs) fetches discovery metadata and signing keys over HTTP rather than calling the identity provider's Rust code. It verifies the signature, issuer, audience and lifetime using the service clock. Synchronous provider calls run on blocking workers so a provider can request another listener without stopping the listener runtime.
+
+The server gives each provider call a gate over the instance's authorizer. Graph and Key Vault send the results of their own checks through that gate. The standard authorizer keeps each provider's decision and response unchanged.
 
 Azure Double is one Cargo workspace, defined in the root [Cargo.toml](../Cargo.toml). The workspace members are every crate under [crates](../crates) plus [xtask](../xtask). The [lint fixtures](../tests/lint-fixtures) crate sits outside the workspace, so its deliberate lint violations never fail a workspace build. The [state store experiment](../experiments/state-store) also sits outside it, so its SQLite dependency never enters the emulator's dependency graph.
 
@@ -20,6 +22,7 @@ graph LR
         contract["azure-double-provider<br/>provider contract"]
         example["azure-double-provider-example<br/>contract test provider"]
         directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
+        mail["azure-double-mail<br/>fake email system"]
         entra["azure-double-entra<br/>authority provider"]
         keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
         devops["azure-double-devops<br/>experimental DevOps provider"]
@@ -28,6 +31,7 @@ graph LR
         state["azure-double-state<br/>versioned state engine"]
         ambient["azure-double-ambient<br/>time, space, and randomness sources"]
         tls["azure-double-tls<br/>installation root and TLS configuration"]
+        portalext["azure-double-portal-extension<br/>what providers add to the portal"]
     end
     experiment["experiments/state-store<br/>excluded from the workspace"]
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
@@ -55,18 +59,24 @@ graph LR
     devops -- "keeps projects and Git state in" --> state
     devops -- "reads the service clock from" --> ambient
     cli -- "shares one directory with providers" --> directory
+    mail -- "keeps inboxes in" --> state
+    mail -- "implements" --> contract
+    mail -- "reads the time from" --> ambient
     cli -- "manages the installation root with" --> tls
     server -- "serves HTTPS with certificates from" --> tls
     server --> embedded
     portal -- "build output embedded in" --> embedded
+    portal -- "extension host embedded in" --> portalext
     xtask -- "reads workspace lints from" --> policy
     policy -- "applies to" --> cli
     policy -- "applies to" --> contract
     policy -- "applies to" --> xtask
     policy -- "applies to" --> state
     policy -- "applies to" --> directory
+    policy -- "applies to" --> mail
     policy -- "applies to" --> ambient
     policy -- "applies to" --> tls
+    policy -- "applies to" --> portalext
     experiment -- "chose the design of" --> state
     cli -- "creates the one service clock with" --> ambient
     example -- "runs its executable through, sharing its service clock with" --> cli
@@ -77,15 +87,18 @@ graph LR
 
 | Crate | Path | Role |
 |---|---|---|
-| `azure-double` | [crates/azure-double](../crates/azure-double) | The command-line program and the server. [src/main.rs](../crates/azure-double/src/main.rs) lists the providers the executable serves. [src/cli.rs](../crates/azure-double/src/cli.rs) parses arguments and dispatches the `start` command, the `directory`, `portal`, `management`, and `certificate` groups, each provider's group, and the management commands. [src/management.rs](../crates/azure-double/src/management.rs) reads and checks every provider's management declarations when the program starts; [src/cli/management.rs](../crates/azure-double/src/cli/management.rs) turns each declaration into an `azure-double <noun> <verb>` command; and [src/server/manage.rs](../crates/azure-double/src/server/manage.rs) answers the [management API](management.md) on the Portal listener. [src/bearer.rs](../crates/azure-double/src/bearer.rs) checks a bearer token for a provider in the executable against a tenant the directory already holds; the provider supplies the authority and audiences and applies its own caller rules. [src/faults.rs](../crates/azure-double/src/faults.rs) keeps the fault rules that answer Microsoft Graph requests with `429 Too Many Requests`. [src/requests.rs](../crates/azure-double/src/requests.rs) keeps the [request log](management.md#request-log) of each request every listener answers and declares the `request list` operation that reads it. [src/cli/directory.rs](../crates/azure-double/src/cli/directory.rs) checks a tenant document with the import's check in `azure-double-directory`; [src/cli/certificate.rs](../crates/azure-double/src/cli/certificate.rs) prints the installation root and adds it to or removes it from the system trust store; [src/cli/start.rs](../crates/azure-double/src/cli/start.rs) runs every listener and prints their endpoints; [src/cli/portal.rs](../crates/azure-double/src/cli/portal.rs) runs only the Portal listener; and [src/server.rs](../crates/azure-double/src/server.rs) serves the providers' routes, the Portal's embedded assets, and its live status over HTTP or HTTPS on loopback. The exception is the managed identity listener, which serves plain HTTP at its origin's own address, such as `169.254.169.254` port `80`, where released clients reach the Azure Instance Metadata Service. [src/banner.rs](../crates/azure-double/src/banner.rs) draws the banner above help on an interactive terminal. The [CLI guide](cli.md) shows its output. Service time is instance-local and shared by providers that accept it. |
-| `azure-double-provider` | [crates/azure-double-provider](../crates/azure-double-provider) | The contract between the server and the providers that emulate Azure services: the `Provider` trait, routes, hosts, command groups, and management operations. [Providers](providers.md) describes it. The [control plane design](design/arm-control-plane.md) proposes how providers declare resource types. |
+| `azure-double-arm` | [crates/azure-double-arm](../crates/azure-double-arm) | The Azure Resource Manager provider. It serves the cloud metadata that `az cloud register` reads; resource operations are not implemented yet. |
+| `azure-double` | [crates/azure-double](../crates/azure-double) | The command line and server. [build.rs](../crates/azure-double/build.rs) finds provider declarations in Cargo manifests. [assembly.rs](../crates/azure-double/src/assembly.rs) starts the selected services through the [registry](registry.md), shares the service clock and request log, and adds the [service report](../crates/azure-double/src/service.rs). The [CLI](../crates/azure-double/src/cli.rs) and [Portal HTTP listener](../crates/azure-double/src/server/manage.rs) use the same [management catalog](../crates/azure-double/src/management.rs). [src/bearer.rs](../crates/azure-double/src/bearer.rs) checks a bearer token for a provider in the executable against a tenant the directory already holds; the provider supplies the authority and audiences and applies its own caller rules. The [server](../crates/azure-double/src/server.rs) serves the provider routes and portal on loopback by default. The managed identity listener uses its own HTTP address so released clients can reach it at the Azure Instance Metadata Service address. |
+| `azure-double-provider` | [crates/azure-double-provider](../crates/azure-double-provider) | The contract between the server and the providers that emulate Azure services: the `Provider` trait, routes, hosts, command groups, management operations, and the [authorization gate](../crates/azure-double-provider/src/authorization.rs). [Providers](providers.md) describes it. The [control plane design](design/arm-control-plane.md) proposes how providers declare resource types. |
 | `azure-double-directory` | [crates/azure-double-directory](../crates/azure-double-directory) | The Microsoft Entra tenant store that every provider which reads the directory shares: tenants made of Microsoft Graph resources and their Azure Resource Manager subscriptions, imported as one document and changed through the `tenant` management commands. [Manage Azure Double](management.md#tenants) describes it. |
+| `azure-double-mail` | [crates/azure-double-mail](../crates/azure-double-mail) | The [fake email system](mail.md). A `Mailbox` handle keeps per-address inboxes in the state engine and stamps each message with the service clock. A provider can take a clone of the handle in its constructor and call `deliver` to send mail, and the `Mail` provider declares the [management operations](mail.md#the-mail-provider) that list, read, and delete messages and import and export inboxes through the same handle. |
 | `azure-double-entra` | [crates/azure-double-entra](../crates/azure-double-entra) | The [authority provider](services/entra/README.md). Its [account picker](../crates/azure-double-entra/src/pages.rs) reads immutable snapshots through `DirectoryRead` and `TenantRead` from the same directory as the management provider. Its own versioned stores retain per-tenant signing keys, codes, refresh grants, and browser sessions. It selects application permissions from resource-specific assignments and checks registered client credentials on each confidential grant. The `aws-lc-rs` dependency generates RSA key material; `ring` signs RS256 tokens, verifies PS256 client assertions, and computes S256 challenges and certificate thumbprints. |
 | `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The [Key Vault secrets provider](services/key-vault/README.md), with versioned secret state, local authority discovery and bearer validation. It reads the runtime's shared directory to resolve callers and declares its listener configuration through the management contract. |
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
 | `azure-double-devops` | [crates/azure-double-devops](../crates/azure-double-devops) | The [Azure DevOps provider](services/azure-devops/README.md) resolves project names to IDs within the requested organization before Git and review operations. It shares SDK-created or imported PR state with the reviewer and thread APIs, and serves the original addressable VSIX assets from the optional DevOps listener. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | [src/root.rs](../crates/azure-double-tls/src/root.rs) manages the installation root, a certificate authority unique to one installation and limited to `localhost` and the loopback addresses. [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks operator-supplied host certificates, and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake. The [certificates design](design/certificates.md) describes these parts, and the [CLI guide](cli.md#manage-the-installation-root) shows the commands that manage the root. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. Its `ServiceClock`, in [src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs), is an instance's one service clock, kept as one entry in an `azure-double-state` store. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
+| `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal: [src/declaration.rs](../crates/azure-double-portal-extension/src/declaration.rs) declares the tabs, the pages, the header action, the search providers, and the files, and [src/registry.rs](../crates/azure-double-portal-extension/src/registry.rs) checks the declarations of the installed providers, leaves out and reports a provider whose declaration breaks a rule, builds the descriptor the portal reads, and looks up the files to serve. [src/host.rs](../crates/azure-double-portal-extension/src/host.rs) embeds the extension host that [portal/extensions](../portal/extensions) builds. The [portal extensions design](design/portal-extensions.md) describes the declarations, and the [portal extension host design](design/portal-extension-host.md) describes the host. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
@@ -100,7 +113,7 @@ The [release workflow](releases.md) uses rust-crate-release for version, generat
 
 ## Service clock
 
-Each executable's `main` creates one `ServiceClock` and passes it to `azure_double::run`. The built-in `time` operations read and change it. [The program's main](../crates/azure-double/src/main.rs) gives clones to the providers that use it, including fault rules, which date throttling errors, and DevOps, which timestamps Git commits and review comments. [The example's main](../crates/azure-double-provider-example/src/main.rs) gives a clone to `Example::with_clock`. A clone shares the one clock, so a change through `azure-double time` reaches every reader. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
+Each executable passes its [service declarations](registry.md) to [`azure_double::run`](../crates/azure-double/src/lib.rs). The [assembly](../crates/azure-double/src/assembly.rs) starts one `ServiceClock` and offers it as the `CLOCK` dependency. A service that uses time declares that dependency and reads the clock from its build handles. The fault rules, DevOps, and the example provider use the same clock as the built-in `time` operations. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
 
 ## State engine
 

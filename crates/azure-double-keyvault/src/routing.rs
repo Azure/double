@@ -2,9 +2,9 @@
 //! [`Route`] id to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
 //! serves it, after [`crate::authentication`] authorizes the call.
 
-use azure_double_provider::{Call, Host, Response, Route, http::Method};
+use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, http::Method};
 
-use crate::{KeyVault, backup, paging, store};
+use crate::{KeyVault, authentication, backup, paging, store};
 
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = vec![
@@ -116,8 +116,15 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     let configuration = configuration
         .as_ref()
         .map_or(&serde_json::Value::Null, |entry| &*entry.value);
-    if let Err(response) = crate::authentication::authorize(vault, call, configuration, vault.now())
-    {
+    let (action, verdict) = authentication::judge(vault, call, configuration, vault.now());
+    if let Decision::Deny { response, .. } = call.gate.decide(Ask {
+        plane: Plane::Data,
+        host: Host::KeyVault,
+        request: call.request,
+        action,
+        scope: call.request.uri().path(),
+        verdict,
+    }) {
         return response;
     }
     let name = call.param("name").unwrap_or_default();

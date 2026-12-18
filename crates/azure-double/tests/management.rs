@@ -8,8 +8,28 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: directory, Key Vault, fault provider, DevOps, service time, and request log.
-const DECLARED: [(&str, &str, &str); 24] = [
+/// produces, in registry order followed by the platform management operations.
+const DECLARED: [(&str, &str, &str); 33] = [
+    (
+        "POST",
+        "/api/management/devops/scenarios/{organization}/{projectId}",
+        "devops scenario import",
+    ),
+    (
+        "GET",
+        "/api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        "devops scenario show",
+    ),
+    (
+        "POST",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension install",
+    ),
+    (
+        "GET",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension list",
+    ),
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -48,30 +68,38 @@ const DECLARED: [(&str, &str, &str); 24] = [
         "/api/management/key-vault/configuration",
         "key vault show",
     ),
+    (
+        "GET",
+        "/api/management/mail/{address}/messages",
+        "mail list",
+    ),
+    (
+        "GET",
+        "/api/management/mail/{address}/messages/{id}",
+        "mail show",
+    ),
+    (
+        "POST",
+        "/api/management/mail/{address}/messages/{id}/read",
+        "mail read",
+    ),
+    (
+        "DELETE",
+        "/api/management/mail/{address}/messages/{id}",
+        "mail delete",
+    ),
+    ("GET", "/api/management/mail/addresses", "mail address list"),
+    ("POST", "/api/management/mail", "mail import"),
+    ("GET", "/api/management/mail", "mail export"),
+    (
+        "GET",
+        "/api/management/monitor/activity-log",
+        "monitor activity-log list",
+    ),
     ("GET", "/api/management/faults", "fault list"),
     ("GET", "/api/management/faults/{name}", "fault show"),
     ("PUT", "/api/management/faults/{name}", "fault set"),
     ("DELETE", "/api/management/faults/{name}", "fault delete"),
-    (
-        "POST",
-        "/api/management/devops/scenarios/{organization}/{projectId}",
-        "devops scenario import",
-    ),
-    (
-        "GET",
-        "/api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
-        "devops scenario show",
-    ),
-    (
-        "POST",
-        "/api/management/devops/extensions/{organization}",
-        "devops extension install",
-    ),
-    (
-        "GET",
-        "/api/management/devops/extensions/{organization}",
-        "devops extension list",
-    ),
     ("GET", "/api/management/time", "time show"),
     ("PUT", "/api/management/time", "time set"),
     ("POST", "/api/management/time/stop", "time stop"),
@@ -82,6 +110,7 @@ const DECLARED: [(&str, &str, &str); 24] = [
         "time synchronize",
     ),
     ("GET", "/api/management/requests", "request list"),
+    ("GET", "/api/management/service", "service show"),
 ];
 
 fn run(args: &[&str]) -> Output {

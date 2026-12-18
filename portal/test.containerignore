@@ -4,8 +4,12 @@
 !Cargo.lock
 !rust-toolchain.toml
 !crates
+!factory
+!factory/**
 !xtask
 !THIRD-PARTY-NOTICES.txt
+!docs
+!docs/**
 !portal
 portal/*
 !portal/package*.json
@@ -13,6 +17,8 @@ portal/*
 !portal/portal.js
 !portal/shell.*
 !portal/dist
+!portal/extensions
+!portal/extensions/**
 !portal/tests
 !portal/tests/*.mjs
 !portal/pages
@@ -21,6 +27,8 @@ portal/*
 !portal/tests/management/fixtures
 !tests
 tests/*
+!tests/acceptance
+!tests/acceptance/**
 !tests/clients
 tests/clients/*
 !tests/clients/azure-devops
