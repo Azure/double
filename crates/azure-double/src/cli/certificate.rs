@@ -138,8 +138,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCo
         {
             match args.next() {
                 Some(directory)
-                    if !directory.is_empty()
-                        && !directory.as_encoded_bytes().starts_with(b"-") =>
+                    if !directory.is_empty() && !directory.as_encoded_bytes().starts_with(b"-") =>
                 {
                     browser_profile = Some(PathBuf::from(directory));
                 }
