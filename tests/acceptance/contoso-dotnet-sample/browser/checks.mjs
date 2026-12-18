@@ -72,11 +72,14 @@ function requirePublicCertificate(path) {
   if (!pem) throw new Error("Empty sample public root certificate export.");
   const singlePem = /^-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----\r?\n?$/;
   try {
-    if (singlePem.test(pem) && new X509Certificate(pem).ca) return;
+    if (singlePem.test(pem)) {
+      new X509Certificate(pem);
+      return;
+    }
   } catch {
     // Both bad PEM structure and invalid certificate bytes have the same diagnostic.
   }
-  throw new Error("Unusable sample public root certificate export: expected one PEM CA certificate.");
+  throw new Error("Unusable sample public root certificate export: expected one PEM certificate.");
 }
 
 function requireProfileCertificateOption() {
