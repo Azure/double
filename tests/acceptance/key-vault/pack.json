@@ -431,20 +431,17 @@
       "case": {
         "id": "api-version-rejection-details",
         "kind": "negative",
-        "initial_state": "An enabled secret and a get-authorized principal with a valid token.",
-        "action": "Investigate a GET request that omits api-version. Identify a documented released-client request option before making this an acceptance requirement. A request with an unsupported version is the separate case unsupported-api-version-error.",
-        "expected_result": {
-          "status": "undetermined",
-          "investigation": "api-version-errors"
-        },
+        "initial_state": "An empty synthetic vault and a set- and get-authorized principal with a valid token.",
+        "action": "Send PUT /secrets/omitted-write with a value and no api-version, then with an empty api-version. Then read the secret at a supported version.",
+        "expected_result": "Each PUT returns Azure Double's own HTTP 400 with error.code BadParameter and error.message \"The request has no api-version. Azure Double serves 7.4, 7.5 and 2026-04-01, the newest.\" The request creates no secret, so the read returns 404.",
         "source": {
           "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
           "license": "MIT",
           "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
         },
-        "comparison_rules": "Do not assign a status, error code, wording or default version. Do not patch the SDK or count a raw-HTTP-only probe as released-client acceptance.",
+        "comparison_rules": "Compare the status, error.code and error.message exactly, and the vault's state after the request structurally. The status, code and message are Azure Double's own: the pinned specification marks api-version required with minLength 1 and gives no error for a request without it, so do not compare them with Azure.",
         "api_version": "omitted",
-        "conditions": "The pinned .NET client is the prospective acceptance client, not evidence that its public methods can omit api-version. The pinned Python client's send_request adds the client's api-version to a request that has none, as https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/client_base.py shows. Supported versions are exercised in the locked lifecycle cases. No reference run is authorized.",
+        "conditions": "No pinned released client can omit api-version: the pinned .NET client always sends its service version, and the pinned Python client's send_request adds the client's api-version to a request that has none, as https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/client_base.py shows. A raw HTTP regression test checks this case. No reference run is authorized.",
         "client": {
           "name": "Azure.Security.KeyVault.Secrets",
           "version": "4.12.0"
@@ -455,18 +452,38 @@
       "case": {
         "id": "unsupported-api-version-error",
         "kind": "negative",
-        "initial_state": "An empty synthetic vault and a set-authorized principal with a valid token.",
-        "action": "Send PUT /secrets/unsupported-write with a value, at a syntactically valid api-version that the vault doesn't serve, through SecretClient.send_request with the version in the request URL. Then read the secret at a supported version.",
-        "expected_result": "The PUT returns HTTP 400 with error.code BadParameter and error.message \"The specified version (<version>) is not recognized. Consider using the latest supported version (<latest>).\", where <version> is the requested version and <latest> is the latest version the vault serves. The request creates no secret, so the read returns 404.",
+        "initial_state": "An empty synthetic vault and a set- and get-authorized principal with a valid token.",
+        "action": "Create a SecretClient with SecretClientOptions(SecretClientOptions.ServiceVersion.V7_1), a version the client accepts and the vault doesn't serve, and set the secret unsupported-write. Then read the secret with a client at the default version.",
+        "expected_result": "The set fails with RequestFailedException: HTTP 400, ErrorCode BadParameter and a message that contains \"Azure Double doesn't serve api-version 7.1. It serves 7.4, 7.5 and 2026-04-01, the newest.\" The request creates no secret, so the read fails with HTTP 404 and SecretNotFound.",
         "source": {
-          "location": "https://github.com/Azure/azure-sdk-for-js/issues/10569",
-          "license": "None stated; GitHub issue text, quoted only for the error response",
-          "retrieved_on": "2026-12-18",
-          "content": "A released Key Vault client's request to a cloud that didn't serve api-version 7.1 failed with statusCode 400, code BadParameter and message \"The specified version (7.1) is not recognized. Consider using the latest supported version (2016-10-01).\" https://github.com/Azure/azure-sdk-for-java/issues/11830 records the same code and message pattern for 7.1-preview."
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/SecretClientOptions.cs",
+          "license": "MIT",
+          "version": "fb1d070c608ad8b8696470024a2bb100e3565142"
         },
-        "comparison_rules": "Compare the status and error.code exactly, and error.message with the requested version and the vault's latest served version in place. Azure's latest version differs by cloud, so do not compare <latest> with a live value. Compare the vault's state after the request structurally.",
-        "api_version": "unsupported",
-        "conditions": "The pinned Python client's public send_request keeps an api-version that the request URL supplies, as https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/client_base.py shows. The versions a cloud serves differ by cloud and over time, so no list of Azure's served versions is assumed. No reference run is authorized.",
+        "comparison_rules": "Compare the status and error code exactly and the message text by the quoted sentence. The status, code and message are Azure Double's own: the pinned Secrets specification gives no error for an unsupported version, and Azure serves 7.1, so do not compare them with Azure.",
+        "api_version": "7.1",
+        "conditions": "Use the released ClientSecretCredential and a test issuer, not a wrapped credential or patched SDK, and select the version only through the documented SecretClientOptions.ServiceVersion option. The pinned Secrets specification marks api-version required with minLength 1 and gives no error for a version a vault doesn't serve: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json. No reference run is authorized.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-unsupported-api-version-error",
+        "kind": "negative",
+        "initial_state": "An empty synthetic vault and a set- and get-authorized principal with a valid token.",
+        "action": "Create a SecretClient with api_version=\"7.1\", a version the client's ApiVersion lists and the vault doesn't serve, and set the secret unsupported-write. Then read the secret with a client at the default version.",
+        "expected_result": "set_secret raises HttpResponseError with status_code 400, error.code BadParameter and an error.message that contains \"Azure Double doesn't serve api-version 7.1. It serves 7.4, 7.5 and 2026-04-01, the newest.\" The request creates no secret, so the read raises ResourceNotFoundError.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-python/blob/9030ffbf15e91548d736952546a2d881a77f2e36/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/client_base.py",
+          "license": "MIT",
+          "version": "9030ffbf15e91548d736952546a2d881a77f2e36"
+        },
+        "comparison_rules": "Compare the status and error code exactly and the message text by the quoted sentence. The status, code and message are Azure Double's own: the pinned Secrets specification gives no error for an unsupported version, and Azure serves 7.1, so do not compare them with Azure.",
+        "api_version": "7.1",
+        "conditions": "Use the released ClientSecretCredential and a test issuer, not a wrapped credential or patched SDK, and select the version only through the documented api_version keyword. The pinned Secrets specification marks api-version required with minLength 1 and gives no error for a version a vault doesn't serve: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json. No reference run is authorized.",
         "client": {
           "name": "azure-keyvault-secrets",
           "version": "4.12.0"

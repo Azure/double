@@ -153,26 +153,30 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     }
 }
 
-/// The API versions the provider serves, the ones its documentation lists. The last is the
-/// latest.
+/// The API versions the provider serves, the ones its documentation lists, oldest first.
 const API_VERSIONS: [&str; 3] = ["7.4", "7.5", "2026-04-01"];
 
-/// Answers a request whose `api-version` the provider doesn't serve before it reaches an
-/// operation, so it reads and changes nothing. The live service answers an unrecognized version
-/// with `400`, `BadParameter` and this message (azure-sdk-for-java#11830 and
-/// azure-sdk-for-js#10569 record its responses). A request without `api-version` passes: the
-/// service's answer to an omitted version is unknown.
+/// Answers a request whose `api-version` the provider doesn't serve, or that has none, before it
+/// reaches an operation, so it reads and changes nothing. The pinned Secrets specification marks
+/// `api-version` required with a minimum length of 1 and gives no error for either case, so the
+/// status, code and message are Azure Double's own. The message names the requested version and
+/// the versions the provider serves, newest last.
 fn unsupported_version(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
-    let version = paging::query(call, "api-version")?;
-    if API_VERSIONS.contains(&version.as_str()) {
+    let requested = paging::query(call, "api-version").filter(|version| !version.is_empty());
+    if requested
+        .as_deref()
+        .is_some_and(|version| API_VERSIONS.contains(&version))
+    {
         return None;
     }
-    let latest = API_VERSIONS[API_VERSIONS.len() - 1];
+    let [oldest, middle, newest] = API_VERSIONS;
+    let served = format!("{oldest}, {middle} and {newest}, the newest");
+    let message = requested.map_or_else(
+        || format!("The request has no api-version. Azure Double serves {served}."),
+        |version| format!("Azure Double doesn't serve api-version {version}. It serves {served}."),
+    );
     Some(vault.response(
         azure_double_provider::http::StatusCode::BAD_REQUEST,
-        &serde_json::json!({"error":{
-            "code": "BadParameter",
-            "message": format!("The specified version ({version}) is not recognized. Consider using the latest supported version ({latest})."),
-        }}),
+        &serde_json::json!({"error":{"code": "BadParameter", "message": message}}),
     ))
 }

@@ -24,13 +24,14 @@ required = [
     "dotnet-refuses-http-authentication",
     "python-https-and-http-authentication",
     "purge-protection-preserves-recovery",
+    "unsupported-api-version-error",
+    "python-unsupported-api-version-error",
 ]
 
 [excluded]
 "advanced-authorization-evidence" = "The pinned Secrets specification states the permission each operation requires but doesn't say how nested groups, group overage or inherited role-based access control grant it, or how soon a grant or membership change takes effect. No recorded result settles these cases. The required permission-isolation case covers direct user, service principal and direct-group grants. Source: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
-"api-version-rejection-details" = "The pinned Secrets specification marks api-version as a required query parameter but gives no status, error code, message or default version for a request that omits it. The pinned released clients document no public option to omit api-version. The case unsupported-api-version-error covers a request that specifies an unsupported version. Source: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
+"api-version-rejection-details" = "No pinned released client can omit api-version, so the suite has no released-client test for this case. The pinned Secrets specification marks api-version required with minLength 1 and gives no error for a request without it, so the 400 BadParameter answer is Azure Double's own. The HTTP regression test crates/azure-double/tests/key_vault_backup.rs::omitted_api_version_is_rejected_and_changes_nothing checks the response and that the write stores nothing. Source: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
 "authority-key-selection-and-audience-alias" = "General token-validation guidance for resource servers doesn't establish which discovery metadata and signing keys Azure Key Vault itself selects for v1 and v2 tokens. The required v1-v2-token-validation case covers the vault's configured-authority v2 discovery and jwks_uri, and the required key-vault-audience-alias case covers the GUID audience alias. Source: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
-"unsupported-api-version-error" = "The released Python client can send an unsupported version through send_request, but the suite has no released-client test for it. The HTTP regression test crates/azure-double/tests/key_vault_backup.rs::unsupported_api_version_is_rejected_and_changes_nothing checks the 400 BadParameter response and that the write stores nothing. Source: https://github.com/Azure/azure-sdk-for-js/issues/10569"
 
 [product]
 ready = 18445
