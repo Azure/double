@@ -772,5 +772,55 @@ mod tests {
             "{problem}"
         );
         open_directory(None, &scratch.0.join("moved"), Some(checked)).expect("the same directory");
+
+        // With `Default` missing at the check, nothing is created in the replacement.
+        let profile = Checked {
+            database: path.join(DATABASE),
+            profile: path.clone(),
+            directories: [Some(checked), None],
+        };
+        let problem = default_directory(&profile).expect_err("refused");
+        assert!(
+            problem.contains("changed after Azure Double checked it"),
+            "{problem}"
+        );
+        assert_eq!(fs::read_dir(&path).expect("readable").count(), 0);
+    }
+
+    #[test]
+    fn default_directory_refuses_a_profile_created_after_the_check() {
+        let scratch = Scratch::new("directory-created");
+        let path = scratch.0.join("profile");
+        let profile = Checked {
+            database: path.join(DATABASE),
+            profile: path.clone(),
+            directories: [None, None],
+        };
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .expect("created");
+        let problem = default_directory(&profile).expect_err("refused");
+        assert!(
+            problem.contains("changed after Azure Double checked it"),
+            "{problem}"
+        );
+        assert_eq!(fs::read_dir(&path).expect("readable").count(), 0);
+    }
+
+    #[test]
+    fn default_directory_creates_the_missing_directories() {
+        let scratch = Scratch::new("directory-missing");
+        let path = scratch.0.join("profile");
+        let profile = Checked {
+            database: path.join(DATABASE),
+            profile: path.clone(),
+            directories: [None, None],
+        };
+        default_directory(&profile).expect("created");
+        for directory in [&path, &path.join("Default")] {
+            let mode = fs::symlink_metadata(directory).expect("a directory").mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", directory.display());
+        }
     }
 }
