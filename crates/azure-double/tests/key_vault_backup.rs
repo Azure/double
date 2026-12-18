@@ -1225,7 +1225,10 @@ fn only_the_configured_vault_name_reaches_the_vault() {
         format!("vault.azure-double.localhost:{port}"),
     ] {
         let (status, body) = put_secret_at_host(&server, &other, "other-vault-secret");
-        assert!(status.starts_with("HTTP/1.1 421"), "{other}: {status} {body}");
+        assert!(
+            status.starts_with("HTTP/1.1 421"),
+            "{other}: {status} {body}"
+        );
     }
     let (status, missing) = server.request("GET", "/secrets/other-vault-secret", &json!({}));
     assert_eq!(status, 404, "{missing}");
@@ -1235,7 +1238,10 @@ fn only_the_configured_vault_name_reaches_the_vault() {
         format!("127.0.0.1:{port}"),
     ] {
         let (status, body) = put_secret_at_host(&server, &configured, "configured-vault-secret");
-        assert!(status.starts_with("HTTP/1.1 200"), "{configured}: {status} {body}");
+        assert!(
+            status.starts_with("HTTP/1.1 200"),
+            "{configured}: {status} {body}"
+        );
     }
 }
 
