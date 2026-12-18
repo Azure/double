@@ -64,6 +64,8 @@ A version 1 record is refused by the version 2 reader and a version 2 record is 
 
 The generator reads the registry, then each provider's `coverage.json`. Without a coverage record it uses the first page with coverage rows, together with the acceptance suite. Overview pages without coverage do not hide another page's rows. Required scenarios marked Unverified stay visible as gaps and do not count as passes. Without a coverage record, `catalog/surfaces.json` classifies the rows and the page says "Surfaces classified by hand".
 
+For Markdown coverage rows, the SDK filter uses the client package and release named by the [factory's acceptance rule](../../factory/checks/acceptance/README.md#limits). Packages listed as suite dependencies receive no credit. Rows that list clients without naming a runner still count each client on the list.
+
 The test fixtures `tests/fixtures/services.yaml`, `tests/fixtures/arm-coverage.json` and `tests/fixtures/key-vault-page.md` are hand-written in the shape of the real files. They are not copies pinned to a commit, so a change to a real file does not change them.
 
 ## Where the services come from
