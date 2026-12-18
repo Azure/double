@@ -513,7 +513,8 @@ class Cases(unittest.TestCase):
             client.set_secret("misdirected-write", "never-stored")
         self.assertEqual(error.exception.status_code, 421)
         self.assertEqual(error.exception.response.text(),
-                         f"Misdirected request: this listener doesn't serve {other}.\n")
+                         f"Misdirected request: this listener doesn't serve {other}. "
+                         f"It serves {vault.hostname}.\n")
         with self.assertRaises(ResourceNotFoundError):
             self.client.get_secret("misdirected-write")
         self.client.set_secret("configured-write", "synthetic-configured")
