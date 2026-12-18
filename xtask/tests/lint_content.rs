@@ -395,3 +395,87 @@ fn documentation_wording_is_checked_only_in_documentation() {
 
     assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
 }
+
+#[test]
+fn an_unlisted_script_fails_by_extension_or_shebang_line() {
+    let scratch = Scratch::new("scripts");
+    scratch.stage("tool.ps1", "Write-Output 'tool'\n");
+    scratch.stage("tool", "#!/bin/sh\necho tool\n");
+    scratch.stage("client.py", "#!/usr/bin/env python3\n");
+    scratch.stage("notes", "plain text\n");
+    for args in [&["lint-content", "--staged"][..], &["lint-content"][..]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{args:?}:\n{out}");
+        assert!(
+            out.contains("error: tool.ps1:1: The file is a script."),
+            "{out}"
+        );
+        assert!(
+            out.contains("error: tool:1: The file is a script."),
+            "{out}"
+        );
+        assert!(!out.contains("client.py"), "{out}");
+        assert!(!out.contains("notes"), "{out}");
+    }
+
+    // Each check reads the first line from its own copy: the staged check from
+    // the index, the full check from the working tree.
+    scratch.write("tool", "plain text\n");
+    scratch.write("notes", "#!/bin/sh\n");
+    let staged = text(&scratch.xtask(&["lint-content", "--staged"]));
+    let tree = text(&scratch.xtask(&["lint-content"]));
+    assert!(
+        staged.contains("error: tool:1: The file is a script."),
+        "{staged}"
+    );
+    assert!(!staged.contains("notes"), "{staged}");
+    assert!(!tree.contains("error: tool:1:"), "{tree}");
+    assert!(
+        tree.contains("error: notes:1: The file is a script."),
+        "{tree}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_named_like_a_script_fails() {
+    let scratch = Scratch::new("script-link");
+    // The final newline rule covers every file, so the link reaches the read
+    // that skips symbolic links.
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    scratch.write("target.txt", "text\n");
+    std::os::unix::fs::symlink("target.txt", scratch.dir.join("link.sh"))
+        .expect("the link is created");
+    scratch.git(["add", "link.sh"]);
+    for args in [&["lint-content", "--staged"][..], &["lint-content"][..]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(
+            out.contains("error: link.sh:1: The file is a script."),
+            "{args:?}:\n{out}"
+        );
+    }
+}
+
+#[test]
+fn the_full_check_reports_a_listed_script_that_git_does_not_track() {
+    let scratch = Scratch::new("script-list");
+    fs::create_dir_all(scratch.dir.join("xtask/src/content"))
+        .expect("the list's folder is created");
+    scratch.stage("xtask/src/content/scripts.rs", "// The list's file.\n");
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(
+        out.contains("error: xtask/src/content/scripts.rs:1: The script list names xtask/ci/prepare.sh, which Git doesn't track."),
+        "{out}"
+    );
+    // The staged check sees only the staged files, so it can't tell.
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+    assert!(
+        !text(&staged).contains("The script list names"),
+        "{}",
+        text(&staged)
+    );
+}

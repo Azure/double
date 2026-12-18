@@ -8,6 +8,7 @@
 //! directory, and neither uses the network.
 
 mod final_newline;
+mod scripts;
 mod wording;
 
 use std::collections::HashSet;
@@ -117,15 +118,28 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     let sections = final_newline::sections(&String::from_utf8_lossy(&editorconfig))?;
     let exempt = exempt(root, scope, &paths)?;
     let mut findings = Vec::new();
+    // The staged check sees only the staged files, so only the full check can
+    // tell that a listed script is gone. The list names this repository's
+    // scripts, so a repository without the list's file has nothing to compare.
+    if scope == Scope::Tree && paths.iter().any(|path| path == scripts::LIST) {
+        findings.extend(scripts::stale(&paths));
+    }
     for path in &paths {
+        // A name alone makes a script, even a symbolic link that the other
+        // rules don't read.
+        findings.extend(scripts::check(path, None));
         let newline = final_newline::required(&sections, path) && !exempt.contains(path);
         let documentation = wording::applies(path);
-        if !newline && !documentation {
+        let shebang = scripts::needs_contents(path);
+        if !newline && !documentation && !shebang {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
             continue;
         };
+        if shebang {
+            findings.extend(scripts::check(path, Some(&bytes)));
+        }
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
