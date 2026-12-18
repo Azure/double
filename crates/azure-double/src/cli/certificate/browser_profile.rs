@@ -7,7 +7,7 @@
 use std::env;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 
@@ -74,8 +74,8 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
             profile.display()
         ),
     )?;
-    if let Err(error) = write_database(&database, &contents) {
-        return fail(format!("Cannot write {}: {error}", database.display()));
+    if let Err(problem) = write_database(&profile, &database, &contents) {
+        return fail(problem);
     }
     writeln!(
         io::stdout().lock(),
@@ -171,6 +171,8 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
             ));
         }
     }
+    private(&profile)?;
+    private(&profile.join("Default"))?;
     if fs::symlink_metadata(profile.join("SingletonLock")).is_ok() {
         return Err(format!(
             "A browser is using the profile {}, and reads its certificates only when it starts. \
@@ -190,6 +192,28 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
         ));
     }
     Ok((profile, database))
+}
+
+/// Refuses `path` when it exists and isn't a directory that the current user owns and that
+/// no group or other user can write to, since another user could then swap its contents
+/// between this check and the change.
+fn private(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+        Ok(metadata)
+            if metadata.is_dir()
+                && metadata.uid() == rustix::process::geteuid().as_raw()
+                && metadata.mode() & 0o022 == 0 =>
+        {
+            Ok(())
+        }
+        Ok(_) => Err(format!(
+            "{} isn't a directory that only you can change, so Azure Double doesn't change the \
+             browser profile. Use a new directory, or one you own that others can't write to.",
+            path.display()
+        )),
+    }
 }
 
 /// `path` as an absolute path with its symbolic links and `..` resolved, as the system resolves
@@ -254,25 +278,32 @@ fn fingerprint(hash: &str) -> String {
 }
 
 /// Writes `contents` to `database` in one step, readable only by its owner, as the browser
-/// keeps it, creating the profile directories the same way.
-fn write_database(database: &Path, contents: &[u8]) -> io::Result<()> {
+/// keeps it. It creates the profile directories readable only by their owner, and checks them
+/// again once they exist, since another user may have created them first.
+fn write_database(profile: &Path, database: &Path, contents: &[u8]) -> Result<(), String> {
     let directory = database.parent().expect("the database is in a directory");
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(directory)?;
+        .create(directory)
+        .map_err(|error| format!("Cannot create {}: {error}", directory.display()))?;
+    private(profile)?;
+    private(directory)?;
     let temporary = directory.join(format!(".ServerCertificate.{}.tmp", process::id()));
-    let mut file = OpenOptions::new()
+    let written = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&temporary)?;
-    let written = file
-        .write_all(contents)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temporary, database));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
+        .open(&temporary)
+        .and_then(|mut file| {
+            let written = file
+                .write_all(contents)
+                .and_then(|()| file.sync_all())
+                .and_then(|()| fs::rename(&temporary, database));
+            if written.is_err() {
+                let _ = fs::remove_file(&temporary);
+            }
+            written
+        });
+    written.map_err(|error| format!("Cannot write {}: {error}", database.display()))
 }

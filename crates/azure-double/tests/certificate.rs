@@ -544,3 +544,65 @@ fn trust_with_a_browser_profile_refuses_everyday_profiles_by_any_path() {
     assert_eq!(fs::read(&database).expect("kept"), b"the everyday database");
     assert!(!work.join("missing").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_directories_others_can_change() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = test_directory("browser-profile-shared");
+    let shared = home.join("shared");
+    fs::create_dir_all(shared.join("Default")).expect("created");
+    fs::set_permissions(shared.join("Default"), fs::Permissions::from_mode(0o777))
+        .expect("others can write");
+    let open = home.join("open");
+    fs::create_dir(&open).expect("created");
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o775)).expect("the group can write");
+    for profile in [&shared, &open] {
+        for command in ["trust", "untrust"] {
+            let output = certificate(
+                &[
+                    "certificate",
+                    command,
+                    "--browser-profile",
+                    profile.to_str().expect("UTF-8"),
+                ],
+                &home,
+                &[],
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{command} {}",
+                profile.display()
+            );
+            assert_eq!(output.stdout, b"", "{command} {}", profile.display());
+            assert!(
+                text(&output.stderr).contains("that only you can change"),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+    }
+    assert_eq!(tree(&shared), [(PathBuf::from("Default"), 0o777)]);
+    assert_eq!(tree(&open), []);
+
+    let private = home.join("private");
+    fs::create_dir(&private).expect("created");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("private");
+    let private_arg = private.to_str().expect("UTF-8");
+    let output = certificate(
+        &["certificate", "trust", "--browser-profile", private_arg],
+        &home,
+        &[],
+    );
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        tree(&private),
+        [
+            (PathBuf::from("Default"), 0o700),
+            (PathBuf::from("Default/ServerCertificate"), 0o600),
+        ]
+    );
+}
