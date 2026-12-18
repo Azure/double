@@ -1066,8 +1066,14 @@ fn trust_untrust_and_trust_again_with_a_browser_profile() {
 
     let removed = certificate(&untrust, &home, &[]);
     assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
+    // Only the profile's own trust goes: the system trust store may still trust the root.
+    let removed_affects = affects(&removed);
     assert!(
-        affects(&removed).contains("The system trust store and other profiles don't change."),
+        removed_affects.contains("no longer adds trust for the installation root")
+            && removed_affects.contains(
+                "trust from the system trust store is unaffected, and other profiles don't change."
+            )
+            && !removed_affects.contains("stops accepting"),
         "{}",
         text(&removed.stdout)
     );
@@ -1096,3 +1102,4 @@ fn trust_untrust_and_trust_again_with_a_browser_profile() {
         ]
     );
 }
+
