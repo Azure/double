@@ -1,0 +1,63 @@
+{
+  "organization": {
+    "id": "7b758f5a-a47e-487e-96be-587265ab334c",
+    "displayName": "Contoso",
+    "verifiedDomains": [{ "name": "contoso.example", "isDefault": true, "isInitial": true, "type": "Managed" }]
+  },
+  "users": [
+    {
+      "id": "b58676b3-407c-4048-9008-f8114301cb87",
+      "accountEnabled": true,
+      "displayName": "Adele Vance",
+      "userPrincipalName": "adele.vance@contoso.example",
+      "userType": "Member",
+      "passwordProfile": { "password": "{{USER_PASSWORD}}", "forceChangePasswordNextSignIn": false }
+    },
+    {
+      "id": "68f0a5f6-df31-42c4-80e1-f330dafd35f6",
+      "accountEnabled": true,
+      "displayName": "Alex Wilber",
+      "userPrincipalName": "alex.wilber@contoso.example",
+      "userType": "Member",
+      "passwordProfile": { "password": "{{USER_PASSWORD}}", "forceChangePasswordNextSignIn": false }
+    }
+  ],
+  "applications": [
+    {
+      "id": "c5d62893-9430-4bab-be98-383ef8df99f6",
+      "appId": "41af40c0-40e0-4daf-b37a-7e24135edb2f",
+      "displayName": "Contoso Expenses",
+      "signInAudience": "AzureADMyOrg",
+      "web": { "redirectUris": ["http://localhost:5000/signin-oidc", "http://localhost:5000/signout-callback-oidc"] },
+      "passwordCredentials": [
+        { "keyId": "0bdab795-689f-4927-9c1f-cf586f013a59", "displayName": "run.sh", "secretText": "{{CLIENT_SECRET}}" }
+      ]
+    }
+  ],
+  "servicePrincipals": [
+    {
+      "id": "91ba4ce6-95c7-4cb1-a9f5-8f650f860ca5",
+      "appId": "41af40c0-40e0-4daf-b37a-7e24135edb2f",
+      "displayName": "Contoso Expenses",
+      "accountEnabled": true,
+      "servicePrincipalNames": ["41af40c0-40e0-4daf-b37a-7e24135edb2f"]
+    },
+    {
+      "id": "7bd6dbcf-fec2-4980-b527-0783eb19b990",
+      "appId": "00000003-0000-0000-c000-000000000000",
+      "displayName": "Microsoft Graph",
+      "accountEnabled": true,
+      "servicePrincipalNames": ["00000003-0000-0000-c000-000000000000", "https://graph.microsoft.com"]
+    }
+  ],
+  "oauth2PermissionGrants": [
+    {
+      "id": "e4f94714-b337-4cc0-b075-a28fc5db4e80",
+      "clientId": "91ba4ce6-95c7-4cb1-a9f5-8f650f860ca5",
+      "consentType": "AllPrincipals",
+      "principalId": null,
+      "resourceId": "7bd6dbcf-fec2-4980-b527-0783eb19b990",
+      "scope": "openid profile"
+    }
+  ]
+}

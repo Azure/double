@@ -29,9 +29,10 @@ Tasks:
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, and the release workflow's container match
-                 the files CI reads them from
+                 Check that the version pins in .devcontainer/Containerfile and
+                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
+                 <file>, and the release workflow's container match the files
+                 CI reads them from
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
@@ -318,9 +319,9 @@ This task checks every crate in `Cargo.lock` against the [dependency policy](dep
 
 ## cargo xtask dev-container-pins
 
-The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except `CARGO_DENY_VERSION`, with the image on each of its `FROM` lines, and the task checks it too. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of either Containerfile, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with `samples/contoso-dotnet/.devcontainer/Containerfile` has the sample's pins; any other copy has the dev container's.
 
-When every pin matches, the task prints one `ok:` line with the number of Containerfile pins, confirms that the release image matches, and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
+When every pin matches, the task prints one `ok:` line for each Containerfile with the number of pins, one that confirms that the release image matches, and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin, the Containerfile, and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfiles, so a mismatch also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask flags
 

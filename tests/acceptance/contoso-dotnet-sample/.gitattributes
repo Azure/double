@@ -1,0 +1,3 @@
+# The Linux containers read these files. LF on every platform keeps browser/checks.mjs and the
+# shell commands in run.ps1 as Linux reads them.
+* text eol=lf

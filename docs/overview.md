@@ -33,6 +33,14 @@ Each emulated service has a page for test authors. It lists the operations the e
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 | [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
 
+### Samples
+
+Each sample is a small app that runs against Azure Double with released Azure clients. Its page walks through its dev container from a clean clone to a working app.
+
+| Page | What it covers |
+|---|---|
+| [Contoso Expenses](samples/contoso-dotnet.md) | An [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/) app that signs a user in and out with [Microsoft.Identity.Web](https://learn.microsoft.com/en-us/entra/msal/dotnet/microsoft-identity-web/) and shows the signed-in account, started with one command in its dev container |
+
 ## Project scope
 
 The project's plan has two parts:

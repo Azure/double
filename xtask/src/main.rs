@@ -45,9 +45,10 @@ Tasks:
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, and the release workflow's container match
-                 the files CI reads them from
+                 Check that the version pins in .devcontainer/Containerfile and
+                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
+                 <file>, and the release workflow's container match the files
+                 CI reads them from
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
