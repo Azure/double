@@ -272,14 +272,14 @@ To review in a session instead:
 
 ### The review on GitHub
 
-Two [GitHub Agentic Workflows](https://github.github.com/gh-aw/) run the same review on GitHub. Each posts the report as one comment review from `github-actions[bot]`, with no line comments. They never approve or request changes; a maintainer decides, as [how a pull request merges](#how-a-pull-request-merges) describes.
+Two [GitHub Agentic Workflows](https://github.github.com/gh-aw/) run the same review on GitHub. Each posts the report as one comment review from `github-actions[bot]`, with no line comments. They never approve or request changes; a maintainer decides, as [how a pull request merges](#how-a-pull-request-merges) describes. [Contribution review workflows](docs/contribution-review-workflows.md) describes what each one does and how to check it.
 
-- [contribution-review.md](.github/workflows/contribution-review.md) runs on each new head of a ready pull request that a listed maintainer opened from a branch in this repository, including every pull request in a stack.
-- [contribution-review-command.md](.github/workflows/contribution-review-command.md) runs when someone with write access comments `/contribution-review` on a pull request. That's how other contributors' pull requests get the review: it runs only when a maintainer asks, so opening or updating a pull request can't spend the project's AI budget.
+- [contribution-review.md](.github/workflows/contribution-review.md) runs when a listed maintainer opens, reopens, pushes to, or marks ready a pull request from a branch in this repository, including every pull request in a stack. Reopening or marking ready can review the same commit again.
+- [contribution-review-command.md](.github/workflows/contribution-review-command.md) runs when someone with write access comments `/contribution-review` on a pull request, or edits a comment to start with it. That's how other contributors' pull requests get the review: it runs only when a maintainer asks, so opening or updating a pull request can't spend the project's AI budget. After a new push, someone with write access asks again.
 
-Both read the review rules from the pull request's base commit and are told to treat everything in the pull request as data. The reviewing agent has no shell, so it can't run the pull request's code, and its token can only read. Before anything is posted, a separate threat-detection step checks the agent's output; if that step fails, nothing is posted. Each review run may use up to 60 AI credits and its threat detection up to 20 more. The automatic workflow stops starting reviews after 600 AI credits in a day, and the command after 300. A contributor without an AI agent can ask a maintainer to comment `/contribution-review` instead of waiting for one to run the review locally.
+If you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to comment `/contribution-review` on the draft and after each push.
 
-After you edit either workflow or [shared/contribution-review.md](.github/workflows/shared/contribution-review.md), run `gh aw compile --strict` and commit the regenerated `.lock.yml` files with it.
+After you edit either workflow or [shared/contribution-review.md](.github/workflows/shared/contribution-review.md), install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw`, then `gh aw version`), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` files with it.
 
 ## Contributor License Agreement
 
