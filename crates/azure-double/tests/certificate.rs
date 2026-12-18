@@ -519,7 +519,6 @@ fn trust_with_a_browser_profile_refuses_everyday_profiles_by_any_path() {
     let through_link = home.join("cfg/microsoft-edge");
     for profile in [
         "../.config/microsoft-edge",
-        "../work/missing/../../.config/microsoft-edge",
         through_link.to_str().expect("UTF-8"),
     ] {
         for command in ["trust", "untrust"] {
@@ -542,6 +541,49 @@ fn trust_with_a_browser_profile_refuses_everyday_profiles_by_any_path() {
         }
     }
     assert_eq!(fs::read(&database).expect("kept"), b"the everyday database");
+    assert!(!work.join("missing").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_dot_dot_after_a_missing_directory() {
+    let home = test_directory("browser-profile-dot-dot");
+    let work = home.join("work");
+    fs::create_dir_all(home.join(".config/microsoft-edge/Default")).expect("created");
+    fs::create_dir(&work).expect("created");
+    std::os::unix::fs::symlink(home.join(".config"), work.join("cfg")).expect("a link");
+    std::os::unix::fs::symlink(home.join(".config/microsoft-edge"), work.join("edge"))
+        .expect("a link");
+    let home_variable = home.to_str().expect("a UTF-8 path");
+    let everyday = tree(&home.join(".config"));
+    let through_config = work.join("missing/../cfg/microsoft-edge");
+    let through_profile = work.join("missing/../edge");
+    for profile in [
+        through_config.to_str().expect("UTF-8"),
+        through_profile.to_str().expect("UTF-8"),
+        "missing/../../.config/microsoft-edge",
+    ] {
+        for command in ["trust", "untrust"] {
+            let output = certificate_command(
+                &["certificate", command, "--browser-profile", profile],
+                &home,
+                &[("HOME", home_variable)],
+            )
+            .current_dir(&work)
+            .output()
+            .expect("azure-double starts");
+            assert_eq!(output.status.code(), Some(1), "{command} {profile}");
+            assert_eq!(output.stdout, b"", "{command} {profile}");
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr.contains(&format!("{} has '..'", work.join(profile).display()))
+                    && stderr
+                        .contains("Create the directories first, or name the profile without '..'"),
+                "{command} {profile}: {stderr}"
+            );
+        }
+    }
+    assert_eq!(tree(&home.join(".config")), everyday);
     assert!(!work.join("missing").exists());
 }
 

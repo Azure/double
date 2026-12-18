@@ -145,8 +145,14 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
             named.display()
         ));
     }
-    let profile =
-        resolve(&named).map_err(|error| format!("Cannot find {}: {error}", named.display()))?;
+    let profile = resolve(&named).map_err(|error| match error.kind() {
+        io::ErrorKind::InvalidInput => format!(
+            "{} has '..' after a directory that doesn't exist, so Azure Double can't tell \
+             where it leads. Create the directories first, or name the profile without '..'.",
+            named.display()
+        ),
+        _ => format!("Cannot find {}: {error}", named.display()),
+    })?;
     let everyday = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|config| config.is_absolute())
@@ -217,7 +223,9 @@ fn private(path: &Path) -> Result<(), String> {
 }
 
 /// `path` as an absolute path with its symbolic links and `..` resolved, as the system resolves
-/// it once the directories it names that don't exist yet are created.
+/// it once the directories it names that don't exist yet are created. A `..` after a directory
+/// that doesn't exist is an `InvalidInput` error, since a symbolic link it leads to stays
+/// unresolved.
 fn resolve(path: &Path) -> io::Result<PathBuf> {
     let components: Vec<_> = std::path::absolute(path)?
         .components()
@@ -228,7 +236,7 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
             Ok(mut resolved) => {
                 for component in &components[split..] {
                     if component == ".." {
-                        resolved.pop();
+                        return Err(io::ErrorKind::InvalidInput.into());
                     } else if component != "." {
                         resolved.push(component);
                     }
