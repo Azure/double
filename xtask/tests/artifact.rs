@@ -1,8 +1,10 @@
 //! Builds a release with `cargo xtask package` and checks it with `cargo xtask artifact-check`,
 //! as a maintainer runs them.
 //!
-//! The tests need an x86-64 Linux host with `tar` and `sha256sum`. `artifact_check_with_podman`
-//! also needs Podman on `PATH`, and fails without it.
+//! The tests need an x86-64 Linux host with `tar` and `sha256sum`. The tests that run
+//! `artifact-check` also need Podman on `PATH`, and fail without it.
+//! `included_archives_and_another_version_with_podman` also needs a working tree that matches
+//! `HEAD`, because `--built-from` refuses local changes.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,6 +14,8 @@ use std::process::{self, Command, Output};
 
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 const TARGET: &str = "x86_64-unknown-linux-gnu";
+/// The release target whose archive the tests build with `tar`, as if another machine built it.
+const FOREIGN: &str = "aarch64-apple-darwin";
 const LABEL: &str = "org.azure.double.run";
 const CHECKS: [&str; 12] = [
     "environment",
@@ -74,12 +78,20 @@ fn build_dir() -> PathBuf {
 }
 
 fn xtask(args: &[&str]) -> Output {
-    Command::new(XTASK)
+    xtask_with_cargo(args, None)
+}
+
+/// Runs xtask with `CARGO` set to `cargo`, when given, in place of the Cargo that runs the test.
+fn xtask_with_cargo(args: &[&str], cargo: Option<&Path>) -> Output {
+    let mut command = Command::new(XTASK);
+    command
         .args(args)
         .env("CARGO_TARGET_DIR", build_dir())
-        .current_dir(workspace())
-        .output()
-        .expect("xtask starts")
+        .current_dir(workspace());
+    if let Some(cargo) = cargo {
+        command.env("CARGO", cargo);
+    }
+    command.output().expect("xtask starts")
 }
 
 fn run(program: &str, args: &[&str], dir: &Path) -> Output {
@@ -302,33 +314,26 @@ fn engine_option_is_rejected() {
     );
 }
 
-#[test]
-fn artifact_check_with_podman() {
+fn assert_podman() {
     let present = Command::new("podman")
         .arg("--version")
         .output()
         .is_ok_and(|output| output.status.success());
     assert!(present, "the artifact check needs Podman on PATH");
-    let scratch = Scratch::new("runtime");
-    let release = package(&scratch.path("out"));
-    let result = xtask(&["artifact-check", "--dir", utf8(&release.dir)]);
+}
+
+/// Asserts that every check of an `artifact-check` run passed and that it left no container.
+fn assert_checks_passed(result: &Output, scratch: &Scratch) -> String {
     let stdout = text(&result.stdout);
     // The output is the evidence of the run, so the test shows it.
     let _ = writeln!(io::stderr(), "artifact-check:\n{stdout}");
     assert!(result.status.success(), "{stdout}{}", text(&result.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
-    assert!(lines.contains(&"engine podman"), "{stdout}");
     let checks: Vec<&str> = lines
         .iter()
         .filter_map(|line| line.strip_prefix("ok "))
         .collect();
     assert_eq!(checks, CHECKS);
-    assert!(
-        lines.iter().any(|line| line
-            .strip_prefix("cold-start-ms ")
-            .is_some_and(|ms| ms.parse::<u64>().is_ok())),
-        "the check reports no cold-start time"
-    );
     let id = lines
         .iter()
         .find_map(|line| line.strip_prefix("run "))
@@ -348,4 +353,194 @@ fn artifact_check_with_podman() {
         "ps",
     );
     assert!(left.trim().is_empty(), "the check left containers: {left}");
+    stdout
+}
+
+/// Writes the archive that `cargo xtask package --target aarch64-apple-darwin` would write, with
+/// GNU `tar`: the Linux archive's files, with a stand-in arm64 Mach-O header as the executable.
+fn foreign_archive(release: &Release, scratch: &Scratch, dir: &Path) -> String {
+    let unpack = scratch.path("unpack");
+    fs::create_dir(&unpack).expect("the unpack directory is created");
+    let archive = utf8(&release.dir.join(release.archive())).to_owned();
+    succeeded(&run("tar", &["-xzf", &archive], &unpack), "tar -xzf");
+    let stem = format!("azure-double-{}-{FOREIGN}", release.version);
+    fs::rename(unpack.join(release.stem()), unpack.join(&stem)).expect("the folder is renamed");
+    let mut executable = vec![0_u8; 64];
+    executable[..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
+    executable[4..8].copy_from_slice(&0x0100_000c_u32.to_le_bytes());
+    fs::write(unpack.join(&stem).join("bin/azure-double"), executable)
+        .expect("the executable is written");
+    let doc = format!("{stem}/share/doc/azure-double");
+    let directories = [
+        format!("{stem}/"),
+        format!("{stem}/bin/"),
+        format!("{stem}/share/"),
+        format!("{stem}/share/doc/"),
+        format!("{doc}/"),
+    ];
+    let files = [
+        (format!("{stem}/bin/azure-double"), "755"),
+        (format!("{doc}/LICENSE"), "644"),
+        (format!("{doc}/THIRD-PARTY-NOTICES.txt"), "644"),
+    ];
+    for (path, mode) in directories
+        .iter()
+        .map(|path| (path, "755"))
+        .chain(files.iter().map(|(path, mode)| (path, *mode)))
+    {
+        succeeded(&run("chmod", &[mode, path], &unpack), "chmod");
+    }
+    let name = format!("{stem}.tar.gz");
+    let mut args = vec![
+        "--format=ustar".to_owned(),
+        "--owner=0".to_owned(),
+        "--group=0".to_owned(),
+        "--numeric-owner".to_owned(),
+        "--mtime=@0".to_owned(),
+        "--no-recursion".to_owned(),
+        "-czf".to_owned(),
+        utf8(&dir.join(&name)).to_owned(),
+    ];
+    args.extend(directories);
+    args.extend(files.into_iter().map(|(path, _)| path));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    succeeded(&run("tar", &args, &unpack), "tar -czf");
+    name
+}
+
+/// Writes a stand-in for Cargo that reports the version after `version` as the manifest's, as
+/// after a release, and runs the Cargo that runs the test for everything else. Returns its path
+/// and the next version.
+fn next_version_cargo(scratch: &Scratch, version: &str) -> (PathBuf, String) {
+    let (major_minor, patch) = version
+        .rsplit_once('.')
+        .expect("the version has a patch number");
+    let next = format!(
+        "{major_minor}.{}",
+        patch.parse::<u32>().expect("a patch number") + 1
+    );
+    let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let cargo = scratch.path("cargo");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = metadata ]; then\n\
+             \x20 '{real}' \"$@\" | sed 's/\"name\":\"azure-double\",\"version\":\"{version}\"/\"name\":\"azure-double\",\"version\":\"{next}\"/'\n\
+             else\n\
+             \x20 exec '{real}' \"$@\"\n\
+             fi\n"
+        ),
+    )
+    .expect("the stand-in for Cargo is written");
+    succeeded(&run("chmod", &["755", utf8(&cargo)], &scratch.0), "chmod");
+    (cargo, next)
+}
+
+/// A release built elsewhere joins the Linux release through `--include`, and `artifact-check
+/// --version` checks it after the manifest has moved to the next version.
+#[test]
+fn included_archives_and_another_version_with_podman() {
+    assert_podman();
+    let scratch = Scratch::new("included");
+    let release = package(&scratch.path("linux"));
+    let foreign = scratch.path("foreign");
+    fs::create_dir(&foreign).expect("the foreign directory is created");
+    let name = foreign_archive(&release, &scratch, &foreign);
+    let head = succeeded(
+        &run("git", &["rev-parse", "HEAD"], &workspace()),
+        "git rev-parse",
+    );
+
+    let out = scratch.path("out");
+    let packaged = xtask(&[
+        "package",
+        "--out-dir",
+        utf8(&out),
+        "--include",
+        utf8(&foreign),
+        "--built-from",
+        head.trim(),
+    ]);
+    succeeded(&packaged, "package --include");
+    assert_eq!(
+        names(&out),
+        BTreeSet::from([
+            release.installer(),
+            release.archive(),
+            name.clone(),
+            "SHA256SUMS".to_owned()
+        ])
+    );
+    assert!(
+        fs::read(out.join(&name)).expect("the included archive")
+            == fs::read(foreign.join(&name)).expect("the foreign archive"),
+        "package changed the included archive"
+    );
+    assert_eq!(
+        succeeded(
+            &run("sha256sum", &["--check", "--strict", "SHA256SUMS"], &out),
+            "sha256sum --check"
+        ),
+        format!(
+            "{}: OK\n{}: OK\n{name}: OK\n",
+            release.installer(),
+            release.archive()
+        )
+    );
+
+    let (cargo, next) = next_version_cargo(&scratch, &release.version);
+
+    let manifest_version = xtask_with_cargo(&["artifact-check", "--dir", utf8(&out)], Some(&cargo));
+    assert_eq!(
+        manifest_version.status.code(),
+        Some(1),
+        "{}",
+        text(&manifest_version.stdout)
+    );
+    assert!(
+        text(&manifest_version.stderr).contains(&format!(
+            "SHA256SUMS lists {}, which is not a file of the release of azure-double {next}.",
+            release.installer()
+        )),
+        "{}",
+        text(&manifest_version.stderr)
+    );
+
+    let result = xtask_with_cargo(
+        &[
+            "artifact-check",
+            "--dir",
+            utf8(&out),
+            "--version",
+            &release.version,
+        ],
+        Some(&cargo),
+    );
+    let stdout = assert_checks_passed(&result, &scratch);
+    for file in [release.installer(), release.archive(), name] {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with("sha256 ") && line.ends_with(&format!("  {file}"))),
+            "the check reads no {file}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn artifact_check_with_podman() {
+    assert_podman();
+    let scratch = Scratch::new("runtime");
+    let release = package(&scratch.path("out"));
+    let result = xtask(&["artifact-check", "--dir", utf8(&release.dir)]);
+    let stdout = assert_checks_passed(&result, &scratch);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(lines.contains(&"engine podman"), "{stdout}");
+    assert!(
+        lines.iter().any(|line| line
+            .strip_prefix("cold-start-ms ")
+            .is_some_and(|ms| ms.parse::<u64>().is_ok())),
+        "the check reports no cold-start time"
+    );
 }

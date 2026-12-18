@@ -16,8 +16,9 @@ Tasks:
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and PORTAL_BROWSER
   artifact-check Install the release in a clean Azure Linux 4 container with
-                 Podman and check the CLI and each listener.
-                 --dir <directory>
+                 Podman and check the CLI and each listener, and check
+                 every archive against SHA256SUMS.
+                 --dir <directory>, --version <version>
   bench          Time the startup and requests of an optimized azure-double
                  and the state store's operations, and print a summary.
                  --exe <path> times another build, --samples <count> sets
@@ -54,7 +55,10 @@ Tasks:
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
   package        Build the release installer, archive, and SHA256SUMS in
-                 target/package, or in --out-dir <directory>
+                 target/package, or in --out-dir <directory>.
+                 --target aarch64-apple-darwin builds only the macOS archive
+                 and SHA256SUMS, and --include <directory> --built-from
+                 <commit> adds it to the Linux build
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -91,7 +95,9 @@ The portal's scanner tests serve local fixtures with an image that has no altern
 
 This task checks a release the way a user installs it. It runs the pinned Azure Linux 4 core image unchanged in a container with no network, no source tree, no compiler, no `tar` or `gzip`, and no container-engine socket, and adds a `dev` account with the home directory a new account gets. It copies in the files that [cargo xtask package](#cargo-xtask-package) wrote, installs them as the [install section of the CLI guide](cli.md#install-the-cli) describes, and checks the installed CLI and every listener that `azure-double start` runs. [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) holds the image digest and the checks.
 
-The task reads the files from `target/package`, or from the directory after `--dir`. It first checks each file's SHA-256 against `SHA256SUMS`, and stops before it creates a container when one doesn't match. It runs Podman from `PATH`, and stops before it reads the files when Podman isn't there. It pulls the image by digest only when Podman doesn't have it.
+The task reads the files from `target/package`, or from the directory after `--dir`. The files and the installed CLI must have the version of the `azure-double` package, or the version after `--version`, such as `--version 1.2.3`. `--version` checks a release whose version differs from the manifest's, such as a release checked again after the manifest moved to the next development version. The task runs Podman from `PATH`, and stops before it reads the files when Podman isn't there. It pulls the image by digest only when Podman doesn't have it.
+
+Before it creates a container, the task checks the files against `SHA256SUMS`, and stops when they don't match. `SHA256SUMS` must list every other file in the directory, and only files of the version: the installer and the Linux archive, which the task requires, and the archive of each other target in [xtask/src/release.rs](../xtask/src/release.rs) that the directory holds. Each file must have the SHA-256 that `SHA256SUMS` lists. Each archive must hold exactly the files that [cargo xtask package](#cargo-xtask-package) writes for its target, and the same `LICENSE` and `THIRD-PARTY-NOTICES.txt` as the Linux archive. The task reads only the start of each executable: its file signature and CPU field must name a 64-bit Mach-O file for arm64 for macOS, or an ELF file for x86-64 for Linux. It doesn't run the macOS executable. Every tar header's checksum must match its bytes, as a standard `tar` reader requires. The container runs only the Linux files, but the task copies every file into it, so the `archive` check covers them all.
 
 Each check prints `ok <check>` or `FAILED <check>: <reason>`. The task runs every check even after one fails, and exits with status 1 when any check fails.
 
@@ -138,7 +144,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. They build only with the `engine` feature of `xtask`:
+The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. One of them also packs a stand-in macOS archive with GNU `tar`, around a file with an arm64 Mach-O header, adds it with `cargo xtask package --include <directory> --built-from <commit>`, and checks the result with `--version` while a stand-in for Cargo reports the next version as the manifest's. That test needs a working tree that matches `HEAD`. They build only with the `engine` feature of `xtask`. CI runs them in its `runtime (release artifacts)` job, which prepares an x86-64 Azure Linux 4 container with [xtask/ci/prepare.sh](../xtask/ci/prepare.sh) like the `cargo xtask` jobs, and checks each cached crate archive against its `Cargo.lock` checksum. It then runs the tests offline in that container with no network, as `dev`. The container has the Podman remote client, and reaches the runner's Podman through a socket. `artifact-check` runs its checks in the pinned Azure Linux 4 image with no network:
 
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
@@ -482,11 +488,11 @@ Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed
 
 ## cargo xtask package
 
-This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and target that [xtask/src/release.rs](../xtask/src/release.rs) names, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
+This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and first target that [xtask/src/release.rs](../xtask/src/release.rs) lists, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
 
 The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
-The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task prints `SHA256SUMS`, then the output directory:
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. Use a new or empty `--out-dir` for another version, another target, or `--include`. The task prints `SHA256SUMS`, then the output directory:
 
 ```console
 $ cargo xtask package --out-dir target/package
@@ -497,6 +503,25 @@ ff6026cfbf665845922fa8454e905cd409766c762d82b18973656cc5ca452ca7  azure-double-0
 56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
 target/package
 ```
+
+`--target aarch64-apple-darwin` builds for the other target that `release.rs` lists, and writes only the macOS `tar.gz` archive and `SHA256SUMS`. Run it on a Mac with Apple silicon, since the task sets up no cross compiler. `--target x86_64-unknown-linux-gnu` is the same as no `--target`. The archive holds the same files under a folder named like the archive. An unknown target stops the task before it builds:
+
+```console
+$ cargo xtask package --target aarch64-apple-darwin --out-dir target/package-macos
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.64s
+     Running `target/debug/xtask package --target aarch64-apple-darwin --out-dir target/package-macos`
+    Finished `release` profile [optimized] target(s) in 3.57s
+09ad1b241f6b313c6d47914d7cc3cedb2caad26a5877bf9150231f9e1d23e303  azure-double-0.1.0-aarch64-apple-darwin.tar.gz
+target/package-macos
+$ cargo xtask package --target riscv64gc-unknown-linux-gnu
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask package --target riscv64gc-unknown-linux-gnu`
+--target must be one of x86_64-unknown-linux-gnu, aarch64-apple-darwin, not riscv64gc-unknown-linux-gnu.
+$ echo "exit $?"
+exit 1
+```
+
+`--include <directory> --built-from <commit>` adds the archives that other machines built to the Linux build. The two options go together, and only for the Linux target. Before it builds, the task fails unless the working tree matches the current commit, with no changed, staged, or untracked file that Git doesn't ignore, and no file marked assume-unchanged or skip-worktree in the index, because Cargo builds the working tree. Keep the included and output directories outside the checkout, or in an ignored directory such as `target`. The task also fails unless the current commit differs from `<commit>`, the full SHA of a commit in the repository's object format, only in what release preparation changes: the version of `azure-double` in its manifest, [crates/azure-double/Cargo.toml](../crates/azure-double/Cargo.toml), and in its own `[[package]]` entry in `Cargo.lock`. `<commit>` must name a commit. Another changed file, another changed line in those two files, or a changed file mode fails the task, and the error names each one. Then the directory must hold this version's archive for each other target, and no other `.tar.gz` file. Each archive must hold exactly the files this task writes for its target, with an executable whose file signature and CPU field match the target, as [cargo xtask artifact-check](#cargo-xtask-artifact-check) describes, and the same `LICENSE` and `THIRD-PARTY-NOTICES.txt` as this build. The task copies the archives into the output directory, and `SHA256SUMS` lists every other file it writes. [cargo xtask artifact-check](#cargo-xtask-artifact-check) checks all of them.
 
 ## cargo xtask portal-assets
 
