@@ -53,7 +53,7 @@ pub use local_names::{authority_leaf_covers, is_local_dns_name, is_local_wildcar
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
-pub use root_certificate::{RootCertificate, RootCertificateError};
+pub use root_certificate::{RootCertificate, RootCertificateError, x509_time};
 #[cfg(windows)]
 pub use storage::powershell_string;
 pub use trust_root::{TrustRootError, load_trust_roots};

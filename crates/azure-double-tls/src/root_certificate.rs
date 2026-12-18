@@ -132,7 +132,10 @@ fn check_is_root(certificate: &[u8], now: SystemTime) -> Result<(), String> {
     let validity = field("validity")
         .and_then(
             |validity| match der::sequence(validity.encoded)?.as_slice() {
-                [not_before, not_after] => Some((x509_time(not_before)?, x509_time(not_after)?)),
+                [not_before, not_after] => Some((
+                    x509_time(not_before.tag, not_before.contents)?,
+                    x509_time(not_after.tag, not_after.contents)?,
+                )),
                 _ => None,
             },
         )
@@ -150,12 +153,15 @@ fn check_is_root(certificate: &[u8], now: SystemTime) -> Result<(), String> {
     }
 }
 
-/// An X.509 `UTCTime` or `GeneralizedTime` in the form RFC 5280 section 4.1.2.5 requires:
-/// seconds, no fraction, and `Z`.
-fn x509_time(element: &der::Element<'_>) -> Option<SystemTime> {
+/// Reads an X.509 `Time` from its DER tag `tag` and value `contents`.
+///
+/// The time is a `UTCTime` (tag 0x17) or a `GeneralizedTime` (tag 0x18) in the form RFC 5280
+/// section 4.1.2.5 requires, with seconds, no fraction, and `Z`. Returns `None` for any other tag
+/// or form, or a field out of range.
+pub fn x509_time(tag: u8, contents: &[u8]) -> Option<SystemTime> {
     const UTC_TIME: u8 = 0x17;
     const GENERALIZED_TIME: u8 = 0x18;
-    let digits = element.contents.strip_suffix(b"Z")?;
+    let digits = contents.strip_suffix(b"Z")?;
     if !digits.iter().all(u8::is_ascii_digit) {
         return None;
     }
@@ -165,7 +171,7 @@ fn x509_time(element: &der::Element<'_>) -> Option<SystemTime> {
             .parse::<u16>()
             .ok()
     };
-    let (year, rest) = match (element.tag, digits.len()) {
+    let (year, rest) = match (tag, digits.len()) {
         (UTC_TIME, 12) => {
             let year = number(0..2)?;
             (if year >= 50 { 1900 + year } else { 2000 + year }, 2)
@@ -190,7 +196,6 @@ mod tests {
 
     use super::{RootCertificate, RootCertificateError, x509_time};
     use crate::InstallationRoot;
-    use crate::der;
     use crate::test_support::{OperatorAuthority, now, pem_text};
 
     #[test]
@@ -233,11 +238,7 @@ mod tests {
 
     #[test]
     fn reads_utc_and_generalized_times() {
-        let read = |tag, text: &[u8]| {
-            let encoded = der::encode(tag, text);
-            let element = der::elements(&encoded).unwrap()[0];
-            x509_time(&element)
-        };
+        let read = x509_time;
         let seconds = |time: std::time::SystemTime| {
             time.duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -255,7 +256,11 @@ mod tests {
         for (tag, text) in [
             (0x17, &b"700101000001"[..]),
             (0x17, b"7001010000+1Z"),
+            (0x17, b"7001010000001Z"),
+            (0x18, b"19700101000000.5Z"),
+            (0x18, b"19700101000000+0100"),
             (0x17, b"701301000000Z"),
+            (0x17, b"700101240000Z"),
             (0x18, b"700101000000Z"),
             (0x04, b"700101000000Z"),
         ] {
