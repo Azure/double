@@ -12,6 +12,7 @@ const PAGE_SIZE: usize = 4096;
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 const TABLE_LEAF: u8 = 0x0d;
 const INDEX_LEAF: u8 = 0x0a;
+const PAGE_DAMAGED: &str = "a table page is damaged";
 
 const META_SQL: &str =
     "CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR)";
@@ -229,14 +230,18 @@ pub(super) fn read(file: &[u8]) -> Result<Contents, &'static str> {
         return Err("it uses a page layout or text encoding Azure Double doesn't read");
     }
     let page = |number: i64| {
-        let number = usize::try_from(number).ok().filter(|&number| number > 0)?;
-        file.get((number - 1) * page_size..number * page_size)
+        let number = usize::try_from(number).ok().filter(|&number| number > 0);
+        let start = number.and_then(|number| (number - 1).checked_mul(page_size));
+        let end = start.and_then(|start| start.checked_add(page_size));
+        let (Some(start), Some(end)) = (start, end) else {
+            return Err(PAGE_DAMAGED);
+        };
+        file.get(start..end)
+            .ok_or("a table starts past the end of the file")
     };
     let rows = |number: i64| {
         let start = if number == 1 { 100 } else { 0 };
-        page(number)
-            .ok_or("a table starts past the end of the file")
-            .and_then(|page| table_leaf(page, start))
+        page(number).and_then(|page| table_leaf(page, start))
     };
     let (mut meta, mut certificates) = (None, None);
     for (_, payload) in rows(1)? {
@@ -288,7 +293,7 @@ pub(super) fn read(file: &[u8]) -> Result<Contents, &'static str> {
 
 /// The row ID and payload of each cell in a table leaf page whose header starts at `start`.
 fn table_leaf(page: &[u8], start: usize) -> Result<Vec<(i64, &[u8])>, &'static str> {
-    const DAMAGED: &str = "a table page is damaged";
+    const DAMAGED: &str = PAGE_DAMAGED;
     let header = page.get(start..start + 8).ok_or(DAMAGED)?;
     if header[0] != TABLE_LEAF {
         return Err("a table spans more than one page");
@@ -316,7 +321,10 @@ fn fields(payload: &[u8]) -> Result<Vec<Value<'_>>, &'static str> {
     const DAMAGED: &str = "a row is damaged";
     let mut at = 0;
     let header_length = read_varint(payload, &mut at).ok_or(DAMAGED)?;
-    let header_end = usize::try_from(header_length).ok().ok_or(DAMAGED)?;
+    let header_end = usize::try_from(header_length)
+        .ok()
+        .filter(|&end| end <= payload.len())
+        .ok_or(DAMAGED)?;
     let mut body = header_end;
     let mut values = Vec::new();
     while at < header_end {
@@ -332,8 +340,9 @@ fn fields(payload: &[u8]) -> Result<Vec<Value<'_>>, &'static str> {
             12.. => usize::try_from((serial - 12) / 2).ok().ok_or(DAMAGED)?,
             _ => return Err("a row holds a value Azure Double doesn't read"),
         };
-        let bytes = payload.get(body..body + size).ok_or(DAMAGED)?;
-        body += size;
+        let end = body.checked_add(size).ok_or(DAMAGED)?;
+        let bytes = payload.get(body..end).ok_or(DAMAGED)?;
+        body = end;
         values.push(match serial {
             0 => Value::Null,
             8 => Value::Integer(0),
@@ -447,5 +456,39 @@ mod tests {
             read(&file[..2 * PAGE_SIZE]),
             Err("a table starts past the end of the file")
         );
+    }
+
+    #[test]
+    fn a_table_page_number_past_any_file_is_damaged() {
+        let meta = record(&[
+            Value::Text(b"table"),
+            Value::Text(b"meta"),
+            Value::Text(b"meta"),
+            Value::Integer(2),
+            Value::Text(META_SQL.as_bytes()),
+        ]);
+        let mut certificates = vec![0, 23, 37, 37, 6];
+        varint(2 * CERTIFICATES_SQL.len() as u64 + 13, &mut certificates);
+        certificates[0] = u8::try_from(certificates.len()).expect("a short header");
+        certificates.extend_from_slice(b"tablecertificatescertificates");
+        certificates.extend_from_slice(&((1_u64 << 48) + 1).to_be_bytes());
+        certificates.extend_from_slice(CERTIFICATES_SQL.as_bytes());
+        let mut file = header();
+        // A page size of 65536, so that the page's offset overflows.
+        file[16..18].copy_from_slice(&[0, 1]);
+        file.extend(page(
+            TABLE_LEAF,
+            &[table_cell(1, &meta), table_cell(2, &certificates)],
+            100,
+        ));
+        file.resize(65536, 0);
+        assert_eq!(read(&file), Err("a table page is damaged"));
+    }
+
+    #[test]
+    fn a_record_header_longer_than_its_record_is_damaged() {
+        let mut payload = vec![0xff; 9];
+        payload.push(0x01);
+        assert_eq!(fields(&payload), Err("a row is damaged"));
     }
 }
