@@ -89,12 +89,12 @@ exit 0
 
 Then start the browser with that profile, for example `microsoft-edge --user-data-dir="$HOME/edge-test" https://localhost:8443/`, or pass the directory to `launchPersistentContext` in Playwright. A profile started without the opt-in shows `NET::ERR_CERT_AUTHORITY_INVALID` for the same page.
 
-`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. It removes only that profile's opt-in, and doesn't remove the root from the system trust store or any other profile. Deleting the directory also undoes the opt-in. `untrust` refuses the same profiles as `trust`, except a root whose trust settings changed, so it never removes certificates that Azure Double didn't add. These examples also show three refusals, including a profile that a running browser holds:
+`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. It removes only that profile's opt-in, and doesn't remove the root from the system trust store or any other profile. Trust that comes from the system trust store is unaffected. Deleting the directory also undoes the opt-in. `untrust` refuses the same profiles as `trust`, except a root whose trust settings changed, so it never removes certificates that Azure Double didn't add. These examples also show three refusals, including a profile that a running browser holds:
 
 ```console
 $ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
 Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
-Affects: Microsoft Edge started with --user-data-dir=/home/dev/edge-test stops accepting the certificates that root issues, and creates an empty certificate database. Only this profile's opt-in is removed. The system trust store and other profiles don't change.
+Affects: The browser profile /home/dev/edge-test no longer adds trust for the installation root, and Microsoft Edge started with --user-data-dir=/home/dev/edge-test creates an empty certificate database. Only this profile's opt-in is removed: trust from the system trust store is unaffected, and other profiles don't change.
 Undo: azure-double certificate trust --browser-profile /home/dev/edge-test
 Removed the Azure Double installation root from the browser profile /home/dev/edge-test.
 $ echo "exit $?"

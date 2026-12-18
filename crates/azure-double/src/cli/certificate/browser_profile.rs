@@ -141,9 +141,11 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
             fingerprint(&root.hash)
         ),
         &format!(
-            "Microsoft Edge started with --user-data-dir={} stops accepting the certificates \
-             that root issues, and creates an empty certificate database. Only this profile's \
-             opt-in is removed. The system trust store and other profiles don't change.",
+            "The browser profile {} no longer adds trust for the installation root, and \
+             Microsoft Edge started with --user-data-dir={} creates an empty certificate \
+             database. Only this profile's opt-in is removed: trust from the system trust store \
+             is unaffected, and other profiles don't change.",
+            profile.display(),
             profile.display()
         ),
         &format!(
