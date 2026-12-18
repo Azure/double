@@ -4,14 +4,11 @@
 //! [`crate::authentication`] authorizes the call, and its `api-version` is one the provider
 //! serves.
 
-use std::net::IpAddr;
+use azure_double_provider::authority::{misdirected, target_name};
+use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route};
 
-use azure_double_provider::authority::{normalize_name, target_name, wildcard_target_matches};
-use azure_double_provider::http::header::CONTENT_TYPE;
-use azure_double_provider::http::{self, Method, StatusCode};
-use azure_double_provider::{Ask, Bytes, Call, Decision, Host, Plane, Response, Route};
-
-use crate::{KeyVault, authentication, backup, paging, store};
+use crate::{KeyVault, authentication, backup, paging, store, vault_origin};
 
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = vec![
@@ -119,7 +116,7 @@ pub(crate) fn routes() -> Vec<Route> {
 }
 
 pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
-    if let Some(response) = other_vault(call) {
+    if let Some(response) = other_vault(vault, call) {
         return response;
     }
     let configuration = vault.configuration.get("vault");
@@ -190,34 +187,21 @@ fn unsupported_version(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
     ))
 }
 
-/// Answers a request for a vault other than the instance's one vault with 421 (Misdirected
-/// Request), before it is authorized or reaches an operation, so it reads and changes nothing.
-/// The Key Vault listener's origin names the vault: a concrete origin by its host, and a wildcard
-/// origin such as `https://*.vault.localhost/` by each name it matches, which are aliases for the
-/// one vault. A request also reaches the vault when it targets an IP address or names no host.
-/// In Azure a name that no vault has doesn't resolve, so no answer reaches the client; 421 says
-/// this server can't answer for the target (RFC 9110, section 15.5.20), as the listener says for
-/// a name it doesn't serve.
-fn other_vault(call: &Call<'_>) -> Option<Response> {
+/// Answers a request for a vault other than the instance's one vault with Azure Double's own
+/// [`misdirected`] 421, which names the requested host, before the request is authorized or
+/// reaches an operation, so it reads and changes nothing. [`vault_origin::serves`] says which
+/// names the vault answers. 421 says that this server can't answer for the request's target (RFC
+/// 9110, section 15.5.20), as a listener says for a name it doesn't serve.
+fn other_vault(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
     let target = target_name(call.request)?;
     let origin = call.origins.get(Host::KeyVault)?;
-    let authority = origin.split_once("://")?.1.split('/').next()?;
-    let host = match authority.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next()?,
-        None => authority.split(':').next()?,
-    };
-    let vault = normalize_name(host);
-    if target == vault
-        || wildcard_target_matches(&vault, &target)
-        || target.parse::<IpAddr>().is_ok()
-    {
+    let configuration = vault.configuration.get("vault");
+    let vault_name = configuration
+        .as_ref()
+        .and_then(|entry| entry.value.get("vaultName"))
+        .and_then(serde_json::Value::as_str);
+    if vault_origin::serves(origin, vault_name, &target) {
         return None;
     }
-    Some(
-        http::Response::builder()
-            .status(StatusCode::MISDIRECTED_REQUEST)
-            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(Bytes::from_static(b"Misdirected request.\n"))
-            .expect("static response builder is valid"),
-    )
+    Some(misdirected(Some(&target)))
 }

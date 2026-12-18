@@ -47,7 +47,8 @@ services that conflict fail before any listener binds. 'azure-double service sho
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
-may also be a wildcard such as *.vault.localhost, which serves each vault at its own name.
+may also be a wildcard such as *.vault.localhost, under which the vault the Key Vault
+configuration names with vaultName answers, such as contoso.vault.localhost.
 The installation root covers localhost, 127.0.0.1, and names one label below vault.localhost.
 Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
 Use --host-certificate for other concrete local DNS names or a local wildcard. By default localhost HTTPS origins

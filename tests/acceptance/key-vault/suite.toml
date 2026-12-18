@@ -26,6 +26,7 @@ required = [
     "purge-protection-preserves-recovery",
     "unsupported-api-version-error",
     "python-unsupported-api-version-error",
+    "python-unconfigured-vault-name",
 ]
 
 [excluded]

@@ -373,7 +373,7 @@ impl Provider for KeyVault {
             let valid = document.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "tenant" | "authority" | "grants" | "purgeProtection"
+                    "tenant" | "authority" | "grants" | "purgeProtection" | "vaultName"
                 )
             }) && document
                 .get("tenant")
@@ -416,6 +416,14 @@ impl Provider for KeyVault {
             if !valid {
                 return Err(ManagementError::invalid_input(
                     "The vault configuration is invalid. Supply an imported tenant, an IPv4 loopback authority origin (localhost or 127.0.0.1) and operation grants.",
+                ));
+            }
+            if !vault_origin::accepts_vault_name(
+                call.origins.get(Host::KeyVault),
+                document.get("vaultName"),
+            ) {
+                return Err(ManagementError::invalid_input(
+                    "The vault name is invalid. Under a wildcard Key Vault origin, name the vault with vaultName: 3 to 24 letters, digits and hyphens that start with a letter, end with a letter or digit, and have no consecutive hyphens. Under any other origin, vaultName is optional and equals the first label of the origin's host.",
                 ));
             }
             let precondition = call.if_match.map_or(Precondition::Absent, |version| {
