@@ -44,11 +44,11 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
             return fail(format!(
                 "{} holds the installation root {}, but its trust setting changed after Azure \
                  Double wrote it, as when a person blocks it in the browser, so Azure Double \
-                 doesn't change it. To trust the root again, run 'azure-double certificate \
-                 untrust --browser-profile {}', then this command.",
+                 doesn't change it. To trust the root again, run this command, then trust again: \
+                 azure-double certificate untrust --browser-profile {}",
                 database.display(),
                 fingerprint(&old.hash),
-                profile.display()
+                shell_word(profile)
             ));
         }
         old => old.map(|old| old.hash),
@@ -93,8 +93,8 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
         ),
         &format!(
             "azure-double certificate untrust --browser-profile {}, or delete {}",
-            profile.display(),
-            profile.display()
+            shell_word(profile),
+            shell_word(profile)
         ),
     )?;
     if let Err(problem) = write_database(&checked, &contents, found.version) {
@@ -148,7 +148,7 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
         ),
         &format!(
             "azure-double certificate trust --browser-profile {}",
-            profile.display()
+            shell_word(profile)
         ),
     )?;
     if let Err(problem) = remove_database(&checked, version) {
@@ -432,6 +432,18 @@ fn remove_database(checked: &Checked, expected: Version) -> Result<(), String> {
             "Cannot remove {}: {error}",
             checked.database.display()
         )),
+    }
+}
+
+/// `path` as one word of a POSIX shell command: as it is when every character is one a shell
+/// reads as itself, otherwise in single quotes, with each `'` written as `'\''`.
+fn shell_word(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+=:,@%-".contains(c);
+    if !path.is_empty() && path.chars().all(plain) {
+        path.into_owned()
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 
