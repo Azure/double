@@ -61,6 +61,7 @@ Microsoft Edge on Linux doesn't read `SSL_CERT_DIR` or `NODE_EXTRA_CA_CERTS`, so
 Use a new directory that only tests use, and close any browser that uses it first, because the browser reads the database only when it starts. The command never takes an option as the directory: a value after `--browser-profile` that starts with `-`, such as `--help`, is a usage error with exit status `2`, so name a directory that starts with `-` as `./-name`. The command resolves symbolic links and `..` in the directory first, then refuses, exits with status `1`, and changes nothing, not even the state directory where it keeps the installation root, for:
 
 - a `..` after a directory that doesn't exist;
+- a profile path that isn't valid UTF-8, because the printed commands couldn't name it exactly;
 - a profile in `$XDG_CONFIG_HOME`, or in `$HOME/.config` when `XDG_CONFIG_HOME` isn't an absolute path, where browsers keep the profiles people use every day;
 - a profile directory that is itself a symbolic link;
 - a `Default` directory or database that is a symbolic link;

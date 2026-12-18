@@ -223,6 +223,15 @@ fn database(profile: &Path) -> Result<Checked, String> {
         ),
         _ => format!("Cannot find {}: {error}", named.display()),
     })?;
+    // The printed `Undo:` and recovery commands name the profile, so a path they can't name
+    // exactly is refused before anything changes.
+    if profile.to_str().is_none() {
+        return Err(format!(
+            "{} isn't valid UTF-8, so Azure Double can't print a command that names it exactly, \
+             and doesn't change the browser profile. Name a directory whose path is valid UTF-8.",
+            profile.display()
+        ));
+    }
     let everyday = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|config| config.is_absolute())
@@ -438,7 +447,8 @@ fn remove_database(checked: &Checked, expected: Version) -> Result<(), String> {
 }
 
 /// `path` as one word of a POSIX shell command: as it is when every character is one a shell
-/// reads as itself, otherwise in single quotes, with each `'` written as `'\''`.
+/// reads as itself, otherwise in single quotes, with each `'` written as `'\''`. The path is
+/// valid UTF-8, because `database` refuses one that isn't, so the word names it exactly.
 fn shell_word(path: &Path) -> String {
     let path = path.to_string_lossy();
     let plain = |c: char| c.is_ascii_alphanumeric() || "/._+=:,@%-".contains(c);

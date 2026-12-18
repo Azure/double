@@ -636,47 +636,41 @@ fn trust_with_a_browser_profile_refuses_a_profile_in_xdg_config_home() {
 #[cfg(target_os = "linux")]
 #[test]
 fn trust_with_a_browser_profile_refuses_a_database_with_unfinished_changes() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt as _;
-
     let home = test_directory("browser-profile-unfinished");
     let other_state = home.join("other");
     fs::create_dir(&other_state).expect("created");
-    // The second name isn't UTF-8, which Linux allows in a file name.
-    for name in [OsStr::new("profile"), OsStr::from_bytes(b"profile-\xff")] {
-        let profile = home.join(name);
-        let run = |command: &str, state: &Path| {
-            certificate_command(&["certificate", command, "--browser-profile"], state, &[])
-                .arg(&profile)
-                .output()
-                .expect("azure-double starts")
-        };
-        for (suffix, contents) in [("-wal", &b""[..]), ("-journal", b"a journal")] {
-            let trusted = run("trust", &home);
-            assert_eq!(trusted.status.code(), Some(0), "{}", profile.display());
-            let database = profile.join("Default/ServerCertificate");
-            let written = fs::read(&database).expect("the database");
-            let mut sibling = database.as_os_str().to_owned();
-            sibling.push(suffix);
-            fs::write(&sibling, contents).expect("written");
-            for (command, state) in [("trust", &other_state), ("untrust", &home)] {
-                let output = run(command, state);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                assert_eq!(
-                    output.status.code(),
-                    Some(1),
-                    "{command} with {suffix} in {}: {stderr}",
-                    profile.display()
-                );
-                assert_eq!(output.stdout, b"", "{command} {suffix}");
-                assert!(
-                    stderr.contains("has changes the browser hasn't finished writing"),
-                    "{command} {suffix}: {stderr}"
-                );
-                assert_eq!(fs::read(&database).expect("kept"), written);
-            }
-            fs::remove_file(&sibling).expect("removed");
+    let profile = home.join("profile");
+    let run = |command: &str, state: &Path| {
+        certificate_command(&["certificate", command, "--browser-profile"], state, &[])
+            .arg(&profile)
+            .output()
+            .expect("azure-double starts")
+    };
+    for (suffix, contents) in [("-wal", &b""[..]), ("-journal", b"a journal")] {
+        let trusted = run("trust", &home);
+        assert_eq!(trusted.status.code(), Some(0), "{}", profile.display());
+        let database = profile.join("Default/ServerCertificate");
+        let written = fs::read(&database).expect("the database");
+        let mut sibling = database.as_os_str().to_owned();
+        sibling.push(suffix);
+        fs::write(&sibling, contents).expect("written");
+        for (command, state) in [("trust", &other_state), ("untrust", &home)] {
+            let output = run(command, state);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{command} with {suffix} in {}: {stderr}",
+                profile.display()
+            );
+            assert_eq!(output.stdout, b"", "{command} {suffix}");
+            assert!(
+                stderr.contains("has changes the browser hasn't finished writing"),
+                "{command} {suffix}: {stderr}"
+            );
+            assert_eq!(fs::read(&database).expect("kept"), written);
         }
+        fs::remove_file(&sibling).expect("removed");
     }
     assert_eq!(tree(&other_state), []);
 }
