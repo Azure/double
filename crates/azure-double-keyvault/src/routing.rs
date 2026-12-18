@@ -1,6 +1,7 @@
 //! Route declarations and request dispatch for the secrets data plane: maps each declared
 //! [`Route`] id to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
-//! serves it, after [`crate::authentication`] authorizes the call.
+//! serves it, after [`crate::authentication`] authorizes the call and its `api-version` is one the
+//! provider serves.
 
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, http::Method};
 
@@ -127,6 +128,9 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     }) {
         return response;
     }
+    if let Some(response) = unsupported_version(vault, call) {
+        return response;
+    }
     let name = call.param("name").unwrap_or_default();
     match call.route {
         "set-secret" => store::set(vault, call, name),
@@ -147,4 +151,28 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
             &serde_json::json!({"error":{"code":"NotFound"}}),
         ),
     }
+}
+
+/// The API versions the provider serves, the ones its documentation lists. The last is the
+/// latest.
+const API_VERSIONS: [&str; 3] = ["7.4", "7.5", "2026-04-01"];
+
+/// Answers a request whose `api-version` the provider doesn't serve before it reaches an
+/// operation, so it reads and changes nothing. The live service answers an unrecognized version
+/// with `400`, `BadParameter` and this message (azure-sdk-for-java#11830 and
+/// azure-sdk-for-js#10569 record its responses). A request without `api-version` passes: the
+/// service's answer to an omitted version is unknown.
+fn unsupported_version(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
+    let version = paging::query(call, "api-version")?;
+    if API_VERSIONS.contains(&version.as_str()) {
+        return None;
+    }
+    let latest = API_VERSIONS[API_VERSIONS.len() - 1];
+    Some(vault.response(
+        azure_double_provider::http::StatusCode::BAD_REQUEST,
+        &serde_json::json!({"error":{
+            "code": "BadParameter",
+            "message": format!("The specified version ({version}) is not recognized. Consider using the latest supported version ({latest})."),
+        }}),
+    ))
 }

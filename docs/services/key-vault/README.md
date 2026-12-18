@@ -4,7 +4,7 @@ The Azure Key Vault provider emulates the secrets data plane of [Azure Key Vault
 
 ## What it emulates
 
-The provider serves the secrets operations of the Key Vault data plane at API versions `7.4`, `7.5` and `2026-04-01`: setting, reading, listing and updating secret versions, deleting, recovering and purging secrets, and backing up and restoring them. Vault management through Azure Resource Manager, keys and certificates are outside this provider.
+The provider serves the secrets operations of the Key Vault data plane at API versions `7.4`, `7.5` and `2026-04-01`: setting, reading, listing and updating secret versions, deleting, recovering and purging secrets, and backing up and restoring them. Vault management through Azure Resource Manager, keys and certificates are outside this provider. A request at any other API version gets `400` with error code `BadParameter` and the message `The specified version (<version>) is not recognized. Consider using the latest supported version (2026-04-01).` before any operation runs, so it reads and changes nothing; the live service answers an unrecognized version with the same status, code and message pattern, as [azure-sdk-for-java#11830](https://github.com/Azure/azure-sdk-for-java/issues/11830) and [azure-sdk-for-js#10569](https://github.com/Azure/azure-sdk-for-js/issues/10569) record. A request without a valid token gets the bearer challenge first, whatever its API version.
 
 ## Operation coverage
 
@@ -103,7 +103,7 @@ The generated matrix below describes the Key Vault test environment. Its `501` e
 
 The coverage matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides. An Unverified row has no passing released-client result against the Key Vault data plane. The pack describes fifteen .NET cases and four Python cases. The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener. See [Client settings](configure.md#client-settings) for the local authority and supported endpoint configuration. These checks do not establish live Azure parity.
 
-The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable.
+The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable, and that a write at an unsupported API version is rejected and stores nothing.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
@@ -128,7 +128,7 @@ The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.
 | `python-https-and-http-authentication` | Unverified | Required acceptance scenario. |
 | `purge-protection-preserves-recovery` | Unverified | Required acceptance scenario. |
 | `advanced-authorization-evidence` | Not implemented | Nested groups, group overage, inherited role-based access control and their propagation through the shared directory have no documented, testable contract for this provider to reproduce; the vault authorizes only the users, service principals and direct-member groups its grants list, as the "Differences from Azure" section below states. |
-| `api-version-rejection-details` | Unknown behavior | An omitted or unsupported `api-version` has no documented, testable error contract; the vault accepts the request instead of inventing an error, as the "Unknown behavior" section below states. |
+| `api-version-rejection-details` | Unknown behavior | An unsupported `api-version` gets `400` `BadParameter` before any operation runs, and the HTTP regression tests check it. An omitted `api-version` has no documented, testable error contract; the vault accepts that request instead of inventing an error, as the "Unknown behavior" section below states. |
 | `authority-key-selection-and-audience-alias` | Not implemented | General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias `cfa8b339-82a2-471a-a3c9-0fc0be7a4093` is tested in `key-vault-audience-alias`. |
 | Vaults_CreateOrUpdate | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
 | Vaults_Get | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
@@ -197,4 +197,4 @@ The `created` and `updated` times come from the instance's [service time](../../
 
 ## Unknown behavior
 
-- `api-version-rejection-details`: the real service's error for an omitted or unsupported `api-version` has no documented, testable contract this provider could reproduce. Rather than invent one, the vault accepts the request at whatever API version it understands the operation and payload shape to be.
+- `api-version-rejection-details`: the real service's error for an omitted `api-version` has no documented, testable contract this provider could reproduce. Rather than invent one, the vault accepts a request without `api-version` at whatever API version it understands the operation and payload shape to be. An unsupported `api-version` is rejected, as the overview states.

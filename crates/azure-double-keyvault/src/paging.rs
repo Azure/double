@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, SecretState};
 
-fn query(call: &Call<'_>, name: &str) -> Option<String> {
+pub(crate) fn query(call: &Call<'_>, name: &str) -> Option<String> {
     call.request.uri().query().and_then(|query| {
         query.split('&').find_map(|part| {
             let (key, value) = part.split_once('=')?;
