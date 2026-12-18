@@ -1454,7 +1454,7 @@ fn refused_certificates(exported: &str, der: &[u8]) -> Vec<Refused> {
         params.name_constraints = None;
         signed(params)
     };
-    let not_root = "its extensions differs from the installation root's";
+    let not_root = "the certificate field 'extensions' differs from the installation root's";
     let not_certificate = "isn't exactly one PEM or DER certificate";
     vec![
         (
@@ -1615,6 +1615,100 @@ fn trust_with_a_browser_profile_refuses_an_export_with_data_after_it() {
     assert_eq!(
         fs::read(profile.join("Default/ServerCertificate")).expect("the database"),
         before
+    );
+    assert!(
+        fs::symlink_metadata(&no_state).is_err(),
+        "no state is created"
+    );
+}
+
+/// Serial numbers RFC 5280 section 4.1.2.2 forbids: each is the contents of a DER INTEGER.
+#[cfg(target_os = "linux")]
+const INVALID_SERIAL_NUMBERS: [(&str, &[u8]); 5] = [
+    ("empty", &[]),
+    ("zero", &[0x00]),
+    ("non-minimal", &[0x00, 0x01]),
+    ("negative", &[0x80, 0x01]),
+    ("21 bytes", &[0x01; 21]),
+];
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_a_root_whose_serial_number_isnt_valid() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use root_certificate::{Key, pem, root_params, with_serial_number};
+
+    let home = test_directory("browser-profile-certificate-serial");
+    // For each case, a profile that already trusts this installation's root, from its state.
+    let trusted_profile = |name: &str| {
+        let profile = home.join(name);
+        let output = certificate(
+            &[
+                "certificate",
+                "trust",
+                "--browser-profile",
+                profile.to_str().expect("a UTF-8 path"),
+            ],
+            &home.join("host"),
+            &[],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let database = fs::read(profile.join("Default/ServerCertificate")).expect("the database");
+        (profile, database)
+    };
+
+    // A root built like the installation root, valid from 2025 to 2035.
+    let not_before = UNIX_EPOCH + Duration::from_hours(482_136);
+    let not_after = not_before + Duration::from_hours(3650 * 24);
+    let key = Key::new();
+    let built = root_params(&key, not_before, not_after)
+        .self_signed(&key)
+        .expect("a certificate");
+    let no_state = home.join("no-state");
+    let no_state_arg = no_state.to_str().expect("a UTF-8 path");
+    let trust = |profile: &Path, serial: &[u8]| {
+        let file = home.join("root.pem");
+        let certificate_der = with_serial_number(built.der(), serial, &key);
+        fs::write(&file, pem("CERTIFICATE", &certificate_der)).expect("written");
+        certificate(
+            &[
+                "certificate",
+                "trust",
+                "--browser-profile",
+                profile.to_str().expect("a UTF-8 path"),
+                "--certificate",
+                file.to_str().expect("a UTF-8 path"),
+            ],
+            &no_state,
+            &[("HOME", no_state_arg)],
+        )
+    };
+
+    // The same root with a valid serial number is trusted, so only the serial number differs.
+    let control = home.join("control");
+    let output = trust(&control, &[0x01, 0x02, 0x03]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+
+    let mut accepted = Vec::new();
+    for (name, serial) in INVALID_SERIAL_NUMBERS {
+        let (profile, before) = trusted_profile(name);
+        let output = trust(&profile, serial);
+        let stderr = text(&output.stderr);
+        if output.status.code() != Some(1)
+            || !output.stdout.is_empty()
+            || !stderr.contains("the certificate field 'serial number'")
+            || !stderr.contains("RFC 5280 section 4.1.2.2")
+        {
+            accepted.push(format!("{name}: {:?} {stderr}", output.status.code()));
+        }
+        if fs::read(profile.join("Default/ServerCertificate")).expect("the database") != before {
+            accepted.push(format!("{name}: the profile changed"));
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "not refused, or the profile changed: {accepted:#?}"
     );
     assert!(
         fs::symlink_metadata(&no_state).is_err(),

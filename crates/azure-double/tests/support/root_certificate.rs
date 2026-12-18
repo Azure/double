@@ -113,3 +113,51 @@ pub fn pem(label: &str, contents: &[u8]) -> String {
     text.push_str("-----\n");
     text
 }
+
+/// `certificate`, which `key` signed, with the contents of its serial number replaced by
+/// `serial` and signed again, so that the serial number is the only thing wrong with it.
+pub fn with_serial_number(certificate: &[u8], serial: &[u8], key: &Key) -> Vec<u8> {
+    let (_, outer, rest) = split(certificate);
+    assert!(rest.is_empty(), "one certificate");
+    let (_, tbs, after_tbs) = split(outer);
+    let (algorithm, _, _) = split(after_tbs);
+    let (version, _, after_version) = split(tbs);
+    let (_, _, after_serial) = split(after_version);
+    let tbs = der(0x30, &[version, &der(0x02, serial), after_serial].concat());
+    let signature = key.sign(&tbs).expect("a signature");
+    let bits = der(0x03, &[&[0][..], &signature].concat());
+    der(0x30, &[tbs.as_slice(), algorithm, &bits].concat())
+}
+
+/// Splits the first DER element of `input` into its whole encoding, its contents, and the bytes
+/// after it.
+fn split(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
+    let first = usize::from(input[1]);
+    let (header, length) = if first < 0x80 {
+        (2, first)
+    } else {
+        let count = first & 0x7F;
+        let length = input[2..2 + count]
+            .iter()
+            .fold(0, |length, &byte| (length << 8) | usize::from(byte));
+        (2 + count, length)
+    };
+    let end = header + length;
+    (&input[..end], &input[header..end], &input[end..])
+}
+
+/// One DER element with `tag` and `contents`.
+fn der(tag: u8, contents: &[u8]) -> Vec<u8> {
+    let length = contents.len();
+    let mut encoded = vec![tag];
+    if length < 0x80 {
+        encoded.push(u8::try_from(length).expect("a short length"));
+    } else {
+        let bytes = length.to_be_bytes();
+        let first = bytes.iter().position(|&byte| byte != 0).expect("a length");
+        encoded.push(0x80 | u8::try_from(bytes.len() - first).expect("a length size"));
+        encoded.extend_from_slice(&bytes[first..]);
+    }
+    encoded.extend_from_slice(contents);
+    encoded
+}
