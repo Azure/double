@@ -1,5 +1,5 @@
-//! `trust --browser-profile <dir>` and `untrust --browser-profile <dir>`. A Chromium browser,
-//! such as Microsoft Edge, started with `--user-data-dir=<dir>` keeps the certificates a person
+//! `trust --browser-profile <dir>` and `untrust --browser-profile <dir>`. Microsoft Edge, a
+//! Chromium browser, started with `--user-data-dir=<dir>` keeps the certificates a person
 //! adds to its profile in `<dir>/Default/ServerCertificate`, and validates server certificates
 //! against them as it does against the system's. Azure Double writes the installation root to
 //! that database, and changes no other file, profile, or trust store.
@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 
 use azure_double_tls::InstallationRoot;
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, openat, renameat, unlinkat};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, RenameFlags, openat, renameat_with, unlinkat};
+use rustix::io::Errno;
 
 use super::trust_store::state_change;
 use super::{fail, now};
@@ -82,9 +83,10 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
             ))
         ),
         &format!(
-            "Microsoft Edge or Chromium started with --user-data-dir={} accepts the \
-             certificates the installation root issues for localhost, 127.0.0.0/8, and ::1, \
-             and still validates them. The system trust store and other profiles don't change.",
+            "Microsoft Edge started with --user-data-dir={} accepts the certificates the \
+             installation root issues, which its name constraints limit to localhost and its \
+             subdomains, 127.0.0.0/8, and ::1, and still validates them. The system trust store \
+             and other profiles don't change.",
             profile.display()
         ),
         &format!(
@@ -137,8 +139,9 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
             fingerprint(&root.hash)
         ),
         &format!(
-            "Microsoft Edge or Chromium started with --user-data-dir={} stops accepting the \
-             certificates that root issues, and creates an empty certificate database.",
+            "Microsoft Edge started with --user-data-dir={} stops accepting the certificates \
+             that root issues, and creates an empty certificate database. Only this profile's \
+             opt-in is removed. The system trust store and other profiles don't change.",
             profile.display()
         ),
         &format!(
@@ -481,14 +484,19 @@ fn open_directory(
     let metadata = directory
         .metadata()
         .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-    let _ = expected;
-    is_private(path, &metadata)?;
-    Ok(directory)
+    match expected {
+        Some(expected) if (metadata.dev(), metadata.ino()) != expected => Err(changed(path)),
+        _ => is_private(path, &metadata).map(|_| directory),
+    }
 }
 
 /// Puts `contents` in place of the database in `directory` in one step, if it is still the
 /// version `expected`, or still missing when `expected` is `None`. Returns `false`, and leaves
 /// the directory as it was, when the database changed.
+///
+/// A new database takes a name nothing holds. A replacement swaps with the database in one step,
+/// and swaps back when the database it took the place of isn't the version read, so a database
+/// that changed in between is never lost.
 fn publish(directory: &File, contents: &[u8], expected: Option<Version>) -> io::Result<bool> {
     let temporary = format!(".ServerCertificate.{}.tmp", process::id());
     let created = openat(
@@ -498,32 +506,110 @@ fn publish(directory: &File, contents: &[u8], expected: Option<Version>) -> io::
         Mode::from_raw_mode(0o600),
     )?;
     let mut file = File::from(created);
-    let written = file
-        .write_all(contents)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| {
-            Ok(renameat(
-                directory,
-                temporary.as_str(),
-                directory,
-                DATABASE_NAME,
-            )?)
-        });
-    let _ = expected;
-    if written.is_err() {
-        let _ = unlinkat(directory, temporary.as_str(), AtFlags::empty());
+    let discard = || drop(unlinkat(directory, temporary.as_str(), AtFlags::empty()));
+    if let Err(error) = file.write_all(contents).and_then(|()| file.sync_all()) {
+        discard();
+        return Err(error);
     }
-    written.map(|()| true)
+    let flags = if expected.is_some() {
+        RenameFlags::EXCHANGE
+    } else {
+        RenameFlags::NOREPLACE
+    };
+    match renameat_with(
+        directory,
+        temporary.as_str(),
+        directory,
+        DATABASE_NAME,
+        flags,
+    ) {
+        Ok(()) => {}
+        Err(Errno::EXIST | Errno::NOENT) => {
+            discard();
+            return Ok(false);
+        }
+        Err(error) => {
+            discard();
+            return Err(error.into());
+        }
+    }
+    let Some(expected) = expected else {
+        return Ok(true);
+    };
+    // The temporary name now holds the database that was in place.
+    let same = version_at(directory, &temporary);
+    if matches!(same, Ok(Some(version)) if version == expected) {
+        discard();
+        return Ok(true);
+    }
+    renameat_with(
+        directory,
+        temporary.as_str(),
+        directory,
+        DATABASE_NAME,
+        RenameFlags::EXCHANGE,
+    )
+    .map_err(|error| {
+        io::Error::other(format!(
+            "it changed, so the database it held is kept as {temporary}: {error}"
+        ))
+    })?;
+    discard();
+    same.map(|_| false)
 }
-
 /// Removes the database in `directory` if it is still the version `expected`. Returns `false`,
 /// and leaves the directory as it was, when the database changed.
+///
+/// It moves the database aside in one step, then removes it only when it is the version read,
+/// and otherwise moves it back.
 fn remove(directory: &File, expected: Version) -> io::Result<bool> {
-    let _ = expected;
-    unlinkat(directory, DATABASE_NAME, AtFlags::empty())?;
-    Ok(true)
+    let aside = format!(".ServerCertificate.{}.removed", process::id());
+    match renameat_with(
+        directory,
+        DATABASE_NAME,
+        directory,
+        aside.as_str(),
+        RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => {}
+        Err(Errno::NOENT) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    let same = version_at(directory, &aside);
+    if matches!(same, Ok(Some(version)) if version == expected) {
+        unlinkat(directory, aside.as_str(), AtFlags::empty())?;
+        return Ok(true);
+    }
+    renameat_with(
+        directory,
+        aside.as_str(),
+        directory,
+        DATABASE_NAME,
+        RenameFlags::NOREPLACE,
+    )
+    .map_err(|error| {
+        io::Error::other(format!(
+            "it changed, and another database took its place, so the one it held is kept as \
+             {aside}: {error}"
+        ))
+    })?;
+    same.map(|_| false)
 }
 
+/// The version of the file `name` in `directory`, or `None` when it's missing. It looks at the
+/// file without opening it for reading, so it doesn't follow a link or wait on a named pipe.
+fn version_at(directory: &File, name: &str) -> io::Result<Option<Version>> {
+    match openat(
+        directory,
+        name,
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => Ok(Some(Version::of(&File::from(file).metadata()?))),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

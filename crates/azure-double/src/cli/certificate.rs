@@ -27,8 +27,8 @@ const HELP: &str = "\
 Usage: azure-double certificate <command>
 
 Manages the installation root, the certificate authority Azure Double creates for this
-installation to issue HTTPS server certificates. It issues them only for localhost, 127.0.0.0/8,
-and ::1. The first command that needs the root creates it.
+installation to issue HTTPS server certificates. Its name constraints limit them to localhost and
+its subdomains, 127.0.0.0/8, and ::1. The first command that needs the root creates it.
 
 Commands:
   env      Print shell settings that make programs started from the shell trust the root.
@@ -43,8 +43,8 @@ affects, and how to undo it.
 
 Options:
   --browser-profile <dir>
-           With trust or untrust, change only the browser profile that Microsoft Edge or
-           Chromium uses when started with --user-data-dir=<dir>, on Linux, instead of the
+           With trust or untrust, change only the browser profile that Microsoft Edge uses
+           when started with --user-data-dir=<dir>, on Linux, instead of the
            system trust store. Runs as any user. Use a new directory that only tests use.
   --help   Show this help.
 ";
