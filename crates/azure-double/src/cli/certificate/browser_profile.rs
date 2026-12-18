@@ -32,7 +32,18 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
     };
     let hash = root.fingerprint().replace(':', "").to_ascii_lowercase();
     let replaced = match ours(&database) {
-        Ok(Some(old)) if old == hash => {
+        Ok(Some(old)) if !old.trusted => {
+            return fail(format!(
+                "{} holds the installation root {}, but its trust setting changed after Azure \
+                 Double wrote it, as when a person blocks it in the browser, so Azure Double \
+                 doesn't change it. To trust the root again, run 'azure-double certificate \
+                 untrust --browser-profile {}', then this command.",
+                database.display(),
+                fingerprint(&old.hash),
+                profile.display()
+            ));
+        }
+        Ok(Some(old)) if old.hash == hash => {
             writeln!(
                 io::stdout().lock(),
                 "Nothing changed: the browser profile {} already trusts the installation root \
@@ -42,7 +53,7 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
             )?;
             return Ok(ExitCode::SUCCESS);
         }
-        Ok(old) => old,
+        Ok(old) => old.map(|old| old.hash),
         Err(problem) => return fail(problem),
     };
     let contents = match sqlite::database(&hash, root.certificate_der()) {
@@ -111,7 +122,7 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
              the installation root {}.",
             database.display(),
             profile.display(),
-            fingerprint(&root)
+            fingerprint(&root.hash)
         ),
         &format!(
             "Microsoft Edge or Chromium started with --user-data-dir={} stops accepting the \
@@ -256,7 +267,7 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 
 /// The root Azure Double wrote to `database`, or `None` when the database is missing or holds
 /// no certificate. It refuses a database that holds any certificate Azure Double didn't write.
-fn ours(database: &Path) -> Result<Option<String>, String> {
+fn ours(database: &Path) -> Result<Option<sqlite::Certificate>, String> {
     let file = match fs::read(database) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -269,9 +280,10 @@ fn ours(database: &Path) -> Result<Option<String>, String> {
             database.display()
         )
     })?;
-    match (contents.certificates.as_slice(), contents.azure_double_root) {
-        ([], _) => Ok(None),
-        ([only], Some(root)) if *only == root => Ok(Some(root)),
+    let mut certificates = contents.certificates;
+    match (certificates.pop(), certificates.is_empty(), contents.azure_double_root) {
+        (None, _, _) => Ok(None),
+        (Some(only), true, Some(root)) if only.hash == root => Ok(Some(only)),
         _ => Err(format!(
             "{} holds certificates that Azure Double didn't add, so Azure Double doesn't \
              change it. Use a new directory for the browser profile.",

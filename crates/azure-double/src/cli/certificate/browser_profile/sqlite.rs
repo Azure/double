@@ -5,8 +5,9 @@
 //!
 //! The writer makes a whole database of five pages: the schema, the `meta` table and its index,
 //! and the `certificates` table and its index. The reader reads only what Azure Double needs to
-//! decide whether to change a database: the hash of each certificate, and the root Azure Double
-//! recorded in `meta`. It refuses any database whose tables don't each fit in one page.
+//! decide whether to change a database: the hash of each certificate and whether its trust
+//! settings are the ones Azure Double writes, and the root Azure Double recorded in `meta`. It
+//! refuses any database whose tables don't each fit in one page.
 
 const PAGE_SIZE: usize = 4096;
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -23,7 +24,8 @@ der_cert BLOB NOT NULL,trust_settings BLOB NOT NULL)";
 const ROOT_KEY: &str = "azure_double_root";
 
 /// The `CertificateMetadata` message that marks a certificate trusted: field 1, `trust`, holding
-/// field 1, `trust_type`, set to `CERTIFICATE_TRUST_TYPE_TRUSTED` (3).
+/// field 1, `trust_type`, set to `CERTIFICATE_TRUST_TYPE_TRUSTED` (3). Blocking the certificate
+/// in the browser sets `CERTIFICATE_TRUST_TYPE_DISTRUSTED` (2) instead.
 const TRUSTED: &[u8] = &[0x0a, 0x02, 0x08, 0x03];
 
 #[derive(Debug, PartialEq)]
@@ -34,11 +36,21 @@ enum Value<'a> {
     Blob(&'a [u8]),
 }
 
+/// A certificate in a `ServerCertificate` database.
+#[derive(Debug, PartialEq)]
+pub(super) struct Certificate {
+    /// Its SHA-256 hash, in lowercase hexadecimal.
+    pub(super) hash: String,
+    /// Whether its trust settings are exactly the ones Azure Double writes, which mark it
+    /// trusted with no other setting.
+    pub(super) trusted: bool,
+}
+
 /// What a `ServerCertificate` database holds, as far as Azure Double needs to know.
 #[derive(Debug, PartialEq)]
 pub(super) struct Contents {
-    /// The SHA-256 hash, in lowercase hexadecimal, of each certificate in the database.
-    pub(super) certificates: Vec<String>,
+    /// Each certificate in the database.
+    pub(super) certificates: Vec<Certificate>,
     /// The hash of the root Azure Double wrote, if it wrote this database.
     pub(super) azure_double_root: Option<String>,
 }
@@ -274,12 +286,14 @@ pub(super) fn read(file: &[u8]) -> Result<Contents, &'static str> {
         azure_double_root: None,
     };
     for (_, payload) in rows(certificates)? {
-        match fields(payload)?.first() {
-            Some(Value::Text(hash)) => contents
-                .certificates
-                .push(String::from_utf8_lossy(hash).into_owned()),
-            _ => return Err("a certificate has no hash"),
-        }
+        let fields = fields(payload)?;
+        let Some(Value::Text(hash)) = fields.first() else {
+            return Err("a certificate has no hash");
+        };
+        contents.certificates.push(Certificate {
+            hash: String::from_utf8_lossy(hash).into_owned(),
+            trusted: fields.get(2) == Some(&Value::Blob(TRUSTED)),
+        });
     }
     for (_, payload) in rows(meta)? {
         if let [Value::Text(key), Value::Text(value)] = fields(payload)?.as_slice()
@@ -391,9 +405,27 @@ mod tests {
         assert_eq!(
             read(&file),
             Ok(Contents {
-                certificates: vec![HASH.to_owned()],
+                certificates: vec![Certificate {
+                    hash: HASH.to_owned(),
+                    trusted: true,
+                }],
                 azure_double_root: Some(HASH.to_owned()),
             })
+        );
+    }
+
+    #[test]
+    fn a_certificate_with_other_trust_settings_reads_as_not_trusted() {
+        let mut file = database(HASH, &[0x30; 600]).expect("a database");
+        assert_eq!(file[4 * PAGE_SIZE - 4..4 * PAGE_SIZE], *TRUSTED);
+        file[4 * PAGE_SIZE - 1] = 0x02;
+        let contents = read(&file).expect("readable");
+        assert_eq!(
+            contents.certificates,
+            [Certificate {
+                hash: HASH.to_owned(),
+                trusted: false,
+            }]
         );
     }
 
