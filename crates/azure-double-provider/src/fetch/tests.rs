@@ -202,3 +202,106 @@ fn a_response_is_read_by_length_by_chunks_or_to_the_end() {
         Err(Problem::TooLarge)
     ));
 }
+
+/// Answers one request on a loopback port with `answer`, and returns the port and the request
+/// head the client sent.
+fn answer_once(answer: &'static [u8]) -> (u16, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
+    let port = listener.local_addr().expect("a bound address").port();
+    let request = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("the client connects");
+        let mut head = [0; 1024];
+        let read = stream.read(&mut head).expect("the client sends a request");
+        stream.write_all(answer).expect("the answer is sent");
+        String::from_utf8_lossy(&head[..read]).into_owned()
+    });
+    (port, request)
+}
+
+/// An issuer outside Azure Double is reached on IPv4 loopback at the URL's port, whatever host
+/// the URL names, and the URL's host is the one the request carries.
+#[test]
+fn metadata_from_an_issuer_outside_azure_double_is_read_on_loopback() {
+    let (port, request) = answer_once(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n\
+          e\r\n{\"issuer\":\"x\"}\r\n0\r\n\r\n",
+    );
+    let url =
+        format!("http://login.example.test:{port}/tenant/v2.0/.well-known/openid-configuration");
+    let metadata = origins()
+        .fetch_metadata(&url)
+        .expect("the local issuer answers");
+    assert_eq!(metadata["issuer"], "x");
+    let head = request.join().expect("the issuer answers");
+    assert!(
+        head.starts_with("GET /tenant/v2.0/.well-known/openid-configuration HTTP/1.1\r\n"),
+        "{head}"
+    );
+    assert!(
+        head.contains(&format!("Host: login.example.test:{port}\r\n")),
+        "{head}"
+    );
+}
+
+/// In plain-HTTP mode Azure Double records nothing to trust, so metadata from an HTTPS issuer
+/// outside Azure Double fails closed before a connection opens. No provider can add trust of its
+/// own.
+#[test]
+fn metadata_over_https_with_nothing_trusted_fails_before_connecting() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
+    listener
+        .set_nonblocking(true)
+        .expect("the listener can stop waiting");
+    let port = listener.local_addr().expect("a bound address").port();
+    let url = format!("https://localhost:{port}/tenant/v2.0/.well-known/openid-configuration");
+    let error = Origins::new(Vec::new())
+        .fetch_metadata(&url)
+        .expect_err("nothing is trusted");
+    assert!(matches!(error.problem, Problem::Trust(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        format!("can't fetch {url}: Azure Double recorded no root or certificate to trust")
+    );
+    match listener.accept() {
+        Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+        Err(error) => panic!("the listener failed: {error}"),
+        Ok((_, from)) => panic!("the client connected from {from} before it checked trust"),
+    }
+}
+
+/// Metadata is a `200 OK` JSON document; any other status or body is an error that says which.
+#[test]
+fn metadata_needs_a_200_json_answer() {
+    let (port, request) = answer_once(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}");
+    let error = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/keys"))
+        .expect_err("a 404 isn't metadata");
+    request.join().expect("the issuer answers");
+    assert!(matches!(error.problem, Problem::Status(_)), "{error}");
+    assert!(
+        error
+            .to_string()
+            .ends_with("the response status is 404 Not Found, not 200 OK"),
+        "{error}"
+    );
+    let (port, request) = answer_once(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys");
+    let error = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/keys"))
+        .expect_err("text isn't metadata");
+    request.join().expect("the issuer answers");
+    assert!(matches!(error.problem, Problem::Json(_)), "{error}");
+}
+
+/// Metadata at a running listener's origin is fetched as [`Origins::fetch`] fetches it: at the
+/// address recorded for the listener, with the trust it uses for that name.
+#[test]
+fn metadata_at_a_listener_is_fetched_from_its_recorded_address() {
+    let origins = origins().with_addresses(vec![(Host::Authority, Ipv4Addr::LOCALHOST.into())]);
+    let error = origins
+        .fetch_metadata("http://127.0.0.1:7403/keys")
+        .expect_err("Graph has no address");
+    assert!(
+        matches!(error.problem, Problem::NoAddress(Host::Graph)),
+        "{error}"
+    );
+}

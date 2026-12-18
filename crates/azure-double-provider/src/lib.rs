@@ -283,7 +283,8 @@ impl Host {
 ///
 /// The origins also carry the root certificates that Azure Double trusts, and the certificates an
 /// operator gave for host names, so that a provider can call another host with [`Origins::fetch`],
-/// or build an HTTPS client with [`Origins::tls_client_config`], and no setting of its own.
+/// read a sign-in authority's metadata with [`Origins::fetch_metadata`], or build an HTTPS client
+/// with [`Origins::tls_client_config`], and no setting of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
     entries: Vec<(Host, String)>,

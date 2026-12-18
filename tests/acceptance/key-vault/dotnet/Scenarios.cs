@@ -291,6 +291,6 @@ static partial class Tests
     var secret = await client.SetSecretAsync("certificate-secret", "synthetic-certificate");
     Check(secret.GetRawResponse().Status == 200
         && (await client.GetSecretAsync(secret.Value.Name)).Value.Value == secret.Value.Value,
-        "The configured certificate permits HTTPS discovery and key retrieval.");
+        "The product's --trust-root permits HTTPS discovery and key retrieval.");
   }
 }

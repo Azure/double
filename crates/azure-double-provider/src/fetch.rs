@@ -1,5 +1,7 @@
 //! [`Origins::fetch`]: a blocking `GET` from one of Azure Double's own running listeners, over
-//! HTTPS that trusts what Azure Double trusts, or over plain HTTP.
+//! HTTPS that trusts what Azure Double trusts, or over plain HTTP. [`Origins::fetch_metadata`]:
+//! the same request for a sign-in authority's JSON metadata, from a listener or from a local
+//! issuer outside Azure Double, with the same trust.
 //!
 //! A provider that checks a token from the emulated sign-in authority reads the authority's
 //! signing keys from its `jwks_uri`, an address on another of Azure Double's listeners. In HTTPS
@@ -10,14 +12,15 @@
 use std::error::Error;
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::time::Duration;
 
 use azure_double_tls::host_matches;
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, StatusCode};
 use rustls::pki_types::ServerName;
-use rustls::{ClientConnection, StreamOwned};
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
 use crate::{Host, Origins, Response, TrustError};
 
@@ -60,6 +63,10 @@ enum Problem {
     Response(&'static str),
     /// The body is larger than [`FETCH_LIMIT`].
     TooLarge,
+    /// [`Origins::fetch_metadata`] got a status other than `200 OK`.
+    Status(StatusCode),
+    /// [`Origins::fetch_metadata`] got a body that isn't JSON.
+    Json(serde_json::Error),
 }
 
 impl Display for FetchError {
@@ -78,6 +85,8 @@ impl Display for FetchError {
             Problem::Io(error) => write!(f, "{error}"),
             Problem::Response(problem) => write!(f, "the response {problem}"),
             Problem::TooLarge => write!(f, "the body is over {FETCH_LIMIT} bytes"),
+            Problem::Status(status) => write!(f, "the response status is {status}, not 200 OK"),
+            Problem::Json(error) => write!(f, "the body isn't JSON: {error}"),
         }
     }
 }
@@ -88,6 +97,7 @@ impl Error for FetchError {
             Problem::Trust(error) => Some(error),
             Problem::Tls(error) => Some(error),
             Problem::Io(error) => Some(error),
+            Problem::Json(error) => Some(error),
             _ => None,
         }
     }
@@ -217,40 +227,105 @@ impl Origins {
         };
         let target = split(url).map_err(|problem| failed(Problem::Url(problem)))?;
         let host = self
-            .entries
-            .iter()
-            .chain(&self.aliases)
-            .find(|(_, origin)| target.is_at(origin))
-            .map(|&(host, _)| host)
+            .listener(&target)
             .ok_or_else(|| failed(Problem::NotAzureDouble))?;
         let address = self
             .address(host)
             .ok_or_else(|| failed(Problem::NoAddress(host)))?;
-        // The TLS client comes first, so a fetch that can't trust the listener never connects.
         let tls = if target.https {
-            let config = self
-                .fetch_config(target.name)
-                .map_err(|error| failed(Problem::Trust(error)))?;
-            let name = server_name(target.name).map_err(|problem| failed(Problem::Url(problem)))?;
-            let connection =
-                ClientConnection::new(config, name).map_err(|error| failed(Problem::Tls(error)))?;
-            Some(connection)
+            Some(
+                self.fetch_config(target.name)
+                    .map_err(|error| failed(Problem::Trust(error)))?,
+            )
         } else {
             None
         };
-        let socket = connect(SocketAddr::new(address, target.port))
-            .map_err(|error| failed(Problem::Io(error)))?;
-        let head = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-            target.request_path(),
-            target.authority,
-        );
-        let received = match tls {
-            Some(connection) => exchange(StreamOwned::new(connection, socket), &head),
-            None => exchange(socket, &head),
-        };
-        parse(&received.map_err(failed)?).map_err(failed)
+        send(&target, address, tls).map_err(failed)
     }
+
+    /// Reads the JSON document at `url`, such as a sign-in authority's discovery document or its
+    /// key set, for a provider that checks a token. It is the one way a provider reads authority
+    /// metadata, so every provider reaches an authority with the same trust.
+    ///
+    /// When the URL is a running Azure Double listener's, it sends the request as
+    /// [`Origins::fetch`] does. Otherwise the URL names an issuer outside Azure Double that runs
+    /// on this machine: it connects to IPv4 loopback at the URL's port, and keeps the URL's host
+    /// for the `Host` header and the TLS server name, so a name with no hosts file entry and a
+    /// name such as `login.microsoftonline.com` reach the local issuer and nothing else. Over
+    /// HTTPS it trusts what [`Origins::tls_client_config`] trusts, which `azure-double start`
+    /// sets to the installation root, each `--host-certificate`, and each `--trust-root`, and
+    /// nothing else. A provider has no trust setting of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that names the URL and the problem when [`Origins::fetch`] would, when
+    /// HTTPS has nothing to trust, as in plain-HTTP mode, before it connects, when the status
+    /// isn't `200 OK`, or when the body isn't JSON.
+    pub fn fetch_metadata(&self, url: &str) -> Result<serde_json::Value, FetchError> {
+        let failed = |problem| FetchError {
+            url: url.to_owned(),
+            problem,
+        };
+        let response = if split(url)
+            .ok()
+            .and_then(|target| self.listener(&target))
+            .is_some()
+        {
+            self.fetch(url)?
+        } else {
+            let target = split(url).map_err(|problem| failed(Problem::Url(problem)))?;
+            let tls = if target.https {
+                Some(
+                    self.tls_client_config()
+                        .map_err(|error| failed(Problem::Trust(error)))?,
+                )
+            } else {
+                None
+            };
+            send(&target, Ipv4Addr::LOCALHOST.into(), tls).map_err(failed)?
+        };
+        if response.status() != StatusCode::OK {
+            return Err(failed(Problem::Status(response.status())));
+        }
+        serde_json::from_slice(response.body()).map_err(|error| failed(Problem::Json(error)))
+    }
+
+    /// The running host whose listener has `target`'s scheme, host, and port.
+    fn listener(&self, target: &Target<'_>) -> Option<Host> {
+        self.entries
+            .iter()
+            .chain(&self.aliases)
+            .find(|(_, origin)| target.is_at(origin))
+            .map(|&(host, _)| host)
+    }
+}
+
+/// Sends `GET` for `target` to `address`, over TLS with `tls` when the target is HTTPS, and
+/// reads the response. The TLS client is set up before the connection opens, so a fetch that
+/// can't trust the server never connects.
+fn send(
+    target: &Target<'_>,
+    address: IpAddr,
+    tls: Option<Arc<ClientConfig>>,
+) -> Result<Response, Problem> {
+    let tls = match tls {
+        Some(config) => {
+            let name = server_name(target.name).map_err(Problem::Url)?;
+            Some(ClientConnection::new(config, name).map_err(Problem::Tls)?)
+        }
+        None => None,
+    };
+    let socket = connect(SocketAddr::new(address, target.port)).map_err(Problem::Io)?;
+    let head = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        target.request_path(),
+        target.authority,
+    );
+    let received = match tls {
+        Some(connection) => exchange(StreamOwned::new(connection, socket), &head),
+        None => exchange(socket, &head),
+    };
+    parse(&received?)
 }
 
 /// The server name to check the certificate against: the URL's host, or its IP address.
