@@ -31,8 +31,9 @@ Tasks:
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and PORTAL_BROWSER
   artifact-check Install the release in a clean Azure Linux 4 container with
-                 Podman and check the CLI and each listener.
-                 --dir <directory>
+                 Podman and check the CLI and each listener, and check
+                 every archive against SHA256SUMS.
+                 --dir <directory>, --version <version>
   bench          Time the startup and requests of an optimized azure-double
                  and the state store's operations, and print a summary.
                  --exe <path> times another build, --samples <count> sets
@@ -69,7 +70,10 @@ Tasks:
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
   package        Build the release installer, archive, and SHA256SUMS in
-                 target/package, or in --out-dir <directory>
+                 target/package, or in --out-dir <directory>.
+                 --target aarch64-apple-darwin builds only the macOS archive
+                 and SHA256SUMS, and --include <directory> --built-from
+                 <commit> adds it to the Linux build
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way

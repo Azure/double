@@ -140,7 +140,7 @@ UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test m
 
 To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
 
-`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. Run both after a change to the release, the installer, or what the CLI prints or serves:
+`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. On a Mac with Apple silicon, `cargo xtask package --target aarch64-apple-darwin` builds the macOS archive, as [Development tasks](docs/xtask.md#cargo-xtask-package) describes. Run both after a change to the release, the installer, or what the CLI prints or serves:
 
 ```shell
 cargo xtask package

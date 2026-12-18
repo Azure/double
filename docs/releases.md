@@ -2,7 +2,7 @@
 
 Maintainers release Azure Double through the [Release workflow](../.github/workflows/release.yml). It uses [rust-crate-release](https://github.com/dblock/rust-crate-release) to validate the source, prepare the version and generated notes, push the release source and tag, create a GitHub Release, and prepare the next development version.
 
-This is a **GitHub-only source release**. It does not publish to crates.io, build installers, or attach compiled binaries. GitHub provides source archives for the release tag. The workspace's `publish = false` policy stays in place. The separate [packaging and artifact-check tasks](xtask.md#cargo-xtask-package) build and test installable Linux artifacts.
+This is a **GitHub-only source release**. It does not publish to crates.io, build installers, or attach compiled binaries. GitHub provides source archives for the release tag. The workspace's `publish = false` policy stays in place. The separate [packaging and artifact-check tasks](xtask.md#cargo-xtask-package) build a Linux installer and archives for Linux and macOS, and check them.
 
 ## Set up release access
 
