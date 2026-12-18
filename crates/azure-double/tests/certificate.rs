@@ -748,6 +748,67 @@ fn trust_with_a_browser_profile_refuses_a_linked_default_directory_or_database()
 
 #[cfg(target_os = "linux")]
 #[test]
+fn trust_with_a_browser_profile_replaces_an_older_root() {
+    let home = test_directory("browser-profile-replaced");
+    let newer = home.join("newer");
+    fs::create_dir(&newer).expect("created");
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let trust = ["certificate", "trust", "--browser-profile", profile_arg];
+    let first = certificate(&trust, &home, &[]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let second = certificate(&trust, &newer, &[]);
+    assert_eq!(text(&second.stderr), "");
+    assert_eq!(second.status.code(), Some(0));
+
+    let load = |state: &Path| {
+        azure_double_tls::InstallationRoot::load(&state.join("azure-double"))
+            .expect("a readable root")
+            .expect("trust creates the root")
+    };
+    let (old, new) = (load(&home), load(&newer));
+    assert_ne!(old.fingerprint(), new.fingerprint());
+    let database = profile.join("Default/ServerCertificate");
+    let stdout = text(&second.stdout);
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    assert_eq!(
+        lines[0],
+        format!(
+            "Change: Write {}, the certificate database of the browser profile {profile_arg}, \
+             to hold only the installation root {} in place of the root {}.",
+            database.display(),
+            new.fingerprint(),
+            old.fingerprint()
+        )
+    );
+    assert_eq!(
+        lines[3],
+        format!(
+            "Trusted the installation root {} in the browser profile {profile_arg}.",
+            new.fingerprint()
+        )
+    );
+    let contents = fs::read(&database).expect("the database");
+    let count = |certificate: &[u8]| {
+        contents
+            .windows(certificate.len())
+            .filter(|window| *window == certificate)
+            .count()
+    };
+    assert_eq!(count(new.certificate_der()), 1);
+    assert_eq!(count(old.certificate_der()), 0);
+    assert_eq!(
+        tree(&profile),
+        [
+            (PathBuf::from("Default"), 0o700),
+            (PathBuf::from("Default/ServerCertificate"), 0o600),
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn trust_with_a_browser_profile_refuses_directories_others_can_change() {
     use std::os::unix::fs::PermissionsExt as _;
 
