@@ -938,3 +938,60 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     trusted[trust_type] = 0x03;
     assert_eq!(fs::read(&database).expect("written"), trusted);
 }
+
+/// The output of `command`, or a failure once it runs for more than about ten seconds: 200
+/// checks 50 milliseconds apart, a process timeout rather than an input the test controls.
+#[cfg(target_os = "linux")]
+fn output_within_ten_seconds(mut command: Command) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("azure-double starts");
+    for _ in 0..200 {
+        if child.try_wait().expect("the status").is_some() {
+            return child.wait_with_output().expect("the output");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().expect("killed");
+    child.wait().expect("ended");
+    panic!("azure-double still runs after ten seconds");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_a_database_that_isn_t_a_file() {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let home = test_directory("browser-profile-fifo");
+    let state = home.join("state");
+    fs::create_dir(&state).expect("created");
+    let profile = home.join("profile");
+    fs::create_dir_all(profile.join("Default")).expect("created");
+    let database = profile.join("Default/ServerCertificate");
+    let made = Command::new("mkfifo")
+        .arg(&database)
+        .status()
+        .expect("mkfifo starts");
+    assert!(made.success());
+    for command in ["trust", "untrust"] {
+        let mut run = certificate_command(&["certificate", command, "--browser-profile"], &state, &[]);
+        run.arg(&profile);
+        let output = output_within_ten_seconds(run);
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert_eq!(output.stdout, b"", "{command}");
+        assert!(
+            text(&output.stderr).contains("isn't a regular file"),
+            "{command}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(
+        fs::symlink_metadata(&database)
+            .expect("kept")
+            .file_type()
+            .is_fifo()
+    );
+    assert_eq!(tree(&state), []);
+}
