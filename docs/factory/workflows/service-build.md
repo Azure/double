@@ -2,7 +2,7 @@
 
 The [service-build workflow](../../../factory/workflows/service-build.yaml) runs this procedure. Each agent step follows its [step prompt](../../../factory/prompts/service-build).
 
-**Start:** The plugin receives a bounded single-service build request, a [plan](planning.md) dispatches a service, or a [version check](version-update.md) identifies behavior that needs changing. The input names the service, client use case, target base, and required versions.
+**Start:** The plugin receives a bounded single-service build request, a [plan](planning.md) dispatches a service, or a [version check](version-update.md) identifies behavior that needs changing. The input names the service, client use case, target base, and required versions, and for a service with an official emulator, the outcome (`official`, `double`, or `both`) the person picked.
 
 **Location:** Research and authoring run in the service's Git worktree. Acceptance runs the packaged product and released clients together [without external network access](../README.md#acceptance-environment).
 
