@@ -326,7 +326,8 @@ const FREE_FIELDS: [&str; 2] = ["serial number", "validity"];
 
 /// Checks that `certificate` is a root that [`InstallationRoot::generate`] makes for `key`: each
 /// field matches the root rebuilt from the public key except the serial number and validity,
-/// and `key` signed it. A change to the root's fields makes older roots fail this check.
+/// the serial number is one RFC 5280 allows, and `key` signed it. A change to the root's fields
+/// makes older roots fail this check.
 ///
 /// The rebuilt root is signed with a new key, because only its fields are compared, and the
 /// signature algorithm in them depends only on the kind of key.
@@ -361,7 +362,16 @@ pub(crate) fn check_is_root_for(
             field.encoded == expected.encoded
         };
         if !matches {
-            return Err(format!("its {name} differs from the installation root's"));
+            return Err(format!(
+                "the certificate field '{name}' differs from the installation root's"
+            ));
+        }
+        if name == "serial number" && !is_serial_number(field.contents) {
+            return Err(format!(
+                "the certificate field '{name}' isn't a positive DER INTEGER in its shortest \
+                 form of at most {MAX_SERIAL_NUMBER_LENGTH} bytes, as RFC 5280 section 4.1.2.2 \
+                 requires"
+            ));
         }
     }
     if algorithm.encoded != expected_algorithm.encoded {
@@ -373,6 +383,18 @@ pub(crate) fn check_is_root_for(
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key.der_bytes())
         .verify(tbs.encoded, signature)
         .map_err(|ring::error::Unspecified| "its key didn't sign it".to_owned())
+}
+
+/// The longest serial number RFC 5280 section 4.1.2.2 allows, in bytes.
+const MAX_SERIAL_NUMBER_LENGTH: usize = 20;
+
+/// Whether `contents`, the contents of a DER INTEGER, is a serial number RFC 5280 section 4.1.2.2
+/// allows: positive, in the shortest form DER requires, and at most 20 bytes long.
+fn is_serial_number(contents: &[u8]) -> bool {
+    let positive = contents.first().is_some_and(|first| first & 0x80 == 0)
+        && contents.iter().any(|&byte| byte != 0);
+    let shortest = !matches!(contents, [0x00, second, ..] if second & 0x80 == 0);
+    positive && shortest && contents.len() <= MAX_SERIAL_NUMBER_LENGTH
 }
 
 /// A certificate's three parts: `tbsCertificate`, `signatureAlgorithm`, and `signatureValue`.
@@ -521,8 +543,8 @@ mod tests {
     use rustls::{CertificateError, Error as TlsError};
 
     use super::{
-        BACKDATE, InstallationRoot, ROOT_FILE_NAME, ROOT_LIFETIME, RootError, issuer_params,
-        pem_config, root_params,
+        BACKDATE, InstallationRoot, ROOT_FILE_NAME, ROOT_LIFETIME, RootError, is_serial_number,
+        issuer_params, pem_config, root_params,
     };
     use crate::key::EcdsaKey;
     #[cfg(any(unix, windows))]
@@ -613,14 +635,37 @@ mod tests {
         assert!(accepted.is_empty(), "{accepted:#?}");
     }
 
-    /// The serial number and validity of a stored root can be anything, so a root still loads
-    /// after the code that made it changes those.
+    /// The validity of a stored root can be anything, and its serial number any one RFC 5280
+    /// allows, so a root still loads after the code that made it changes those.
     #[test]
-    fn loads_a_stored_root_with_any_serial_number_and_validity() {
+    fn loads_a_stored_root_with_any_valid_serial_number_and_validity() {
         let key = EcdsaKey::generate().unwrap();
         let certificate = with_serial(root_params(&key)).self_signed(&key).unwrap();
         let loaded = load(&key, &certificate).unwrap();
         assert_eq!(loaded.certificate_der(), certificate.der());
+    }
+
+    #[test]
+    fn serial_numbers_are_positive_minimal_and_at_most_20_bytes() {
+        let mut twenty = [0x7F; 20];
+        twenty[0] = 0x01;
+        for allowed in [&[0x01][..], &[0x7F], &[0x00, 0x80], &[0x01, 0x00], &twenty] {
+            assert!(is_serial_number(allowed), "{allowed:02X?}");
+        }
+        for refused in [
+            &[][..],
+            &[0x00],
+            &[0x00, 0x01],
+            &[0x00, 0x00, 0x80],
+            &[0x80],
+            &[0xFF, 0x01],
+            &[0x01; 21],
+            &[
+                0x00, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        ] {
+            assert!(!is_serial_number(refused), "{refused:02X?}");
+        }
     }
 
     #[test]
