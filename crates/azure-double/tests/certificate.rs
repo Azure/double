@@ -1103,3 +1103,95 @@ fn trust_untrust_and_trust_again_with_a_browser_profile() {
     );
 }
 
+/// `command` run by a POSIX shell in which `azure-double` is the binary under test, with the
+/// variables the command reads set only as `variables` says.
+#[cfg(target_os = "linux")]
+fn in_shell(command: &str, state_home: &Path) -> Output {
+    let mut shell = Command::new("sh");
+    shell
+        .args([
+            "-c",
+            &format!("azure-double() {{ \"$AZURE_DOUBLE\" \"$@\"; }}\n{command}"),
+        ])
+        .env("AZURE_DOUBLE", env!("CARGO_BIN_EXE_azure-double"))
+        .stdin(Stdio::null());
+    for name in ENVIRONMENT {
+        shell.env_remove(name);
+    }
+    shell.env("XDG_STATE_HOME", state_home);
+    shell.output().expect("the shell starts")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_prints_commands_a_shell_runs_as_printed() {
+    let home = test_directory("browser-profile-quoted");
+    let profile = home.join(shell::AWKWARD_NAME);
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let quoted = format!("'{}'", profile_arg.replace('\'', "'\\''"));
+    let database = profile.join("Default/ServerCertificate");
+    let undo = |output: &Output| {
+        text(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("Undo: "))
+            .expect("an Undo line")
+            .to_owned()
+    };
+
+    let trust = ["certificate", "trust", "--browser-profile", profile_arg];
+    let trusted = certificate(&trust, &home, &[]);
+    assert_eq!(trusted.status.code(), Some(0), "{}", text(&trusted.stderr));
+    let contents = fs::read(&database).expect("the database");
+    let printed = undo(&trusted);
+    assert_eq!(
+        printed,
+        format!("azure-double certificate untrust --browser-profile {quoted}, or delete {quoted}")
+    );
+
+    // The printed command removes this profile's opt-in.
+    let (command, _) = printed
+        .split_once(", or delete ")
+        .expect("two ways to undo");
+    let removed = in_shell(command, &home);
+    assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
+    assert!(!database.exists());
+
+    // The command untrust prints puts it back.
+    let restore = undo(&removed);
+    assert_eq!(
+        restore,
+        format!("azure-double certificate trust --browser-profile {quoted}")
+    );
+    let restored = in_shell(&restore, &home);
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
+    assert_eq!(fs::read(&database).expect("the database"), contents);
+
+    // A root whose trust setting changed is refused with a command that removes it.
+    let mut distrusted = contents;
+    let trust_type = 4 * 4096 - 1;
+    distrusted[trust_type] = 0x02;
+    fs::write(&database, &distrusted).expect("written");
+    let refused = certificate(&trust, &home, &[]);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stdout));
+    let (_, recovery) = text(&refused.stderr)
+        .trim_end()
+        .rsplit_once(": ")
+        .expect("a command after the reason");
+    assert_eq!(
+        recovery,
+        format!("azure-double certificate untrust --browser-profile {quoted}")
+    );
+    let recovered = in_shell(recovery, &home);
+    assert_eq!(
+        recovered.status.code(),
+        Some(0),
+        "{}",
+        text(&recovered.stderr)
+    );
+    assert!(!database.exists());
+}
