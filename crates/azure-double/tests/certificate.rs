@@ -1125,6 +1125,10 @@ fn in_shell(command: &str, state_home: &Path) -> Output {
 #[cfg(target_os = "linux")]
 #[test]
 fn trust_with_a_browser_profile_prints_commands_a_shell_runs_as_printed() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::DirBuilderExt as _;
+
     let home = test_directory("browser-profile-quoted");
     let profile = home.join(shell::AWKWARD_NAME);
     let profile_arg = profile.to_str().expect("a UTF-8 path");
@@ -1194,4 +1198,38 @@ fn trust_with_a_browser_profile_prints_commands_a_shell_runs_as_printed() {
         text(&recovered.stderr)
     );
     assert!(!database.exists());
+
+    // A path that isn't UTF-8 can't be printed as one exact shell word, so both commands refuse
+    // it before anything changes: no installation root, and the profile as it was.
+    let state = home.join("not-utf-8-state");
+    fs::create_dir(&state).expect("created");
+    let profile = home.join(OsStr::from_bytes(b"profile-\xff"));
+    for existing in [false, true] {
+        if existing {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&profile)
+                .expect("created");
+        }
+        for command in ["trust", "untrust"] {
+            let output =
+                certificate_command(&["certificate", command, "--browser-profile"], &state, &[])
+                    .arg(&profile)
+                    .output()
+                    .expect("azure-double starts");
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{command}: {stderr}");
+            assert_eq!(output.stdout, b"", "{command}");
+            assert!(stderr.contains("isn't valid UTF-8"), "{command}: {stderr}");
+            assert_eq!(tree(&state), [], "{command} changed the state");
+            if existing {
+                assert_eq!(tree(&profile), [], "{command} changed the profile");
+            } else {
+                assert!(
+                    fs::symlink_metadata(&profile).is_err(),
+                    "{command} created the profile"
+                );
+            }
+        }
+    }
 }
