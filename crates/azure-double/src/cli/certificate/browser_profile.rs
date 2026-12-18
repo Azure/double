@@ -186,9 +186,13 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
             profile.display()
         ));
     }
-    let sibling = |suffix: &str| PathBuf::from(format!("{}-{suffix}", database.display()));
-    let journal = sibling("journal");
-    if fs::metadata(sibling("wal")).is_ok()
+    let sibling = |suffix: &str| {
+        let mut name = database.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let journal = sibling("-journal");
+    if fs::metadata(sibling("-wal")).is_ok()
         || fs::metadata(&journal).is_ok_and(|metadata| metadata.len() > 0)
     {
         return Err(format!(
