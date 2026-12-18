@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 
 use azure_double_tls::InstallationRoot;
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, RenameFlags, openat, renameat_with, unlinkat};
+use rustix::fs::{
+    AtFlags, CWD, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, unlinkat,
+};
 use rustix::io::Errno;
 
 use super::trust_store::state_change;
@@ -441,21 +443,58 @@ fn changed(database: &Path) -> String {
     )
 }
 
-/// The profile's open `Default` directory. It creates the directories that don't exist, and
-/// refuses one that isn't the directory checked before, or, for one that didn't exist then, one
-/// that only the current user can change.
+/// The profile's open `Default` directory. It refuses a directory that isn't the one checked
+/// before, and creates each directory that didn't exist then, readable only by its owner.
+///
+/// A directory that didn't exist is created only by this call, so one that appeared in the
+/// meantime is refused, and `Default` is created inside the profile directory opened and
+/// verified first, so nothing is created in a profile that took the checked one's place.
 fn default_directory(checked: &Checked) -> Result<File, String> {
     let [profile, default] = checked.directories;
     let path = checked.profile.join("Default");
+    if profile.is_none() {
+        create_profile(&checked.profile)?;
+    }
+    let top = open_directory(None, &checked.profile, profile)?;
     if default.is_none() {
+        create_directory(&top, &path)?;
+    }
+    open_directory(Some(&top), &path, default)
+}
+
+/// Creates the profile directory `path`, and the directories above it that don't exist.
+/// Refuses a profile directory that exists, because it appeared after the check.
+fn create_profile(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(&path)
-            .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
+            .create(parent)
+            .map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
     }
-    let top = open_directory(None, &checked.profile, profile)?;
-    open_directory(Some(&top), &path, default)
+    match DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(changed(path)),
+        Err(error) => Err(format!("Cannot create {}: {error}", path.display())),
+    }
+}
+
+/// Creates the directory `path` names inside the open directory `parent`. Refuses one that
+/// exists, because it appeared after the check.
+fn create_directory(parent: &File, path: &Path) -> Result<(), String> {
+    let name = path.file_name().expect("a directory name");
+    match mkdirat(parent, name, Mode::from_raw_mode(0o700)) {
+        Ok(()) => Ok(()),
+        Err(Errno::EXIST) => Err(changed(path)),
+        Err(error) => Err(format!(
+            "Cannot create {}: {}",
+            path.display(),
+            io::Error::from(error)
+        )),
+    }
 }
 
 /// Opens the directory `path`, relative to `parent` when it's given, without following a
