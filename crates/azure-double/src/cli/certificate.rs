@@ -137,7 +137,10 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCo
             && matches!(command, Some(Command::Trust | Command::Untrust))
         {
             match args.next() {
-                Some(directory) if !directory.is_empty() => {
+                Some(directory)
+                    if !directory.is_empty()
+                        && !directory.as_encoded_bytes().starts_with(b"-") =>
+                {
                     browser_profile = Some(PathBuf::from(directory));
                 }
                 _ => return usage_error("Missing a directory for", &arg, HELP_COMMAND),
