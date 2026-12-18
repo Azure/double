@@ -93,7 +93,8 @@ impl<D: DirectoryRead> Entra<D> {
         if !tenancy::multitenant(app.graph()) {
             return Ok(single_tenant(client, now));
         }
-        if let Some(refused) = refused_request(app.graph(), &query, now) {
+        if let Some(refused) = refused_request(call, registering.graph(), app.graph(), &query, now)
+        {
             return Ok(refused);
         }
         let (home, user, account) = if call.request.method() == Method::POST {

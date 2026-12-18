@@ -212,7 +212,7 @@ impl<D: DirectoryRead> Entra<D> {
                 now,
             ));
         };
-        if let Some(refused) = refused_request(app.graph(), &query, now) {
+        if let Some(refused) = refused_request(call, tenant.graph(), app.graph(), &query, now) {
             return Ok(refused);
         }
         let tenant_id = text(tenant.graph(), "id");
@@ -459,16 +459,24 @@ fn registered(app: &serde_json::Map<String, Value>, uri: &str) -> bool {
 /// Refuses an authorization request whose redirect URI `app` doesn't register, or whose flow the
 /// authority doesn't implement.
 fn refused_request(
+    call: &Call<'_>,
+    tenant: &serde_json::Map<String, Value>,
     app: &serde_json::Map<String, Value>,
     query: &HashMap<String, String>,
     now: u64,
 ) -> Option<Response> {
     if !registered(app, value(query, "redirect_uri")) {
-        return Some(error(
-            "invalid_request",
-            "The redirect URI is not registered.",
-            now,
-        ));
+        let message = "The redirect URI is not registered.";
+        if call.request.method() == Method::GET
+            && call
+                .request
+                .headers()
+                .get("sec-fetch-dest")
+                .is_some_and(|v| v == "document")
+        {
+            return Some(pages::redirect_error(app, tenant, message));
+        }
+        return Some(error("invalid_request", message, now));
     }
     (value(query, "response_type") != "code"
         || !matches!(value(query, "response_mode"), "" | "query" | "form_post")

@@ -11,13 +11,15 @@ permissions:
 jobs:
   release:
     if: github.repository == 'Azure/double' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    uses: dblock/rust-crate-release/.github/workflows/release.yml@9b2691c4af26db2fdb3b1a9cea0fb2a6507adeab # v0.2.1
+    uses: dblock/rust-crate-release/.github/workflows/release.yml@2273ef5f1d131a59772920b94d008fcbc3b964ef # v0.3.0
     with:
-      tool-ref: 9b2691c4af26db2fdb3b1a9cea0fb2a6507adeab
+      tool-ref: 2273ef5f1d131a59772920b94d008fcbc3b964ef
       toolchain: '1.100.1'
-      setup-command: >-
-        ["bash", "-euo", "pipefail", "-c",
-        "cargo fetch --locked;
-        npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier;
-        cargo install cargo-deny --version 0.22.3 --locked;
-        cargo deny fetch db"]
+      # The CI job's runner and image. The container input can't read a file, so it repeats
+      # xtask/ci/azure-linux-image, and cargo xtask dev-container-pins checks the copy.
+      runs-on: ubuntu-24.04
+      container: mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+      # Runs before checkout, so it installs only what checkout, the Cargo cache, and the release
+      # tool's build need. The setup command then installs the rest from xtask/ci/prepare.sh.
+      system-setup-command: '["tdnf", "install", "-y", "ca-certificates", "gcc", "git", "glibc-devel", "gzip", "tar"]'
+      setup-command: '["bash", "xtask/ci/prepare.sh", "system", "tools"]'

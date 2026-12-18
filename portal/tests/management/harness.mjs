@@ -1,6 +1,7 @@
 // Runs an Azure Double executable, its generated commands, and its portal in a headless browser, so
 // a test can make the same change through each and compare what they send and what they leave.
-// Set AZURE_DOUBLE_EXAMPLE to the executable and PORTAL_BROWSER to a Chromium-based browser.
+// Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable and PORTAL_BROWSER to
+// a Chromium-based browser.
 
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -23,7 +24,7 @@ const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-p
 // Starts an instance on free ports, with any other `start` options in `options`. It stops when the
 // test ends.
 export async function startInstance(t, options = [], executable = binary) {
-  assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example executable.");
+  assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable.");
   const child = spawn(executable, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"], {
     stdio: ["ignore", "pipe", "inherit"],
   });

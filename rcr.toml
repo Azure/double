@@ -1,3 +1,4 @@
 publication = "github"
+changelog-format = "github-release-notes"
 manifest = "crates/azure-double/Cargo.toml"
 validation = [["cargo", "xtask", "ci"]]

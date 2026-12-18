@@ -25,12 +25,12 @@ You need:
 
 ### Set up Linux
 
-These commands are for Azure Linux. On another distribution, install the same packages with its package manager.
+These commands are for Azure Linux 4. On another version of Azure Linux or another distribution, install the same packages with its package manager.
 
 1. Install [Git](https://git-scm.com/), the C compiler and linker that Rust uses, and [curl](https://curl.se/). The command ends with `Complete!`, or with `Nothing to do.` when the packages are already installed:
 
    ```bash
-   sudo tdnf install -y git gcc curl
+   sudo dnf install -y git gcc curl
    ```
 
    ```console

@@ -18,11 +18,13 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 |---|---|
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
+| [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
+| [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
 | [Ambient sources](docs/ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](docs/design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
@@ -45,7 +47,7 @@ The factory design describes the intended design. It links to the code for each 
 
 | Page | What it covers |
 |---|---|
-| [Changelog](CHANGELOG.md) | The notable changes in each release, with the pull request and contributor for each entry |
+| [Release notes](https://github.com/Azure/double/releases) | The changes generated from merged pull requests for each release |
 | [Dependency policy](docs/dependency-policy.md) | The rules every dependency meets, how `cargo xtask deny` checks them, and its output |
 | [Development tasks](docs/xtask.md) | The `cargo xtask` tasks, with their output, including `cargo xtask ci`, the standard CI suite |
 | [Releases](docs/releases.md) | Release access, version preparation, the manual GitHub-only release workflow, and failure recovery |
@@ -69,7 +71,7 @@ The `deny` task runs `cargo deny check licenses bans sources advisories` against
 
 The task never downloads anything, so prepare the workspace before the first run:
 
-1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [.github/workflows/ci.yml](.github/workflows/ci.yml), and change both together.
+1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [xtask/ci/prepare.sh](xtask/ci/prepare.sh), and change both together.
 2. Run `cargo deny fetch db` to download the [RustSec advisory database](https://github.com/rustsec/advisory-db). The command exits with status 0.
 3. Run `cargo fetch --locked` to download every crate in `Cargo.lock`, including crates built only for other platforms. The command exits with status 0.
 
@@ -92,6 +94,8 @@ Submit a change to `deny.toml` in its own pull request. The exception is a newly
 On Linux, the [CLI tests](crates/azure-double/tests/cli.rs) whose names start with `terminal::` run the executable on a pseudo-terminal to check the help banner. They create the pseudo-terminal with the `script` command from util-linux. Before you run them, check that `script --version` prints a line that starts with `script from util-linux`. To run only these tests, run `cargo test --locked -p azure-double --test cli terminal::`.
 
 If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
+
+Run the [bind tests](crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test bind`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test.
 
 The [OpenSSL certificate tests](crates/azure-double-tls/tests/name_constraint_openssl.rs) check the installation root with the `openssl` command. They build only with the `engine` feature of `azure-double-tls`. `cargo xtask ci` compiles them for Clippy but doesn't run them. When `openssl` isn't on the `PATH`, each test fails with a panic message that starts with `could not start openssl`. To run them, run this command from the repository root:
 
@@ -123,7 +127,7 @@ cargo test --locked -p azure-double --features trust-store --test trust_store --
 
 Each target prints its test totals. Check that the run reports no failed or ignored tests.
 
-See the [local portal guide](portal/README.md) to build the static assets, check them in a browser, and [check accessibility with AI-Scan](portal/README.md#check-accessibility-with-ai-scan).
+See the [local portal guide](portal/README.md) to build the static assets, check them in a browser, and [check accessibility](portal/README.md#check-accessibility).
 
 The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
 
@@ -164,7 +168,7 @@ After a change to the [getting-started guide](docs/getting-started.md), the rele
 
 The [dev container](https://containers.dev/) in [.devcontainer](.devcontainer/devcontainer.json) is the supported development environment, and [Podman](https://podman.io/) is the container runtime. Its [Containerfile](.devcontainer/Containerfile) starts from an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 base image pinned by digest. It installs Git, `script`, and the C compiler and linker from the Azure Linux package repositories, then the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) with Clippy and rustfmt, and cargo-deny. The container runs as the `dev` account. To open the repository in it from Visual Studio Code, set the Dev Containers extension's `dev.containers.dockerPath` setting to `podman`; the extension then builds the image and runs `cargo fetch --locked` and `cargo deny fetch db` once after it creates the container.
 
-Provisioning and checking are separate. Building the image downloads the system packages, the toolchain, and cargo-deny. Fetching the locked crates and the advisory database into Cargo's home is the only other step that uses the network. `cargo xtask ci` then runs with the network off. The `RUST_TOOLCHAIN` argument in the Containerfile matches the channel in `rust-toolchain.toml`; when the two differ, the offline checks fail because rustup can't download the other toolchain. A Containerfile can't read its base image or build arguments from another file, so the Containerfile repeats the base image in [xtask/ci/azure-linux-image](xtask/ci/azure-linux-image), the toolchain channel, and the rustup and cargo-deny pins in the [CI workflow](.github/workflows/ci.yml). `cargo xtask dev-container-pins` fails, naming the pin, when a copy differs from its source. The workspace tests run it, so `cargo xtask ci` fails too. Change both copies in the same commit. To download crates through a mirror of crates.io, set `CARGO_REGISTRY_MIRROR` to the mirror's sparse index URL, such as `sparse+https://example.com/index/`, before opening the container, or pass it with `--build-arg` as below.
+Provisioning and checking are separate. Building the image downloads the system packages, the toolchain, and cargo-deny. Fetching the locked crates and the advisory database into Cargo's home is the only other step that uses the network. `cargo xtask ci` then runs with the network off. The `RUST_TOOLCHAIN` argument in the Containerfile matches the channel in `rust-toolchain.toml`; when the two differ, the offline checks fail because rustup can't download the other toolchain. A Containerfile can't read its base image or build arguments from another file, so the Containerfile repeats the base image in [xtask/ci/azure-linux-image](xtask/ci/azure-linux-image), the toolchain channel, and the rustup and cargo-deny pins in [xtask/ci/prepare.sh](xtask/ci/prepare.sh), the script that prepares the CI and release containers. `cargo xtask dev-container-pins` fails, naming the pin, when a copy differs from its source. The workspace tests run it, so `cargo xtask ci` fails too. Change a pin and its copies in the same commit; for the image, the [release guide](docs/releases.md#prepare-a-release) lists the three files. To download crates through a mirror of crates.io, set `CARGO_REGISTRY_MIRROR` to the mirror's sparse index URL, such as `sparse+https://example.com/index/`, before opening the container, or pass it with `--build-arg` as below.
 
 To build the image and run the checks from a terminal, run these commands from the repository root in Bash. The workspace runs from a volume that holds a clone of the repository, so build output stays out of your working tree.
 
@@ -210,7 +214,7 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 ## Releases
 
-Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version and changelog, and create a Git tag and GitHub Release.
+Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version, generate release notes from merged pull requests, and create a Git tag and GitHub Release.
 
 ## Submitting a pull request
 
@@ -219,7 +223,7 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the [pull request instructions](.github/instructions/pull-requests.instructions.md) require.
 5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
-6. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
+6. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
 
 A documentation-only contribution needs no build dependencies installed. It still needs the contribution review that the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, which also say what to do when you can't run an AI agent. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
@@ -249,7 +253,7 @@ git fetch origin main && base=$(git rev-parse FETCH_HEAD) && description=$(cat .
 $description"
 ```
 
-The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files. The agent can't run the changelog check this way. Run the changelog check yourself as the [contribution review](.github/skills/contribution-review/SKILL.md) describes it, with the same commit as its base, and put the command and its result in your description.
+The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files.
 
 The command prints the report. The report's heading line is `Contribution review: <result>`, sometimes after `###`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`. A script can find that line with `grep -E '^(### )?Contribution review: '`. The heading alone doesn't say whether you can open the pull request: read the rows under **What to fix**, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, and check the two commits the report names: the reviewed head is the commit you mean to push, and the base is the commit you fetched.
 

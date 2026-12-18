@@ -511,6 +511,22 @@ fn deny_rejects_disallowed_license() {
 }
 
 #[test]
+fn deny_reads_its_log_when_cargo_term_color_forces_colors() {
+    let name = "disallowed-license";
+    let home = CargoHome::fixture(name);
+    let manifest = home.copy_fixture(name);
+    let (output, text) = run(xtask_deny()
+        .arg("--manifest-path")
+        .arg(manifest)
+        .env("CARGO_HOME", &home.path)
+        .env("CARGO_TERM_COLOR", "always"));
+
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("licenses FAILED"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
+}
+
+#[test]
 fn deny_rejects_git_source() {
     let (output, text) = deny("git-source");
 

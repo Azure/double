@@ -114,7 +114,7 @@ $ podman run --rm --network imds <client image> <client command>
 
 `--internal` keeps the network off every other network, including the internet. A client container on the network reaches `http://169.254.169.254/metadata/identity/oauth2/token` as it would on a virtual machine. Port `80` is below 1024, so Azure Double's process needs root inside its container, as above, or the `CAP_NET_BIND_SERVICE` capability.
 
-On an Azure Linux 4 host without containers, an administrator adds the address to the loopback interface with `sudo ip address add 169.254.169.254/32 dev lo`, from the `iproute` package (`sudo tdnf install iproute`), and removes it with `sudo ip address del 169.254.169.254/32 dev lo`. This step was checked only in a container: as root, with the `NET_ADMIN` capability, in the Azure Linux 4 core image `mcr.microsoft.com/azurelinux/core:4-2026120601`, where it let the listener start on `169.254.169.254`. Don't add the address on an Azure virtual machine, where it would hide the real IMDS.
+On an Azure Linux 4 host without containers, an administrator adds the address to the loopback interface with `sudo ip address add 169.254.169.254/32 dev lo`, from the `iproute` package (`sudo dnf install iproute`), and removes it with `sudo ip address del 169.254.169.254/32 dev lo`. This step was checked only in a container: as root, with the `NET_ADMIN` capability, in the Azure Linux 4 core image `mcr.microsoft.com/azurelinux/core:4-2026120601`, where it let the listener start on `169.254.169.254`. Don't add the address on an Azure virtual machine, where it would hide the real IMDS.
 
 #### Use a loopback IMDS endpoint
 

@@ -74,6 +74,45 @@ test("the operator can edit a directory user before and after application sign-i
   assert.equal(callbacks, 1);
 });
 
+test("an unregistered redirect stays on the local authority until the app retries with its registered address", async (t) => {
+  const { page, authorize, callback } = await prepareSignIn(t);
+  const invalid = new URL(authorize);
+  invalid.searchParams.set("redirect_uri", `${callback}?unregistered`);
+  const protocol = await page.request.get(invalid.href, { maxRedirects: 0 });
+  assert.equal(protocol.status(), 400);
+  assert.equal((await protocol.json()).error, "invalid_request");
+
+  const callbacks = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith(callback)) callbacks.push(request.url());
+  });
+  const response = await page.goto(invalid.href);
+  assert.equal(response.status(), 400);
+  assert.equal(page.url(), invalid.href);
+  assert.match(response.headers()["content-type"], /^text\/html/);
+  assert.match(await page.locator("header").innerText(), /experimental and not for production use/);
+  assert.match(await page.locator("main").innerText(), /LOCAL EMULATOR.*Contoso Portal Client.*Contoso Harness/s);
+  assert.match(await page.getByRole("alert").innerText(), /redirect URI is not registered/);
+  assert.ok(await page.getByRole("heading").evaluate((heading) => heading === document.activeElement));
+  await page.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+  const violations = await page.evaluate(async () => (await window.axe.run(document)).violations.map((v) => v.id));
+  assert.deepEqual(violations, []);
+  assert.equal((await page.context().cookies(authorize)).length, 0);
+  for (const zoom of [1, 2]) {
+    await page.evaluate((scale) => { document.documentElement.style.zoom = scale; }, zoom);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.deepEqual(callbacks, []);
+  await page.goto(authorize);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForURL(`${callback}?**`);
+  assert.deepEqual(callbacks, [page.url()]);
+  const params = new URL(page.url()).searchParams;
+  assert.ok(params.get("code"));
+  assert.deepEqual(params.getAll("state"), ["a+b"]);
+});
+
 test("one keyboard activation selects a local account and returns to the app", async (t) => {
   const { page, callback } = await signIn(t);
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Pick an account");

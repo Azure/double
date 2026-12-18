@@ -16,7 +16,7 @@ With Azure Double, the test can [set a fault rule](management.md) that returns `
 
 Run tests against Azure to find out how Azure behaves. But a test shouldn't generate enough traffic to trigger throttling just to check how the application handles it. Other tests running at the same time can get throttled too if they share the same quota. Even a successful request can depend on who last changed a shared test tenant.
 
-Local tests let each developer, continuous integration job, or coding agent start with its own directory and choose when a request fails. Running the same supported scenarios locally and in CI helps them find defects before deployment. An agent can repeat a failing test as it edits the application without a subscription, real credentials, or network access. A developer can reproduce the same case without first reconstructing the contents of a shared tenant.
+Two coding agents can run tests at the same time on one machine. Each starts a separate Azure Double instance on different ports and points its application at [that instance's local endpoints](start-azure-double.md#read-startup-output). Each instance has its own test state, so a group change or a throttling rule in one test doesn't affect the other. Developers and continuous integration jobs can run the same supported scenarios without a subscription, real credentials, or external network access. An agent can repeat a failure as it edits the application, and a developer can reproduce it without reconstructing a shared tenant.
 
 An API emulator tests an application that calls the service; it doesn't run or validate the service's own implementation. Local tests complement testing against Azure. They don't replace production-scale, hardware, security, or distributed-systems validation.
 
@@ -52,7 +52,7 @@ These projects are prior art for different approaches to local cloud testing.
 
 | Area | Prior art |
 |---|---|
-| Local environments for several Azure services | [Floci Az](https://github.com/floci-io/floci-az), [LocalStack](https://docs.localstack.cloud/azure/services/), [Armite](https://github.com/ioflux-org/armite), [miniblue](https://github.com/moabukar/miniblue), [cloudemu](https://github.com/stackshy/cloudemu) |
+| Local environments for several Azure services | [Floci Az](https://github.com/floci-io/floci-az), [LocalStack](https://docs.localstack.cloud/azure/services/), [Vera](https://vera-platforms.com/emulator/), [Armite](https://github.com/ioflux-org/armite), [miniblue](https://github.com/moabukar/miniblue), [cloudemu](https://github.com/stackshy/cloudemu) |
 | Orchestrating existing Azure emulators | [azlocal](https://github.com/DanielTangnes/azlocal) |
 | Emulators for individual Azure services | [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite), [Azure Cosmos DB emulator](https://learn.microsoft.com/en-us/azure/cosmos-db/emulator), [Azure Service Bus emulator](https://learn.microsoft.com/en-us/azure/service-bus-messaging/overview-emulator), [Azure Event Hubs emulator](https://learn.microsoft.com/en-us/azure/event-hubs/overview-emulator), [Azure App Configuration emulator](https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview), [entra-emulator](https://github.com/calvinchengx/entra-emulator), [Lowkey Vault](https://github.com/nagyesta/lowkey-vault) |
 | Simulating API responses | [Dev Proxy](https://learn.microsoft.com/en-us/microsoft-cloud/dev/dev-proxy/how-to/mock-responses) |

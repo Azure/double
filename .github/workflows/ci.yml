@@ -27,13 +27,8 @@ jobs:
     env:
       TASK: ${{ matrix.entry.task }}
       PORTAL: ${{ matrix.entry.portal }}
-      IMAGE: mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
       # The image defines no PATH, so each command as dev sets the whole search path.
       DEV_PATH: /home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      RUSTUP_VERSION: 1.29.3
-      RUSTUP_SHA256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-      CARGO_DENY_VERSION: 0.22.3
-      CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
     defaults:
       run:
         shell: bash
@@ -45,42 +40,16 @@ jobs:
 
       - name: Prepare the toolchain and dependencies in a networked container
         run: |
-          podman run --detach --name prepare "$IMAGE" sleep infinity
-          podman exec --env PORTAL prepare bash -euo pipefail -c '
-            packages="ca-certificates curl gcc git glibc-devel gzip shadow-utils tar util-linux-script"
-            if [ "$PORTAL" = true ]; then packages="$packages nodejs24 nodejs24-npm"; fi
-            tdnf install -y $packages
-            tdnf clean all
+          podman run --detach --name prepare "$(cat xtask/ci/azure-linux-image)" sleep infinity
+          podman exec --interactive --env PORTAL prepare bash -s system < xtask/ci/prepare.sh
+          podman exec prepare bash -euo pipefail -c '
             useradd --create-home --uid 1000 --shell /bin/bash dev
             install -d -o dev -g dev /home/dev/double'
           podman cp "$GITHUB_WORKSPACE/." prepare:/home/dev/double
           podman exec prepare chown -R dev:dev /home/dev/double
           podman exec --user dev --workdir /home/dev/double \
-            --env HOME=/home/dev --env PATH="$DEV_PATH" \
-            --env RUSTUP_VERSION --env RUSTUP_SHA256 --env CARGO_DENY_VERSION --env CARGO_DENY_SHA256 --env PORTAL \
-            prepare bash -euo pipefail -c '
-            curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location --output "$HOME/rustup-init" \
-              "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
-            echo "${RUSTUP_SHA256}  $HOME/rustup-init" | sha256sum --check --strict
-            chmod +x "$HOME/rustup-init"
-            "$HOME/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
-            rm "$HOME/rustup-init"
-            rustup toolchain install
-            rustc --version
-            cargo clippy --version
-            cargo fmt --version
-            deny="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
-            curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location --output "$HOME/deny.tar.gz" \
-              "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${deny}.tar.gz"
-            echo "${CARGO_DENY_SHA256}  $HOME/deny.tar.gz" | sha256sum --check --strict
-            tar xzf "$HOME/deny.tar.gz" -C "$HOME/.cargo/bin" --strip-components=1 "${deny}/cargo-deny"
-            rm "$HOME/deny.tar.gz"
-            cargo deny --version
-            cargo deny fetch db
-            cargo fetch --locked
-            if [ "$PORTAL" = true ]; then
-              npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier
-            fi'
+            --env HOME=/home/dev --env PATH="$DEV_PATH" --env PORTAL \
+            prepare bash xtask/ci/prepare.sh tools
           podman commit prepare double-ci
           # sleep ignores SIGTERM as the container's first process, so the default stop
           # timeout would wait 10 seconds before the kill.

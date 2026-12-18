@@ -29,7 +29,8 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
                  Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, match the files CI reads them from
+                 or in <file>, and the release workflow's container match
+                 the files CI reads them from
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
@@ -56,9 +57,9 @@ exit 1
 
 ## cargo xtask ai-scan
 
-This task checks every [portal](portal.md) page in the light, dark, and contrast themes with AI-Scan, the Accessibility Insights command line scanner. It builds `azure-double`, starts the portal on a free loopback port, and runs the portal's `ai-scan.mjs`. It needs Node.js, the portal's npm packages, and `PORTAL_BROWSER` set to a Chromium-based browser such as Microsoft Edge. The [portal README](../portal/README.md#check-accessibility-with-ai-scan) describes the report it writes and the review it leaves for a person.
+This task checks every [portal](portal.md) page in the light, dark, and high contrast themes. It builds `azure-double` and runs the portal's `ai-scan.mjs`, which starts the portal on a free loopback port and uses Playwright and axe-core. It needs Node.js, the portal's npm packages, and `PORTAL_BROWSER` set to a Chromium-based browser such as Microsoft Edge. The [portal README](../portal/README.md#check-accessibility) describes the report and the review it leaves for a person.
 
-The task prints the AI-Scan and axe-core versions and one line per page and theme. Each line counts the page's failures and names the rules that AI-Scan couldn't decide and that need manual review. When every page passes, the task exits with status 0. This run is shortened in the build output and between the first and last page:
+The task prints the axe-core version and one line per page and theme. Each line counts the page's failures and names the checks that need manual review. When every page passes, the task exits with status 0. This run is shortened in the build output and between the first and last page:
 
 ```console
 $ cargo xtask ai-scan
@@ -66,7 +67,7 @@ $ cargo xtask ai-scan
      Running `target/debug/xtask ai-scan`
 ...
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.24s
-AI-Scan 3.5.0 with axe-core 4.11.3
+Portal accessibility check with axe-core 4.11.3
 light /: 0 failures; needs review: color-contrast
 ...
 high contrast /index.html: 0 failures; needs review: color-contrast
@@ -74,7 +75,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-When a page has a failure, a page can't be opened, or AI-Scan reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
+When a page has a violation, a page can't be opened, or the scanner reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
 
 The portal's scanner tests serve local fixtures with an image that has no alternative text and a page that returns an HTTP error. They require the `image-alt` violation in every theme and status 1 from the same summary check the command uses. A separate test starts `node ai-scan.mjs` with a missing browser and requires its process to exit with status 1 and record scanner errors.
 
@@ -193,9 +194,22 @@ $ echo "exit $?"
 exit 0
 ```
 
-Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. To compare two revisions, run the task several times for each, alternating between them, on the same idle machine, and report how each row's median varies between the runs of each revision. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
+Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. [Compare two revisions](#compare-two-revisions) describes how to compare them. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
 
 The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end against a debug build and checks its 14 rows. Another reads the request log of the `azure-double` it times and checks that the tenant's signing keys were requested once, with status 200, before the first timed round. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
+
+### Compare two revisions
+
+This comparison shows whether a change makes a row slower than the base revision. The [code instructions](../.github/instructions/code.instructions.md) ask for it when a change touches startup, a provider's request path, or the state store, and only a slowdown that it flags calls for a fix.
+
+1. Use one idle machine, and keep it idle through every run. For a pull request, use an Azure Linux 4 environment with the pinned toolchain.
+2. Run the task in a checkout of each revision, because `--exe` changes only the startup and request rows. Use the same options in every run.
+3. Run the task five times in each checkout, alternating between them and starting with the base: base, change, base, change, and so on. Each run prints one median for each row.
+4. Compare a row only when both revisions measure the same workload for it. Each checkout defines its own workloads, so the same command and row name can measure different work, such as when the change edits a benchmark's fixture or requests. Mark such a row as not comparable, say what differs, and flag no slowdown for it.
+5. Flag a slowdown for a comparable row when each of the change's five medians is slower than each of the base's five medians. A single run of each revision, or the spread within one run, flags no slowdown.
+6. Report the ten outputs in the order they ran, with both commit SHAs and the commands that produced them. When no row exercises the changed path, say so.
+
+The comparison doesn't check a timing against a budget.
 
 ## cargo xtask ci
 
@@ -262,13 +276,13 @@ The suite doesn't run the real-engine lane, because the `hermetic_engine` test t
 To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
 ## cargo xtask deny
 
-This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it.
+This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it. The task runs cargo-deny with `--color never`, because it reads cargo-deny's log. The output has no colors, even when `CARGO_TERM_COLOR` asks for them.
 
 ## cargo xtask dev-container-pins
 
-The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in the [CI workflow](../.github/workflows/ci.yml). To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
 
-When every pin matches, the task prints one `ok:` line with the number of pins and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
+When every pin matches, the task prints one `ok:` line with the number of Containerfile pins, confirms that the release image matches, and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask guide-check
 

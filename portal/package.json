@@ -15,7 +15,7 @@
     "@fluentui/web-components": "3.2.5"
   },
   "devDependencies": {
-    "accessibility-insights-scan": "3.5.0",
+    "axe-core": "4.11.3",
     "esbuild": "0.28.1",
     "playwright-core": "1.65.2"
   }

@@ -48,6 +48,8 @@ function groupKind(group) {
   if (group.securityEnabled) return "Security";
   return group.mailEnabled ? "Distribution" : "Other";
 }
+// The Microsoft Entra admin center's New group offers the Security and Microsoft 365 group types:
+// https://learn.microsoft.com/en-us/entra/fundamentals/how-to-manage-groups#create-a-basic-group-and-add-members
 const KINDS = { Security: [true, false], "Security, mail-enabled": [true, true], Distribution: [false, true] };
 
 function users() {
@@ -111,7 +113,7 @@ function groups() {
         boxes.length ? boxes.map((box) => box.element) : h("p", {}, "No users, groups, or service principals to add."));
       return {
         fields: [["Display name", name], ["Mail nickname", nickname, "The part of the group's email address before the @."],
-          ["Description", description], ["Kind", kind, "Microsoft 365 groups are created in Microsoft 365, so this page doesn't make them."],
+          ["Description", description], ["Kind", kind, "The Microsoft Entra admin center also offers the Microsoft 365 group type. This page doesn't make Microsoft 365 groups."],
           fieldset],
         read() {
           put(document, "displayName", name.value.trim());

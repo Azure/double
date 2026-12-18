@@ -13,6 +13,7 @@ const SHOW = "azure-double example item show";
 const LIST = "azure-double example item list";
 const DELETE = "azure-double example item delete";
 const IMPORT = "azure-double example item import";
+const RULE = { name: "graph-users", path: "/v1.0/users/*", count: "4", retryAfter: "2" };
 const REQUESTS = "azure-double request list";
 
 test("same_change_both_ways", async (t) => {
@@ -31,6 +32,10 @@ test("same_change_both_ways", async (t) => {
     [DELETE, { name: "beta", "if-match": "3" }],
     [IMPORT, { items: '{ "gamma": "teal" }' }],
     [LIST, {}],
+    ["azure-double fault set", RULE],
+    ["azure-double fault show", { name: RULE.name }],
+    ["azure-double fault list", {}],
+    ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
     ["azure-double service show", {}],
     ["azure-double time show", {}],
@@ -61,6 +66,7 @@ test("same_change_both_ways", async (t) => {
   ];
   for (const instance of [viaPortal, viaCli]) {
     assert.deepEqual(await getJson(instance.portal, `${PREFIX}/example/items`), { status: 200, body: expected });
+    assert.deepEqual(await getJson(instance.portal, `${PREFIX}/faults`), { status: 200, body: [] });
     const clock = await getJson(instance.portal, `${PREFIX}/time`);
     assert.equal(clock.status, 200);
     assert.equal(clock.body.mode, "systemSynchronized", JSON.stringify(clock.body));
