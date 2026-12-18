@@ -117,6 +117,8 @@ A failed rebuild leaves the bundle out of step with the certificate files, and t
 
 On Azure Linux 4, `update-ca-trust extract` also rebuilds the Java keystore `/etc/pki/ca-trust/extracted/java/cacerts`. The p11-kit tool it runs writes the time of the rebuild into every keystore entry, unless the `SOURCE_DATE_EPOCH` environment variable names a time ([`extract-jks.c`, lines 264-317](https://github.com/p11-glue/p11-kit/blob/0.26.1/trust/extract-jks.c#L264)). After `trust` and then `untrust`, that keystore holds the same certificates as before, with new dates. Every other file is as it was. The tests set `SOURCE_DATE_EPOCH` so that they can compare the keystore byte for byte.
 
+`trust --browser-profile <dir>` and `untrust --browser-profile <dir>` change no system trust store. They write or remove one Linux browser profile's database of certificates a user added, `<dir>/Default/ServerCertificate`, without root. The browser still validates every certificate against the root's name constraints. [Trust the root in one browser profile](../manage-installation-root.md#trust-the-root-in-one-browser-profile) lists the profiles the commands refuse.
+
 Before a command changes the trust store, it prints three lines: `Change:` names the files and the rebuild command, `Affects:` names which programs start or stop trusting the root, and `Undo:` names the command that reverses the change. Inside a container, the lines say "this container" in place of "this system". `rotate` deletes the old key, so its undo line says the old root can't come back. A command that finds nothing to change prints `Nothing changed` and runs no rebuild.
 
 ## Authority leaf

@@ -64,6 +64,10 @@ See [Manage the installation root](manage-installation-root.md) for the certific
 
 See [Trust the root in one shell](manage-installation-root.md#trust-the-root-in-one-shell) to configure client processes without changing a system trust store.
 
+### Trust the root in one browser profile
+
+See [Trust the root in one browser profile](manage-installation-root.md#trust-the-root-in-one-browser-profile) to make one disposable Microsoft Edge or Chromium profile trust the root on Linux, without root and without a system-wide change.
+
 ### Trust the root on the system
 
 See [Trust the root on the system](manage-installation-root.md#trust-the-root-on-the-system) for the supported container trust store and how to undo a change.

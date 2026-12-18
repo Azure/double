@@ -1,7 +1,7 @@
 //! The `ServerCertificate` database of a Chromium browser profile, read and written in the SQLite
 //! file format (<https://www.sqlite.org/fileformat2.html>). Chromium keeps the certificates a
-//! person adds to a profile in it, with the schema in
-//! `components/server_certificate_database/server_certificate_database.cc`.
+//! person adds to a profile in it. The schema and format here are the ones Microsoft Edge
+//! 159.0.4402.55 on Linux creates and reads, which they were checked against.
 //!
 //! The writer makes a whole database of five pages: the schema, the `meta` table and its index,
 //! and the `certificates` table and its index. The reader reads only what Azure Double needs to
