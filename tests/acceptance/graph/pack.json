@@ -762,6 +762,27 @@
     },
     {
       "case": {
+        "id": "follow-service-principal-continuations",
+        "kind": "positive",
+        "initial_state": "The isolated tenant contains 101 synthetic service principals that share a service principal name and one that does not. A valid application token carries an application role.",
+        "action": "Use Microsoft.Graph 5.99.0 to filter on that name, select id, and request a count with ConsistencyLevel: eventual, first without top and then with top=200. Follow each nextLink using the released client and repeat the header.",
+        "expected_result": "Both requests return 100 objects, the filtered count of 101, and a nextLink. Each continuation returns one object, no nextLink, and preserves the filter and ID projection.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/serviceprincipal-list.md#optional-query-parameters",
+          "license": "CC-BY-4.0",
+          "version": "27cf2238ad4c0775d467133fb79bc5f6068a9814"
+        },
+        "comparison_rules": "Compare the page sizes, first-page count, continuation presence, absence of display names, and complete matching ID set. Ignore order and cursor encoding.",
+        "api_version": "v1.0",
+        "conditions": "Trusted localhost HTTPS, no faults and stable tenant data.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "read-missing-service-principal-app-id",
         "kind": "negative",
         "initial_state": "The isolated tenant holds 2 synthetic service principals, and no service principal has the requested appId. A valid application token carries an application role.",

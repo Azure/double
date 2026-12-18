@@ -86,6 +86,7 @@ impl Server {
                     "servicePrincipalNames":[UNASSIGNED]},
                 {"id":KEYED_SP,"appId":KEYED,"displayName":"Keyed Service",
                     "servicePrincipalNames":[KEYED],
+                    "customSecurityAttributes":{"Synthetic":{"Label":"fictional"}},
                     "keyCredentials":[{"keyId":KEY_ID,"type":"AsymmetricX509Cert",
                         "usage":"Verify","key":server.certificate}]},
                 {"id":GRAPH_SP,"appId":GRAPH,"displayName":"Microsoft Graph",
@@ -303,6 +304,59 @@ fn app_id_filter_finds_the_principal() {
     assert_eq!(ids(&all), [GRAPH_SP, CLIENT_SP, UNASSIGNED_SP, KEYED_SP]);
 }
 
+#[test]
+fn service_principal_count_requires_eventual_consistency() {
+    let server = Server::start();
+    let token = server.reader();
+    let path = "/v1.0/servicePrincipals?$count=true&$top=1";
+    server.fails(path, Some(&token), 501, "NotImplemented");
+    let bearer = format!("Bearer {token}");
+    for (level, status) in [("strong", 501), ("eventual", 200)] {
+        let answer = send(
+            server.instance.endpoint("graph"),
+            "GET",
+            path,
+            "",
+            &[("Authorization", &bearer), ("ConsistencyLevel", level)],
+        );
+        assert_eq!(answer.status, status, "{}", answer.body);
+        if status == 200 {
+            let page = answer.json();
+            assert_eq!(ids(&page).len(), 1);
+            assert_eq!(page["@odata.count"], 4);
+            assert!(page["@odata.nextLink"].is_string());
+        }
+    }
+    let page = server.ok("/v1.0/servicePrincipals?$count=false", &token);
+    assert!(page.get("@odata.count").is_none());
+}
+
+#[test]
+fn service_principal_default_projection_omits_custom_security_attributes() {
+    let server = Server::start();
+    let token = server.reader();
+    let page = server.ok(&cli_filter(KEYED), &token);
+    let by_id = server.ok(&format!("/v1.0/servicePrincipals/{KEYED_SP}"), &token);
+    let by_app = server.ok(&format!("/v1.0/servicePrincipals(appId='{KEYED}')"), &token);
+    for found in [&page["value"][0], &by_id, &by_app] {
+        assert_eq!(found["id"], KEYED_SP);
+        assert!(found.get("customSecurityAttributes").is_none(), "{found}");
+    }
+}
+
+#[test]
+fn selecting_service_principal_custom_security_attributes_is_not_modeled() {
+    let server = Server::start();
+    let token = server.reader();
+    for path in [
+        format!("{}&$select=id,customSecurityAttributes", cli_filter(KEYED)),
+        format!("/v1.0/servicePrincipals/{KEYED_SP}?$select=customSecurityAttributes"),
+        format!("/v1.0/servicePrincipals(appId='{KEYED}')?$select=customSecurityAttributes"),
+    ] {
+        server.fails(&path, Some(&token), 501, "NotImplemented");
+    }
+}
+
 /// A service principal reads by its object id and by `(appId='...')`, and a missing one is the
 /// 404 `Request_ResourceNotFound` error.
 #[test]
@@ -480,9 +534,8 @@ fn unmodeled_service_principal_queries_are_not_implemented() {
 }
 
 /// A client without application roles reads its own service principal, by name, appId or id,
-/// and nothing else: every other read is the 403 `Authorization_RequestDenied` error, because its
-/// token is valid but carries no permission for the read. `/me` and every path under it refuse
-/// its app-only flow with the 400 `BadRequest` error every app-only token gets there.
+/// and nothing else: other supported reads return 403 `Authorization_RequestDenied`. Supported
+/// `/me` reads and actions reject app-only tokens with 400 `BadRequest`.
 #[test]
 fn roleless_client_reads_only_its_own_service_principal() {
     let server = Server::start();
@@ -508,6 +561,10 @@ fn roleless_client_reads_only_its_own_service_principal() {
         cli_filter(CLIENT),
         cli_filter(ABSENT),
         "/v1.0/servicePrincipals".to_owned(),
+        format!(
+            "{}%20or%20appId%20eq%20%27{KEYED}%27&$top=1",
+            cli_filter(UNASSIGNED)
+        ),
         format!("/v1.0/servicePrincipals/{CLIENT_SP}"),
         format!("/v1.0/servicePrincipals/{ABSENT}"),
         format!("/v1.0/servicePrincipals(appId='{CLIENT}')"),

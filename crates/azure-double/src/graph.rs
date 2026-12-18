@@ -15,6 +15,10 @@ mod auth;
 mod membership;
 mod query;
 
+const DEFAULT_PAGE_SIZE: usize = 100;
+const SERVICE_PRINCIPAL_PAGE_LIMIT: usize = 100;
+const CUSTOM_SECURITY_ATTRIBUTES: &str = "customSecurityAttributes";
+
 pub struct Graph {
     directory: Arc<Directory>,
     clock: ServiceClock,
@@ -122,8 +126,31 @@ fn service_principals(
     id: &str,
     query: &query::Query,
 ) -> Result<Value, Failure> {
+    if query
+        .select
+        .iter()
+        .flatten()
+        .any(|field| field.eq_ignore_ascii_case(CUSTOM_SECURITY_ATTRIBUTES))
+    {
+        return Err(unsupported(
+            call,
+            "The customSecurityAttributes property is not modeled.",
+        ));
+    }
     let tenant = &identity.tenant;
     if call.route == "service-principals" {
+        if query.count
+            && !call
+                .request
+                .headers()
+                .get("consistencylevel")
+                .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"eventual"))
+        {
+            return Err(unsupported(
+                call,
+                "A service principal count requires ConsistencyLevel: eventual.",
+            ));
+        }
         let found: Vec<&Resource> = tenant
             .resources(Collection::ServicePrincipals)
             .filter(|r| query.matches(r.graph()))
@@ -134,7 +161,11 @@ fn service_principals(
             .into_iter()
             .map(|r| project(r, Collection::ServicePrincipals, query))
             .collect();
-        return collection_page(call, query, values, &service_principal_set(query));
+        let top = query
+            .top
+            .unwrap_or(DEFAULT_PAGE_SIZE)
+            .min(SERVICE_PRINCIPAL_PAGE_LIMIT);
+        return page_with_size(call, query, values, &service_principal_set(query), top);
     }
     let (found, key) = if call.route == "service-principal" {
         (tenant.resource(Collection::ServicePrincipals, id), id)
@@ -294,11 +325,13 @@ fn not_found(call: &Call<'_>, id: &str) -> Failure {
     )
 }
 
-/// A resource as a read returns it. The service principal resource page marks no property as
-/// returned by default, so a service principal read without `$select` returns every stored
-/// property, except that each certificate's `key` is null (see [`hide_keys_in`]).
+/// A resource as a read returns it. The service principal default omits custom security
+/// attributes and nulls each certificate's `key` (see [`hide_keys_in`]).
 fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value {
     let mut value = resource.graph().clone();
+    if kind == Collection::ServicePrincipals {
+        value.remove(CUSTOM_SECURITY_ATTRIBUTES);
+    }
     if let Some(fields) = &query.select {
         value.retain(|name, _| fields.contains(name) || name == "id");
     } else if kind == Collection::ServicePrincipals {
@@ -322,12 +355,9 @@ fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value
     Value::Object(value)
 }
 
-/// Nulls each certificate's `key` in a read without `$select`. List servicePrincipals and Get
-/// servicePrincipal both return the key when `$select` names `keyCredentials`, "For example,
-/// `$select=id,appId,keyCredentials`"
-/// (<https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0#optional-query-parameters>).
-/// The keyCredential resource page limits that to single object requests, but the operation pages
-/// describe the request itself, so a list that selects `keyCredentials` returns the key too.
+/// Nulls each certificate's `key` in a read without `$select`. On lists that select
+/// `keyCredentials`, the emulator preserves the key as the list operation documents.
+/// The `keyCredential` resource contract disagrees; Microsoft Graph's list behavior is unresolved.
 fn hide_keys_in(value: &mut Map<String, Value>) {
     if let Some(Value::Array(credentials)) = value.get_mut("keyCredentials") {
         for credential in credentials.iter_mut().filter_map(Value::as_object_mut) {
@@ -351,9 +381,24 @@ fn collection_page(
     values: Vec<Value>,
     entity_set: &str,
 ) -> Result<Value, Failure> {
+    page_with_size(
+        call,
+        query,
+        values,
+        entity_set,
+        query.top.unwrap_or(DEFAULT_PAGE_SIZE),
+    )
+}
+
+fn page_with_size(
+    call: &Call<'_>,
+    query: &query::Query,
+    values: Vec<Value>,
+    entity_set: &str,
+    top: usize,
+) -> Result<Value, Failure> {
     let count = values.len();
     let start = query.offset;
-    let top = query.top.unwrap_or(100);
     if start > count {
         return Err(unsupported(
             call,

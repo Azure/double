@@ -571,6 +571,46 @@ static class Scenarios
     { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "appId", "displayName"]; }), f, id);
   }
 
+  public static async Task test_follow_service_principal_continuations(Fixture f)
+  {
+    const string name = "paging.tenant.example";
+    string[] ids = Enumerable.Range(0, 101).Select(i => Values.Guid($"paging-sp-{i}")).ToArray();
+    f.Document["servicePrincipals"] = new JsonArray(ids.Select((id, i) => new JsonObject
+    {
+      ["id"] = id, ["appId"] = Values.Guid($"paging-app-{i}"),
+      ["displayName"] = $"Synthetic service principal {i}",
+      ["servicePrincipalNames"] = new JsonArray(name)
+    }).ToArray());
+    f.Document["servicePrincipals"]!.AsArray().Add(new JsonObject
+    {
+      ["id"] = Values.Guid("nonmatching-sp"), ["appId"] = Values.Guid("nonmatching-app"),
+      ["displayName"] = "Excluded by filter"
+    });
+    await f.Import();
+    f.Bearer = f.Token(appOnly: true);
+    foreach (int? top in new int?[] { null, 200 })
+    {
+      var first = await f.Graph.ServicePrincipals.GetAsync(c =>
+      {
+        f.Auth(c.Headers); c.Headers.Add("ConsistencyLevel", "eventual");
+        c.QueryParameters.Filter = $"servicePrincipalNames/any(c:c eq '{name}')";
+        c.QueryParameters.Select = ["id"];
+        c.QueryParameters.Top = top;
+        c.QueryParameters.Count = true;
+      }) ?? throw new InvalidOperationException("Missing first page");
+      Check(first.Value?.Count == 100, $"Expected 100 on first page for top={top}; got {first.Value?.Count}");
+      Check(first.OdataCount == ids.Length, $"Wrong filtered count: {first.OdataCount}");
+      var next = first.OdataNextLink ?? throw new InvalidOperationException("Missing continuation");
+      var last = await f.Graph.ServicePrincipals.WithUrl(next).GetAsync(c =>
+      { f.Auth(c.Headers); c.Headers.Add("ConsistencyLevel", "eventual"); })
+          ?? throw new InvalidOperationException("Missing last page");
+      Check(last.Value?.Count == 1 && last.OdataNextLink == null, "Expected a final one-item page");
+      Check(first.Value!.Concat(last.Value!).All(sp => sp.Id != null && sp.DisplayName == null),
+        "Expected ID projection on both pages");
+      SetEqual(first.Value!.Concat(last.Value!).Select(sp => sp.Id), ids);
+    }
+  }
+
   public static async Task test_read_service_principal_by_app_id(Fixture f)
   {
     var (id, appId, _) = await SeedServicePrincipals(f);
