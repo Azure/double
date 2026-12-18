@@ -32,6 +32,9 @@ Tasks:
                  Check that the version pins in .devcontainer/Containerfile,
                  or in <file>, and the release workflow's container match
                  the files CI reads them from
+  flags [<root>] Check the feature flags against the workspace version and
+                 the code that reads them, in this workspace or the one at
+                 <root>; docs/design/feature-flags.md has the rules
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
@@ -318,6 +321,32 @@ This task checks every crate in `Cargo.lock` against the [dependency policy](dep
 The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
 
 When every pin matches, the task prints one `ok:` line with the number of Containerfile pins, confirms that the release image matches, and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
+
+## cargo xtask flags
+
+This task checks the [feature flag](design/feature-flags.md) declaration in [crates/azure-double-flags](../crates/azure-double-flags) against the workspace version and the code that reads each flag. It runs every check that the design's [lifetime rule](design/feature-flags.md#the-lifetime-rule) and [stale references](design/feature-flags.md#stale-references) sections describe. To check another folder laid out like the workspace, pass its path: `cargo xtask flags <root>`. The task then reads the workspace version from `<root>/crates/azure-double/Cargo.toml` and the Rust sources under `<root>/crates`, and checks them against the declaration it was built with.
+
+When every check passes, the task prints one `ok:` line and exits with status 0:
+
+```console
+$ cargo xtask flags
+...
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.15s
+     Running `target/debug/xtask flags`
+ok: workspace version 0.1.0, declared flags: 1, flag reads: 0; no flag is at its remove-by version, and every read names a declared flag
+```
+
+Otherwise it prints one line for each finding and exits with status 1. In this run, `/tmp/flags-example/crates/azure-double/Cargo.toml` sets the version `1.0.0`, and `/tmp/flags-example/crates/azure-double/src/main.rs` reads a flag that the declaration doesn't have:
+
+```console
+$ cargo xtask flags /tmp/flags-example
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running `target/debug/xtask flags /tmp/flags-example`
+flag test: the workspace version 1.0.0 is at or past its remove-by version 1.0.0, so remove the flag and the code it guards
+crates/azure-double/src/main.rs:2: reads the flag preview, which FLAGS in crates/azure-double-flags doesn't declare
+```
+
+The `flags` tests run the task on the workspace, so a finding also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask guide-check
 

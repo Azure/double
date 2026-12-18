@@ -1,6 +1,6 @@
 # Feature flags
 
-This page describes the design of feature flags, which keep Azure Double functionality in preview off until a test turns it on, and the rule that limits how long each flag lives. [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) holds the declaration and the `Flags` type. The remaining parts are the `Flags` value that each instance holds, the build check that enforces the lifetime rule, and the management operations, CLI commands, and Portal page that list flags and turn them on or off. Each surface reads and changes the same state.
+This page describes the design of feature flags, which keep Azure Double functionality in preview off until a test turns it on, and the rule that limits how long each flag lives. [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) holds the declaration and the `Flags` type, and [xtask/src/flags.rs](../../xtask/src/flags.rs) holds the build check that enforces the lifetime rule. The remaining parts are the `Flags` value that each instance holds, and the management operations, CLI commands, and Portal page that list flags and turn them on or off. Each surface reads and changes the same state.
 
 ## Why flags have a lifetime
 
@@ -52,15 +52,21 @@ stateDiagram-v2
 
 ## Stale references
 
-The build also fails when the code and the declaration disagree. The check reads every Rust source under [crates](../../crates), except the declaration crate's own examples and tests, and finds each call to `is_on(`:
+The build also fails when the code and the declaration disagree. The check tokenizes every Rust source under [crates](../../crates) and finds each call to `is_on`: the name `is_on` followed by its arguments in parentheses, at any depth. It reads tokens, not text, so a comment, a doc comment, or a string literal that mentions `is_on` isn't a read. It skips the whole declaration crate, [crates/azure-double-flags](../../crates/azure-double-flags), because that crate defines `is_on` and its tests read fixture flags.
 
 - A read that names a flag the declaration doesn't have fails, with its file and line.
-- A read without a string literal fails, because the check can't tell which flag it reads.
+- A read whose first argument isn't a string literal fails, because the check can't tell which flag it reads.
+- A source the check can't tokenize fails, with its file and line, so the check never skips a read.
 - A declared flag that no code reads fails, because it guards nothing. The `test` flag is the exception: it guards nothing by design.
+
+## The build check
+
+`cargo xtask flags` runs every check on this page. The [xtask page](../xtask.md#cargo-xtask-flags) shows its output. The task's tests in [xtask/tests/flags.rs](../../xtask/tests/flags.rs) run it on the workspace, so a finding also fails the `test` step of `cargo xtask ci`.
 
 ## Remove a flag
 
 1. Remove each read. For a flag that's on by default, keep the code that runs when the flag is on and remove the other path. For a dropped preview, remove the code the flag guards.
 2. Remove the flag's entry from `FLAGS`, and the tests that turn it on or off.
+3. Run `cargo xtask flags`. It prints one `ok:` line when every check passes.
 
 The `test` flag follows the same rule.

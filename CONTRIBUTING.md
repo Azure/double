@@ -28,7 +28,7 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
 | [Ambient sources](docs/ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](docs/design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
-| [Feature flags](docs/design/feature-flags.md) | How a flag keeps functionality in preview off by default, how code declares and reads it, and the rule that limits how long each flag lives |
+| [Feature flags](docs/design/feature-flags.md) | How a flag keeps functionality in preview off by default, how code declares and reads it, and the lifetime rule the build enforces |
 
 ### The factory
 

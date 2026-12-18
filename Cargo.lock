@@ -2286,7 +2286,9 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "azure-double-flags",
  "flate2",
+ "proc-macro2",
  "serde_json",
  "sha2",
  "toml",
