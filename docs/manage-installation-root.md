@@ -76,14 +76,14 @@ Keep the browser closed until the command exits. Just before it writes or remove
 
 ```console
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
-Change: Write /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, to hold only the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
+Change: Write /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, to hold only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
 Affects: Microsoft Edge started with --user-data-dir=/home/dev/edge-test accepts the certificates the installation root issues, which its name constraints limit to localhost and its subdomains, 127.0.0.0/8, and ::1, and still validates them. The system trust store and other profiles don't change.
 Undo: azure-double certificate untrust --browser-profile /home/dev/edge-test, or delete /home/dev/edge-test
-Trusted the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD in the browser profile /home/dev/edge-test.
+Trusted the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87 in the browser profile /home/dev/edge-test.
 $ echo "exit $?"
 exit 0
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
-Nothing changed: the browser profile /home/dev/edge-test already trusts the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
+Nothing changed: the browser profile /home/dev/edge-test already trusts the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
 $ echo "exit $?"
 exit 0
 ```
@@ -94,7 +94,7 @@ Then start the browser with that profile, for example `microsoft-edge --user-dat
 
 ```console
 $ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
-Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
+Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
 Affects: The browser profile /home/dev/edge-test no longer adds trust for the installation root, and Microsoft Edge started with --user-data-dir=/home/dev/edge-test creates an empty certificate database. Only this profile's opt-in is removed: trust from the system trust store is unaffected, and other profiles don't change.
 Undo: azure-double certificate trust --browser-profile /home/dev/edge-test
 Removed the Azure Double installation root from the browser profile /home/dev/edge-test.
@@ -121,15 +121,19 @@ $ echo "exit $?"
 exit 1
 ```
 
-`trust --browser-profile <dir> --certificate <file>` trusts the root certificate in `<file>`, the file `export` prints, and reads no installation state or key. It suits a browser that runs in a container without Azure Double's state: export the root on the host, copy only the public file into the container, and trust it in the disposable profile there. `<file>` holds the certificate that `export` prints. The command accepts a file with exactly one certificate, in PEM or DER form. The certificate must be one Azure Double could have generated as an installation root. Its own key signed it, it's valid now, and it's valid no longer than a generated root. It covers only localhost and its subdomains, 127.0.0.0/8 and ::1, and only TLS server authentication. It refuses any other file, including one that holds a private key, so the option can't make a profile trust another certificate authority:
+`trust --browser-profile <dir> --certificate <file>` trusts the root certificate in `<file>` and reads no installation state or key. It suits a browser that runs in a container without Azure Double's state: export the root on the host, copy only the public file into the container, and trust it in the disposable profile there. `<file>` holds the certificate that `export` prints. The command accepts a file with exactly one certificate, in PEM or DER form. The certificate must be one Azure Double could have generated as an installation root. Its own key signed it, it's valid now, and it's valid no longer than a generated root. It covers only localhost and its subdomains, 127.0.0.0/8 and ::1, and only TLS server authentication. It refuses any other file, including one that holds a private key, so the option can't make a profile trust another certificate authority:
 
 ```console
 $ ./target/debug/azure-double certificate export > /home/dev/root.pem
+$ echo "exit $?"
+exit 0
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-container --certificate /home/dev/root.pem
-Change: Write /home/dev/edge-container/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-container, to hold only the installation root 0E:40:F2:F4:3D:22:72:1F:7E:68:54:12:7F:3B:85:EB:D4:3F:ED:64:D3:E1:AA:6F:97:49:9F:98:F9:5F:53:84.
+Change: Write /home/dev/edge-container/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-container, to hold only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
 Affects: Microsoft Edge or Chromium started with --user-data-dir=/home/dev/edge-container accepts the certificates the installation root issues for localhost, 127.0.0.0/8, and ::1, and still validates them. The system trust store and other profiles don't change.
 Undo: azure-double certificate untrust --browser-profile /home/dev/edge-container, or delete /home/dev/edge-container
-Trusted the installation root 0E:40:F2:F4:3D:22:72:1F:7E:68:54:12:7F:3B:85:EB:D4:3F:ED:64:D3:E1:AA:6F:97:49:9F:98:F9:5F:53:84 in the browser profile /home/dev/edge-container.
+Trusted the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87 in the browser profile /home/dev/edge-container.
+$ echo "exit $?"
+exit 0
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-other --certificate /home/dev/.local/state/azure-double/installation-root.pem
 Azure Double doesn't trust /home/dev/.local/state/azure-double/installation-root.pem in a browser profile, because it holds a private key. Use the certificate that 'azure-double certificate export' prints. The browser profile is unchanged.
 $ echo "exit $?"
