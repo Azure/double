@@ -589,6 +589,52 @@ fn trust_with_a_browser_profile_refuses_dot_dot_after_a_missing_directory() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn trust_with_a_browser_profile_refuses_a_profile_in_xdg_config_home() {
+    let home = test_directory("browser-profile-xdg");
+    let config = home.join("xdg");
+    let profile = config.join("microsoft-edge");
+    fs::create_dir_all(profile.join("Default")).expect("created");
+    fs::write(
+        profile.join("Default/ServerCertificate"),
+        b"the everyday database",
+    )
+    .expect("written");
+    let before = tree(&home);
+    let variables = [
+        ("HOME", home.to_str().expect("a UTF-8 path")),
+        ("XDG_CONFIG_HOME", config.to_str().expect("a UTF-8 path")),
+    ];
+    for command in ["trust", "untrust"] {
+        let output = certificate(
+            &[
+                "certificate",
+                command,
+                "--browser-profile",
+                profile.to_str().expect("UTF-8"),
+            ],
+            &home,
+            &variables,
+        );
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert_eq!(output.stdout, b"", "{command}");
+        assert!(
+            text(&output.stderr).contains(&format!(
+                "is in {}, where browsers keep the profiles people use every day",
+                config.display()
+            )),
+            "{command}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert_eq!(tree(&home), before);
+    assert_eq!(
+        fs::read(profile.join("Default/ServerCertificate")).expect("kept"),
+        b"the everyday database"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn trust_with_a_browser_profile_refuses_directories_others_can_change() {
     use std::os::unix::fs::PermissionsExt as _;
 
