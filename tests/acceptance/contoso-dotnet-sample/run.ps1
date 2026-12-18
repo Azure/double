@@ -9,8 +9,7 @@ outcome.
 param(
     [string] $BrowserImage = '',
     [string] $SampleImage = '',
-    [string] $OutputDirectory = '',
-    [switch] $TrustBrowserProfile
+    [string] $OutputDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,8 +93,6 @@ $status = 2
 $podRemoved = $true
 $volumeCreated = $false
 $rootVolume = "$pod-root"
-$sampleMount = @()
-$browserMount = @()
 try {
     if (-not (Test-Image $BrowserImage)) {
         throw "The browser image $BrowserImage isn't on this machine; build it from portal/Containerfile.test first."
@@ -106,13 +103,11 @@ try {
     Write-Host "Setup: the sample image is $SampleImage"
     $watch = [Diagnostics.Stopwatch]::StartNew()
 
-    if ($TrustBrowserProfile) {
-        Invoke-Podman volume create --label $label $rootVolume | Out-Null
-        $volumeCreated = $true
-        $sampleMount = @('--volume', "${rootVolume}:/run/contoso-root:U")
-        $browserMount = @('--volume', "${rootVolume}:/run/contoso-root:ro",
-            '--env', 'CONTOSO_PROFILE_TRUST=1')
-    }
+    # The sample exports its public root certificate here; the browser reads only this volume.
+    Invoke-Podman volume create --label $label $rootVolume | Out-Null
+    $volumeCreated = $true
+    $sampleMount = @('--volume', "${rootVolume}:/run/contoso-root:U")
+    $browserMount = @('--volume', "${rootVolume}:/run/contoso-root:ro")
 
     $podRemoved = $false
     Invoke-Podman pod create --name $pod --label $label --network none --shm-size 512m | Out-Null
@@ -159,19 +154,17 @@ try {
         $status = 1
         throw "The sample's output has no sign-in password; see $sampleLog"
     }
-    if ($TrustBrowserProfile) {
-        Invoke-Podman exec "$pod-app" sh -ec '
-            umask 077
-            pem=/run/contoso-root/root-ca.crt
-            if ! azure-double certificate export >"$pem" 2>/dev/null; then
-                echo "Could not export the sample public root certificate." >&2
-                exit 1
-            fi
-            if [ ! -s "$pem" ]; then
-                echo "The sample public root certificate export is missing or empty." >&2
-                exit 1
-            fi'
-    }
+    Invoke-Podman exec "$pod-app" sh -ec '
+        umask 077
+        pem=/run/contoso-root/root-ca.crt
+        if ! azure-double certificate export >"$pem" 2>/dev/null; then
+            echo "Could not export the sample public root certificate." >&2
+            exit 1
+        fi
+        if [ ! -s "$pem" ]; then
+            echo "The sample public root certificate export is missing or empty." >&2
+            exit 1
+        fi'
     Write-Host 'Running the browser checks'
     & podman run --user dev --name "$pod-browser" @common @browserMount --volume "${PSScriptRoot}/browser:/run/browser:ro" `
         --env "SIGN_IN_PASSWORD=$password" `

@@ -10,6 +10,7 @@ function podman {
     $global:LASTEXITCODE = 0
     switch ($args[0]) {
         'image' { return }
+        'volume' { return }
         'pod' {
             if ($args[1] -eq 'exists') { $global:LASTEXITCODE = 1 }
             return

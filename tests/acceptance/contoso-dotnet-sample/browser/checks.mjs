@@ -4,8 +4,14 @@
 // employee opens Use a password in the same browser session, selects the account, and enters the
 // run's password. The script prints one line per check and exits with status 1 unless all 16 pass.
 //
+// Edge keeps certificate validation on. The script opts a fresh profile in to the sample's exported
+// public root with azure-double certificate trust --browser-profile, checks that Edge rejects the
+// root before opt-in, in a second profile, and after certificate untrust, and signs in only in the
+// opted-in profile.
+//
 // It runs in the portal check image that portal/Containerfile.test builds, from the image's
-// working directory, with the portal's locked playwright-core and the browser at PORTAL_BROWSER.
+// working directory, with the portal's locked playwright-core, the browser at PORTAL_BROWSER, and
+// azure-double on the path.
 
 import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
@@ -27,22 +33,18 @@ const launchOptions = {
   executablePath: setting("PORTAL_BROWSER"),
   headless: true,
 };
-if (process.env.CONTOSO_PROFILE_TRUST === "1") {
-  const certificate = "/run/contoso-root/root-ca.crt";
-  requirePublicCertificate(certificate);
-  requireProfileCertificateOption();
-  const profile = newProfile("contoso-test-profile");
-  await expectUntrusted(profile, "before opt-in");
-  changeProfileTrust("trust", profile, ["--certificate", certificate]);
-  try {
-    await expectUntrusted(newProfile("contoso-control-profile"), "different profile");
-    await checkSignIns(profile);
-  } finally {
-    changeProfileTrust("untrust", profile);
-    await expectUntrusted(profile, "after removal");
-  }
-} else {
-  await checkSignIns();
+const certificate = "/run/contoso-root/root-ca.crt";
+requirePublicCertificate(certificate);
+requireProfileCertificateOption();
+const profile = newProfile("contoso-test-profile");
+await expectUntrusted(profile, "before opt-in");
+changeProfileTrust("trust", profile, ["--certificate", certificate]);
+try {
+  await expectUntrusted(newProfile("contoso-control-profile"), "different profile");
+  await checkSignIns(profile);
+} finally {
+  changeProfileTrust("untrust", profile);
+  await expectUntrusted(profile, "after removal");
 }
 const ok = failed === 0 && passed === 16;
 console.log(ok ? `All ${passed} checks passed.` : `${failed} checks failed and ${passed} of 16 passed.`);
@@ -119,9 +121,9 @@ async function expectUntrusted(profile, phase) {
 }
 
 async function checkSignIns(profile) {
-  const browser = profile ? await openProfile(profile) : await chromium.launch(launchOptions);
+  const browser = await openProfile(profile);
   try {
-    const page = profile ? browser.pages()[0] : await browser.newPage();
+    const page = browser.pages()[0];
     try {
       await page.goto(authority);
       console.log("trust: Edge opened the HTTPS authority with certificate validation enabled.");

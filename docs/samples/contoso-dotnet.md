@@ -46,7 +46,7 @@ Port forwarding doesn't make a host browser accept the installation root. For a 
 
 ## Run both sign-ins in an offline browser
 
-1. Prepare the [sample and portal check images](../../tests/acceptance/contoso-dotnet-sample/README.md) from a checkout with approved build inputs and the [profile-scoped certificate command](../manage-installation-root.md). The browser image must support `azure-double certificate trust --browser-profile` with `--certificate`, and `azure-double certificate untrust --browser-profile`. The portal check recipe provides [Microsoft Edge](https://learn.microsoft.com/en-us/microsoft-edge/) in Azure Linux 4. Use rootless Podman to run the images; the run itself does not pull images or use the network.
+1. Build the [sample and portal check images](../../tests/acceptance/contoso-dotnet-sample/README.md) from this checkout. The portal check image includes Azure Double with the [profile-scoped certificate command](../manage-installation-root.md), `azure-double certificate trust --browser-profile` with `--certificate`. The portal check recipe provides [Microsoft Edge](https://learn.microsoft.com/en-us/microsoft-edge/) in Azure Linux 4. Use rootless Podman to run the images; the run itself does not pull images or use the network.
 
 2. From the repository root in PowerShell, list the local images. Enter the portal check image name or ID from that list. Use the sample tag from the sample recipe:
 
@@ -54,10 +54,10 @@ Port forwarding doesn't make a host browser accept the installation root. For a 
    podman images
    $browserImage = Read-Host 'Local portal check image name or ID'
    $receipts = Join-Path $HOME 'contoso-acceptance'
-   ./tests/acceptance/contoso-dotnet-sample/run.ps1 -BrowserImage $browserImage -SampleImage localhost/contoso-dotnet-sample:test -OutputDirectory $receipts -TrustBrowserProfile
+   ./tests/acceptance/contoso-dotnet-sample/run.ps1 -BrowserImage $browserImage -SampleImage localhost/contoso-dotnet-sample:test -OutputDirectory $receipts
    ```
 
-3. `-TrustBrowserProfile` opts in to trust for a new Edge profile only. The runner puts the app and Edge in the same pod with only loopback, so `http://localhost:5000` and `https://localhost:7402` reach the same app and authority in both containers. After startup, the sample container runs `azure-double certificate export`. The browser container gets only the exported public certificate, read-only, and passes it to `azure-double certificate trust --browser-profile` with `--certificate`. It doesn't receive the signing key, installation state, or either home directory. If the export is missing or unusable, or the browser image doesn't support the required command, the run stops.
+3. The runner opts in to trust for a new Edge profile only. It puts the app and Edge in the same pod with only loopback, so `http://localhost:5000` and `https://localhost:7402` reach the same app and authority in both containers. After startup, the sample container runs `azure-double certificate export`. The browser container gets only the exported public certificate, read-only, and passes it to `azure-double certificate trust --browser-profile` with `--certificate`. It doesn't receive the signing key, installation state, or either home directory. If the export is missing or unusable, or the browser image doesn't support the required command, the run stops.
 
    Edge keeps certificate validation enabled. It must reject the certificate before opt-in and in a second profile, then allow both sign-ins in the opted-in profile. `All 16 checks passed.` means the sign-ins and trust checks succeed, including rejection after `certificate untrust --browser-profile`. A certificate error during sign-in is a failure; don't bypass validation.
 
