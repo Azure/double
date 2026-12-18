@@ -521,12 +521,14 @@ mod tests {
     use rustls::{CertificateError, Error as TlsError};
 
     use super::{
-        InstallationRoot, ROOT_FILE_NAME, RootError, issuer_params, pem_config, root_params,
+        BACKDATE, InstallationRoot, ROOT_FILE_NAME, ROOT_LIFETIME, RootError, issuer_params,
+        pem_config, root_params,
     };
     use crate::key::EcdsaKey;
     #[cfg(any(unix, windows))]
     use crate::storage::StateDirectory;
     use crate::test_support::{ScratchDirectory, now, verify_server_certificate};
+    use crate::{RootCertificate, RootCertificateError};
 
     const DAY: Duration = Duration::from_hours(24);
 
@@ -534,6 +536,27 @@ mod tests {
     fn with_serial(mut params: CertificateParams) -> CertificateParams {
         params.serial_number = Some(SerialNumber::from(1_u64));
         params
+    }
+
+    #[test]
+    fn a_public_root_may_not_outlast_a_generated_root() {
+        let at = now();
+        let key = EcdsaKey::generate().unwrap();
+        let read = |extra: Duration| {
+            let mut params = with_serial(root_params(&key));
+            params.not_before = (at - BACKDATE).into();
+            params.not_after = (at + ROOT_LIFETIME + extra).into();
+            let certificate = params.self_signed(&key).unwrap();
+            RootCertificate::from_file_contents(certificate.der().as_ref(), at).map(|_| ())
+        };
+        assert_eq!(read(Duration::ZERO), Ok(()));
+        assert_eq!(
+            read(Duration::from_secs(1)),
+            Err(RootCertificateError::NotRoot(
+                "it's valid for longer than the 3650 days of a root Azure Double creates"
+                    .to_owned()
+            ))
+        );
     }
 
     /// Loads a root file that holds `key` and `certificate`.

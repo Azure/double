@@ -1190,16 +1190,16 @@ fn in_shell(command: &str, state_home: &Path) -> Output {
     shell.output().expect("the shell starts")
 }
 
-/// The installation root certificate that `certificate export` prints, from a state directory
-/// under `home`.
+/// The public export and the source root. The source state stays under `home/host`.
 #[cfg(target_os = "linux")]
-fn exported_root(home: &Path) -> (Vec<u8>, String) {
+fn exported_root(home: &Path) -> (Vec<u8>, azure_double_tls::InstallationRoot) {
     let output = certificate(&["certificate", "export"], &home.join("host"), &[]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let root = azure_double_tls::InstallationRoot::load(&home.join("host/azure-double"))
         .expect("a readable root")
         .expect("export creates the root");
-    (output.stdout, root.fingerprint())
+    assert_eq!(output.stdout, root.certificate_pem().as_bytes());
+    (output.stdout, root)
 }
 
 #[cfg(target_os = "linux")]
@@ -1240,12 +1240,13 @@ fn trust_with_a_browser_profile_prints_commands_a_shell_runs_as_printed() {
     assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
     assert!(!database.exists());
 
-    // The command untrust prints puts it back.
-    let restore = undo(&removed);
+    // Repeating the trust command, as untrust says, puts it back.
     assert_eq!(
-        restore,
-        format!("azure-double certificate trust --browser-profile {quoted}")
+        undo(&removed),
+        "Repeat the original trust command, including --certificate <file> if you used a \
+         certificate file."
     );
+    let restore = format!("azure-double certificate trust --browser-profile {quoted}");
     let restored = in_shell(&restore, &home);
     assert_eq!(
         restored.status.code(),
@@ -1318,7 +1319,8 @@ fn trust_with_a_browser_profile_prints_commands_a_shell_runs_as_printed() {
 #[test]
 fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
     let home = test_directory("browser-profile-certificate");
-    let (exported, fingerprint) = exported_root(&home);
+    let (exported, root) = exported_root(&home);
+    let fingerprint = root.fingerprint();
     let file = home.join("root.pem");
     fs::write(&file, &exported).expect("written");
     let file_arg = file.to_str().expect("a UTF-8 path");
@@ -1388,7 +1390,24 @@ fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
         "{}",
         text(&removed.stdout)
     );
+    assert!(
+        text(&removed.stdout).lines().any(|line| line
+            == "Undo: Repeat the original trust command, including --certificate <file> if you used a certificate file."),
+        "{}",
+        text(&removed.stdout)
+    );
     assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
+    let restored = certificate(&trust, &no_state, &without_state);
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
+    assert_eq!(
+        fs::read(profile.join("Default/ServerCertificate")).expect("the restored database"),
+        database
+    );
     assert!(
         fs::symlink_metadata(&no_state).is_err(),
         "no state is created"
@@ -1399,22 +1418,16 @@ fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
 #[cfg(target_os = "linux")]
 type Refused = (&'static str, Vec<u8>, &'static str);
 
-/// A certificate that matches the installation root a key would have, and the files trust
-/// refuses, each with its name and the reason trust gives. Each certificate differs from the
-/// matching one only in the way its name says.
+/// Files trust refuses for reasons other than validity. The certificate fixtures use fixed
+/// dates because the validator checks their structure and signature before checking the clock.
 #[cfg(target_os = "linux")]
-fn refused_certificates(exported: &str) -> (String, Vec<Refused>) {
-    use std::time::{Duration, SystemTime};
+fn refused_certificates(exported: &str, der: &[u8]) -> Vec<Refused> {
+    use std::time::{Duration, UNIX_EPOCH};
 
     use root_certificate::{Key, pem, root_params};
 
-    let hour = Duration::from_hours(1);
-    let day = Duration::from_hours(24);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the certificates are valid from the host clock, which the command reads"
-    )]
-    let now = SystemTime::now();
+    let not_before = UNIX_EPOCH + Duration::from_hours(482_136);
+    let not_after = not_before + Duration::from_hours(3650 * 24);
     let key = Key::new();
     let signed = |params: rcgen::CertificateParams| {
         pem(
@@ -1423,27 +1436,27 @@ fn refused_certificates(exported: &str) -> (String, Vec<Refused>) {
         )
         .into_bytes()
     };
-    let current = || root_params(&key, now - hour, now + 3650 * day);
+    let params = || root_params(&key, not_before, not_after);
     let not_a_ca = {
-        let mut params = current();
+        let mut params = params();
         params.is_ca = rcgen::IsCa::ExplicitNoCa;
         signed(params)
     };
     let not_self_signed = {
         let other = Key::new();
-        let issuer_params = current();
+        let issuer_params = params();
         let issuer = rcgen::Issuer::from_params(&issuer_params, &other);
-        let certificate = current().signed_by(&key, &issuer).expect("a certificate");
+        let certificate = params().signed_by(&key, &issuer).expect("a certificate");
         pem("CERTIFICATE", certificate.der()).into_bytes()
     };
     let unconstrained = {
-        let mut params = current();
+        let mut params = params();
         params.name_constraints = None;
         signed(params)
     };
-    let not_root = "isn't an Azure Double installation root";
-    let matching = String::from_utf8(signed(current())).expect("PEM is ASCII");
-    let refused = vec![
+    let not_root = "its extensions differs from the installation root's";
+    let not_certificate = "isn't exactly one PEM or DER certificate";
+    vec![
         (
             "private-key",
             format!("{exported}{}", pem("PRIVATE KEY", key.pkcs8())).into_bytes(),
@@ -1455,10 +1468,21 @@ fn refused_certificates(exported: &str) -> (String, Vec<Refused>) {
             format!("{exported}{exported}").into_bytes(),
             "holds 2 certificates",
         ),
+        ("garbage", b"not a certificate\n".to_vec(), not_certificate),
         (
-            "garbage",
-            b"not a certificate\n".to_vec(),
-            "holds no PEM or DER certificate",
+            "pem-with-leading-note",
+            format!("Root certificate for the test browser\n{exported}").into_bytes(),
+            not_certificate,
+        ),
+        (
+            "pem-with-trailing-note",
+            format!("{exported}Root certificate for the test browser\n").into_bytes(),
+            not_certificate,
+        ),
+        (
+            "der-with-trailing-newline",
+            [der, b"\n"].concat(),
+            not_certificate,
         ),
         ("not-a-ca", not_a_ca, not_root),
         (
@@ -1467,30 +1491,20 @@ fn refused_certificates(exported: &str) -> (String, Vec<Refused>) {
             "isn't an Azure Double installation root: its key didn't sign it",
         ),
         ("unconstrained", unconstrained, not_root),
-        (
-            "expired",
-            signed(root_params(&key, now - 3651 * day, now - day)),
-            "isn't an Azure Double installation root: it isn't valid now",
-        ),
-        (
-            "longer-lived",
-            signed(root_params(&key, now - hour, now + 7300 * day)),
-            "isn't an Azure Double installation root: it's valid for longer",
-        ),
-    ];
-    (matching, refused)
+    ]
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn trust_with_a_browser_profile_and_a_certificate_file_refuses_all_but_a_root() {
     let home = test_directory("browser-profile-certificate-refused");
-    let (exported, _) = exported_root(&home);
-    let (matching, cases) = refused_certificates(text(&exported));
+    let (exported, root) = exported_root(&home);
+    let der = root.certificate_der().as_ref();
+    let cases = refused_certificates(text(&exported), der);
     let no_state = home.join("no-state");
     let no_state_arg = no_state.to_str().expect("a UTF-8 path");
-    let run = |name: &str, contents: &[u8]| {
-        let file = home.join(format!("{name}.pem"));
+    let run = |name: &str, extension: &str, contents: &[u8]| {
+        let file = home.join(format!("{name}.{extension}"));
         fs::write(&file, contents).expect("written");
         let profile = home.join(name);
         let output = certificate(
@@ -1508,11 +1522,18 @@ fn trust_with_a_browser_profile_and_a_certificate_file_refuses_all_but_a_root() 
         (output, profile)
     };
 
-    let (output, _) = run("matching", matching.as_bytes());
+    let (output, pem_profile) = run("root-pem", "pem", &exported);
     assert_eq!(text(&output.stderr), "");
     assert_eq!(output.status.code(), Some(0));
+    let (output, der_profile) = run("root-der", "der", der);
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        fs::read(der_profile.join("Default/ServerCertificate")).expect("the DER database"),
+        fs::read(pem_profile.join("Default/ServerCertificate")).expect("the PEM database")
+    );
     for (name, contents, reason) in cases {
-        let (output, profile) = run(name, &contents);
+        let (output, profile) = run(name, "crt", &contents);
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
         assert_eq!(output.stdout, b"", "{name}");
@@ -1528,7 +1549,7 @@ fn trust_with_a_browser_profile_and_a_certificate_file_refuses_all_but_a_root() 
         "no state is created"
     );
 
-    let file = home.join("matching.pem");
+    let file = home.join("root-pem.pem");
     let alone = certificate(
         &[
             "certificate",
@@ -1544,5 +1565,59 @@ fn trust_with_a_browser_profile_and_a_certificate_file_refuses_all_but_a_root() 
         text(&alone.stderr).contains("--certificate"),
         "{}",
         text(&alone.stderr)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_an_export_with_data_after_it() {
+    let home = test_directory("browser-profile-certificate-trailing");
+    // A profile that already trusts this installation's root, from its state.
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let output = certificate(
+        &["certificate", "trust", "--browser-profile", profile_arg],
+        &home.join("host"),
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let before = fs::read(profile.join("Default/ServerCertificate")).expect("the database");
+
+    // Another installation's export with a note after it.
+    let (exported, _) = exported_root(&home.join("other"));
+    let file = home.join("root.pem");
+    fs::write(
+        &file,
+        [exported.as_slice(), b"Copied from the build host\n"].concat(),
+    )
+    .expect("written");
+    let no_state = home.join("no-state");
+    let no_state_arg = no_state.to_str().expect("a UTF-8 path");
+    let output = certificate(
+        &[
+            "certificate",
+            "trust",
+            "--browser-profile",
+            profile_arg,
+            "--certificate",
+            file.to_str().expect("a UTF-8 path"),
+        ],
+        &no_state,
+        &[("HOME", no_state_arg)],
+    );
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.stdout, b"");
+    assert!(
+        stderr.contains("isn't exactly one PEM or DER certificate"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read(profile.join("Default/ServerCertificate")).expect("the database"),
+        before
+    );
+    assert!(
+        fs::symlink_metadata(&no_state).is_err(),
+        "no state is created"
     );
 }

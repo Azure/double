@@ -201,8 +201,10 @@ mod tests {
     #[test]
     fn a_generated_root_reads_back_in_pem_and_der_form() {
         let root = InstallationRoot::generate(now()).unwrap();
+        let pem = root.certificate_pem();
         for contents in [
-            root.certificate_pem().into_bytes(),
+            pem.clone().into_bytes(),
+            format!("\r\n{}\r\n", pem.replace('\n', "\r\n")).into_bytes(),
             root.certificate_der().to_vec(),
         ] {
             let read = RootCertificate::from_file_contents(&contents, now()).unwrap();
@@ -222,8 +224,9 @@ mod tests {
         let invalid = Err(RootCertificateError::NotRoot(
             "it isn't valid now".to_owned(),
         ));
-        assert_eq!(at(now() - Duration::from_hours(2)), invalid);
-        assert_eq!(at(now() + 3651 * day), invalid);
+        let second = Duration::from_secs(1);
+        assert_eq!(at(now() - Duration::from_hours(1) - second), invalid);
+        assert_eq!(at(now() + 3650 * day + second), invalid);
     }
 
     #[test]
