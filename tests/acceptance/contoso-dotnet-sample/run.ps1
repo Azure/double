@@ -18,13 +18,12 @@ Set-StrictMode -Version Latest
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $sample = Join-Path $repository 'samples/contoso-dotnet'
 $containerfile = Join-Path $sample '.devcontainer/Containerfile'
-$runId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$runId = [Guid]::NewGuid().ToString('N')
 $pod = "contoso-dotnet-sample-$runId"
 $label = "org.azure.double.run=$runId"
 if (-not $OutputDirectory) {
-    $OutputDirectory = Join-Path ([IO.Path]::GetTempPath()) $pod
+    $OutputDirectory = [IO.Path]::GetTempPath()
 }
-$OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 
 foreach ($required in @((Join-Path $sample 'run.sh'), $containerfile)) {
     if (-not (Test-Path -PathType Leaf $required)) {
@@ -39,6 +38,19 @@ if (-not $BrowserImage) {
 if (-not $SampleImage) {
     Write-Host 'ERROR -SampleImage is empty: build the sample image from samples/contoso-dotnet/.devcontainer/Containerfile, as this test''s README.md describes, and name it.'
     exit 2
+}
+
+$parent = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)).FullName
+$privateDirectory = (New-Item -ItemType Directory -Path (Join-Path $parent $pod)).FullName
+if (-not $IsWindows) {
+    & chmod 0700 $privateDirectory
+    if ($LASTEXITCODE -ne 0) { throw "Could not make $privateDirectory private." }
+}
+$OutputDirectory = (New-Item -ItemType Directory -Path (Join-Path $privateDirectory 'receipts')).FullName
+if (-not $IsWindows) {
+    # The mapped non-root users reach only the bind mount, not its private host parent.
+    & chmod 0777 $OutputDirectory
+    if ($LASTEXITCODE -ne 0) { throw "Could not make $OutputDirectory writable to the workloads." }
 }
 
 function Invoke-Podman {
@@ -75,7 +87,6 @@ $sampleLog = Join-Path $OutputDirectory 'sample.log'
 $browserLog = Join-Path $OutputDirectory 'browser.log'
 $appExit = Join-Path $OutputDirectory 'app-exit'
 $browserExit = Join-Path $OutputDirectory 'browser-exit'
-Remove-Item -LiteralPath $appExit, $browserExit -Force -ErrorAction SilentlyContinue
 Write-Host "Run $runId uses the pod $pod"
 # A failure is an ERROR, status 2, unless the run sets status 1 for a FAIL first.
 $status = 2
@@ -135,14 +146,9 @@ try {
         $status = 1
         throw "The sample's output has no sign-in password; see $sampleLog"
     }
-    & podman exec "$pod-app" azure-double certificate export 2>&1 | Set-Content -Path (Join-Path $OutputDirectory 'installation-root.pem')
-    if ($LASTEXITCODE -ne 0) {
-        throw "Exporting the installation root from the sample container failed with exit code $LASTEXITCODE."
-    }
-
     Write-Host 'Running the browser checks'
     & podman run --user dev --name "$pod-browser" @common --volume "${PSScriptRoot}/browser:/run/browser:ro" `
-        --env TRUST_ROOT=/run/sample/installation-root.pem --env "SIGN_IN_PASSWORD=$password" `
+        --env "SIGN_IN_PASSWORD=$password" `
         $BrowserImage sh -c 'node /run/browser/checks.mjs; status=$?; echo $status >/run/sample/browser-exit; exit $status' 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $browserLog | Write-Host
     $podmanStatus = $LASTEXITCODE
     $checked = Read-ExitStatus $browserExit

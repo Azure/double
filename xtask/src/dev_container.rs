@@ -131,12 +131,22 @@ fn check(
             continue;
         };
         let actual: Result<Vec<&str>, usize> = if *name == "FROM" {
-            // Every stage starts from the pinned image, which a stage name may follow.
-            Ok(containerfile
+            let mut images = Vec::new();
+            for (index, line) in containerfile
+                .trim_start_matches('\u{feff}')
                 .lines()
-                .filter_map(|line| line.strip_prefix("FROM "))
-                .map(|line| line.split_once(" AS ").map_or(line, |(image, _)| image))
-                .collect())
+                .enumerate()
+            {
+                match from_image(line) {
+                    Ok(Some(image)) => images.push(image),
+                    Ok(None) => {}
+                    Err(()) => findings.push(format!(
+                        "FROM: {file}:{}: expected FROM [--platform=<platform>] <image> [AS <stage>] on one line",
+                        index + 1
+                    )),
+                }
+            }
+            Ok(images)
         } else {
             let prefix = format!("ARG {name}=");
             single(
@@ -184,6 +194,43 @@ fn release_container(workflow: &str, image: &str) -> Option<String> {
         None => Some(format!(
             "container: {RELEASE} doesn't set jobs.release.with.container; {IMAGE} sets {image}"
         )),
+    }
+}
+
+/// Reads a single-line FROM instruction, independent of instruction and AS casing.
+fn from_image(line: &str) -> Result<Option<&str>, ()> {
+    let mut fields = line.split_ascii_whitespace();
+    let Some(instruction) = fields.next() else {
+        return Ok(None);
+    };
+    if let Some(prefix) = instruction.strip_suffix(['\\', '`'])
+        && !prefix.is_empty()
+        && "FROM"
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    {
+        return Err(());
+    }
+    if !instruction.eq_ignore_ascii_case("FROM") {
+        return Ok(None);
+    }
+    if line.trim_end().ends_with(['\\', '`']) {
+        return Err(());
+    }
+    let mut image = fields.next().ok_or(())?;
+    if image
+        .strip_prefix("--platform=")
+        .is_some_and(|platform| !platform.is_empty())
+    {
+        image = fields.next().ok_or(())?;
+    }
+    if image.starts_with("--") {
+        return Err(());
+    }
+    match (fields.next(), fields.next(), fields.next()) {
+        (None, None, None) => Ok(Some(image)),
+        (Some(alias), Some(_), None) if alias.eq_ignore_ascii_case("AS") => Ok(Some(image)),
+        _ => Err(()),
     }
 }
 

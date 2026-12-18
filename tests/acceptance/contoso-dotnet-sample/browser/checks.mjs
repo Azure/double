@@ -1,17 +1,14 @@
 // Signs two fictional Contoso employees in to the Contoso Expenses sample in Microsoft Edge, through
 // Azure Double's sign-in page, and checks the account that the app shows from the ID token. The
 // approver selects her account in the sign-in page's account picker and then signs out; the
-// employee opens Use a password, selects the account, and enters the run's password. The script
-// prints one line per check and exits with status 1 unless all 16 checks pass.
+// employee opens Use a password in the same browser session, selects the account, and enters the
+// run's password. The script prints one line per check and exits with status 1 unless all 16 pass.
 //
 // It runs in the portal check image that portal/Containerfile.test builds, from the image's
 // working directory, with the portal's locked playwright-core and the browser at PORTAL_BROWSER.
 
-import { createHash, X509Certificate } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { connect } from "node:tls";
 
 const { chromium } = createRequire(join(process.cwd(), "package.json"))("playwright-core");
 
@@ -22,15 +19,19 @@ const password = setting("SIGN_IN_PASSWORD");
 
 let passed = 0;
 let failed = 0;
-const key = await verifiedKey(authority, setting("TRUST_ROOT"));
 const browser = await chromium.launch({
   executablePath: setting("PORTAL_BROWSER"),
   headless: true,
-  args: [`--ignore-certificate-errors-spki-list=${key}`],
 });
 try {
-  await approver();
-  await employee();
+  const page = await browser.newPage();
+  try {
+    await page.goto(authority);
+    console.log("trust: Edge opened the HTTPS authority with certificate validation enabled.");
+  } catch (error) {
+    throw new Error(`Edge could not open the HTTPS authority with certificate validation enabled: ${firstLine(error)}`);
+  }
+  if (await approver(page)) await employee(page);
 } finally {
   await browser.close();
 }
@@ -38,8 +39,7 @@ const ok = failed === 0 && passed === 16;
 console.log(ok ? `All ${passed} checks passed.` : `${failed} checks failed and ${passed} of 16 passed.`);
 process.exitCode = ok ? 0 : 1;
 
-async function approver() {
-  const page = await (await browser.newContext()).newPage();
+async function approver(page) {
   const home = await page.goto(app);
   const title = await page.title();
   const banner = await text(page, "[data-testid=banner]");
@@ -70,12 +70,12 @@ async function approver() {
   await page.waitForURL((url) => url.href.startsWith(app), { timeout: 30_000 });
   await page.waitForSelector("[data-testid=sign-in]", { timeout: 15_000 });
   await page.goto(`${app}/account`);
-  await atSignInPage(page, "sign-out-ends-session");
+  return atSignInPage(page, "sign-out-ends-session");
 }
 
-async function employee() {
-  const page = await (await browser.newContext()).newPage();
-  await page.goto(`${app}/account`);
+async function employee(page) {
+  await page.goto(app);
+  await page.click("[data-testid=sign-in]");
   if (!await atSignInPage(page, "employee-sign-in-page")) return;
   const user = "alex.wilber@contoso.example";
   // Like the walkthrough, opens Use a password, then selects the account row, which fills in the
@@ -179,24 +179,4 @@ function setting(name) {
 
 function firstLine(error) {
   return String(error?.message ?? error).split("\n")[0];
-}
-
-// Connects to the authority from Node with Azure Double's installation root, the file that run.ps1
-// saves, as the only trusted root, and stops unless the certificate verifies. Returns the base64
-// SHA-256 hash of that certificate's public key, which the script lists in Edge's
-// --ignore-certificate-errors-spki-list argument.
-async function verifiedKey(origin, file) {
-  const { hostname, port } = new URL(origin);
-  const certificate = await new Promise((resolve, reject) => {
-    const socket = connect({ host: hostname, port: Number(port), servername: hostname, ca: readFileSync(file, "utf8") }, () => {
-      const peer = socket.getPeerCertificate();
-      socket.end();
-      resolve(peer);
-    });
-    socket.once("error", (error) => reject(new Error(`${origin}'s certificate doesn't verify against ${file}: ${error.message}`)));
-  });
-  const spki = new X509Certificate(certificate.raw).publicKey.export({ type: "spki", format: "der" });
-  const key = createHash("sha256").update(spki).digest("base64");
-  console.log(`trust: ${origin} presents a certificate for ${certificate.subject?.CN ?? hostname} that chains to the installation root; Edge starts with --ignore-certificate-errors-spki-list=${key}`);
-  return key;
 }

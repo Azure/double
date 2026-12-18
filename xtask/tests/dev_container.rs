@@ -43,6 +43,10 @@ fn pins_on_copy(relative: &str, name: &str, edit: Option<(&str, &str)>) -> Outpu
             "the {name} fixture edit changed nothing"
         );
     }
+    pins_for_contents(relative, name, &contents)
+}
+
+fn pins_for_contents(relative: &str, name: &str, contents: &str) -> Output {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("dev-container-{name}-{}", process::id()));
     let copy = directory.join(relative);
@@ -122,6 +126,31 @@ fn dev_container_pins_reject_other_sample_base_image() {
     );
 
     assert_rejected_naming(&output, "FROM");
+}
+
+#[test]
+fn dev_container_pins_checks_indented_mixed_case_second_stage() {
+    let pins = workspace_file("xtask/ci/azure-linux-image");
+    let pinned = pins.trim();
+    let sample = workspace_file(SAMPLE);
+    let mut stages = sample
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("FROM "));
+    assert!(stages.next().expect("first stage").1.contains(pinned));
+    let (second, _) = stages.next().expect("second stage");
+    let mut lines: Vec<_> = sample.lines().collect();
+    let alternate = "mcr.microsoft.com/azurelinux/core:4-2026010101";
+    let correct = format!(" \tfRoM\t{pinned} aS app");
+    let wrong = format!(" \tfRoM\t{alternate} aS app");
+
+    lines[second] = &correct;
+    let output = pins_for_contents(SAMPLE, "sample-stage-good", &lines.join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    lines[second] = &wrong;
+    let output = pins_for_contents(SAMPLE, "sample-stage-bad", &lines.join("\n"));
+    assert_rejected_naming(&output, "FROM");
+    assert!(stderr(&output).contains(alternate));
 }
 
 #[test]

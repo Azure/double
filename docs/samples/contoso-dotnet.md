@@ -44,13 +44,9 @@ You need [Podman](https://podman.io/docs/installation), [Visual Studio Code](htt
 
 4. In the **Ports** view, check that Visual Studio Code forwards 5000 and 7402 to the same port numbers on your machine. If either number differs, free the original port and forward it again.
 
-5. In a second terminal in the same dev container, export the [installation root](../manage-installation-root.md#trust-the-root-in-one-shell) to the sample folder:
+5. Before signing in, use a fresh test browser profile in an isolated environment where the browser can trust **this installation's** root through the shipped [`azure-double certificate` command](../manage-installation-root.md). Run the opt-in where the browser runs, not in a different terminal or container. `certificate env` is only suitable for a client that reads its settings; those settings don't establish trust in Edge. `certificate trust` is supported only in an Azure Linux 4 container with access to that installation and the permissions described in the certificate guide. Don't change host trust or continue through a certificate warning.
 
-   ```sh
-   azure-double certificate export > azure-double-root.pem
-   ```
-
-   Use a test browser profile with its own certificate store. In that profile's certificate manager, import `azure-double-root.pem` as a trusted authority for websites. This lets the browser verify the local HTTPS sign-in page. Note the certificate's fingerprint so you can remove that root afterward. If your browser only offers a system-wide change, use a browser with a separate profile store instead.
+   Port forwarding doesn't supply browser trust. This guide doesn't have a verified host-browser setup for this step. If you don't have an isolated browser environment that can use the certificate command for the same installation, stop here; you can verify startup but not the sign-in walkthrough.
 
 ## Sign in without a password
 
@@ -86,4 +82,4 @@ Compare the account details (9) with Adele's. The name changes to Alex Wilber an
 
 ## Stop the sample
 
-Sign out, then press Ctrl+C in the first terminal to stop the app and Azure Double. In the test profile's certificate manager, match the fingerprint and remove the installation root you imported. Delete `azure-double-root.pem` from the sample folder. Deleting the file alone doesn't remove the certificate from the browser.
+Sign out, then press Ctrl+C in the first terminal to stop the app and Azure Double. Close the test browser. If you opted in with `certificate trust`, follow the command's undo instruction in the same disposable container, or remove that container. If you could not establish browser trust, stop the sample with Ctrl+C without signing in.
