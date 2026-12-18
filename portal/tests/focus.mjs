@@ -16,8 +16,8 @@ export function contrast(first, second) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-// Reads the focused element's outline color and, at the middle of each edge of the outline inside
-// the viewport, the background of the element painted under it. Where no element paints a
+// Reads the focused element's outline color and, at the middle of the part of each edge of the outline
+// inside the viewport, the background of the element painted under it. Where no element paints a
 // background, the page background shows through.
 export function readRing() {
   const focused = document.activeElement;
@@ -31,8 +31,10 @@ export function readRing() {
     .find((color) => color !== transparent) ?? "rgb(255, 255, 255)";
   const box = focused.getBoundingClientRect();
   const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
-  const [midX, midY] = [box.left + box.width / 2, box.top + box.height / 2];
-  const points = { top: [midX, box.top - out], right: [box.right + out, midY], bottom: [midX, box.bottom + out], left: [box.left - out, midY] };
+  const [left, right, top, bottom] = [box.left - out, box.right + out, box.top - out, box.bottom + out];
+  const visible = (start, end, size) => (Math.max(start, 0) + Math.min(end, size)) / 2;
+  const [midX, midY] = [visible(left, right, innerWidth), visible(top, bottom, innerHeight)];
+  const points = { top: [midX, top], right: [right, midY], bottom: [midX, bottom], left: [left, midY] };
   const edges = [];
   for (const [edge, [x, y]] of Object.entries(points)) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
