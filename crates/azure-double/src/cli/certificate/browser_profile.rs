@@ -5,13 +5,14 @@
 //! that database, and changes no other file, profile, or trust store.
 
 use std::env;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read as _, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 
 use azure_double_tls::InstallationRoot;
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, openat, renameat, unlinkat};
 
 use super::trust_store::state_change;
 use super::{fail, now};
@@ -21,14 +22,22 @@ mod sqlite;
 /// The database file, relative to the directory `--user-data-dir` names.
 const DATABASE: &str = "Default/ServerCertificate";
 
+/// The database file's name in the profile's `Default` directory.
+const DATABASE_NAME: &str = "ServerCertificate";
+
 pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
-    let (profile, database) = match database(profile) {
-        Ok(paths) => paths,
+    let checked = match database(profile) {
+        Ok(checked) => checked,
         Err(problem) => return fail(problem),
     };
+    let (profile, database) = (&checked.profile, &checked.database);
     // Every check on the database comes before the root is created, so a refusal creates nothing.
-    let replaced = match ours(&database) {
-        Ok(Some(old)) if !old.trusted => {
+    let found = match ours(database) {
+        Ok(found) => found,
+        Err(problem) => return fail(problem),
+    };
+    let replaced = match found.root {
+        Some(old) if !old.trusted => {
             return fail(format!(
                 "{} holds the installation root {}, but its trust setting changed after Azure \
                  Double wrote it, as when a person blocks it in the browser, so Azure Double \
@@ -39,8 +48,7 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
                 profile.display()
             ));
         }
-        Ok(old) => old.map(|old| old.hash),
-        Err(problem) => return fail(problem),
+        old => old.map(|old| old.hash),
     };
     let root = match InstallationRoot::load_or_create(state, now()) {
         Ok(root) => root,
@@ -85,7 +93,7 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
             profile.display()
         ),
     )?;
-    if let Err(problem) = write_database(&profile, &database, &contents) {
+    if let Err(problem) = write_database(&checked, &contents, found.version) {
         return fail(problem);
     }
     writeln!(
@@ -98,13 +106,17 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
 }
 
 pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
-    let (profile, database) = match database(profile) {
-        Ok(paths) => paths,
+    let checked = match database(profile) {
+        Ok(checked) => checked,
         Err(problem) => return fail(problem),
     };
-    let root = match ours(&database) {
-        Ok(Some(root)) => root,
-        Ok(None) => {
+    let (profile, database) = (&checked.profile, &checked.database);
+    let (root, version) = match ours(database) {
+        Ok(Found {
+            root: Some(root),
+            version: Some(version),
+        }) => (root, version),
+        Ok(_) => {
             writeln!(
                 io::stdout().lock(),
                 "Nothing changed: the browser profile {} holds no Azure Double installation \
@@ -134,8 +146,8 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
             profile.display()
         ),
     )?;
-    if let Err(error) = fs::remove_file(&database) {
-        return fail(format!("Cannot remove {}: {error}", database.display()));
+    if let Err(problem) = remove_database(&checked, version) {
+        return fail(problem);
     }
     writeln!(
         io::stdout().lock(),
@@ -145,9 +157,49 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The device and inode that hold a file or directory.
+type Identity = (u64, u64);
+
+/// A browser profile that Azure Double may change.
+struct Checked {
+    /// The profile directory, with its symbolic links and `..` resolved.
+    profile: PathBuf,
+    /// Its certificate database.
+    database: PathBuf,
+    /// The identities of the profile directory and its `Default` directory when they were
+    /// checked, or `None` for one that didn't exist.
+    directories: [Option<Identity>; 2],
+}
+
+/// One version of the database: the file that holds it, its size, and when its contents last
+/// changed. A browser that writes the database in place changes the last two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Version {
+    identity: Identity,
+    size: u64,
+    modified: (i64, i64),
+}
+
+impl Version {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            identity: (metadata.dev(), metadata.ino()),
+            size: metadata.size(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+}
+
+/// What the database holds: the root Azure Double wrote, if any, and the version read, or
+/// `None` when the database is missing.
+struct Found {
+    root: Option<sqlite::Certificate>,
+    version: Option<Version>,
+}
+
 /// The profile directory, with its symbolic links and `..` resolved, and its certificate
 /// database, after checking that Azure Double may change the database.
-fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn database(profile: &Path) -> Result<Checked, String> {
     let named = std::path::absolute(profile)
         .map_err(|error| format!("Cannot find {}: {error}", profile.display()))?;
     if fs::symlink_metadata(&named).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
@@ -188,8 +240,7 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
             ));
         }
     }
-    private(&profile)?;
-    private(&profile.join("Default"))?;
+    let directories = [private(&profile)?, private(&profile.join("Default"))?];
     if fs::symlink_metadata(profile.join("SingletonLock")).is_ok() {
         return Err(format!(
             "A browser is using the profile {}, and reads its certificates only when it starts. \
@@ -212,28 +263,36 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
             database.display()
         ));
     }
-    Ok((profile, database))
+    Ok(Checked {
+        profile,
+        database,
+        directories,
+    })
 }
 
-/// Refuses `path` when it exists and isn't a directory that the current user owns and that
-/// no group or other user can write to, since another user could then swap its contents
-/// between this check and the change.
-fn private(path: &Path) -> Result<(), String> {
+/// The identity of `path`, or `None` when it doesn't exist. Refuses `path` when it exists and
+/// isn't a directory that the current user owns and that no group or other user can write to,
+/// since another user could then swap its contents between this check and the change.
+fn private(path: &Path) -> Result<Option<Identity>, String> {
     match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
-        Ok(metadata)
-            if metadata.is_dir()
-                && metadata.uid() == rustix::process::geteuid().as_raw()
-                && metadata.mode() & 0o022 == 0 =>
-        {
-            Ok(())
-        }
-        Ok(_) => Err(format!(
+        Ok(metadata) => is_private(path, &metadata).map(Some),
+    }
+}
+
+fn is_private(path: &Path, metadata: &fs::Metadata) -> Result<Identity, String> {
+    if metadata.is_dir()
+        && metadata.uid() == rustix::process::geteuid().as_raw()
+        && metadata.mode() & 0o022 == 0
+    {
+        Ok((metadata.dev(), metadata.ino()))
+    } else {
+        Err(format!(
             "{} isn't a directory that only you can change, so Azure Double doesn't change the \
              browser profile. Use a new directory, or one you own that others can't write to.",
             path.display()
-        )),
+        ))
     }
 }
 
@@ -266,10 +325,14 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// The root Azure Double wrote to `database`, or `None` when the database is missing or holds
-/// no certificate. It refuses a database that holds any certificate Azure Double didn't write.
-fn ours(database: &Path) -> Result<Option<sqlite::Certificate>, String> {
-    let Some(file) = read_file(database)? else {
-        return Ok(None);
+/// no certificate, and the version read. It refuses a database that holds any certificate Azure
+/// Double didn't write.
+fn ours(database: &Path) -> Result<Found, String> {
+    let Some((file, version)) = read_file(database)? else {
+        return Ok(Found {
+            root: None,
+            version: None,
+        });
     };
     let contents = sqlite::read(&file).map_err(|why| {
         format!(
@@ -279,9 +342,17 @@ fn ours(database: &Path) -> Result<Option<sqlite::Certificate>, String> {
         )
     })?;
     let mut certificates = contents.certificates;
-    match (certificates.pop(), certificates.is_empty(), contents.azure_double_root) {
-        (None, _, _) => Ok(None),
-        (Some(only), true, Some(root)) if only.hash == root => Ok(Some(only)),
+    let found = |root| Found {
+        root,
+        version: Some(version),
+    };
+    match (
+        certificates.pop(),
+        certificates.is_empty(),
+        contents.azure_double_root,
+    ) {
+        (None, _, _) => Ok(found(None)),
+        (Some(only), true, Some(root)) if only.hash == root => Ok(found(Some(only))),
         _ => Err(format!(
             "{} holds certificates that Azure Double didn't add, so Azure Double doesn't \
              change it. Use a new directory for the browser profile.",
@@ -293,7 +364,7 @@ fn ours(database: &Path) -> Result<Option<sqlite::Certificate>, String> {
 /// The bytes of `database`, or `None` when it's missing. It opens the path without following a
 /// symbolic link and without waiting for a writer, then refuses anything but a regular file, so
 /// a named pipe or device at the path can't make the command wait.
-fn read_file(database: &Path) -> Result<Option<Vec<u8>>, String> {
+fn read_file(database: &Path) -> Result<Option<(Vec<u8>, Version)>, String> {
     use rustix::fs::OFlags;
 
     let cannot_read = |error: io::Error| format!("Cannot read {}: {error}", database.display());
@@ -307,7 +378,8 @@ fn read_file(database: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(cannot_read(error)),
     };
-    if !file.metadata().map_err(cannot_read)?.is_file() {
+    let metadata = file.metadata().map_err(cannot_read)?;
+    if !metadata.is_file() {
         return Err(format!(
             "{} isn't a regular file, so Azure Double doesn't change it. Use a new directory \
              for the browser profile.",
@@ -316,7 +388,7 @@ fn read_file(database: &Path) -> Result<Option<Vec<u8>>, String> {
     }
     let mut contents = Vec::new();
     file.read_to_end(&mut contents).map_err(cannot_read)?;
-    Ok(Some(contents))
+    Ok(Some((contents, Version::of(&metadata))))
 }
 
 /// `hash`, a lowercase hexadecimal SHA-256, written as the root's fingerprint is.
@@ -328,33 +400,126 @@ fn fingerprint(hash: &str) -> String {
         .join(":")
 }
 
-/// Writes `contents` to `database` in one step, readable only by its owner, as the browser
-/// keeps it. It creates the profile directories readable only by their owner, and checks them
-/// again once they exist, since another user may have created them first.
-fn write_database(profile: &Path, database: &Path, contents: &[u8]) -> Result<(), String> {
-    let directory = database.parent().expect("the database is in a directory");
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(directory)
-        .map_err(|error| format!("Cannot create {}: {error}", directory.display()))?;
-    private(profile)?;
-    private(directory)?;
-    let temporary = directory.join(format!(".ServerCertificate.{}.tmp", process::id()));
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)
-        .and_then(|mut file| {
-            let written = file
-                .write_all(contents)
-                .and_then(|()| file.sync_all())
-                .and_then(|()| fs::rename(&temporary, database));
-            if written.is_err() {
-                let _ = fs::remove_file(&temporary);
-            }
-            written
+/// Writes `contents` to the database of `checked` in one step, readable only by its owner, as
+/// the browser keeps it, if the database is still the version `expected` that was read, or
+/// still missing when `expected` is `None`. It creates the profile directories readable only by
+/// their owner.
+fn write_database(
+    checked: &Checked,
+    contents: &[u8],
+    expected: Option<Version>,
+) -> Result<(), String> {
+    let cannot_write =
+        |error: io::Error| format!("Cannot write {}: {error}", checked.database.display());
+    let directory = default_directory(checked)?;
+    match publish(&directory, contents, expected) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(changed(&checked.database)),
+        Err(error) => Err(cannot_write(error)),
+    }
+}
+
+/// Removes the database of `checked` if it is still the version `expected` that was read.
+fn remove_database(checked: &Checked, expected: Version) -> Result<(), String> {
+    let directory = default_directory(checked)?;
+    match remove(&directory, expected) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(changed(&checked.database)),
+        Err(error) => Err(format!(
+            "Cannot remove {}: {error}",
+            checked.database.display()
+        )),
+    }
+}
+
+fn changed(database: &Path) -> String {
+    format!(
+        "{} or a directory that holds it changed after Azure Double checked it, so Azure Double \
+         left it as it is. Close the browser that uses the profile, then run this command again.",
+        database.display()
+    )
+}
+
+/// The profile's open `Default` directory. It creates the directories that don't exist, and
+/// refuses one that isn't the directory checked before, or, for one that didn't exist then, one
+/// that only the current user can change.
+fn default_directory(checked: &Checked) -> Result<File, String> {
+    let [profile, default] = checked.directories;
+    let path = checked.profile.join("Default");
+    if default.is_none() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)
+            .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
+    }
+    let top = open_directory(None, &checked.profile, profile)?;
+    open_directory(Some(&top), &path, default)
+}
+
+/// Opens the directory `path`, relative to `parent` when it's given, without following a
+/// symbolic link. Refuses a directory other than `expected`, or, when `expected` is `None`, one
+/// that isn't private.
+fn open_directory(
+    parent: Option<&File>,
+    path: &Path,
+    expected: Option<Identity>,
+) -> Result<File, String> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let name = match parent {
+        Some(_) => Path::new(path.file_name().expect("a directory name")),
+        None => path,
+    };
+    let opened = match parent {
+        Some(parent) => openat(parent, name, flags, Mode::empty()),
+        None => openat(CWD, name, flags, Mode::empty()),
+    };
+    let directory =
+        File::from(opened.map_err(|error| {
+            format!("Cannot open {}: {}", path.display(), io::Error::from(error))
+        })?);
+    let metadata = directory
+        .metadata()
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let _ = expected;
+    is_private(path, &metadata)?;
+    Ok(directory)
+}
+
+/// Puts `contents` in place of the database in `directory` in one step, if it is still the
+/// version `expected`, or still missing when `expected` is `None`. Returns `false`, and leaves
+/// the directory as it was, when the database changed.
+fn publish(directory: &File, contents: &[u8], expected: Option<Version>) -> io::Result<bool> {
+    let temporary = format!(".ServerCertificate.{}.tmp", process::id());
+    let created = openat(
+        directory,
+        temporary.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let mut file = File::from(created);
+    let written = file
+        .write_all(contents)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            Ok(renameat(
+                directory,
+                temporary.as_str(),
+                directory,
+                DATABASE_NAME,
+            )?)
         });
-    written.map_err(|error| format!("Cannot write {}: {error}", database.display()))
+    let _ = expected;
+    if written.is_err() {
+        let _ = unlinkat(directory, temporary.as_str(), AtFlags::empty());
+    }
+    written.map(|()| true)
+}
+
+/// Removes the database in `directory` if it is still the version `expected`. Returns `false`,
+/// and leaves the directory as it was, when the database changed.
+fn remove(directory: &File, expected: Version) -> io::Result<bool> {
+    let _ = expected;
+    unlinkat(directory, DATABASE_NAME, AtFlags::empty())?;
+    Ok(true)
 }
