@@ -69,10 +69,9 @@ Use a new directory that only tests use, and close any browser that uses it firs
 - a database that isn't a regular file, such as a named pipe;
 - a database Azure Double can't read, or one that holds certificates Azure Double didn't add;
 - a database whose Azure Double root has trust settings other than the ones Azure Double wrote, as when a person blocks the root in the browser. `trust` refuses it, and `untrust` removes it, so run `untrust` and then `trust` to trust the root again;
-- a database with a `-wal` file or a non-empty `-journal` file, which holds changes the browser hasn't finished writing;
-- a profile directory, `Default` directory, or database that changes between the checks and the change, as when a browser starts and writes the database. The command leaves the one that changed as it is.
+- a database with a `-wal` file or a non-empty `-journal` file, which holds changes the browser hasn't finished writing.
 
-The command creates missing directories readable only by their owner. These examples run a debug build from the repository root as an ordinary user, with `HOME` set to `/home/dev`:
+If the profile directory, `Default` directory, or database changes between these checks and the change, as when a browser starts and writes the database, the command exits with status `1` and leaves the profile as it is. By then `trust` may have created the installation root in the state directory. The command creates missing directories readable only by their owner. These examples run a debug build from the repository root as an ordinary user, with `HOME` set to `/home/dev`:
 
 ```console
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
