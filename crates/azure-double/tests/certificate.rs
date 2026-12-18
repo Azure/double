@@ -914,7 +914,10 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     // CERTIFICATE_TRUST_TYPE_TRUSTED (3). Mark it CERTIFICATE_TRUST_TYPE_DISTRUSTED (2), as a
     // person who blocks the certificate in the browser does.
     let trust_type = 4 * 4096 - 1;
-    assert_eq!(contents[trust_type - 3..=trust_type], [0x0a, 0x02, 0x08, 0x03]);
+    assert_eq!(
+        contents[trust_type - 3..=trust_type],
+        [0x0a, 0x02, 0x08, 0x03]
+    );
     contents[trust_type] = 0x02;
     fs::write(&database, &contents).expect("written");
 
@@ -933,7 +936,12 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
     assert!(!database.exists());
     let restored = certificate(&trust, &home, &[]);
-    assert_eq!(restored.status.code(), Some(0), "{}", text(&restored.stderr));
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
     let mut trusted = contents;
     trusted[trust_type] = 0x03;
     assert_eq!(fs::read(&database).expect("written"), trusted);
@@ -976,7 +984,8 @@ fn trust_with_a_browser_profile_refuses_a_database_that_isn_t_a_file() {
         .expect("mkfifo starts");
     assert!(made.success());
     for command in ["trust", "untrust"] {
-        let mut run = certificate_command(&["certificate", command, "--browser-profile"], &state, &[]);
+        let mut run =
+            certificate_command(&["certificate", command, "--browser-profile"], &state, &[]);
         run.arg(&profile);
         let output = output_within_ten_seconds(run);
         assert_eq!(output.status.code(), Some(1), "{command}");
@@ -1027,5 +1036,64 @@ fn trust_with_a_browser_profile_refusal_creates_no_installation_root() {
     assert_eq!(
         fs::read(&database).expect("kept"),
         b"not a certificate database"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_untrust_and_trust_again_with_a_browser_profile() {
+    let home = test_directory("browser-profile-cycle");
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let trust = ["certificate", "trust", "--browser-profile", profile_arg];
+    let untrust = ["certificate", "untrust", "--browser-profile", profile_arg];
+    let database = profile.join("Default/ServerCertificate");
+    let affects = |output: &Output| {
+        text(&output.stdout)
+            .lines()
+            .find(|line| line.starts_with("Affects: "))
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+
+    let first = certificate(&trust, &home, &[]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    assert!(
+        affects(&first).contains("localhost and its subdomains, 127.0.0.0/8, and ::1"),
+        "{}",
+        text(&first.stdout)
+    );
+    let trusted = fs::read(&database).expect("the database");
+
+    let removed = certificate(&untrust, &home, &[]);
+    assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
+    assert!(
+        affects(&removed).contains("The system trust store and other profiles don't change."),
+        "{}",
+        text(&removed.stdout)
+    );
+    assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
+
+    let again = certificate(&trust, &home, &[]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(fs::read(&database).expect("the database"), trusted);
+
+    // A new root, here from another state directory, replaces the old one in the profile.
+    let newer = home.join("newer");
+    fs::create_dir(&newer).expect("created");
+    let refreshed = certificate(&trust, &newer, &[]);
+    assert_eq!(
+        refreshed.status.code(),
+        Some(0),
+        "{}",
+        text(&refreshed.stderr)
+    );
+    assert_ne!(fs::read(&database).expect("the database"), trusted);
+    assert_eq!(
+        tree(&profile),
+        [
+            (PathBuf::from("Default"), 0o700),
+            (PathBuf::from("Default/ServerCertificate"), 0o600),
+        ]
     );
 }

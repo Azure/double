@@ -523,3 +523,168 @@ fn remove(directory: &File, expected: Version) -> io::Result<bool> {
     unlinkat(directory, DATABASE_NAME, AtFlags::empty())?;
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new directory under the system's temporary directory, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str) -> Self {
+            let path =
+                env::temp_dir().join(format!("azure-double-profile-{}-{test}", process::id()));
+            drop(fs::remove_dir_all(&path));
+            DirBuilder::new()
+                .mode(0o700)
+                .create(&path)
+                .expect("a new directory");
+            Self(path)
+        }
+
+        fn open(&self) -> File {
+            open_directory(None, &self.0, None).expect("a private directory")
+        }
+
+        /// Writes `contents` to the database as a new file, and returns its version.
+        fn replace(&self, contents: &[u8]) -> Version {
+            let new = self.0.join("new");
+            fs::write(&new, contents).expect("written");
+            fs::rename(&new, self.0.join(DATABASE_NAME)).expect("renamed");
+            self.version()
+        }
+
+        fn version(&self) -> Version {
+            Version::of(&fs::symlink_metadata(self.0.join(DATABASE_NAME)).expect("a database"))
+        }
+
+        fn entries(&self) -> Vec<(String, Vec<u8>)> {
+            let mut entries: Vec<_> = fs::read_dir(&self.0)
+                .expect("readable")
+                .map(|entry| {
+                    let entry = entry.expect("an entry");
+                    let name = entry.file_name().into_string().expect("UTF-8");
+                    (name, fs::read(entry.path()).expect("a file"))
+                })
+                .collect();
+            entries.sort();
+            entries
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn database(contents: &[u8]) -> Vec<(String, Vec<u8>)> {
+        vec![(DATABASE_NAME.to_owned(), contents.to_vec())]
+    }
+
+    #[test]
+    fn publish_replaces_the_version_it_read() {
+        let scratch = Scratch::new("publish-replaces");
+        let read = scratch.replace(b"old");
+        assert!(publish(&scratch.open(), b"ours", Some(read)).expect("published"));
+        assert_eq!(scratch.entries(), database(b"ours"));
+        let mode = fs::metadata(scratch.0.join(DATABASE_NAME))
+            .expect("a database")
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn publish_creates_a_database_that_is_still_missing() {
+        let scratch = Scratch::new("publish-creates");
+        assert!(publish(&scratch.open(), b"ours", None).expect("published"));
+        assert_eq!(scratch.entries(), database(b"ours"));
+    }
+
+    #[test]
+    fn publish_keeps_a_database_that_appeared_after_the_check() {
+        let scratch = Scratch::new("publish-appeared");
+        let directory = scratch.open();
+        scratch.replace(b"theirs");
+        assert!(!publish(&directory, b"ours", None).expect("checked"));
+        assert_eq!(scratch.entries(), database(b"theirs"));
+    }
+
+    #[test]
+    fn publish_keeps_a_database_replaced_after_it_was_read() {
+        let scratch = Scratch::new("publish-replaced");
+        let read = scratch.replace(b"old");
+        let directory = scratch.open();
+        scratch.replace(b"new");
+        assert!(!publish(&directory, b"ours", Some(read)).expect("checked"));
+        assert_eq!(scratch.entries(), database(b"new"));
+    }
+
+    #[test]
+    fn publish_keeps_a_database_changed_in_place_after_it_was_read() {
+        let scratch = Scratch::new("publish-changed");
+        let read = scratch.replace(b"old");
+        fs::write(scratch.0.join(DATABASE_NAME), b"changed").expect("written in place");
+        assert_eq!(scratch.version().identity, read.identity);
+        assert!(!publish(&scratch.open(), b"ours", Some(read)).expect("checked"));
+        assert_eq!(scratch.entries(), database(b"changed"));
+    }
+
+    #[test]
+    fn publish_keeps_a_directory_whose_database_was_removed_after_it_was_read() {
+        let scratch = Scratch::new("publish-removed");
+        let read = scratch.replace(b"old");
+        fs::remove_file(scratch.0.join(DATABASE_NAME)).expect("removed");
+        assert!(!publish(&scratch.open(), b"ours", Some(read)).expect("checked"));
+        assert_eq!(scratch.entries(), []);
+    }
+
+    #[test]
+    fn remove_removes_the_version_it_read() {
+        let scratch = Scratch::new("remove-removes");
+        let read = scratch.replace(b"ours");
+        assert!(remove(&scratch.open(), read).expect("removed"));
+        assert_eq!(scratch.entries(), []);
+    }
+
+    #[test]
+    fn remove_keeps_a_database_replaced_after_it_was_read() {
+        let scratch = Scratch::new("remove-replaced");
+        let read = scratch.replace(b"ours");
+        scratch.replace(b"theirs");
+        assert!(!remove(&scratch.open(), read).expect("checked"));
+        assert_eq!(scratch.entries(), database(b"theirs"));
+    }
+
+    #[test]
+    fn remove_keeps_a_database_changed_in_place_after_it_was_read() {
+        let scratch = Scratch::new("remove-changed");
+        let read = scratch.replace(b"ours");
+        fs::write(scratch.0.join(DATABASE_NAME), b"changed").expect("written in place");
+        assert!(!remove(&scratch.open(), read).expect("checked"));
+        assert_eq!(scratch.entries(), database(b"changed"));
+    }
+
+    #[test]
+    fn open_directory_refuses_a_directory_replaced_after_the_check() {
+        let scratch = Scratch::new("directory-replaced");
+        let path = scratch.0.join("profile");
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .expect("created");
+        let checked = private(&path).expect("private").expect("exists");
+        fs::rename(&path, scratch.0.join("moved")).expect("moved");
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .expect("created");
+        let problem = open_directory(None, &path, Some(checked)).expect_err("refused");
+        assert!(
+            problem.contains("changed after Azure Double checked it"),
+            "{problem}"
+        );
+        open_directory(None, &scratch.0.join("moved"), Some(checked)).expect("the same directory");
+    }
+}
