@@ -368,8 +368,6 @@ fn ours(database: &Path) -> Result<Found, String> {
 /// symbolic link and without waiting for a writer, then refuses anything but a regular file, so
 /// a named pipe or device at the path can't make the command wait.
 fn read_file(database: &Path) -> Result<Option<(Vec<u8>, Version)>, String> {
-    use rustix::fs::OFlags;
-
     let cannot_read = |error: io::Error| format!("Cannot read {}: {error}", database.display());
     let flags = (OFlags::NONBLOCK | OFlags::NOFOLLOW).bits().cast_signed();
     let mut file = match OpenOptions::new()
