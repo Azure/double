@@ -504,7 +504,9 @@ fn publish(directory: &File, contents: &[u8], expected: Option<Version>) -> io::
         Mode::from_raw_mode(0o600),
     )?;
     let mut file = File::from(created);
-    let discard = || drop(unlinkat(directory, temporary.as_str(), AtFlags::empty()));
+    let discard = || {
+        let _: Result<(), Errno> = unlinkat(directory, temporary.as_str(), AtFlags::empty());
+    };
     if let Err(error) = file.write_all(contents).and_then(|()| file.sync_all()) {
         discard();
         return Err(error);
