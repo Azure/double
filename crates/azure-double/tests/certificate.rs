@@ -877,15 +877,14 @@ fn trust_with_a_browser_profile_never_takes_an_option_as_its_directory() {
     fs::create_dir(&state).expect("created");
     fs::create_dir(&work).expect("created");
     for command in ["trust", "untrust"] {
-        for option in ["--help", "--browser-profile"] {
-            let output = certificate_command(
-                &["certificate", command, "--browser-profile", option],
-                &state,
-                &[],
-            )
-            .current_dir(&work)
-            .output()
-            .expect("azure-double starts");
+        // An empty option stands for a missing directory: the arguments end after the option.
+        for option in ["--help", "--browser-profile", ""] {
+            let mut args = vec!["certificate", command, "--browser-profile"];
+            args.extend(Some(option).filter(|option| !option.is_empty()));
+            let output = certificate_command(&args, &state, &[])
+                .current_dir(&work)
+                .output()
+                .expect("azure-double starts");
             assert_eq!(output.status.code(), Some(2), "{command} {option}");
             assert_eq!(output.stdout, b"", "{command} {option}");
             assert!(
