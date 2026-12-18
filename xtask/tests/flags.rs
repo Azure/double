@@ -154,6 +154,70 @@ fn flags_reject_a_read_without_a_string_literal() {
 }
 
 #[test]
+fn flags_reject_a_computed_argument_starting_with_a_declared_literal() {
+    let output = flags_on_fixture(
+        "computed",
+        &format!(
+            "fn main() {{\n    let _ = flags.is_on(\"test\".trim());\n{}}}\n",
+            reads_of_each_flag()
+        ),
+    );
+
+    assert_rejected_naming(
+        &output,
+        &["crates/azure-double/src/main.rs:2", "string literal"],
+    );
+}
+
+#[test]
+fn flags_require_one_string_literal_with_at_most_one_trailing_comma() {
+    for (name, arguments) in [
+        ("extra-argument", r#""test", "test""#),
+        ("extra-comma", r#""test",,"#),
+        ("suffixed", r#""test"suffix"#),
+        ("bytes", r#"b"test""#),
+        ("empty", ""),
+    ] {
+        let output = flags_on_fixture(
+            name,
+            &format!(
+                "fn main() {{\n    let _ = flags.is_on({arguments});\n{}}}\n",
+                reads_of_each_flag()
+            ),
+        );
+
+        assert_rejected_naming(
+            &output,
+            &["crates/azure-double/src/main.rs:2", "string literal"],
+        );
+    }
+}
+
+#[test]
+fn flags_accept_equivalent_plain_escaped_and_raw_arguments() {
+    let output = flags_on_fixture(
+        "literal-spellings",
+        &format!(
+            r##"fn main() {{
+    let _ = flags.is_on("test");
+    let _ = flags.is_on("\x74e\u{{73}}t");
+    let _ = flags.is_on(r#"test"#,);
+{}}}
+"##,
+            reads_of_each_flag()
+        ),
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let expected_reads = FLAGS.iter().filter(|flag| flag.name != TEST).count() + 3;
+    assert!(
+        stdout.contains(&format!("flag reads: {expected_reads};")),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn flags_accept_prose_that_mentions_a_read() {
     let output = flags_on_fixture(
         "prose",

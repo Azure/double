@@ -35,7 +35,7 @@ The build fails for a flag when any of these holds:
 - The workspace version is equal to or later than the flag's `remove_by`. The release numbered `remove_by` never contains the flag.
 - The flag is on by default, and its `remove_by` is later than the bound: `on_by_default` with its minor version raised by two and its patch set to `0`. A flag on by default at `0.4.0` or `0.4.3` has the bound `0.6.0`. Patch versions don't count as releases here: each release leaves the next patch version as the development version, and a patch release fixes defects without changing which functionality is on. A major release also ends the window: a flag on by default at `0.9.0` has the bound `0.11.0`, so the build fails at `1.0.0`.
 - `added` or `on_by_default` is later than the workspace version, or `on_by_default` is earlier than `added`.
-- The name is declared twice or isn't lowercase letters, digits, and hyphens starting with a letter, or the description is empty.
+- The name is declared twice or isn't lowercase letters, digits, and hyphens starting with a letter, or the description is empty or contains only whitespace.
 
 A flag that's off by default has no bound beyond its own `remove_by`. Choose the earliest version by which the preview either turns on by default or is dropped. A later `remove_by` is a reviewed change to the declaration with its reason, and a flag that's on by default can't move its `remove_by` past the bound.
 
@@ -55,7 +55,7 @@ stateDiagram-v2
 The build also fails when the code and the declaration disagree. The check tokenizes every Rust source under [crates](../../crates) and finds each call to `is_on`: the name `is_on` followed by its arguments in parentheses, at any depth. It reads tokens, not text, so a comment, a doc comment, or a string literal that mentions `is_on` isn't a read. It skips the whole declaration crate, [crates/azure-double-flags](../../crates/azure-double-flags), because that crate defines `is_on` and its tests read fixture flags.
 
 - A read that names a flag the declaration doesn't have fails, with its file and line.
-- A read whose first argument isn't a string literal fails, because the check can't tell which flag it reads.
+- A read with anything other than one string literal and an optional trailing comma fails. The check compares the literal's decoded value with the declared names, so equivalent plain, escaped, and raw strings name the same flag.
 - A source the check can't tokenize fails, with its file and line, so the check never skips a read.
 - A declared flag that no code reads fails, because it guards nothing. The `test` flag is the exception: it guards nothing by design.
 

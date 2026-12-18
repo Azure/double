@@ -16,6 +16,7 @@ use std::str::FromStr;
 
 use azure_double_flags::{FLAGS, Flag, ReleaseVersion, TEST};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::parse::Parser;
 use toml::Table;
 
 use crate::workspace_root;
@@ -84,7 +85,7 @@ impl fmt::Display for Finding {
             ),
             Self::NotLiteral(at) => write!(
                 f,
-                "{at}: this call to {READ} doesn't name a flag with a string literal, so the check can't tell which flag it reads"
+                "{at}: this call to {READ} doesn't name a flag with a single string literal, so the check can't tell which flag it reads"
             ),
             Self::NotTokens(at) => write!(
                 f,
@@ -223,15 +224,15 @@ fn add_reads(file: &str, tokens: TokenStream, reads: &mut Vec<Read>) {
     }
 }
 
-/// The flag a call names: the text of its first argument when that is a string literal, plain or
-/// raw.
+/// The decoded name from a single string literal, with an optional trailing comma.
 fn literal_name(arguments: TokenStream) -> Option<String> {
-    let Some(TokenTree::Literal(literal)) = arguments.into_iter().next() else {
-        return None;
+    let parse = |input: syn::parse::ParseStream<'_>| {
+        let literal: syn::LitStr = input.parse()?;
+        let _: Option<syn::Token![,]> = input.parse()?;
+        Ok(literal)
     };
-    let text = literal.to_string();
-    let text = text.strip_prefix('r').unwrap_or(&text).trim_matches('#');
-    text.strip_prefix('"')?.strip_suffix('"').map(str::to_owned)
+    let literal = parse.parse2(arguments).ok()?;
+    literal.suffix().is_empty().then(|| literal.value())
 }
 
 /// Checks `flags` against the workspace `version` and the `reads` in its code.
@@ -373,6 +374,23 @@ mod tests {
             check(&flags, ReleaseVersion::new(0, 5, 9), &[read("preview")]),
             Vec::<Finding>::new()
         );
+    }
+
+    #[test]
+    fn empty_and_whitespace_only_descriptions_are_the_only_finding() {
+        for description in ["", " \t\n"] {
+            let flags = [Flag {
+                description,
+                ..flag("preview", V0_3_0, None, V0_6_0)
+            }];
+            let findings = check(&flags, V0_3_0, &[read("preview")]);
+
+            assert_eq!(
+                findings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                ["flag preview: has no description"],
+                "{description:?}"
+            );
+        }
     }
 
     #[test]
