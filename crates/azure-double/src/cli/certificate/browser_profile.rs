@@ -6,7 +6,7 @@
 
 use std::env;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read as _, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
@@ -268,10 +268,8 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 /// The root Azure Double wrote to `database`, or `None` when the database is missing or holds
 /// no certificate. It refuses a database that holds any certificate Azure Double didn't write.
 fn ours(database: &Path) -> Result<Option<sqlite::Certificate>, String> {
-    let file = match fs::read(database) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Cannot read {}: {error}", database.display())),
+    let Some(file) = read_file(database)? else {
+        return Ok(None);
     };
     let contents = sqlite::read(&file).map_err(|why| {
         format!(
@@ -290,6 +288,35 @@ fn ours(database: &Path) -> Result<Option<sqlite::Certificate>, String> {
             database.display()
         )),
     }
+}
+
+/// The bytes of `database`, or `None` when it's missing. It opens the path without following a
+/// symbolic link and without waiting for a writer, then refuses anything but a regular file, so
+/// a named pipe or device at the path can't make the command wait.
+fn read_file(database: &Path) -> Result<Option<Vec<u8>>, String> {
+    use rustix::fs::OFlags;
+
+    let cannot_read = |error: io::Error| format!("Cannot read {}: {error}", database.display());
+    let flags = (OFlags::NONBLOCK | OFlags::NOFOLLOW).bits().cast_signed();
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(database)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(cannot_read(error)),
+    };
+    if !file.metadata().map_err(cannot_read)?.is_file() {
+        return Err(format!(
+            "{} isn't a regular file, so Azure Double doesn't change it. Use a new directory \
+             for the browser profile.",
+            database.display()
+        ));
+    }
+    let mut contents = Vec::new();
+    file.read_to_end(&mut contents).map_err(cannot_read)?;
+    Ok(Some(contents))
 }
 
 /// `hash`, a lowercase hexadecimal SHA-256, written as the root's fingerprint is.
