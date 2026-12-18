@@ -898,3 +898,43 @@ fn trust_with_a_browser_profile_never_takes_an_option_as_its_directory() {
     assert_eq!(tree(&work), []);
     assert_eq!(tree(&state), []);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() {
+    let home = test_directory("browser-profile-trust-setting");
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let trust = ["certificate", "trust", "--browser-profile", profile_arg];
+    let first = certificate(&trust, &home, &[]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let database = profile.join("Default/ServerCertificate");
+    let mut contents = fs::read(&database).expect("the database");
+    // The certificate row ends the fourth page with the protocol buffer that marks it trusted:
+    // CERTIFICATE_TRUST_TYPE_TRUSTED (3). Mark it CERTIFICATE_TRUST_TYPE_DISTRUSTED (2), as a
+    // person who blocks the certificate in the browser does.
+    let trust_type = 4 * 4096 - 1;
+    assert_eq!(contents[trust_type - 3..=trust_type], [0x0a, 0x02, 0x08, 0x03]);
+    contents[trust_type] = 0x02;
+    fs::write(&database, &contents).expect("written");
+
+    let again = certificate(&trust, &home, &[]);
+    assert_eq!(again.status.code(), Some(1), "{}", text(&again.stdout));
+    assert_eq!(again.stdout, b"");
+    assert!(
+        text(&again.stderr).contains("trust setting"),
+        "{}",
+        text(&again.stderr)
+    );
+    assert_eq!(fs::read(&database).expect("kept"), contents);
+
+    let untrust = ["certificate", "untrust", "--browser-profile", profile_arg];
+    let removed = certificate(&untrust, &home, &[]);
+    assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
+    assert!(!database.exists());
+    let restored = certificate(&trust, &home, &[]);
+    assert_eq!(restored.status.code(), Some(0), "{}", text(&restored.stderr));
+    let mut trusted = contents;
+    trusted[trust_type] = 0x03;
+    assert_eq!(fs::read(&database).expect("written"), trusted);
+}
