@@ -1245,6 +1245,36 @@ fn only_the_configured_vault_name_reaches_the_vault() {
     }
 }
 
+/// Under a concrete origin the origin's host names the vault, so a configured `vaultName` must
+/// match the host's first label, in any case.
+#[test]
+fn a_concrete_origin_accepts_only_its_own_vault_name() {
+    let server = Server::start();
+    let configure = |vault_name: &str| {
+        let (status, _, body) = request_at_with_extra_header(
+            &server.portal,
+            "PUT",
+            "/api/management/key-vault/configuration",
+            &json!({
+                "document": {
+                    "tenant": TENANT, "authority": server.authority, "vaultName": vault_name,
+                    "grants": {PRINCIPAL: ["set", "get"]}
+                }
+            }),
+            None,
+            "If-Match: \"1\"\r\n",
+        );
+        (status, body)
+    };
+    let (status, error) = configure("fabrikam");
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["error"]["code"], "InvalidInput", "{error}");
+    let (status, body) = configure("LocalHost");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = server.request("GET", "/secrets/configured", &json!({}));
+    assert_eq!(status, 404, "the vault still answers at its origin: {body}");
+}
+
 /// Item 4: Restore refuses to overwrite an existing live secret of the same name instead of
 /// silently replacing it, matching `Restore-AzKeyVaultSecret`'s documented behavior ("If the key
 /// vault already has a secret by the same name, this cmdlet fails instead of overwriting the
