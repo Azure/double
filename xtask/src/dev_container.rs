@@ -86,7 +86,9 @@ pub fn run(containerfile: Option<&Path>) -> Result<(), Box<dyn Error>> {
         let file = path.display().to_string();
         let (count, found) = check(&file, &read(&path)?, script_pins, &sources)?;
         findings.extend(found);
-        summaries.push(format!("ok: the {count} pins in {file} match their sources"));
+        summaries.push(format!(
+            "ok: the {count} pins in {file} match their sources"
+        ));
     }
     findings.extend(release_container(
         &read(&root.join(RELEASE))?,
