@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Measurements, Owned};
 
@@ -79,6 +79,51 @@ const REQUESTS: [Request<'static>; 6] = [
     },
 ];
 
+/// A fictional tenant whose client signs in for the requests that carry a token, kept apart
+/// from the tenant of `REQUESTS`.
+const SIGNED_IN_TENANT: &str = "00000000-0000-4000-8000-000000000002";
+/// The tenant's client application and its service principal.
+const CLIENT: &str = "00000000-0000-4000-8000-000000000003";
+const CLIENT_PRINCIPAL: &str = "00000000-0000-4000-8000-000000000004";
+/// A fictional client secret.
+const CLIENT_SECRET: &str = "fictional-client-secret";
+/// Microsoft Graph's application ID and its `User.Read.All` application permission.
+const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
+const USER_READ_ALL: &str = "df021288-bdef-4463-88db-98f22de89214";
+/// The Azure Key Vault application ID, which the vault accepts as a token's audience.
+const VAULT: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+
+/// The requests that carry a valid token, in the order each sample sends them. The first
+/// request to each provider after the executable starts reads the authority's metadata. Key
+/// Vault keeps that metadata for 300 seconds, so its second request reads none; Microsoft Graph
+/// reads it for every request.
+const SIGNED_IN: [Request<'static>; 4] = [
+    Request {
+        name: "request: Key Vault with a token, first",
+        service: "keyVault",
+        path: "/secrets/sample-secret?api-version=7.5",
+        status: 404,
+    },
+    Request {
+        name: "request: Key Vault with a token, second",
+        service: "keyVault",
+        path: "/secrets/sample-secret?api-version=7.5",
+        status: 404,
+    },
+    Request {
+        name: "request: Graph with a token, first",
+        service: "graph",
+        path: "/v1.0/users/00000000-0000-4000-8000-000000000005",
+        status: 200,
+    },
+    Request {
+        name: "request: Graph with a token, second",
+        service: "graph",
+        path: "/v1.0/users/00000000-0000-4000-8000-000000000005",
+        status: 200,
+    },
+];
+
 /// A moment of real time, which a benchmark measures between.
 #[derive(Debug, Clone, Copy)]
 struct Moment(Instant);
@@ -106,9 +151,11 @@ impl Moment {
     }
 }
 
-/// The status of a complete response, and the moment the listener closed its connection.
+/// The status and body of a complete response, and the moment the listener closed its
+/// connection.
 struct Response {
     status: u16,
+    body: Vec<u8>,
     ended: Moment,
 }
 
@@ -201,7 +248,6 @@ impl Instance {
         path: &str,
         body: &str,
     ) -> Result<Response, Box<dyn Error>> {
-        let (address, host) = self.listener(service)?;
         // Only a request with a body declares one, so a GET sends no body headers.
         let headers = if body.is_empty() {
             String::new()
@@ -209,6 +255,20 @@ impl Instance {
             let length = body.len();
             format!("Content-Type: application/json\r\nContent-Length: {length}\r\n")
         };
+        self.request(service, method, path, &headers, body)
+    }
+
+    /// Sends one request with `headers`, each ending with a line terminator, to a listener and
+    /// returns its complete response.
+    fn request(
+        &self,
+        service: &str,
+        method: &str,
+        path: &str,
+        headers: &str,
+        body: &str,
+    ) -> Result<Response, Box<dyn Error>> {
+        let (address, host) = self.listener(service)?;
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n{body}"
         );
@@ -222,7 +282,16 @@ impl Instance {
 fn status(address: &str, request: &[u8]) -> Result<Response, Box<dyn Error>> {
     let (response, ended) = exchange(address, request, EXCHANGE_LIMIT)?;
     let status = complete(&response)?;
-    Ok(Response { status, ended })
+    // `complete` found the end of the header, so the body follows it.
+    let body = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .map_or_else(Vec::new, |end| response[end + 4..].to_vec());
+    Ok(Response {
+        status,
+        body,
+        ended,
+    })
 }
 
 /// Sends a request on a new connection and returns everything the listener answers before it
@@ -448,6 +517,100 @@ pub(super) fn first_keys(
         timed(&instance, &request, measurements)?;
     }
     Ok(())
+}
+
+/// Times each request in `SIGNED_IN`, in a new process for each sample. Before it times
+/// anything, a sample imports the signed-in tenant, points the vault at the process's
+/// authority, and gets a client-credentials token for Key Vault and one for Microsoft Graph, so
+/// the tenant's signing key exists and no timed request signs in.
+pub(super) fn signed_in(
+    executable: &Path,
+    samples: usize,
+    measurements: &mut Measurements,
+) -> Result<(), Box<dyn Error>> {
+    for _ in 0..samples {
+        let instance = Instance::start(executable)?;
+        let document = json!({ "document": signed_in_tenant() }).to_string();
+        let response = instance.send("portal", "POST", "/api/management/tenants", &document)?;
+        succeeded("importing the signed-in tenant", &response)?;
+        let (_, authority) = instance.listener("authority")?;
+        let configuration = json!({ "document": {
+            "tenant": SIGNED_IN_TENANT,
+            "authority": format!("http://{authority}/"),
+            "grants": { CLIENT_PRINCIPAL: ["get"] },
+        }})
+        .to_string();
+        let path = "/api/management/key-vault/configuration";
+        let response = instance.send("portal", "PUT", path, &configuration)?;
+        succeeded("configuring the vault", &response)?;
+        let vault = token(&instance, &format!("{VAULT}/.default"))?;
+        let graph = token(&instance, "https://graph.microsoft.com/.default")?;
+        for (request, token) in SIGNED_IN.iter().zip([&vault, &vault, &graph, &graph]) {
+            let headers = format!("Authorization: Bearer {token}\r\n");
+            let started = Moment::now();
+            let response = instance.request(request.service, "GET", request.path, &headers, "")?;
+            expect(request, response.status)?;
+            measurements.add(request.name, started.until(response.ended));
+        }
+    }
+    Ok(())
+}
+
+/// The signed-in tenant: one member user, and a client that holds Microsoft Graph's
+/// `User.Read.All` application role and a client secret.
+fn signed_in_tenant() -> Value {
+    json!({
+        "organization": { "id": SIGNED_IN_TENANT,
+            "verifiedDomains": [{ "name": "tenant.example" }] },
+        "users": [{ "id": "00000000-0000-4000-8000-000000000005", "accountEnabled": true,
+            "userType": "Member", "displayName": "Fictional Member",
+            "userPrincipalName": "member@tenant.example" }],
+        "applications": [{ "id": CLIENT, "appId": CLIENT, "passwordCredentials": [{
+            "keyId": "00000000-0000-4000-8000-000000000006", "secretText": CLIENT_SECRET,
+            "startDateTime": "2020-01-01T00:00:00Z", "endDateTime": "2099-01-01T00:00:00Z" }] }],
+        "servicePrincipals": [
+            { "id": CLIENT_PRINCIPAL, "appId": CLIENT },
+            { "id": "00000000-0000-4000-8000-000000000007", "appId": VAULT },
+            { "id": "00000000-0000-4000-8000-000000000008", "appId": GRAPH,
+                "servicePrincipalNames":
+                    [GRAPH, "https://graph.microsoft.com", "https://graph.microsoft.com/"],
+                "appRoles": [{ "id": USER_READ_ALL, "value": "User.Read.All", "isEnabled": true,
+                    "allowedMemberTypes": ["Application"] }] }],
+        "appRoleAssignments": [{ "id": "graph-reader", "principalId": CLIENT_PRINCIPAL,
+            "resourceId": "00000000-0000-4000-8000-000000000008", "appRoleId": USER_READ_ALL }]
+    })
+}
+
+/// Gets a client-credentials token for `scope` from the instance's authority for the signed-in
+/// tenant.
+fn token(instance: &Instance, scope: &str) -> Result<String, Box<dyn Error>> {
+    let scope = scope.replace(':', "%3A").replace('/', "%2F");
+    let body = format!(
+        "grant_type=client_credentials&client_id={CLIENT}&client_secret={CLIENT_SECRET}&scope={scope}"
+    );
+    let length = body.len();
+    let headers =
+        format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {length}\r\n");
+    let path = format!("/{SIGNED_IN_TENANT}/oauth2/v2.0/token");
+    let response = instance.request("authority", "POST", &path, &headers, &body)?;
+    succeeded("getting a token", &response)?;
+    let answer: Value = serde_json::from_slice(&response.body)
+        .map_err(|error| format!("the token response isn't JSON: {error}"))?;
+    answer["access_token"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "the token response has no access token".into())
+}
+
+/// Fails unless `response` answered 200, naming `what` and its body.
+fn succeeded(what: &str, response: &Response) -> Result<(), Box<dyn Error>> {
+    if response.status == 200 {
+        Ok(())
+    } else {
+        let status = response.status;
+        let body = String::from_utf8_lossy(&response.body);
+        Err(format!("{what} answered {status}: {body}").into())
+    }
 }
 
 /// Sends `request` as a `GET`, checks its status, and only then adds the time from sending it
@@ -756,6 +919,7 @@ mod tests {
             };
             Ok(Response {
                 status,
+                body: Vec::new(),
                 ended: Moment::now(),
             })
         }
