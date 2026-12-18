@@ -944,9 +944,9 @@ fn maxresults_outside_one_to_twenty_five_is_rejected() {
     }
 }
 
-/// The vault serves only the API versions its docs list. The live service answers a version it
-/// doesn't recognize with `400` and `BadParameter` (azure-sdk-for-java#11830 and
-/// azure-sdk-for-js#10569 record its responses), and an unsupported write changes nothing.
+/// The vault serves only the API versions its docs list. It answers any other version with its
+/// own `400` error, which names the requested version and the versions it serves, and an
+/// unsupported write changes nothing.
 #[test]
 fn unsupported_api_version_is_rejected_and_changes_nothing() {
     let server = Server::start();
@@ -963,7 +963,7 @@ fn unsupported_api_version_is_rejected_and_changes_nothing() {
         assert_eq!(
             error["error"]["message"],
             format!(
-                "The specified version ({unsupported}) is not recognized. Consider using the latest supported version (2026-04-01)."
+                "Azure Double doesn't serve api-version {unsupported}. It serves 7.4, 7.5 and 2026-04-01, the newest."
             )
         );
     }
@@ -980,6 +980,34 @@ fn unsupported_api_version_is_rejected_and_changes_nothing() {
         assert_eq!(status, 200, "api-version={supported}: {secret}");
         assert_eq!(secret["value"], supported);
     }
+}
+
+/// The pinned Secrets specification marks `api-version` required, so the vault answers a request
+/// without one, or with an empty one, with its own `400` error before the operation runs.
+#[test]
+fn omitted_api_version_is_rejected_and_changes_nothing() {
+    let server = Server::start();
+    for path in [
+        "/secrets/omitted-write",
+        "/secrets/omitted-write?api-version=",
+    ] {
+        let (status, error) = request_at(
+            &server.address,
+            "PUT",
+            path,
+            &json!({"value": "never-stored"}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 400, "{path}: {error}");
+        assert_eq!(error["error"]["code"], "BadParameter", "{path}");
+        assert_eq!(
+            error["error"]["message"],
+            "The request has no api-version. Azure Double serves 7.4, 7.5 and 2026-04-01, the newest.",
+            "{path}"
+        );
+    }
+    let (status, missing) = server.request("GET", "/secrets/omitted-write", &json!({}));
+    assert_eq!(status, 404, "{missing}");
 }
 
 /// Item 12: the vault's 401 bearer challenge carries a `resource` and `scope` whose host equals

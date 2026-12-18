@@ -484,6 +484,18 @@ class Cases(unittest.TestCase):
         self.assertEqual(rejected.status_code, 401)
         self.assertEqual(self.client.get_secret("sample-secret").value, "synthetic-audience")
 
+    def test_python_unsupported_api_version_error(self):
+        client = self.make_client("7.1")
+        self.addCleanup(client.close)
+        with self.assertRaises(HttpResponseError) as error:
+            client.set_secret("unsupported-write", "never-stored")
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertEqual(error.exception.error.code, "BadParameter")
+        self.assertIn("Azure Double doesn't serve api-version 7.1.", error.exception.error.message)
+        self.assertIn("2026-04-01, the newest", error.exception.error.message)
+        with self.assertRaises(ResourceNotFoundError):
+            self.client.get_secret("unsupported-write")
+
     def test_malformed_backup_error(self):
         with self.assertRaises(HttpResponseError) as error:
             self.client.restore_secret_backup(b"synthetic-not-a-backup")
