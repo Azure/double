@@ -1,5 +1,8 @@
 //! Explicit engine checks for the isolated CI command.
 
+#[path = "support/manifests.rs"]
+mod manifests;
+
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -72,21 +75,10 @@ fn single_runtime_acceptance() {
         .join("target/hermetic")
         .join(id)
         .join("manifest");
-    // The highest-numbered version is the current manifest.
-    let latest = fs::read_dir(&versions)
+    let latest = manifests::newest(&versions)
         .unwrap()
-        .filter_map(|entry| {
-            entry
-                .unwrap()
-                .file_name()
-                .to_str()?
-                .strip_suffix(".json")?
-                .parse::<u64>()
-                .ok()
-        })
-        .max()
         .expect("the run saved a manifest");
-    let manifest = fs::read_to_string(versions.join(format!("{latest}.json"))).unwrap();
+    let manifest = fs::read_to_string(latest).unwrap();
     writeln!(io::stdout().lock(), "{manifest}").unwrap();
     let doc: Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(doc["run"], id);
