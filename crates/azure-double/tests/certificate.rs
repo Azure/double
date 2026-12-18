@@ -25,6 +25,13 @@ fn test_directory(test: &str) -> PathBuf {
 /// `azure-double` with `args`, `XDG_STATE_HOME` set to `state_home`, and the other variables the
 /// command reads set only as `variables` says.
 fn certificate(args: &[&str], state_home: &Path, variables: &[(&str, &str)]) -> Output {
+    certificate_command(args, state_home, variables)
+        .output()
+        .expect("azure-double starts")
+}
+
+/// The command [`certificate`] runs, for a test that changes more of it.
+fn certificate_command(args: &[&str], state_home: &Path, variables: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_azure-double"));
     command.args(args).stdin(Stdio::null());
     for name in ENVIRONMENT {
@@ -32,7 +39,7 @@ fn certificate(args: &[&str], state_home: &Path, variables: &[(&str, &str)]) -> 
     }
     command.env("XDG_STATE_HOME", state_home);
     command.envs(variables.iter().copied());
-    command.output().expect("azure-double starts")
+    command
 }
 
 fn text(bytes: &[u8]) -> &str {
@@ -496,4 +503,44 @@ fn trust_with_a_browser_profile_refuses_profiles_it_mustn_t_change() {
 
     let missing = certificate(&["certificate", "trust", "--browser-profile"], &home, &[]);
     assert_eq!(missing.status.code(), Some(2));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_everyday_profiles_by_any_path() {
+    let home = test_directory("browser-profile-everyday");
+    let work = home.join("work");
+    fs::create_dir_all(home.join(".config/microsoft-edge/Default")).expect("created");
+    fs::create_dir(&work).expect("created");
+    std::os::unix::fs::symlink(home.join(".config"), home.join("cfg")).expect("a link");
+    let database = home.join(".config/microsoft-edge/Default/ServerCertificate");
+    fs::write(&database, b"the everyday database").expect("written");
+    let home_variable = home.to_str().expect("a UTF-8 path");
+    let through_link = home.join("cfg/microsoft-edge");
+    for profile in [
+        "../.config/microsoft-edge",
+        "../work/missing/../../.config/microsoft-edge",
+        through_link.to_str().expect("UTF-8"),
+    ] {
+        for command in ["trust", "untrust"] {
+            let output = certificate_command(
+                &["certificate", command, "--browser-profile", profile],
+                &home,
+                &[("HOME", home_variable)],
+            )
+            .current_dir(&work)
+            .output()
+            .expect("azure-double starts");
+            assert_eq!(output.status.code(), Some(1), "{command} {profile}");
+            assert_eq!(output.stdout, b"", "{command} {profile}");
+            assert!(
+                text(&output.stderr)
+                    .contains("where browsers keep the profiles people use every day"),
+                "{command} {profile}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+    assert_eq!(fs::read(&database).expect("kept"), b"the everyday database");
+    assert!(!work.join("missing").exists());
 }

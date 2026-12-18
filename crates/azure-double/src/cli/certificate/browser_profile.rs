@@ -134,16 +134,25 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The profile directory as an absolute path, and its certificate database, after checking that
-/// Azure Double may change the database.
+/// The profile directory, with its symbolic links and `..` resolved, and its certificate
+/// database, after checking that Azure Double may change the database.
 fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let profile = std::path::absolute(profile)
+    let named = std::path::absolute(profile)
         .map_err(|error| format!("Cannot find {}: {error}", profile.display()))?;
+    if fs::symlink_metadata(&named).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(format!(
+            "{} is a symbolic link, so Azure Double doesn't change the browser profile.",
+            named.display()
+        ));
+    }
+    let profile =
+        resolve(&named).map_err(|error| format!("Cannot find {}: {error}", named.display()))?;
     let everyday = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|config| config.is_absolute())
         .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
-        .filter(|config| config.is_absolute());
+        .filter(|config| config.is_absolute())
+        .map(|config| resolve(&config).unwrap_or(config));
     if let Some(everyday) = everyday.filter(|config| profile.starts_with(config)) {
         return Err(format!(
             "{} is in {}, where browsers keep the profiles people use every day. Name a new \
@@ -153,7 +162,7 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
         ));
     }
     let database = profile.join(DATABASE);
-    for path in [&profile, &profile.join("Default"), &database] {
+    for path in [&profile.join("Default"), &database] {
         if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
             return Err(format!(
                 "{} is a symbolic link, so Azure Double doesn't change the browser profile {}.",
@@ -181,6 +190,32 @@ fn database(profile: &Path) -> Result<(PathBuf, PathBuf), String> {
         ));
     }
     Ok((profile, database))
+}
+
+/// `path` as an absolute path with its symbolic links and `..` resolved, as the system resolves
+/// it once the directories it names that don't exist yet are created.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    let components: Vec<_> = std::path::absolute(path)?
+        .components()
+        .map(|component| component.as_os_str().to_owned())
+        .collect();
+    for split in (1..=components.len()).rev() {
+        match fs::canonicalize(components[..split].iter().collect::<PathBuf>()) {
+            Ok(mut resolved) => {
+                for component in &components[split..] {
+                    if component == ".." {
+                        resolved.pop();
+                    } else if component != "." {
+                        resolved.push(component);
+                    }
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
 }
 
 /// The root Azure Double wrote to `database`, or `None` when the database is missing or holds
