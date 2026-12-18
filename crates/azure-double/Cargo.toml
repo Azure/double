@@ -44,6 +44,9 @@ rustix = { version = "1.1.6", default-features = false, features = ["fs", "proce
 
 [dev-dependencies]
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+# Builds the installation root and certificates that differ from it, for the tests of
+# trust --browser-profile --certificate. The workspace already builds rcgen.
+rcgen = { version = "0.14.12", default-features = false }
 ring = "0.17.14"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 

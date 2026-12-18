@@ -1,0 +1,265 @@
+//! An installation root certificate without its key, as `azure-double certificate export`
+//! prints it, read from a file someone supplies.
+
+use std::error::Error;
+use std::fmt;
+use std::time::SystemTime;
+
+use ring::digest::{SHA256, digest};
+use rustls::pki_types::CertificateDer;
+
+use crate::der;
+use crate::key::EcdsaPublicKey;
+use crate::root::{BACKDATE, ROOT_LIFETIME, TBS_FIELDS, certificate_parts, check_is_root_for, hex};
+
+/// An installation root certificate without its key.
+///
+/// It is a certificate Azure Double could have generated: every field but the serial number and
+/// validity is the one [`crate::InstallationRoot::generate`] sets for its key, its own key signed
+/// it, it is valid now, and it is valid for no longer than a generated root. It can't certify
+/// more than an installation root does.
+#[derive(Debug, Clone)]
+pub struct RootCertificate {
+    certificate: CertificateDer<'static>,
+}
+
+/// Why a file doesn't hold exactly one installation root certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RootCertificateError {
+    /// The file holds a private key.
+    PrivateKey,
+    /// The file holds this many certificates, not one.
+    CertificateCount(usize),
+    /// The file holds something other than a PEM or DER certificate.
+    NotCertificate,
+    /// The certificate isn't an installation root, for this reason.
+    NotRoot(String),
+}
+
+impl RootCertificate {
+    /// Reads the certificate in `contents`, one PEM `CERTIFICATE` block or one DER certificate,
+    /// and checks that it is an installation root valid at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RootCertificateError`] when `contents` holds a private key, anything but
+    /// exactly one certificate, or a certificate that isn't an installation root.
+    pub fn from_file_contents(
+        contents: &[u8],
+        now: SystemTime,
+    ) -> Result<Self, RootCertificateError> {
+        if contents
+            .windows(b"PRIVATE KEY".len())
+            .any(|window| window == b"PRIVATE KEY")
+        {
+            return Err(RootCertificateError::PrivateKey);
+        }
+        let certificate = if contents.starts_with(b"-----BEGIN ") {
+            let Ok(blocks) = pem::parse_many(contents) else {
+                return Err(RootCertificateError::NotCertificate);
+            };
+            if blocks.iter().any(|block| block.tag() != "CERTIFICATE") {
+                return Err(RootCertificateError::NotCertificate);
+            }
+            match blocks.as_slice() {
+                [only] => only.contents().to_vec(),
+                _ => return Err(RootCertificateError::CertificateCount(blocks.len())),
+            }
+        } else if contents.iter().all(u8::is_ascii_whitespace) {
+            return Err(RootCertificateError::CertificateCount(0));
+        } else {
+            contents.to_vec()
+        };
+        if certificate_parts(&certificate).is_none() {
+            return Err(RootCertificateError::NotCertificate);
+        }
+        check_is_root(&certificate, now).map_err(RootCertificateError::NotRoot)?;
+        Ok(Self {
+            certificate: CertificateDer::from(certificate),
+        })
+    }
+
+    /// The certificate in DER form.
+    #[must_use]
+    pub fn certificate_der(&self) -> &CertificateDer<'static> {
+        &self.certificate
+    }
+
+    /// The SHA-256 fingerprint of the certificate, written as
+    /// [`crate::InstallationRoot::fingerprint`] writes it.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        hex(digest(&SHA256, &self.certificate).as_ref(), ":")
+    }
+}
+
+impl fmt::Display for RootCertificateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PrivateKey => write!(f, "it holds a private key"),
+            Self::CertificateCount(0) => write!(f, "it holds no certificate"),
+            Self::CertificateCount(count) => {
+                write!(f, "it holds {count} certificates, not one")
+            }
+            Self::NotCertificate => write!(f, "it holds no PEM or DER certificate"),
+            Self::NotRoot(reason) => {
+                write!(f, "it isn't an Azure Double installation root: {reason}")
+            }
+        }
+    }
+}
+
+impl Error for RootCertificateError {}
+
+/// Checks that `certificate` is an installation root valid at `now`, or says why it isn't.
+fn check_is_root(certificate: &[u8], now: SystemTime) -> Result<(), String> {
+    let field = |name| {
+        let (tbs, _, _) = certificate_parts(certificate)?;
+        let position = TBS_FIELDS.iter().position(|field| *field == name)?;
+        der::sequence(tbs.encoded)?.get(position).copied()
+    };
+    let point = field("subject public key")
+        .and_then(|key| match der::sequence(key.encoded)?.as_slice() {
+            [_, bits] if bits.tag == der::BIT_STRING => match bits.contents.split_first() {
+                Some((&0, point)) => Some(point),
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or("its public key can't be read")?;
+    check_is_root_for(&EcdsaPublicKey(point), certificate)?;
+    let validity = field("validity")
+        .and_then(
+            |validity| match der::sequence(validity.encoded)?.as_slice() {
+                [not_before, not_after] => Some((x509_time(not_before)?, x509_time(not_after)?)),
+                _ => None,
+            },
+        )
+        .ok_or("its validity can't be read")?;
+    let (not_before, not_after) = validity;
+    if now < not_before || now > not_after {
+        return Err("it isn't valid now".to_owned());
+    }
+    match not_after.duration_since(not_before) {
+        Ok(lifetime) if lifetime <= BACKDATE + ROOT_LIFETIME => Ok(()),
+        _ => Err(format!(
+            "it's valid for longer than the {} days of a root Azure Double creates",
+            ROOT_LIFETIME.as_secs() / 86_400
+        )),
+    }
+}
+
+/// An X.509 `UTCTime` or `GeneralizedTime` in the form RFC 5280 section 4.1.2.5 requires:
+/// seconds, no fraction, and `Z`.
+fn x509_time(element: &der::Element<'_>) -> Option<SystemTime> {
+    const UTC_TIME: u8 = 0x17;
+    const GENERALIZED_TIME: u8 = 0x18;
+    let digits = element.contents.strip_suffix(b"Z")?;
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        std::str::from_utf8(digits.get(range)?)
+            .ok()?
+            .parse::<u16>()
+            .ok()
+    };
+    let (year, rest) = match (element.tag, digits.len()) {
+        (UTC_TIME, 12) => {
+            let year = number(0..2)?;
+            (if year >= 50 { 1900 + year } else { 2000 + year }, 2)
+        }
+        (GENERALIZED_TIME, 14) => (number(0..4)?, 4),
+        _ => return None,
+    };
+    let part = |at: usize| u8::try_from(number(rest + at..rest + at + 2)?).ok();
+    let date = time::Date::from_calendar_date(
+        i32::from(year),
+        time::Month::try_from(part(0)?).ok()?,
+        part(2)?,
+    )
+    .ok()?;
+    let at = date.with_hms(part(4)?, part(6)?, part(8)?).ok()?;
+    Some(at.assume_utc().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{RootCertificate, RootCertificateError, x509_time};
+    use crate::InstallationRoot;
+    use crate::der;
+    use crate::test_support::{OperatorAuthority, now, pem_text};
+
+    #[test]
+    fn a_generated_root_reads_back_in_pem_and_der_form() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        for contents in [
+            root.certificate_pem().into_bytes(),
+            root.certificate_der().to_vec(),
+        ] {
+            let read = RootCertificate::from_file_contents(&contents, now()).unwrap();
+            assert_eq!(read.certificate_der(), root.certificate_der());
+            assert_eq!(read.fingerprint(), root.fingerprint());
+        }
+    }
+
+    #[test]
+    fn a_root_is_valid_only_from_an_hour_before_it_was_made_for_ten_years() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let pem = root.certificate_pem();
+        let at = |time| RootCertificate::from_file_contents(pem.as_bytes(), time).map(|_| ());
+        let day = Duration::from_hours(24);
+        assert_eq!(at(now() - Duration::from_hours(1)), Ok(()));
+        assert_eq!(at(now() + 3650 * day), Ok(()));
+        let invalid = Err(RootCertificateError::NotRoot(
+            "it isn't valid now".to_owned(),
+        ));
+        assert_eq!(at(now() - Duration::from_hours(2)), invalid);
+        assert_eq!(at(now() + 3651 * day), invalid);
+    }
+
+    #[test]
+    fn another_authority_is_not_a_root() {
+        let authority = OperatorAuthority::new();
+        let pem = pem_text("CERTIFICATE", authority.certificate());
+        assert!(matches!(
+            RootCertificate::from_file_contents(pem.as_bytes(), now()),
+            Err(RootCertificateError::NotRoot(_))
+        ));
+    }
+
+    #[test]
+    fn reads_utc_and_generalized_times() {
+        let read = |tag, text: &[u8]| {
+            let encoded = der::encode(tag, text);
+            let element = der::elements(&encoded).unwrap()[0];
+            x509_time(&element)
+        };
+        let seconds = |time: std::time::SystemTime| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        assert_eq!(read(0x17, b"700101000001Z").map(seconds), Some(1));
+        assert_eq!(
+            read(0x17, b"491231235959Z").map(seconds),
+            Some(2_524_607_999)
+        );
+        assert_eq!(
+            read(0x18, b"20500101000000Z").map(seconds),
+            Some(2_524_608_000)
+        );
+        for (tag, text) in [
+            (0x17, &b"700101000001"[..]),
+            (0x17, b"7001010000+1Z"),
+            (0x17, b"701301000000Z"),
+            (0x18, b"700101000000Z"),
+            (0x04, b"700101000000Z"),
+        ] {
+            assert_eq!(read(tag, text), None, "{}", String::from_utf8_lossy(text));
+        }
+    }
+}

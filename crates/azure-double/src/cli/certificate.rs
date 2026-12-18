@@ -46,6 +46,10 @@ Options:
            With trust or untrust, change only the browser profile that Microsoft Edge uses
            when started with --user-data-dir=<dir>, on Linux, instead of the
            system trust store. Runs as any user. Use a new directory that only tests use.
+  --certificate <file>
+           With trust --browser-profile, trust the root certificate in <file>, as export
+           prints it, and read no installation state or key. Refuses a file that holds a key,
+           or anything but one installation root certificate.
   --help   Show this help.
 ";
 
@@ -61,6 +65,17 @@ pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation
 %XDG_STATE_HOME%\\azure-double, or in %LOCALAPPDATA%\\azure-double when XDG_STATE_HOME isn't \
 an absolute path. Neither XDG_STATE_HOME nor LOCALAPPDATA is an absolute path, so set one of \
 them.";
+
+/// Where `trust --browser-profile` gets the installation root.
+#[derive(Clone, Copy)]
+enum RootSource<'a> {
+    /// The state directory, which holds the root and its key, and in which the root is created
+    /// if it doesn't exist.
+    State(&'a Path),
+    /// A file that holds only the root certificate, as `certificate export` prints it. Nothing
+    /// reads the state directory or the key.
+    File(&'a Path),
+}
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -93,7 +108,11 @@ impl Command {
         }
     }
 
-    fn run(self, browser_profile: Option<&Path>) -> io::Result<ExitCode> {
+    fn run(
+        self,
+        browser_profile: Option<&Path>,
+        certificate: Option<&Path>,
+    ) -> io::Result<ExitCode> {
         if matches!(self, Self::Trust | Self::Rotate)
             && refused_under_sudo(env::var_os("SUDO_UID").as_deref())
         {
@@ -111,9 +130,12 @@ impl Command {
             None => fail(NO_STATE_DIRECTORY),
         };
         match (self, browser_profile) {
-            (Self::Trust, Some(profile)) => match state_directory() {
-                Some(state) => trust_browser_profile(&state, profile),
-                None => fail(NO_STATE_DIRECTORY),
+            (Self::Trust, Some(profile)) => match certificate {
+                Some(file) => trust_browser_profile(RootSource::File(file), profile),
+                None => match state_directory() {
+                    Some(state) => trust_browser_profile(RootSource::State(&state), profile),
+                    None => fail(NO_STATE_DIRECTORY),
+                },
             },
             (Self::Untrust, Some(profile)) => {
                 untrust_browser_profile(state_directory().as_deref(), profile)
@@ -130,6 +152,7 @@ impl Command {
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
     let mut command = None;
     let mut browser_profile = None;
+    let mut certificate = None;
     let mut wants_help = false;
     while let Some(arg) = args.next() {
         if arg == "--help" && !wants_help {
@@ -146,6 +169,14 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCo
                 }
                 _ => return usage_error("Missing a directory for", &arg, HELP_COMMAND),
             }
+        } else if arg == "--certificate"
+            && certificate.is_none()
+            && matches!(command, Some(Command::Trust))
+        {
+            match args.next() {
+                Some(file) if !file.is_empty() => certificate = Some(PathBuf::from(file)),
+                _ => return usage_error("Missing a file for", &arg, HELP_COMMAND),
+            }
         } else if command.is_none() && !wants_help {
             let Some(parsed) = Command::parse(&arg) else {
                 return usage_error("Unknown certificate command or option", &arg, HELP_COMMAND);
@@ -155,8 +186,17 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCo
             return usage_error("Unexpected argument", &arg, HELP_COMMAND);
         }
     }
+    if certificate.is_some() && browser_profile.is_none() && !wants_help {
+        return usage_error(
+            "Missing --browser-profile <dir> for",
+            OsStr::new("--certificate"),
+            HELP_COMMAND,
+        );
+    }
     match command {
-        Some(command) if !wants_help => command.run(browser_profile.as_deref()),
+        Some(command) if !wants_help => {
+            command.run(browser_profile.as_deref(), certificate.as_deref())
+        }
         _ => {
             io::stdout().lock().write_all(HELP.as_bytes())?;
             Ok(ExitCode::SUCCESS)
@@ -362,7 +402,8 @@ fn rotate(_state: &Path) -> io::Result<ExitCode> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn trust_browser_profile(_state: &Path, _profile: &Path) -> io::Result<ExitCode> {
+fn trust_browser_profile(source: RootSource<'_>, _profile: &Path) -> io::Result<ExitCode> {
+    let (RootSource::State(_path) | RootSource::File(_path)) = source;
     fail("azure-double certificate trust --browser-profile works only on Linux.")
 }
 

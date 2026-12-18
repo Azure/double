@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyIdMethod, KeyUsagePurpose, PublicKeyData as _, SerialNumber,
+    Issuer, KeyIdMethod, KeyUsagePurpose, PublicKeyData, SerialNumber,
 };
 use ring::digest::{SHA256, digest};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
@@ -28,10 +28,10 @@ pub const ROOT_FILE_NAME: &str = "installation-root.pem";
 
 /// How far before `now` certificates become valid, so a client whose clock runs slightly behind
 /// still accepts them.
-const BACKDATE: Duration = Duration::from_hours(1);
+pub(crate) const BACKDATE: Duration = Duration::from_hours(1);
 
 /// How long after `now` the root stays valid: 3,650 days.
-const ROOT_LIFETIME: Duration = Duration::from_hours(3650 * 24);
+pub(crate) const ROOT_LIFETIME: Duration = Duration::from_hours(3650 * 24);
 
 /// How long after `now` a leaf stays valid: 397 days, under the 825-day limit that Apple
 /// platforms set for every TLS server certificate, including those from roots a person adds.
@@ -283,8 +283,8 @@ impl InstallationRoot {
 /// The parts of the root's certificate that an issuer needs: its name, key identifier, and key
 /// usages. All three derive from the key, so a root loaded from its file issues the same way as
 /// the root that wrote it.
-fn issuer_params(key: &EcdsaKey) -> CertificateParams {
-    let key_identifier = key.key_identifier();
+fn issuer_params(key: &impl PublicKeyData) -> CertificateParams {
+    let key_identifier = crate::key::key_identifier(key);
     let mut name = DistinguishedName::new();
     name.push(DnType::OrganizationName, "Azure Double");
     name.push(
@@ -300,7 +300,7 @@ fn issuer_params(key: &EcdsaKey) -> CertificateParams {
 
 /// The root certificate's fields except its serial number and validity. All of them derive from
 /// the key.
-fn root_params(key: &EcdsaKey) -> CertificateParams {
+fn root_params(key: &impl PublicKeyData) -> CertificateParams {
     let mut params = issuer_params(key);
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.name_constraints = Some(name_constraints());
@@ -310,7 +310,7 @@ fn root_params(key: &EcdsaKey) -> CertificateParams {
 
 /// The names of a certificate's `TBSCertificate` fields, in order, as RFC 5280 section 4.1 lists
 /// them. The root has no unique identifiers.
-const TBS_FIELDS: [&str; 8] = [
+pub(crate) const TBS_FIELDS: [&str; 8] = [
     "version",
     "serial number",
     "signature algorithm",
@@ -325,14 +325,21 @@ const TBS_FIELDS: [&str; 8] = [
 const FREE_FIELDS: [&str; 2] = ["serial number", "validity"];
 
 /// Checks that `certificate` is a root that [`InstallationRoot::generate`] makes for `key`: each
-/// field matches the root rebuilt from the key except the serial number and validity, and `key`
-/// signed it. A change to the root's fields makes older roots fail this check.
-fn check_is_root_for(key: &EcdsaKey, certificate: &[u8]) -> Result<(), String> {
+/// field matches the root rebuilt from the public key except the serial number and validity,
+/// and `key` signed it. A change to the root's fields makes older roots fail this check.
+///
+/// The rebuilt root is signed with a new key, because only its fields are compared, and the
+/// signature algorithm in them depends only on the kind of key.
+pub(crate) fn check_is_root_for(
+    key: &impl PublicKeyData,
+    certificate: &[u8],
+) -> Result<(), String> {
     let mut params = root_params(key);
     params.serial_number = Some(SerialNumber::from(1_u64));
-    let expected = params
-        .self_signed(key)
-        .map_err(|error| format!("cannot rebuild the root for the key: {error}"))?;
+    let rebuild_failed = |error| format!("cannot rebuild the root for the key: {error}");
+    let signer = EcdsaKey::generate().map_err(rebuild_failed)?;
+    let issuer = Issuer::from_params(&params, &signer);
+    let expected = params.signed_by(key, &issuer).map_err(rebuild_failed)?;
     let (expected_tbs, expected_algorithm, _) =
         certificate_parts(expected.der()).ok_or("the rebuilt root is not DER")?;
     let (tbs, algorithm, signature) =
@@ -365,11 +372,11 @@ fn check_is_root_for(key: &EcdsaKey, certificate: &[u8]) -> Result<(), String> {
     };
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key.der_bytes())
         .verify(tbs.encoded, signature)
-        .map_err(|ring::error::Unspecified| "the stored key did not sign it".to_owned())
+        .map_err(|ring::error::Unspecified| "its key didn't sign it".to_owned())
 }
 
 /// A certificate's three parts: `tbsCertificate`, `signatureAlgorithm`, and `signatureValue`.
-fn certificate_parts(
+pub(crate) fn certificate_parts(
     certificate: &[u8],
 ) -> Option<(der::Element<'_>, der::Element<'_>, der::Element<'_>)> {
     match der::sequence(certificate)?.as_slice() {
@@ -405,7 +412,7 @@ fn pem_config() -> pem::EncodeConfig {
 }
 
 /// Uppercase hexadecimal byte pairs joined by `separator`.
-fn hex(bytes: &[u8], separator: &str) -> String {
+pub(crate) fn hex(bytes: &[u8], separator: &str) -> String {
     bytes
         .iter()
         .map(|byte| format!("{byte:02X}"))
