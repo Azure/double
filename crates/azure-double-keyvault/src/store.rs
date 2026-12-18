@@ -383,3 +383,6 @@ pub(crate) fn purge(vault: &KeyVault, name: &str) -> Response {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
