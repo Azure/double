@@ -16,7 +16,7 @@ The script imports the [fictional tenant](../../samples/contoso-dotnet/azure-dou
 
 The sample runs in a development container on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 with the [.NET 10](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10/overview) SDK. Its image builds Azure Double from the same checkout and restores the app's locked packages, so `run.sh` needs no network access.
 
-You need [Podman](https://podman.io/docs/installation), [Visual Studio Code](https://code.visualstudio.com/), and its [Dev Containers extension](https://code.visualstudio.com/docs/devcontainers/containers). Set `dev.containers.dockerPath` to `podman`. Keep ports 5000 and 7402 free on your machine. The browser needs both the app and the sign-in page at their registered addresses.
+Use this route to check startup, not to sign in from a host browser. You need [Podman](https://podman.io/docs/installation), [Visual Studio Code](https://code.visualstudio.com/), and its [Dev Containers extension](https://code.visualstudio.com/docs/devcontainers/containers). Set `dev.containers.dockerPath` to `podman`.
 
 1. Clone the repository with `git clone https://github.com/Azure/double.git`.
 
@@ -42,13 +42,28 @@ You need [Podman](https://podman.io/docs/installation), [Visual Studio Code](htt
    Press Ctrl+C to stop the app and Azure Double.
    ```
 
-4. In the **Ports** view, check that Visual Studio Code forwards 5000 and 7402 to the same port numbers on your machine. If either number differs, free the original port and forward it again.
+Port forwarding doesn't make a host browser accept the installation root. For a startup-only check, stop here and press Ctrl+C when finished.
 
-5. Before signing in, use a fresh test browser profile in an isolated environment where the browser can trust **this installation's** root through the shipped [`azure-double certificate` command](../manage-installation-root.md). Run the opt-in where the browser runs, not in a different terminal or container. `certificate env` is only suitable for a client that reads its settings; those settings don't establish trust in Edge. `certificate trust` is supported only in an Azure Linux 4 container with access to that installation and the permissions described in the certificate guide. Don't change host trust or continue through a certificate warning.
+## Run both sign-ins in an offline browser
 
-   Port forwarding doesn't supply browser trust. This guide doesn't have a verified host-browser setup for this step. If you don't have an isolated browser environment that can use the certificate command for the same installation, stop here; you can verify startup but not the sign-in walkthrough.
+1. Prepare the [sample and portal check images](../../tests/acceptance/contoso-dotnet-sample/README.md) from a checkout with approved build inputs and the [profile-scoped certificate command](../manage-installation-root.md). The browser image must support `azure-double certificate trust --browser-profile` with `--certificate`, and `azure-double certificate untrust --browser-profile`. The portal check recipe provides [Microsoft Edge](https://learn.microsoft.com/en-us/microsoft-edge/) in Azure Linux 4. Use rootless Podman to run the images; the run itself does not pull images or use the network.
 
-## Sign in without a password
+2. From the repository root in PowerShell, list the local images. Enter the portal check image name or ID from that list. Use the sample tag from the sample recipe:
+
+   ```powershell
+   podman images
+   $browserImage = Read-Host 'Local portal check image name or ID'
+   $receipts = Join-Path $HOME 'contoso-acceptance'
+   ./tests/acceptance/contoso-dotnet-sample/run.ps1 -BrowserImage $browserImage -SampleImage localhost/contoso-dotnet-sample:test -OutputDirectory $receipts -TrustBrowserProfile
+   ```
+
+3. `-TrustBrowserProfile` opts in to trust for a new Edge profile only. The runner puts the app and Edge in the same pod with only loopback, so `http://localhost:5000` and `https://localhost:7402` reach the same app and authority in both containers. After startup, the sample container runs `azure-double certificate export`. The browser container gets only the exported public certificate, read-only, and passes it to `azure-double certificate trust --browser-profile` with `--certificate`. It doesn't receive the signing key, installation state, or either home directory. If the export is missing or unusable, or the browser image doesn't support the required command, the run stops.
+
+   Edge keeps certificate validation enabled. It must reject the certificate before opt-in and in a second profile, then allow both sign-ins in the opted-in profile. `All 16 checks passed.` means the sign-ins and trust checks succeed, including rejection after `certificate untrust --browser-profile`. A certificate error during sign-in is a failure; don't bypass validation.
+
+The runner is headless. No window opens on the host. The illustrations below show the fictional account sequence it checks, not a separate host-browser setup.
+
+## What the browser checks: sign in without a password
 
 Open `http://localhost:5000`. Select **Sign in with your work account** (1). Despite the button's wording, use only the fictional accounts in this sample.
 
@@ -62,9 +77,9 @@ Check Adele's name, `adele.vance@contoso.example`, and the tenant ID (3). Select
 
 ![The fictional account details for Adele Vance marked 3 and the Sign out control marked 4.](../images/contoso-expenses-account-and-sign-out.png)
 
-## Sign in with the test password
+## What the browser checks: sign in with the test password
 
-Select **Sign in with your work account** again. This time, select **Use a password** (5) before you choose an account.
+After signing out, the browser checks that opening `http://localhost:5000/account` redirects to **Pick an account** instead of showing Adele's account. In the same profile and session, return to the home page and select **Sign in with your work account** again. This time, select **Use a password** (5) before you choose an account.
 
 ![The fictional Contoso account picker with Use a password marked 5.](../images/contoso-expenses-sign-in-again.png)
 
@@ -72,7 +87,7 @@ On the next page, select **Alex Wilber** (6).
 
 ![The password sign-in account list with the fictional Alex Wilber account marked 6.](../images/contoso-expenses-choose-account.png)
 
-Find the test password just above the account list in the first terminal. Enter it in the password field (7), then select **Sign in** (8). Never enter a real password.
+The runner enters the test password that `run.sh` prints (7), then selects **Sign in** (8). Never enter a real password.
 
 ![The masked test password field marked 7 and Sign in marked 8 for the fictional Alex Wilber account.](../images/contoso-expenses-enter-password.png)
 
@@ -82,4 +97,4 @@ Compare the account details (9) with Adele's. The name changes to Alex Wilber an
 
 ## Stop the sample
 
-Sign out, then press Ctrl+C in the first terminal to stop the app and Azure Double. Close the test browser. If you opted in with `certificate trust`, follow the command's undo instruction in the same disposable container, or remove that container. If you could not establish browser trust, stop the sample with Ctrl+C without signing in.
+The offline runner closes Edge, removes the profile opt-in, checks that the same profile rejects the certificate again, and discards the pod, profiles, and public certificate volume. Keep the receipts private because the sample log contains the fictional sign-in password for that run. If cleanup fails, the runner prints the commands to remove its own resources. For startup in Visual Studio Code, press Ctrl+C in the sample terminal to stop the app and Azure Double.

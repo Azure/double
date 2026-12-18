@@ -9,7 +9,8 @@ outcome.
 param(
     [string] $BrowserImage = '',
     [string] $SampleImage = '',
-    [string] $OutputDirectory = ''
+    [string] $OutputDirectory = '',
+    [switch] $TrustBrowserProfile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,10 @@ Write-Host "Run $runId uses the pod $pod"
 # A failure is an ERROR, status 2, unless the run sets status 1 for a FAIL first.
 $status = 2
 $podRemoved = $true
+$volumeCreated = $false
+$rootVolume = "$pod-root"
+$sampleMount = @()
+$browserMount = @()
 try {
     if (-not (Test-Image $BrowserImage)) {
         throw "The browser image $BrowserImage isn't on this machine; build it from portal/Containerfile.test first."
@@ -101,9 +106,17 @@ try {
     Write-Host "Setup: the sample image is $SampleImage"
     $watch = [Diagnostics.Stopwatch]::StartNew()
 
+    if ($TrustBrowserProfile) {
+        Invoke-Podman volume create --label $label $rootVolume | Out-Null
+        $volumeCreated = $true
+        $sampleMount = @('--volume', "${rootVolume}:/run/contoso-root:U")
+        $browserMount = @('--volume', "${rootVolume}:/run/contoso-root:ro",
+            '--env', 'CONTOSO_PROFILE_TRUST=1')
+    }
+
     $podRemoved = $false
     Invoke-Podman pod create --name $pod --label $label --network none --shm-size 512m | Out-Null
-    Invoke-Podman run --detach --name "$pod-app" @common --volume "${sample}:/sample:ro" $SampleImage `
+    Invoke-Podman run --detach --name "$pod-app" @common @sampleMount --volume "${sample}:/sample:ro" $SampleImage `
         bash -c '{ cp -R /sample "$HOME/contoso-dotnet" && "$HOME/contoso-dotnet/run.sh"; } 2>&1 | tee /run/sample/sample.log; status=${PIPESTATUS[0]}; echo $status >/run/sample/app-exit; exit $status' | Out-Null
 
     $deadline = (Get-Date).AddMinutes(10)
@@ -146,8 +159,21 @@ try {
         $status = 1
         throw "The sample's output has no sign-in password; see $sampleLog"
     }
+    if ($TrustBrowserProfile) {
+        Invoke-Podman exec "$pod-app" sh -ec '
+            umask 077
+            pem=/run/contoso-root/root-ca.crt
+            if ! azure-double certificate export >"$pem" 2>/dev/null; then
+                echo "Could not export the sample public root certificate." >&2
+                exit 1
+            fi
+            if [ ! -s "$pem" ]; then
+                echo "The sample public root certificate export is missing or empty." >&2
+                exit 1
+            fi'
+    }
     Write-Host 'Running the browser checks'
-    & podman run --user dev --name "$pod-browser" @common --volume "${PSScriptRoot}/browser:/run/browser:ro" `
+    & podman run --user dev --name "$pod-browser" @common @browserMount --volume "${PSScriptRoot}/browser:/run/browser:ro" `
         --env "SIGN_IN_PASSWORD=$password" `
         $BrowserImage sh -c 'node /run/browser/checks.mjs; status=$?; echo $status >/run/sample/browser-exit; exit $status' 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $browserLog | Write-Host
     $podmanStatus = $LASTEXITCODE
@@ -174,6 +200,18 @@ try {
         $podRemoved = $LASTEXITCODE -eq 1
         if (-not $podRemoved) {
             Start-Sleep -Seconds 5
+        }
+    }
+    if ($volumeCreated) {
+        & podman volume rm $rootVolume 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "Removed the public certificate volume $rootVolume."
+        } else {
+            Write-Host "ERROR Podman didn't remove the public certificate volume $rootVolume. After removing the pod, run: podman volume rm $rootVolume"
+            if ($status -eq 0) {
+                $status = 2
+                $reason = 'The browser checks passed, but the run left its public certificate volume.'
+            }
         }
     }
 }

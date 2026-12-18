@@ -7,7 +7,11 @@
 // It runs in the portal check image that portal/Containerfile.test builds, from the image's
 // working directory, with the portal's locked playwright-core and the browser at PORTAL_BROWSER.
 
+import { execFileSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 const { chromium } = createRequire(join(process.cwd(), "package.json"))("playwright-core");
@@ -19,25 +23,113 @@ const password = setting("SIGN_IN_PASSWORD");
 
 let passed = 0;
 let failed = 0;
-const browser = await chromium.launch({
+const launchOptions = {
   executablePath: setting("PORTAL_BROWSER"),
   headless: true,
-});
-try {
-  const page = await browser.newPage();
+};
+if (process.env.CONTOSO_PROFILE_TRUST === "1") {
+  const certificate = "/run/contoso-root/root-ca.crt";
+  requirePublicCertificate(certificate);
+  requireProfileCertificateOption();
+  const profile = newProfile("contoso-test-profile");
+  await expectUntrusted(profile, "before opt-in");
+  changeProfileTrust("trust", profile, ["--certificate", certificate]);
   try {
-    await page.goto(authority);
-    console.log("trust: Edge opened the HTTPS authority with certificate validation enabled.");
-  } catch (error) {
-    throw new Error(`Edge could not open the HTTPS authority with certificate validation enabled: ${firstLine(error)}`);
+    await expectUntrusted(newProfile("contoso-control-profile"), "different profile");
+    await checkSignIns(profile);
+  } finally {
+    changeProfileTrust("untrust", profile);
+    await expectUntrusted(profile, "after removal");
   }
-  if (await approver(page)) await employee(page);
-} finally {
-  await browser.close();
+} else {
+  await checkSignIns();
 }
 const ok = failed === 0 && passed === 16;
 console.log(ok ? `All ${passed} checks passed.` : `${failed} checks failed and ${passed} of 16 passed.`);
 process.exitCode = ok ? 0 : 1;
+
+function newProfile(name) {
+  const profile = join(homedir(), name);
+  mkdirSync(profile, { mode: 0o700 });
+  return profile;
+}
+
+function openProfile(profile) {
+  return chromium.launchPersistentContext(profile, {
+    ...launchOptions,
+    chromiumSandbox: true,
+    ignoreHTTPSErrors: false,
+  });
+}
+
+function requirePublicCertificate(path) {
+  let pem;
+  try {
+    pem = readFileSync(path, "utf8");
+  } catch {
+    throw new Error("Missing or unreadable sample public root certificate export.");
+  }
+  if (!pem) throw new Error("Empty sample public root certificate export.");
+  const singlePem = /^-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----\r?\n?$/;
+  try {
+    if (singlePem.test(pem) && new X509Certificate(pem).ca) return;
+  } catch {
+    // Both bad PEM structure and invalid certificate bytes have the same diagnostic.
+  }
+  throw new Error("Unusable sample public root certificate export: expected one PEM CA certificate.");
+}
+
+function requireProfileCertificateOption() {
+  const required = "Edge image requires azure-double certificate trust --browser-profile with --certificate.";
+  let help;
+  try {
+    help = execFileSync("azure-double", ["certificate", "trust", "--help"], {
+      encoding: "utf8",
+      timeout: 15_000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    throw new Error(required);
+  }
+  if (!/(?:^|\s)--browser-profile(?=[=\s]|$)/.test(help)
+      || !/(?:^|\s)--certificate(?=[=\s]|$)/.test(help)) throw new Error(required);
+}
+
+function changeProfileTrust(action, profile, options = []) {
+  execFileSync("azure-double", ["certificate", action, "--browser-profile", profile, ...options], {
+    stdio: "inherit",
+    timeout: 15_000,
+  });
+}
+
+async function expectUntrusted(profile, phase) {
+  const context = await openProfile(profile);
+  try {
+    await context.pages()[0].goto(authority, { timeout: 15_000 });
+    throw new Error(`Expected Edge to reject the installation root (${phase})`);
+  } catch (error) {
+    if (!firstLine(error).includes("net::ERR_CERT_AUTHORITY_INVALID")) throw error;
+    console.log(`trust: Edge rejected the installation root (${phase}).`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkSignIns(profile) {
+  const browser = profile ? await openProfile(profile) : await chromium.launch(launchOptions);
+  try {
+    const page = profile ? browser.pages()[0] : await browser.newPage();
+    try {
+      await page.goto(authority);
+      console.log("trust: Edge opened the HTTPS authority with certificate validation enabled.");
+    } catch (error) {
+      throw new Error(`Edge could not open the HTTPS authority with certificate validation enabled: ${firstLine(error)}`);
+    }
+    if (await approver(page)) await employee(page);
+  } finally {
+    await browser.close();
+  }
+}
 
 async function approver(page) {
   const home = await page.goto(app);
