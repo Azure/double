@@ -38,8 +38,9 @@ pub enum RootCertificateError {
 }
 
 impl RootCertificate {
-    /// Reads the certificate in `contents`, one PEM `CERTIFICATE` block or one DER certificate,
-    /// and checks that it is an installation root valid at `now`.
+    /// Reads the certificate in `contents`, one PEM `CERTIFICATE` block with optional
+    /// surrounding whitespace, or one DER certificate with no extra bytes, and checks that
+    /// it is an installation root valid at `now`.
     ///
     /// # Errors
     ///
@@ -55,18 +56,10 @@ impl RootCertificate {
         {
             return Err(RootCertificateError::PrivateKey);
         }
-        let certificate = if contents.starts_with(b"-----BEGIN ") {
-            let Ok(blocks) = pem::parse_many(contents) else {
-                return Err(RootCertificateError::NotCertificate);
-            };
-            if blocks.iter().any(|block| block.tag() != "CERTIFICATE") {
-                return Err(RootCertificateError::NotCertificate);
-            }
-            match blocks.as_slice() {
-                [only] => only.contents().to_vec(),
-                _ => return Err(RootCertificateError::CertificateCount(blocks.len())),
-            }
-        } else if contents.iter().all(u8::is_ascii_whitespace) {
+        let text = contents.trim_ascii();
+        let certificate = if text.starts_with(b"-----BEGIN ") {
+            read_pem(text)?
+        } else if text.is_empty() {
             return Err(RootCertificateError::CertificateCount(0));
         } else {
             contents.to_vec()
@@ -102,7 +95,7 @@ impl fmt::Display for RootCertificateError {
             Self::CertificateCount(count) => {
                 write!(f, "it holds {count} certificates, not one")
             }
-            Self::NotCertificate => write!(f, "it holds no PEM or DER certificate"),
+            Self::NotCertificate => write!(f, "it isn't exactly one PEM or DER certificate"),
             Self::NotRoot(reason) => {
                 write!(f, "it isn't an Azure Double installation root: {reason}")
             }
@@ -111,6 +104,38 @@ impl fmt::Display for RootCertificateError {
 }
 
 impl Error for RootCertificateError {}
+
+/// Reads one certificate block, checking the framing and payload that the PEM decoder can skip.
+fn read_pem(contents: &[u8]) -> Result<Vec<u8>, RootCertificateError> {
+    let invalid = RootCertificateError::NotCertificate;
+    let Ok(text) = std::str::from_utf8(contents) else {
+        return Err(invalid);
+    };
+    let Ok(blocks) = pem::parse_many(text) else {
+        return Err(invalid);
+    };
+    if blocks.iter().any(|block| block.tag() != "CERTIFICATE") {
+        return Err(invalid);
+    }
+    let [only] = blocks.as_slice() else {
+        return Err(if blocks.is_empty() {
+            invalid
+        } else {
+            RootCertificateError::CertificateCount(blocks.len())
+        });
+    };
+    let mut lines = text.lines();
+    if lines.next() != Some("-----BEGIN CERTIFICATE-----")
+        || lines.next_back() != Some("-----END CERTIFICATE-----")
+        || only.headers().iter().next().is_some()
+        || !lines.flat_map(str::bytes).all(|byte| {
+            byte.is_ascii_alphanumeric() || byte.is_ascii_whitespace() || b"+/=".contains(&byte)
+        })
+    {
+        return Err(invalid);
+    }
+    Ok(only.contents().to_vec())
+}
 
 /// Checks that `certificate` is an installation root valid at `now`, or says why it isn't.
 fn check_is_root(certificate: &[u8], now: SystemTime) -> Result<(), String> {

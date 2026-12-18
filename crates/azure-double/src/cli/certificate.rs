@@ -47,9 +47,8 @@ Options:
            when started with --user-data-dir=<dir>, on Linux, instead of the
            system trust store. Runs as any user. Use a new directory that only tests use.
   --certificate <file>
-           With trust --browser-profile, trust the root certificate in <file>, as export
-           prints it, and read no installation state or key. Refuses a file that holds a key,
-           or anything but one installation root certificate.
+           With trust --browser-profile, read <file> instead of the installation state.
+           Accepts only one public installation root certificate, in PEM or DER form.
   --help   Show this help.
 ";
 
@@ -72,8 +71,8 @@ enum RootSource<'a> {
     /// The state directory, which holds the root and its key, and in which the root is created
     /// if it doesn't exist.
     State(&'a Path),
-    /// A file that holds only the root certificate, as `certificate export` prints it. Nothing
-    /// reads the state directory or the key.
+    /// A public certificate file. This source skips installation state and refuses extra data,
+    /// including any private key in the supplied file.
     File(&'a Path),
 }
 
