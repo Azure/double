@@ -17,30 +17,36 @@ export function contrast(first, second) {
 }
 
 // Reads the focused element's outline color and, at the middle of the part of each edge of the outline
-// inside the viewport, the background of the element painted under it. Where no element paints a
-// background, the page background shows through.
+// inside the viewport, the color painted under it: each background from the element there out to the
+// first opaque one, blended over the next, or over white where none is opaque.
 export function readRing() {
   const focused = document.activeElement;
   if (focused === document.body) return null;
   const label = focused.localName === "main" ? "main" : focused.innerText.trim();
   const style = getComputedStyle(focused);
   if (style.outlineStyle === "none") return { label, outline: "none", edges: [] };
-  const transparent = "rgba(0, 0, 0, 0)";
-  const canvas = [document.body, document.documentElement]
-    .map((element) => getComputedStyle(element).backgroundColor)
-    .find((color) => color !== transparent) ?? "rgb(255, 255, 255)";
   const box = focused.getBoundingClientRect();
   const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
   const [left, right, top, bottom] = [box.left - out, box.right + out, box.top - out, box.bottom + out];
   const visible = (start, end, size) => (Math.max(start, 0) + Math.min(end, size)) / 2;
   const [midX, midY] = [visible(left, right, innerWidth), visible(top, bottom, innerHeight)];
   const points = { top: [midX, top], right: [right, midY], bottom: [midX, bottom], left: [left, midY] };
+  const painted = (element) => {
+    const layers = [];
+    for (; element; element = element.parentElement) {
+      const [r, g, b, alpha = 1] = getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
+      layers.push([r, g, b, alpha]);
+      if (alpha >= 1) break;
+    }
+    const blend = (below, [r, g, b, alpha]) => [r, g, b].map((channel, index) => channel * alpha + below[index] * (1 - alpha));
+    const color = layers.reduceRight(blend, [255, 255, 255]);
+    return `rgb(${color.join(", ")})`;
+  };
   const edges = [];
   for (const [edge, [x, y]] of Object.entries(points)) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-    let under = document.elementsFromPoint(x, y).find((element) => element === focused || !focused.contains(element));
-    while (under && getComputedStyle(under).backgroundColor === transparent) under = under.parentElement;
-    edges.push({ edge, background: under ? getComputedStyle(under).backgroundColor : canvas });
+    const under = document.elementsFromPoint(x, y).find((element) => element === focused || !focused.contains(element));
+    edges.push({ edge, background: painted(under ?? document.body) });
   }
   return { label, outline: style.outlineColor, edges };
 }
