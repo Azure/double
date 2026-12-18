@@ -4,6 +4,7 @@ mod ai_scan;
 mod artifact_check;
 mod bench;
 mod ci;
+mod client_endpoints;
 mod content;
 mod contoso_sample;
 mod deny;
@@ -13,6 +14,7 @@ mod guide_check;
 mod image;
 mod lint_fixtures;
 mod lint_map;
+mod moment;
 mod notices;
 mod package;
 mod portal_assets;
@@ -44,6 +46,13 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  client-endpoints
+                 Run released Azure clients against a plain-HTTP stand-in in
+                 a Podman pod with no network, and compare each outcome with
+                 tests/acceptance/client-endpoints/cases.json.
+                 --pip-index-url <url>, --nuget-source <source>,
+                 --build-option <option> (repeatable),
+                 --output-directory <directory>
   contoso-sample Sign both users in to the Contoso Expenses sample in
                  Microsoft Edge and check Adele's sign-out, then check that
                  startup stops on a busy port or a missing package, with
@@ -107,6 +116,9 @@ fn main() -> ExitCode {
         Some("bench") => bench::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
+        }
+        Some("client-endpoints") => {
+            return client_endpoints::run(args).unwrap_or_else(|error| fail(&*error));
         }
         Some("contoso-sample") => return contoso_sample::run(args),
         Some("deny") => deny::run(args),
