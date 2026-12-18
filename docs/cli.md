@@ -66,7 +66,7 @@ See [Trust the root in one shell](manage-installation-root.md#trust-the-root-in-
 
 ### Trust the root in one browser profile
 
-See [Trust the root in one browser profile](manage-installation-root.md#trust-the-root-in-one-browser-profile) to make one disposable Microsoft Edge or Chromium profile trust the root on Linux, without root and without a system-wide change.
+See [Trust the root in one browser profile](manage-installation-root.md#trust-the-root-in-one-browser-profile) to make one disposable Microsoft Edge profile trust the root on Linux, without root and without a system-wide change.
 
 ### Trust the root on the system
 
