@@ -175,6 +175,12 @@ class Cases(unittest.TestCase):
             kwargs["api_version"] = version
         return SecretClient(self.vault, self.credential, **kwargs)
 
+    def make_client_at(self, vault):
+        transport = RequestsTransport(
+            session=local_session(), session_owner=True, connection_verify=self.trust)
+        return SecretClient(vault, self.credential, transport=transport,
+                            connection_verify=self.trust, retry_total=3, retry_status=3)
+
     def configure(self, grants=None):
         if grants is not None:
             self.configuration["grants"] = grants
@@ -495,6 +501,23 @@ class Cases(unittest.TestCase):
         self.assertIn("2026-04-01, the newest", error.exception.error.message)
         with self.assertRaises(ResourceNotFoundError):
             self.client.get_secret("unsupported-write")
+
+    def test_python_unconfigured_vault_name_is_misdirected(self):
+        # A name the listener's certificate covers and its origin doesn't name: the test host
+        # certificate covers localhost, and the installation root covers *.vault.localhost.
+        vault = urlparse(self.vault)
+        other = "fabrikam.vault.localhost" if vault.hostname == "localhost" else "localhost"
+        client = self.make_client_at(f"https://{other}:{vault.port}/")
+        self.addCleanup(client.close)
+        with self.assertRaises(HttpResponseError) as error:
+            client.set_secret("misdirected-write", "never-stored")
+        self.assertEqual(error.exception.status_code, 421)
+        self.assertEqual(error.exception.response.text(),
+                         f"Misdirected request: this listener doesn't serve {other}.\n")
+        with self.assertRaises(ResourceNotFoundError):
+            self.client.get_secret("misdirected-write")
+        self.client.set_secret("configured-write", "synthetic-configured")
+        self.assertEqual(self.client.get_secret("configured-write").value, "synthetic-configured")
 
     def test_malformed_backup_error(self):
         with self.assertRaises(HttpResponseError) as error:

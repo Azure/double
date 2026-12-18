@@ -1219,15 +1219,24 @@ fn put_secret_at_host(server: &Server, host: &str, name: &str) -> (String, Strin
 fn only_the_configured_vault_name_reaches_the_vault() {
     let server = Server::start();
     let port = server.address.rsplit(':').next().expect("port");
-    for other in [
-        format!("fabrikam.vault.localhost:{port}"),
-        format!("Contoso.Vault.LocalHost.:{port}"),
-        format!("vault.azure-double.localhost:{port}"),
+    for (other, named) in [
+        ("fabrikam.vault.localhost", "fabrikam.vault.localhost"),
+        ("Contoso.Vault.LocalHost.", "contoso.vault.localhost"),
+        (
+            "vault.azure-double.localhost",
+            "vault.azure-double.localhost",
+        ),
     ] {
-        let (status, body) = put_secret_at_host(&server, &other, "other-vault-secret");
+        let (status, body) =
+            put_secret_at_host(&server, &format!("{other}:{port}"), "other-vault-secret");
         assert!(
             status.starts_with("HTTP/1.1 421"),
             "{other}: {status} {body}"
+        );
+        assert_eq!(
+            body,
+            format!("Misdirected request: this listener doesn't serve {named}.\n"),
+            "the answer names the requested host"
         );
     }
     let (status, missing) = server.request("GET", "/secrets/other-vault-secret", &json!({}));

@@ -70,7 +70,13 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
             &json!({ "value": "never-stored" }),
         );
         assert_eq!(status, 421, "{other}: {body}");
-        assert_eq!(body, json!("Misdirected request.\n"), "{other}");
+        assert_eq!(
+            body,
+            json!(format!(
+                "Misdirected request: this listener doesn't serve {other}.\n"
+            )),
+            "the answer names the requested host"
+        );
         let (status, body) = request(other, "GET", "/secrets/sample?api-version=7.5", &json!({}));
         assert_eq!(status, 421, "{other}: {body}");
     }
