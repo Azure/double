@@ -1,8 +1,5 @@
-// The Feature flags page: the flags that keep functionality in preview off until a test turns it
-// on. Each row shows what the flag guards and its versions, with a switch that turns it on or off
-// in this running instance. A switch sends the request `azure-double flag set` sends, at the
-// version the page last read, so a change made elsewhere since then is refused, not overwritten,
-// and the page reads every flag again.
+// Each flag has a switch that sends the same versioned request as `azure-double flag set`.
+// A change made elsewhere since the page last read the flag is refused, not overwritten.
 
 import { bare, busy, call, commandLine, count, empty, h, start, table, uid } from "./api.js";
 
@@ -10,9 +7,10 @@ const LIST = "azure-double flag list";
 const SET = "azure-double flag set";
 
 const HINT = "Each switch turns its flag on or off in this running instance until the instance stops, as azure-double flag set does. "
-  + "A flag that's on runs functionality in preview, which can change in any release.";
+  + "The row describes what the flag guards.";
 
 void start([LIST, SET], "No feature flag service", "This instance doesn't declare the flag operations.", async (find, status) => {
+  const list = find(LIST);
   const set = find(SET);
   const flags = h("div", {});
   const notice = h("div", { role: "status", className: "notice", "aria-live": "polite" });
@@ -21,13 +19,50 @@ void start([LIST, SET], "No feature flag service", "This instance doesn't declar
   const again = h("span", { id: "flags-refresh-hint", className: "hint" },
     "Read every flag again, with changes made through the command line or the API.");
   const refresh = h("button", { type: "button", "aria-describedby": again.id }, "Refresh");
+  let pending = false;
+  let confirmed = true;
+  let writeFailure = "";
 
   const reload = async () => {
-    const listed = await call(find(LIST), {});
+    const listed = await call(list, {});
+    const active = document.activeElement;
+    const focused = flags.contains(active) && active.getAttribute("name");
     flags.replaceChildren(listed.length === 0
       ? empty("No feature flags", "This version of Azure Double has no functionality in preview.")
       : table("Feature flags", ["Name", "Description", "Added", "On by default", "Remove by", "On"], listed.map(row)));
+    confirmed = true;
+    writeFailure = "";
+    if (focused) flags.querySelector(`fluent-switch[name="${CSS.escape(focused)}"]`)?.focus();
     return listed;
+  };
+
+  const confirm = async (result = "") => {
+    try {
+      return await reload();
+    } catch (error) {
+      confirmed = false;
+      if (flags.contains(document.activeElement)) refresh.focus();
+      throw new Error([writeFailure || result, "Flag state is unconfirmed. Select Refresh before editing.", error.message]
+        .filter(Boolean).join(" "));
+    }
+  };
+
+  // Keep the controls focusable while an action is pending, but do not accept another action.
+  const updateAvailability = () => {
+    refresh.setAttribute("aria-disabled", String(pending));
+    for (const toggle of flags.querySelectorAll("fluent-switch")) {
+      toggle.setAttribute("aria-disabled", String(pending || !confirmed));
+    }
+  };
+  const run = async (command, work) => {
+    if (pending) return;
+    pending = true;
+    updateAvailability();
+    line.textContent = command;
+    if (!writeFailure) notice.textContent = "Waiting for Azure Double…";
+    await busy(notice, work);
+    pending = false;
+    updateAvailability();
   };
 
   // As field() does for an input, a hint beside each switch says what selecting it does, and the
@@ -42,27 +77,30 @@ void start([LIST, SET], "No feature flag service", "This instance doesn't declar
       role: "switch", name: flag.name, checked: flag.on, "aria-checked": String(flag.on),
       "aria-labelledby": name.id, "aria-describedby": `${action.id} ${hint.id}`,
     });
-    toggle.addEventListener("change", () => void busy(notice, async () => {
-      toggle.setAttribute("aria-checked", String(toggle.checked));
-      const values = { name: flag.name, on: String(toggle.checked) };
-      line.textContent = commandLine(set, values, bare(flag.etag));
-      try {
-        await call(set, values, flag.etag);
-      } finally {
-        await reload();
-        flags.querySelector(`fluent-switch[name="${flag.name}"]`)?.focus();
-      }
-      return `Turned ${flag.name} ${values.on === "true" ? "on" : "off"}.`;
-    }));
+    toggle.addEventListener("change", () => {
+      const on = toggle.checked;
+      toggle.checked = flag.on;
+      if (!confirmed || on === flag.on) return;
+      const values = { name: flag.name, on: String(on) };
+      void run(commandLine(set, values, bare(flag.etag)), async () => {
+        const result = `Turned ${flag.name} ${on ? "on" : "off"}.`;
+        try {
+          await call(set, values, flag.etag);
+        } catch (error) {
+          writeFailure = error.message;
+          await confirm();
+          throw error;
+        }
+        await confirm(result);
+        return result;
+      });
+    });
     const state = h("span", { "aria-hidden": "true" }, flag.on ? "On" : "Off");
     return [name, flag.description, flag.added, flag.onByDefault ? `Since ${flag.onByDefault}` : "No", flag.removeBy,
       h("td", {}, h("div", { className: "actions" }, toggle, state), action)];
   }
 
-  refresh.addEventListener("click", () => void busy(notice, async () => {
-    line.textContent = LIST;
-    return `Showing ${count((await reload()).length, "flag")}.`;
-  }));
+  refresh.addEventListener("click", () => void run(LIST, async () => `Showing ${count((await confirm()).length, "flag")}.`));
   await reload();
   status.replaceChildren();
   status.dataset.state = "ready";

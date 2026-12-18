@@ -50,7 +50,7 @@ async function tabThrough(page, theme, file, within = "body") {
     }
   }
   const missed = await page.evaluate((selector) => [...document.querySelector(selector).querySelectorAll(
-    "a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex='-1']), fluent-link[href]",
+    "a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex='-1']), fluent-link[href], fluent-switch",
   )].filter((element) => !element.disabled && !element.closest("[inert]") && element.checkVisibility() && !("reached" in element.dataset))
     .map((element) => element.outerHTML.slice(0, 100)), within);
   return [...failures, ...missed.map((html) => `${theme} ${file}: never reached ${html}`)];

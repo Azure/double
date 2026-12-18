@@ -180,9 +180,9 @@ Each refused request lowers **Requests left**. When it reaches 0, matching reque
 The **Feature flags** page lists the flags that keep functionality in preview off until a test turns it on. Functionality in preview is experimental: it can change or go away in any release. Each row shows the flag's name, what it guards, the version that added it, **Since** and the version that turned it on by default or **No** when it's off by default, the version by which it's removed, and a switch that shows whether it's on. [Feature flags](design/feature-flags.md) explains how long a flag lives.
 
 1. Under **Flags**, find the flag. The hint under its switch in the **On** column says what selecting the switch does, and a screen reader reads that hint when the switch has focus.
-2. Select the switch. The flag turns on or off in this running instance until the instance stops, and **Command** shows the `azure-double flag set` command that makes the same change.
+2. Select the switch, or Tab to it and press Space. The switch changes the flag in this running instance until the instance stops. The row describes what the flag guards, if anything, and **Command** shows the `azure-double flag set` command that makes the same change.
 
-Each switch sends the version of the flag that the page read. If the flag changed since then, through a command, the API, or another portal window, Azure Double refuses the change, the page shows the message, and the switch shows the flag as it is now. **Refresh** reads every flag again.
+Each switch sends the version of the flag that the page read. The page reads every flag after a change attempt, even if Azure Double refuses the change because the version no longer matches. The switches and **Refresh** do not start another action while that request is in progress. If the read fails, the page keeps the last values it read, marks them as unconfirmed, and still shows the refusal if there is one. Only a successful **Refresh** confirms the values, clears the refusal, and enables editing again.
 
 ### Portal actions and their commands
 
