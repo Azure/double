@@ -154,8 +154,8 @@ fn authorization_code_expires_after_one_minute() {
 
 #[test]
 fn a_tenant_takes_the_waiting_spare_key_and_keeps_it() {
-    let entra = Entra::new(Arc::new(Directory::new()));
-    spare::tests::fill(&entra.spare);
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    spare::tests::fill(&mut entra.spare);
     let waiting = entra.spare.kid().expect("a spare key waits");
 
     let first = entra.key("tenant-a").expect("a signing key");
@@ -188,7 +188,7 @@ fn creating_the_authority_or_serving_other_hosts_starts_no_spare_key() {
 
 #[test]
 fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once() {
-    let entra = Entra::new(Arc::new(Directory::new()));
+    let mut entra = Entra::new(Arc::new(Directory::new()));
     let release = spare::tests::held(&entra.spare);
 
     // The fill can't finish until the release, so the request finishes first only if it doesn't
@@ -206,9 +206,9 @@ fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once
         let finished = request_done.recv_timeout(Duration::from_secs(30)).is_ok();
         let released = release.send(());
         let own = request.join();
-        spare::tests::finish(&entra.spare);
         (finished, released, own)
     });
+    spare::tests::finish(&mut entra.spare);
     released.expect("the fill waits for the release");
     let own = own
         .expect("the request thread finishes")
@@ -224,8 +224,8 @@ fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once
 
 #[test]
 fn a_tenant_that_takes_the_spare_key_starts_the_next_one() {
-    let entra = Entra::new(Arc::new(Directory::new()));
-    spare::tests::fill(&entra.spare);
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    spare::tests::fill(&mut entra.spare);
 
     entra.key("tenant-a").expect("a signing key");
 
