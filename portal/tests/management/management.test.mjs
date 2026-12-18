@@ -49,8 +49,29 @@ test("same_change_both_ways", async (t) => {
     ["azure-double flag show", { name: "test" }],
   ];
   for (const [command, inputs] of steps) {
+    const flagPath = `${PREFIX}/flags/test`;
+    const untouched = command === "azure-double flag set" ? await getJson(viaCli.portal, flagPath) : null;
     const shown = await portalRun(page, command, inputs);
     assert.equal(shown.outcome, "ok", `${command}: ${shown.text}`);
+    if (untouched) {
+      assert.equal(untouched.status, 200);
+      assert.equal(untouched.body.on, false);
+      assert.equal(typeof untouched.body.etag, "string");
+      assert.deepEqual(await getJson(viaCli.portal, flagPath), untouched, "the portal write leaves the other instance unchanged");
+      const session = await page.context().newCDPSession(page);
+      try {
+        const { root } = await session.send("DOM.getDocument");
+        const { nodeId } = await session.send("DOM.querySelector", {
+          nodeId: root.nodeId,
+          selector: 'form[data-command="azure-double flag set"] [name="if-match"]',
+        });
+        const { nodes: [version] } = await session.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+        assert.equal(version.name.value, "Version (if-match)");
+        assert.equal(version.description.value, "Use the ETag returned by List or Show to require a matching version. Leave it blank to send the request without a version.");
+      } finally {
+        await session.detach();
+      }
+    }
     const ran = await cli(commandArgs(operations, command, inputs, files), proxy.url);
     assert.equal(ran.code, 0, `${command}: ${ran.stderr}`);
   }

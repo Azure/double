@@ -23,12 +23,13 @@ fn stderr(output: &Output) -> String {
 fn read(server: &Instance, name: &str) -> Value {
     let answer = server.call("GET", &format!("/api/management/flags/{name}"), None, None);
     assert_eq!(answer.status, 200, "{}", answer.text());
+    let item = answer.json();
     assert_eq!(
-        answer.header("etag"),
-        answer.json()["etag"].as_str(),
+        answer.header("etag").expect("an ETag header"),
+        item["etag"].as_str().expect("an etag field"),
         "the ETag header and the etag field agree"
     );
-    answer.json()
+    item
 }
 
 #[test]
@@ -102,6 +103,35 @@ fn a_change_through_either_surface_reads_back_through_the_other() {
     assert_eq!(listed[0], shown, "list and show agree");
 }
 
+#[test]
+fn a_flag_change_stays_in_one_instance_until_it_stops() {
+    let first = Instance::start(BIN, &[]);
+    let second = Instance::start(BIN, &[]);
+    assert_ne!(first.endpoint("portal"), second.endpoint("portal"));
+    let default = FLAGS
+        .iter()
+        .find(|flag| flag.name == TEST)
+        .expect("the declared test flag");
+    let default_on = default.on_by_default.is_some();
+    let first_before = read(&first, TEST);
+    let second_before = read(&second, TEST);
+    assert_eq!(first_before["on"], default_on);
+    assert_eq!(second_before["on"], default_on);
+
+    let body = json!({ "on": !default_on }).to_string();
+    let changed = first.call("PUT", "/api/management/flags/test", None, Some(&body));
+    assert_eq!(changed.status, 200, "{}", changed.text());
+    let first_after = read(&first, TEST);
+    assert_eq!(first_after["on"], !default_on);
+    assert_ne!(first_after["etag"], first_before["etag"]);
+    assert_eq!(read(&second, TEST), second_before);
+
+    drop(first);
+    let restarted = Instance::start(BIN, &[]);
+    assert_eq!(read(&restarted, TEST), first_before);
+    assert_eq!(read(&second, TEST), second_before);
+}
+
 /// A change can require the etag its caller last read, so two harnesses sharing an instance
 /// don't overwrite each other's flags unknowingly.
 #[test]
@@ -172,4 +202,21 @@ fn an_undeclared_flag_or_a_missing_value_is_refused() {
     let missing = server.call("PUT", "/api/management/flags/test", None, Some("{}"));
     assert_eq!(missing.status, 400, "{}", missing.text());
     assert_eq!(read(&server, TEST)["on"], false, "the flag is unchanged");
+}
+
+#[test]
+fn a_non_boolean_flag_value_is_refused_without_a_change() {
+    let server = Instance::start(BIN, &[]);
+    let before = read(&server, TEST);
+    assert_eq!(before["on"], false);
+
+    let invalid = server.call(
+        "PUT",
+        "/api/management/flags/test",
+        before["etag"].as_str(),
+        Some(r#"{"on":"true"}"#),
+    );
+    assert_eq!(invalid.status, 400, "{}", invalid.text());
+    assert_eq!(invalid.json()["error"]["code"], "InvalidInput");
+    assert_eq!(read(&server, TEST), before);
 }

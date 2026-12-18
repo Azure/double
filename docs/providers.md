@@ -140,7 +140,9 @@ A provider that issues or checks anything with a lifetime, such as a token, an a
 
 The platform offers the clock as `CLOCK`. A provider's declaration calls `.needs(&CLOCK)` and passes the handle from `handles.require(&CLOCK)?` to its provider, as [`Example::declaration`](../crates/azure-double-provider-example/src/lib.rs) does. The fault rules, Activity Log, and `azure-double time` commands share that clock. The example's [managed identity tokens](../crates/azure-double-provider-example/src/token.rs) carry `iat`, `nbf`, and `exp` in service time. The example refuses a token outside its lifetime, or with an absent or unrepresentable `nbf` or `exp`, with `401` and an `invalid_token` challenge.
 
-The platform supplies the instance's [feature flags](management.md#feature-flags) to the built-in `azure-double flag` commands and to providers that need them.
+### Read feature flags
+
+Add `azure-double-flags` as a dependency and declare `.needs(&FEATURE_FLAGS)` using `azure_double_flags::FEATURE_FLAGS`. In the declaration's builder, pass `handles.require(&FEATURE_FLAGS)?` to the provider. This handle shares the instance's store with the [management API and commands](management.md#feature-flags). Each instance starts with its own store.
 
 ### Send mail
 
