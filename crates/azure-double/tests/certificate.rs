@@ -868,3 +868,33 @@ fn trust_with_a_browser_profile_refuses_directories_others_can_change() {
         ]
     );
 }
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_never_takes_an_option_as_its_directory() {
+    let home = test_directory("browser-profile-option");
+    let state = home.join("state");
+    let work = home.join("work");
+    fs::create_dir(&state).expect("created");
+    fs::create_dir(&work).expect("created");
+    for command in ["trust", "untrust"] {
+        for option in ["--help", "--browser-profile"] {
+            let output = certificate_command(
+                &["certificate", command, "--browser-profile", option],
+                &state,
+                &[],
+            )
+            .current_dir(&work)
+            .output()
+            .expect("azure-double starts");
+            assert_eq!(output.status.code(), Some(2), "{command} {option}");
+            assert_eq!(output.stdout, b"", "{command} {option}");
+            assert!(
+                text(&output.stderr).starts_with("Missing a directory for \"--browser-profile\""),
+                "{command} {option}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+    assert_eq!(tree(&work), []);
+    assert_eq!(tree(&state), []);
+}
