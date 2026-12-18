@@ -14,10 +14,22 @@ use crate::{Bytes, Response};
 /// body says only that the request was misdirected when the request names no host.
 #[must_use]
 pub fn misdirected(host: Option<&str>) -> Response {
-    let body = host.map_or_else(
+    misdirected_with(host.map_or_else(
         || "Misdirected request.\n".to_owned(),
         |host| format!("Misdirected request: this listener doesn't serve {host}.\n"),
-    );
+    ))
+}
+
+/// The [`misdirected`] 421 for a request to `host` that also names `served`, the host the
+/// listener does serve, so the client knows which URL to use instead.
+#[must_use]
+pub fn misdirected_serving(host: &str, served: &str) -> Response {
+    misdirected_with(format!(
+        "Misdirected request: this listener doesn't serve {host}. It serves {served}.\n"
+    ))
+}
+
+fn misdirected_with(body: String) -> Response {
     let mut response = http::Response::new(Bytes::from(body));
     *response.status_mut() = StatusCode::MISDIRECTED_REQUEST;
     response.headers_mut().insert(

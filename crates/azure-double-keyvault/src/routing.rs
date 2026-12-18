@@ -4,7 +4,7 @@
 //! [`crate::authentication`] authorizes the call, and its `api-version` is one the provider
 //! serves.
 
-use azure_double_provider::authority::{misdirected, target_name};
+use azure_double_provider::authority::{misdirected, misdirected_serving, target_name};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route};
 
@@ -188,8 +188,9 @@ fn unsupported_version(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
 }
 
 /// Answers a request for a vault other than the instance's one vault with Azure Double's own
-/// [`misdirected`] 421, which names the requested host, before the request is authorized or
-/// reaches an operation, so it reads and changes nothing. [`vault_origin::serves`] says which
+/// [`misdirected`] 421 before the request is authorized or reaches an operation, so it reads and
+/// changes nothing. The body names the requested host and, once the instance has one, the vault
+/// host it serves, so the client knows which URL to use. [`vault_origin::serves`] says which
 /// names the vault answers. 421 says that this server can't answer for the request's target (RFC
 /// 9110, section 15.5.20), as a listener says for a name it doesn't serve.
 fn other_vault(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
@@ -203,5 +204,8 @@ fn other_vault(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
     if vault_origin::serves(origin, vault_name, &target) {
         return None;
     }
-    Some(misdirected(Some(&target)))
+    Some(match vault_origin::served_host(origin, vault_name) {
+        Some(served) => misdirected_serving(&target, &served),
+        None => misdirected(Some(&target)),
+    })
 }

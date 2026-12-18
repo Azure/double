@@ -103,6 +103,17 @@ pub(crate) fn serves(origin: &str, vault_name: Option<&str>, target: &str) -> bo
     }
 }
 
+/// The host of the instance's one vault, as [`serves`] answers it: the origin's host under a
+/// concrete origin, and `vault_name` in the wildcard's place, in lowercase, under a wildcard
+/// origin. A wildcard origin without a configured name serves no vault yet, so it has none.
+pub(crate) fn served_host(origin: &str, vault_name: Option<&str>) -> Option<String> {
+    let host = Parts::of(origin)?.name();
+    match host.strip_prefix("*.") {
+        Some(suffix) => vault_name.map(|name| format!("{}.{suffix}", name.to_ascii_lowercase())),
+        None => Some(host),
+    }
+}
+
 /// The origin of the vault that `call` reaches, given the Key Vault listener's `origin`. Under a
 /// wildcard origin such as `https://*.vault.localhost:7404/` the vault's name from the request's
 /// target takes the place of the `*`, in lowercase, so identifiers and links name the vault the
@@ -130,7 +141,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{accepts_vault_name, serves, with_vault as render};
+    use super::{accepts_vault_name, served_host, serves, with_vault as render};
 
     const WILDCARD: &str = "https://*.vault.localhost:7404/";
 
@@ -215,6 +226,23 @@ mod tests {
             assert!(!serves(WILDCARD, Some("contoso"), target), "{target}");
         }
         assert!(!serves(WILDCARD, None, "contoso.vault.localhost"));
+    }
+
+    #[test]
+    fn the_served_host_is_the_one_name_the_vault_answers() {
+        assert_eq!(
+            served_host(WILDCARD, Some("Contoso")).as_deref(),
+            Some("contoso.vault.localhost")
+        );
+        assert_eq!(served_host(WILDCARD, None), None);
+        assert_eq!(
+            served_host("https://LocalHost.:7404/", Some("other")).as_deref(),
+            Some("localhost")
+        );
+        assert_eq!(
+            served_host("https://[::1]:7404/", None).as_deref(),
+            Some("::1")
+        );
     }
 
     #[test]
