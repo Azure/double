@@ -369,6 +369,33 @@ The [example provider](../crates/azure-double-provider-example/tests/token_lifet
 
 A provider that issues or checks anything with a lifetime takes the shared clock as a `ServiceClock` and reads `clock.now()` wherever it would read the time, as [Providers](providers.md) and the example's `Example::with_clock` show.
 
+## Feature flags
+
+A feature flag keeps functionality in preview off until a test turns it on. Every instance has one set of flags, which [crates/azure-double-flags/src/lib.rs](../crates/azure-double-flags/src/lib.rs) declares, and each flag starts on only when the declaration says it's on by default. The `azure-double flag` commands list the flags and turn one on or off in the running instance:
+
+| Command | Route | Effect |
+|---|---|---|
+| `azure-double flag list` | `GET /api/management/flags` | Lists every flag: what it guards, its versions, and whether it's on. |
+| `azure-double flag show --name <name>` | `GET /api/management/flags/{name}` | Prints one flag. |
+| `azure-double flag set --name <name> --on <true\|false>` | `PUT /api/management/flags/{name}` | Turns the flag on or off. |
+
+```console
+$ azure-double flag list
+NAME  DESCRIPTION                                                                           ADDED  REMOVE-BY  ON     ETAG
+test  Guards no functionality. Tests and people turn it on and off to try the flag system.  0.1.0  1.0.0      false  "1"
+$ azure-double flag set --name test --on true
+name         test
+description  Guards no functionality. Tests and people turn it on and off to try the flag system.
+added        0.1.0
+removeBy     1.0.0
+on           true
+etag         "2"
+```
+
+`added` is the version that added the flag, `onByDefault` the version that turned it on by default, and `removeBy` the version by which the flag and the code it guards are removed. A flag that's off by default has no `onByDefault`. [Feature flags](design/feature-flags.md) explains how long a flag lives. The `test` flag guards no functionality, so turning it on changes nothing but the flag.
+
+The API takes the same change as `{"on":true}`. A change lasts until the instance stops, and every instance starts from the declaration. Every declared flag always exists, so `flag set` doesn't need `--if-match`, as the [service clock's commands](#service-time) don't. With `--if-match`, the change applies only if no one changed the flag since that version; otherwise it answers `412 PreconditionFailed`. A name that no flag has answers `404 NotFound`.
+
 ## Request log
 
 Each listener records every request it answers: the portal and its management API, Resource Manager, the sign-in authority, Microsoft Graph, and Key Vault. When a client fails against Azure Double, the log shows which of its requests arrived, where they went, and what answered them.

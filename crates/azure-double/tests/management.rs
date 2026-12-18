@@ -7,9 +7,12 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+#[path = "support/markdown_tables.rs"]
+mod markdown_tables;
+
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces, in registry order followed by the platform management operations.
-const DECLARED: [(&str, &str, &str); 33] = [
+const DECLARED: [(&str, &str, &str); 36] = [
     (
         "POST",
         "/api/management/devops/scenarios/{organization}/{projectId}",
@@ -109,6 +112,9 @@ const DECLARED: [(&str, &str, &str); 33] = [
         "/api/management/time/synchronize",
         "time synchronize",
     ),
+    ("GET", "/api/management/flags", "flag list"),
+    ("GET", "/api/management/flags/{name}", "flag show"),
+    ("PUT", "/api/management/flags/{name}", "flag set"),
     ("GET", "/api/management/requests", "request list"),
     ("GET", "/api/management/service", "service show"),
 ];
@@ -171,6 +177,38 @@ fn reference_page() {
             "the reference page shows {command}"
         );
     }
+}
+
+/// Every row of every table in the generated reference has as many cells as its header, as
+/// GitHub splits them, so an option such as `--on <true|false>` keeps its row's columns.
+#[test]
+fn reference_tables_keep_their_columns() {
+    let output = run(&["management", "reference"]);
+    assert_eq!(output.status.code(), Some(0));
+    let generated = String::from_utf8(output.stdout).expect("UTF-8");
+
+    let uneven = markdown_tables::uneven_rows(&generated);
+
+    assert!(uneven.is_empty(), "{uneven:#?}");
+}
+
+/// The table check splits cells on a `|` even inside a code span, and not on an escaped `\|`.
+#[test]
+fn table_cells_split_as_github_splits_them() {
+    let page = "\
+| Option | Description |
+| --- | --- |
+| `--on <true\\|false>` | Turns it on. |
+
+| Option | Description |
+| --- | --- |
+| `--on <true|false>` | Turns it on. |
+";
+
+    assert_eq!(
+        markdown_tables::uneven_rows(page),
+        ["2 columns, 3 cells: | `--on <true|false>` | Turns it on. |"]
+    );
 }
 
 /// A loopback address where nothing listens, so a command that gets past its options fails to

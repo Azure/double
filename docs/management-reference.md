@@ -44,6 +44,9 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double time stop` | `POST /api/management/time/stop` | yes |
 | `azure-double time run` | `POST /api/management/time/run` | yes |
 | `azure-double time synchronize` | `POST /api/management/time/synchronize` | yes |
+| `azure-double flag list` | `GET /api/management/flags` | no |
+| `azure-double flag show` | `GET /api/management/flags/{name}` | no |
+| `azure-double flag set` | `PUT /api/management/flags/{name}` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
 
@@ -693,6 +696,70 @@ Returns one JSON object with these fields, and its `etag`:
 | --- | --- | --- |
 | `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 | `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
+
+## `azure-double flag list`
+
+List the feature flags: what each guards, its versions, and whether it's on.
+
+- Request: `GET /api/management/flags`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The flag's name, such as test. |
+| `description` | string | What the flag guards. |
+| `added` | string | The version that added the flag. |
+| `onByDefault` | string | The version that turned the flag on by default, absent while it's off by default. |
+| `removeBy` | string | The version by which the flag and the code it guards are removed. |
+| `on` | boolean | Whether the flag is on in this instance: true or false. |
+
+## `azure-double flag show`
+
+Show one feature flag and whether it's on.
+
+- Request: `GET /api/management/flags/{name}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The flag's name, such as test. |
+| `description` | string | What the flag guards. |
+| `added` | string | The version that added the flag. |
+| `onByDefault` | string | The version that turned the flag on by default, absent while it's off by default. |
+| `removeBy` | string | The version by which the flag and the code it guards are removed. |
+| `on` | boolean | Whether the flag is on in this instance: true or false. |
+
+## `azure-double flag set`
+
+Turn a feature flag on or off in this running instance.
+
+- Request: `PUT /api/management/flags/{name}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
+| `--on <true\|false>` | `on` | body | boolean | yes | Whether the flag is on in this instance: true or false. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The flag's name, such as test. |
+| `description` | string | What the flag guards. |
+| `added` | string | The version that added the flag. |
+| `onByDefault` | string | The version that turned the flag on by default, absent while it's off by default. |
+| `removeBy` | string | The version by which the flag and the code it guards are removed. |
+| `on` | boolean | Whether the flag is on in this instance: true or false. |
 
 ## `azure-double request list`
 

@@ -15,7 +15,11 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
+use azure_double_provider::registry::Handle;
 use azure_double_state::{Precondition, Store};
+
+/// The instance's one flag store, supplied by the platform to services that need it.
+pub const FEATURE_FLAGS: Handle<Flags> = Handle::new("flags.instance");
 
 /// A release version, `MAJOR.MINOR.PATCH`.
 ///

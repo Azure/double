@@ -232,7 +232,7 @@ fn section(operation: &Operation, versioned: bool) -> String {
             let place = place(operation, field);
             section.push(format!(
                 "| `{}` | `{}` | {place} | {} | {} | {} |\n",
-                usage(field),
+                markdown(&usage(field)),
                 field.name,
                 field.kind.name(),
                 yes_or_no(field.required),

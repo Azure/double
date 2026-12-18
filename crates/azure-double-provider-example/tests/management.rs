@@ -18,6 +18,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use socket2::{Domain, Protocol, Socket, Type};
 
+#[path = "../../azure-double/tests/support/markdown_tables.rs"]
+mod markdown_tables;
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
@@ -44,7 +47,7 @@ struct Step {
 }
 
 /// Uses every management operation the plain example binary declares and leaves one item behind.
-const STEPS: [Step; 15] = [
+const STEPS: [Step; 19] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -171,6 +174,44 @@ const STEPS: [Step; 15] = [
         path: "/api/management/time/synchronize",
         if_match: None,
         body: Some("{}"),
+    },
+    // Every instance starts each flag from its declaration, so both instances list the same flags.
+    Step {
+        args: &["flag", "list"],
+        method: "GET",
+        path: "/api/management/flags",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["flag", "set", "--name", "test", "--on", "true"],
+        method: "PUT",
+        path: "/api/management/flags/test",
+        if_match: None,
+        body: Some(r#"{"on":true}"#),
+    },
+    Step {
+        args: &["flag", "show", "--name", "test"],
+        method: "GET",
+        path: "/api/management/flags/test",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &[
+            "flag",
+            "set",
+            "--name",
+            "test",
+            "--on",
+            "false",
+            "--if-match",
+            "2",
+        ],
+        method: "PUT",
+        path: "/api/management/flags/test",
+        if_match: Some("\"2\""),
+        body: Some(r#"{"on":false}"#),
     },
     Step {
         args: &["service", "show"],
@@ -1094,9 +1135,9 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The example and service clock declare five operations each; the request log, Activity
-    // Log, and service report each declare one.
-    assert_eq!(operations(&server).len(), 13);
+    // The example and service clock declare five operations each, flags declare three, and the
+    // request log, Activity Log, and service report each declare one.
+    assert_eq!(operations(&server).len(), 16);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
@@ -1160,6 +1201,19 @@ fn reference_page() {
     assert_eq!(output.status.code(), Some(0));
     let printed: Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert_eq!(printed, server.call("GET", PREFIX, None, None).json());
+}
+
+/// Every row of every table in the generated reference has as many cells as its header, as
+/// GitHub splits them, so an option such as `--on <true|false>` keeps its row's columns.
+#[test]
+fn reference_tables_keep_their_columns() {
+    let output = run(&["management", "reference"]);
+    assert_eq!(output.status.code(), Some(0));
+    let generated = String::from_utf8(output.stdout).expect("UTF-8");
+
+    let uneven = markdown_tables::uneven_rows(&generated);
+
+    assert!(uneven.is_empty(), "{uneven:#?}");
 }
 
 /// Without `--output json`, a command prints text for a person: one line for each field of an

@@ -1,14 +1,16 @@
 //! Assembles what one instance serves: the services the registry starts, and the parts every
-//! instance has: the service clock's management operations, the request log, and the registry's
-//! own report.
+//! instance has: the service clock and feature flag management operations, the request log,
+//! and the registry's own report.
 
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handles, Registry};
 use azure_double_provider::{Provider, Standard};
 
+use crate::flags::FeatureFlags;
 use crate::management::Catalog;
 use crate::requests::Requests;
 use crate::server::Services as Core;
@@ -45,7 +47,10 @@ impl Assembly {
     pub(crate) fn new(registry: Registry, selection: &[&str]) -> Result<Self, String> {
         let requests = Arc::new(Requests::default());
         let capture: Arc<dyn Capture> = Arc::clone(&requests) as Arc<dyn Capture>;
-        let platform = Handles::new().with(&CAPTURE, capture);
+        let flags = Flags::new();
+        let platform = Handles::new()
+            .with(&CAPTURE, capture)
+            .with(&FEATURE_FLAGS, flags.clone());
         let running = registry
             .start(selection, platform)
             .map_err(|error| error.to_string())?;
@@ -59,6 +64,7 @@ impl Assembly {
             .map(Arc::from)
             .chain([
                 Arc::new(Time::new(clock.clone())) as Arc<dyn Provider>,
+                Arc::new(FeatureFlags::new(flags)) as Arc<dyn Provider>,
                 Arc::clone(&requests) as Arc<dyn Provider>,
                 Arc::new(Services::new(roster.clone())) as Arc<dyn Provider>,
             ])

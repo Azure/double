@@ -44,6 +44,9 @@ test("same_change_both_ways", async (t) => {
     ["azure-double time run", {}],
     ["azure-double time synchronize", {}],
     ["azure-double monitor activity-log list", {}],
+    ["azure-double flag list", {}],
+    ["azure-double flag set", { name: "test", on: "true" }],
+    ["azure-double flag show", { name: "test" }],
   ];
   for (const [command, inputs] of steps) {
     const shown = await portalRun(page, command, inputs);
@@ -70,6 +73,9 @@ test("same_change_both_ways", async (t) => {
     const clock = await getJson(instance.portal, `${PREFIX}/time`);
     assert.equal(clock.status, 200);
     assert.equal(clock.body.mode, "systemSynchronized", JSON.stringify(clock.body));
+    const flag = await getJson(instance.portal, `${PREFIX}/flags/test`);
+    assert.equal(flag.status, 200);
+    assert.equal(flag.body.on, true, JSON.stringify(flag.body));
   }
 
   // The same read-back, through the command line and the portal, from each instance.

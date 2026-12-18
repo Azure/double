@@ -1,6 +1,6 @@
 # Feature flags
 
-This page describes the design of feature flags, which keep Azure Double functionality in preview off until a test turns it on, and the rule that limits how long each flag lives. [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) holds the declaration and the `Flags` type, and [xtask/src/flags.rs](../../xtask/src/flags.rs) implements `cargo xtask flags`. The remaining parts are the `Flags` value that each instance holds, and the management operations, CLI commands, and Portal page that list flags and turn them on or off. Each surface reads and changes the same state.
+This page describes the design of feature flags, which keep Azure Double functionality in preview off until a test turns it on, and the rule that limits how long each flag lives. [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) holds the declaration and the `Flags` type, and [xtask/src/flags.rs](../../xtask/src/flags.rs) implements `cargo xtask flags`. The [instance assembly](../../crates/azure-double/src/assembly.rs) creates one `Flags` value, and [crates/azure-double/src/flags.rs](../../crates/azure-double/src/flags.rs) holds the [management operations and CLI commands](../management.md#feature-flags) that list flags and turn them on or off. The remaining part is the Portal page that does the same. Each surface reads and changes the same state.
 
 ## Why flags have a lifetime
 
@@ -22,7 +22,7 @@ The declaration has one flag, `test`. It guards no functionality, so tests and p
 
 ## Read a flag
 
-Code reads a flag with `flags.is_on("name")`, where `flags` is a `Flags` value, and names the flag with a string literal so `cargo xtask flags` finds every read. A name that no flag has reads as off. Each call to `Flags::new()` starts a separate store, with each flag on when the declaration says it's on by default. A clone shares the original store's flag values and versions. A change to one store leaves the values and versions in separately constructed stores unchanged.
+Code reads a flag with `flags.is_on("name")`, where `flags` is the instance's `Flags` value. Name the flag with a string literal so `cargo xtask flags` finds the read. An undeclared flag reads as off. Each instance calls `Flags::new()` for its own store, with flags initialized to their declared defaults. A clone shares the store's flag values and versions. A change affects only that instance and lasts until it stops.
 
 Each flag is one entry in a [state engine](state-store.md#state-engine) store. A change can require the version its caller last read, as `If-Match` does, and a change at an older version fails and changes nothing. No change takes a lock, following [No locks](principles.md#p9-no-locks).
 

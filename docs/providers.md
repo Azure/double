@@ -140,6 +140,8 @@ A provider that issues or checks anything with a lifetime, such as a token, an a
 
 The platform offers the clock as `CLOCK`. A provider's declaration calls `.needs(&CLOCK)` and passes the handle from `handles.require(&CLOCK)?` to its provider, as [`Example::declaration`](../crates/azure-double-provider-example/src/lib.rs) does. The fault rules, Activity Log, and `azure-double time` commands share that clock. The example's [managed identity tokens](../crates/azure-double-provider-example/src/token.rs) carry `iat`, `nbf`, and `exp` in service time. The example refuses a token outside its lifetime, or with an absent or unrepresentable `nbf` or `exp`, with `401` and an `invalid_token` challenge.
 
+The platform supplies the instance's [feature flags](management.md#feature-flags) to the built-in `azure-double flag` commands and to providers that need them.
+
 ### Send mail
 
 A provider that tells a person something, such as an alert that fired, can send it to a [mailbox](mail.md) instead of to a real mail system. The provider takes an `azure_double_mail::Mailbox` in its constructor, keeps it, and calls `mailbox.deliver(draft)` where it has the message to send. A `Mailbox` is a cheap handle: each clone delivers to the same inboxes. The contract needs no change for a provider to send mail, and [Send mail from an emulator](mail.md#send-mail-from-an-emulator) shows the code. No provider sends mail.
