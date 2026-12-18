@@ -64,7 +64,7 @@ fn single_runtime_acceptance() {
         .find_map(|s| s.strip_prefix("Run ID: "))
         .expect("the outer run prints its ID");
     checked(&result);
-    assert!(output.contains("all 10 steps passed"));
+    assert!(output.contains("all 11 steps passed"));
     let versions = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -170,7 +170,7 @@ fn failed_cleanup_makes_a_passing_check_fail() {
     assert_no_resources(&runtime(), &id);
     assert_eq!(result.status.code(), Some(1));
     let output = String::from_utf8_lossy(&result.stdout);
-    assert!(output.contains("all 10 steps passed"), "{output}");
+    assert!(output.contains("all 11 steps passed"), "{output}");
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(error.contains("Cleanup failed"), "{error}");
     assert!(error.contains("engine cleanup unavailable"), "{error}");

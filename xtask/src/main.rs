@@ -4,6 +4,7 @@ mod ai_scan;
 mod artifact_check;
 mod bench;
 mod ci;
+mod content;
 mod deny;
 mod dev_container;
 mod guide_check;
@@ -48,8 +49,14 @@ Tasks:
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  lint           Run the lint steps of ci, which build no executable and run
-                 no test: fmt, clippy, doc, lint-fixtures, lint-map, and deny
+  lint [--staged]
+                 Run the lint steps of ci, which build no executable and run
+                 no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
+                 and deny. --staged runs only the content rules, on the files
+                 staged for the next commit
+  lint-content [--staged]
+                 Check that text files end with a newline, in the tracked
+                 files, or with --staged in the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -84,6 +91,7 @@ fn main() -> ExitCode {
         },
         Some("guide-check") => guide_check::run(args),
         Some("lint") => ci::lint(args),
+        Some("lint-content") => content::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("lint-map") => match (args.next(), args.next()) {
             (reference, None) => lint_map::run(reference.as_deref().map(Path::new)),

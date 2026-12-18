@@ -19,7 +19,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::{Command, ExitCode};
 
-use crate::{cargo, workspace_root};
+use crate::{cargo, content, workspace_root};
 
 /// One check, run as `cargo` with its arguments from the workspace root.
 #[derive(Debug)]
@@ -30,7 +30,7 @@ struct Step {
     lint: bool,
 }
 
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 11] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
@@ -76,6 +76,11 @@ const STEPS: [Step; 10] = [
         lint: true,
     },
     Step {
+        name: "content",
+        args: &["xtask", "lint-content"],
+        lint: true,
+    },
+    Step {
         name: "deny",
         args: &["xtask", "deny"],
         lint: true,
@@ -107,17 +112,20 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, Box<dyn
     }
 }
 
-/// Runs the lint steps and prints each step's name and result.
+/// Runs the lint steps and prints each step's name and result. With
+/// `--staged`, runs only the content rules, on the staged files, so a
+/// pre-commit hook gets their result without the other steps.
 ///
 /// # Errors
 ///
 /// Returns an error that names each failed step, or the usage when the task
-/// gets an argument.
+/// gets another argument.
 pub fn lint(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    if args.next().is_some() {
-        return Err("Usage: cargo xtask lint".into());
+    match (args.next(), args.next()) {
+        (None, None) => run_steps(STEPS.iter().filter(|step| step.lint), &mut io::stdout()),
+        (Some(flag), None) if flag == "--staged" => content::run([flag]),
+        _ => Err("Usage: cargo xtask lint [--staged]".into()),
     }
-    run_steps(STEPS.iter().filter(|step| step.lint), &mut io::stdout())
 }
 
 fn command(step: &Step) -> Command {

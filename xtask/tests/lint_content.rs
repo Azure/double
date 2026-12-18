@@ -1,0 +1,372 @@
+//! Tests for `cargo xtask lint-content` and `cargo xtask lint --staged`, which
+//! check the content of the repository that contains the current directory.
+//!
+//! Each test runs the task in its own small repository inside the test run's
+//! temporary directory. Git reads no global or system configuration there and
+//! runs no hook, so the contributor's own Git setup doesn't change the result.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Output};
+
+/// A small repository, removed when dropped.
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("lint-content-{name}-{}", process::id()));
+        if dir.exists() {
+            fs::remove_dir_all(&dir).expect("a stale scratch repository is removed");
+        }
+        fs::create_dir_all(&dir).expect("the scratch repository is created");
+        let scratch = Self { dir };
+        scratch.git(["init", "--quiet", "--template="]);
+        for (key, value) in [
+            ("user.name", "dev"),
+            ("user.email", "dev@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", "no-hooks"),
+            ("core.attributesFile", "/dev/null"),
+        ] {
+            scratch.git(["config", "--local", key, value]);
+        }
+        scratch
+    }
+
+    fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(&self.dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE");
+        command
+    }
+
+    fn git<const N: usize>(&self, args: [&str; N]) {
+        let output = self.command("git").args(args).output().expect("git starts");
+        assert!(output.status.success(), "git {args:?}:\n{}", text(&output));
+    }
+
+    fn write(&self, path: &str, contents: &str) {
+        fs::write(self.dir.join(path), contents).expect("the file is written");
+    }
+
+    fn stage(&self, path: &str, contents: &str) {
+        self.write(path, contents);
+        self.git(["add", path]);
+    }
+
+    fn xtask(&self, args: &[&str]) -> Output {
+        self.command(env!("CARGO_BIN_EXE_xtask"))
+            .args(args)
+            .output()
+            .expect("xtask starts")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// An `.editorconfig` that requires a final newline in every file.
+const EDITORCONFIG: &str = "root = true\n\n[*]\ninsert_final_newline = true\n";
+
+/// What the task reports for `notes.md` when its second line has no newline.
+const NOTES_FINDING: &str = "error: notes.md:2: The file doesn't end with a newline, which .editorconfig requires. Add one after the last line.";
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[test]
+fn staged_mode_reads_the_index_and_the_full_check_the_working_tree() {
+    let scratch = Scratch::new("staged");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    scratch.stage("notes.md", "first\nsecond");
+    scratch.write("notes.md", "first\nsecond\n");
+
+    let rejected = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&rejected);
+    assert_eq!(rejected.status.code(), Some(1), "{output}");
+    assert!(output.contains(NOTES_FINDING), "{output}");
+    assert_eq!(tree.status.code(), Some(0), "{}", text(&tree));
+
+    scratch.stage("notes.md", "first\nsecond\n");
+    scratch.write("notes.md", "first\nsecond");
+
+    let accepted = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    let output = text(&accepted);
+    assert_eq!(accepted.status.code(), Some(0), "{output}");
+    assert!(
+        output.contains("The staged files pass the content rules."),
+        "{output}"
+    );
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(output.contains(NOTES_FINDING), "{output}");
+}
+
+/// Git paths are bytes. The rules skip an index entry whose name isn't UTF-8,
+/// which Linux allows, and still check the other files. The entry has no file,
+/// so the test also runs on file systems that refuse such names.
+#[cfg(unix)]
+#[test]
+fn the_rules_skip_a_path_that_isnt_utf8_and_check_the_rest() {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::process::Stdio;
+
+    let scratch = Scratch::new("bytes");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    scratch.stage("notes.md", "first\nsecond");
+    let mut hash = scratch
+        .command("git")
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("git starts");
+    hash.stdin
+        .take()
+        .expect("git reads standard input")
+        .write_all(b"no newline")
+        .expect("the blob is written");
+    let blob = hash.wait_with_output().expect("git ends");
+    assert!(blob.status.success(), "{}", text(&blob));
+    let blob = String::from_utf8(blob.stdout).expect("the hash is ASCII");
+    let name = OsStr::from_bytes(b"notes-\xff.txt");
+    let mut cacheinfo = std::ffi::OsString::from(format!("100644,{},", blob.trim()));
+    cacheinfo.push(name);
+    let added = scratch
+        .command("git")
+        .args([
+            OsStr::new("update-index"),
+            OsStr::new("--add"),
+            OsStr::new("--cacheinfo"),
+        ])
+        .arg(&cacheinfo)
+        .output()
+        .expect("git starts");
+    assert!(added.status.success(), "{}", text(&added));
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    scratch.git(["commit", "--quiet", "--message", "Start"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    for (output, files) in [(staged, "staged"), (tree, "tracked")] {
+        let printed = text(&output);
+        assert_eq!(output.status.code(), Some(1), "{printed}");
+        assert!(printed.contains(NOTES_FINDING), "{printed}");
+        assert!(
+            printed.contains(&format!(
+                "The {files} files break the content rules in 1 place."
+            )),
+            "{printed}"
+        );
+    }
+}
+
+#[test]
+fn content_rejects_unknown_arguments() {
+    let scratch = Scratch::new("arguments");
+
+    for args in [
+        &["lint-content", "--all"][..],
+        &["lint-content", "--staged", "extra"],
+        &["lint", "--staged", "extra"],
+    ] {
+        let output = scratch.xtask(args);
+
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(
+            text(&output).contains("Usage: cargo xtask lint"),
+            "{}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn a_text_file_without_a_final_newline_fails_unless_exempt() {
+    let scratch = Scratch::new("newline");
+    scratch.stage(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n\n[*.snap]\ninsert_final_newline = false\n",
+    );
+    scratch.stage(
+        ".gitattributes",
+        "*.lock linguist-generated\n*.bin -text\ncopies/** -whitespace\n",
+    );
+    for path in ["output.snap", "packages.lock", "image.bin"] {
+        scratch.stage(path, "no newline");
+    }
+    fs::create_dir_all(scratch.dir.join("copies")).expect("the directory is created");
+    scratch.stage("copies/advisory.md", "no newline");
+    scratch.stage("notes.md", "first\nsecond");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: notes.md:2: The file doesn't end with a newline, which .editorconfig requires. Add one after the last line."),
+        "{output}"
+    );
+    assert!(
+        output.contains("The staged files break the content rules in 1 place."),
+        "{output}"
+    );
+
+    scratch.stage("notes.md", "first\nsecond\n");
+
+    let fixed = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+
+    // Unstaged edits to both files change only the full check, which reads
+    // the working tree's copies.
+    scratch.write(
+        ".editorconfig",
+        "root = true\n\n[*]\ninsert_final_newline = true\n",
+    );
+    scratch.write(".gitattributes", "*.bin -text\ncopies/** -whitespace\n");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    for path in ["output.snap", "packages.lock"] {
+        assert!(output.contains(&format!("error: {path}:1:")), "{output}");
+    }
+}
+
+/// A committed file breaks the rule in the full check, which CI runs, but not in
+/// the staged check of a commit that leaves the file unchanged.
+#[test]
+fn the_full_check_reports_a_committed_file_that_the_staged_check_skips() {
+    let scratch = Scratch::new("committed");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    scratch.stage("notes.md", "first\nsecond");
+    scratch.git(["commit", "--quiet", "--message", "Start"]);
+    scratch.stage("README.md", "# Readme\n");
+
+    let tree = scratch.xtask(&["lint-content"]);
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&tree);
+    assert_eq!(tree.status.code(), Some(1), "{output}");
+    assert!(output.contains(NOTES_FINDING), "{output}");
+    assert!(
+        output.contains("The tracked files break the content rules in 1 place."),
+        "{output}"
+    );
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+
+    scratch.stage("notes.md", "first\nsecond\n");
+
+    let fixed = scratch.xtask(&["lint-content"]);
+
+    let output = text(&fixed);
+    assert_eq!(fixed.status.code(), Some(0), "{output}");
+    assert!(!output.contains("notes.md"), "{output}");
+}
+
+#[test]
+fn without_an_editorconfig_no_final_newline_is_required() {
+    let scratch = Scratch::new("no-editorconfig");
+    scratch.stage("notes.md", "no newline");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_rules_skip_symbolic_links() {
+    let scratch = Scratch::new("symlink");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    // Neither the link's staged text nor its untracked target ends with a
+    // newline, so reading either one would fail.
+    scratch.write("target.md", "no newline");
+    std::os::unix::fs::symlink("target.md", scratch.dir.join("link.md"))
+        .expect("the link is created");
+    scratch.git(["add", "link.md"]);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+    assert_eq!(tree.status.code(), Some(0), "{}", text(&tree));
+
+    // A committed link that becomes a regular file is checked when staged.
+    scratch.git(["commit", "--quiet", "--message", "Add the link"]);
+    fs::remove_file(scratch.dir.join("link.md")).expect("the link is removed");
+    scratch.stage("link.md", "no newline");
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(output.contains("error: link.md:1:"), "{output}");
+}
+
+#[test]
+fn the_rules_skip_submodules() {
+    let scratch = Scratch::new("submodule");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    fs::create_dir_all(scratch.dir.join("sub")).expect("the directory is created");
+    scratch.git([
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000,1111111111111111111111111111111111111111,sub",
+    ]);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+    let tree = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+    assert_eq!(tree.status.code(), Some(0), "{}", text(&tree));
+}
+
+#[test]
+fn a_staged_file_git_cannot_read_is_an_error() {
+    let scratch = Scratch::new("unreadable");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    scratch.git([
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "100644,1111111111111111111111111111111111111111,notes.md",
+    ]);
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("git cat-file blob :notes.md failed"),
+        "{output}"
+    );
+}
