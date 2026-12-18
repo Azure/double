@@ -93,6 +93,7 @@ exit 1
 ```
 
 After `rotate`, run `trust --browser-profile <dir>` again so the profile trusts the new root. The option works only on Linux.
+
 ## Trust the root on the system
 
 Use `trust`, `untrust`, and `rotate` inside an Azure Linux 4 container. They add or remove certificates in `/etc/pki/ca-trust/source/anchors` and run `/usr/bin/update-ca-trust extract` to rebuild the bundle. If the directory or tool is missing, the command explains what it requires and exits with status `1`, before creating a root or changing a trust store. Debian, Ubuntu, and Windows trust stores aren't supported. The commands run only as the root user. `trust` and `rotate` refuse to run through `sudo`, because `sudo` can change `HOME` and so trust a different installation root from the one the user's programs use. Use them where the root user runs Azure Double, as in a container. Use `env` for process-only certificate settings.
