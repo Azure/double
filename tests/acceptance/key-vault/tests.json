@@ -58,5 +58,8 @@
   ],
   "advanced-authorization-evidence": [],
   "api-version-rejection-details": [],
-  "authority-key-selection-and-audience-alias": []
+  "authority-key-selection-and-audience-alias": [],
+  "unsupported-api-version-error": [
+    "crates/azure-double/tests/key_vault_backup.rs::unsupported_api_version_is_rejected_and_changes_nothing"
+  ]
 }
