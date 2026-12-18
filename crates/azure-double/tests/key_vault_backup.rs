@@ -944,6 +944,44 @@ fn maxresults_outside_one_to_twenty_five_is_rejected() {
     }
 }
 
+/// The vault serves only the API versions its docs list. The live service answers a version it
+/// doesn't recognize with `400` and `BadParameter` (azure-sdk-for-java#11830 and
+/// azure-sdk-for-js#10569 record its responses), and an unsupported write changes nothing.
+#[test]
+fn unsupported_api_version_is_rejected_and_changes_nothing() {
+    let server = Server::start();
+    for unsupported in ["7.1", "7.6-preview.1", "2016-10-01"] {
+        let (status, error) = request_at(
+            &server.address,
+            "PUT",
+            &format!("/secrets/unsupported-write?api-version={unsupported}"),
+            &json!({"value": "never-stored"}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 400, "api-version={unsupported}: {error}");
+        assert_eq!(error["error"]["code"], "BadParameter");
+        assert_eq!(
+            error["error"]["message"],
+            format!(
+                "The specified version ({unsupported}) is not recognized. Consider using the latest supported version (2026-04-01)."
+            )
+        );
+    }
+    let (status, missing) = server.request("GET", "/secrets/unsupported-write", &json!({}));
+    assert_eq!(status, 404, "{missing}");
+    for supported in ["7.4", "7.5", "2026-04-01"] {
+        let (status, secret) = request_at(
+            &server.address,
+            "PUT",
+            &format!("/secrets/supported-write?api-version={supported}"),
+            &json!({"value": supported}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 200, "api-version={supported}: {secret}");
+        assert_eq!(secret["value"], supported);
+    }
+}
+
 /// Item 12: the vault's 401 bearer challenge carries a `resource` and `scope` whose host equals
 /// the request's own host, derived from the request rather than hardcoded, so released clients
 /// with default challenge-resource verification accept it.
