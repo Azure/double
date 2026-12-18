@@ -4,7 +4,7 @@ The suite runs the named tests with the released [Azure Key Vault Secrets client
 
 The .NET `delete-recover-purge` case purges the same deleted secret twice. The first call returns HTTP 204. The second call must raise `RequestFailedException` with HTTP 404 and `SecretNotFound`. Reading the secret after the first purge alone doesn't check what a repeated purge returns.
 
-The product image starts a loopback-only launch adapter on port 18445. Each test's `start` command asks that adapter to start the packaged executable with fresh state and the test's own `start` arguments, so the Key Vault listener serves the origin the test names, `https://vault.azure-double.localhost`, with the host certificate the test generated for that name. The client image contains no product executable. The adapter returns the endpoints and the product's exported public root certificate.
+The product image starts a loopback-only launch adapter on port 18445. Each test's `start` command asks that adapter to start the packaged executable with fresh state and the test's own `start` arguments, so the Key Vault listener serves the origin the test names, `https://vault.azure-double.localhost`, with the host certificate the test generated for that name and the issuer root it passes with `--trust-root`. The adapter writes those certificates into the run's state, because the client and the product run in separate containers. The client image contains no product executable. The adapter returns the endpoints and the product's exported public root certificate.
 
 Two trust settings are separate:
 
