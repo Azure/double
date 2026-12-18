@@ -26,11 +26,7 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
         Ok(paths) => paths,
         Err(problem) => return fail(problem),
     };
-    let root = match InstallationRoot::load_or_create(state, now()) {
-        Ok(root) => root,
-        Err(error) => return fail(error),
-    };
-    let hash = root.fingerprint().replace(':', "").to_ascii_lowercase();
+    // Every check on the database comes before the root is created, so a refusal creates nothing.
     let replaced = match ours(&database) {
         Ok(Some(old)) if !old.trusted => {
             return fail(format!(
@@ -43,19 +39,23 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
                 profile.display()
             ));
         }
-        Ok(Some(old)) if old.hash == hash => {
-            writeln!(
-                io::stdout().lock(),
-                "Nothing changed: the browser profile {} already trusts the installation root \
-                 {}.",
-                profile.display(),
-                root.fingerprint()
-            )?;
-            return Ok(ExitCode::SUCCESS);
-        }
         Ok(old) => old.map(|old| old.hash),
         Err(problem) => return fail(problem),
     };
+    let root = match InstallationRoot::load_or_create(state, now()) {
+        Ok(root) => root,
+        Err(error) => return fail(error),
+    };
+    let hash = root.fingerprint().replace(':', "").to_ascii_lowercase();
+    if replaced.as_ref() == Some(&hash) {
+        writeln!(
+            io::stdout().lock(),
+            "Nothing changed: the browser profile {} already trusts the installation root {}.",
+            profile.display(),
+            root.fingerprint()
+        )?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let contents = match sqlite::database(&hash, root.certificate_der()) {
         Ok(contents) => contents,
         Err(problem) => return fail(problem),
