@@ -1,6 +1,6 @@
 # State store
 
-Each Azure Double environment keeps its service state in a state store. An experiment compares two candidate stores, in memory and SQLite, on five criteria: atomic snapshot consistency, reset cost, portability, isolation, and startup. Its measurements decide between them.
+Each Azure Double environment keeps its service state in memory. The decision draws on a comparison with SQLite across five criteria: atomic snapshot consistency, reset cost, portability, isolation, and startup.
 
 ## Decision
 
@@ -36,15 +36,13 @@ Both candidates store keys and 1 KiB values for one environment, and both follow
 
 ## Method
 
-The harness in [`experiments/state-store`](../../experiments/state-store) runs every workload against both candidates and prints one line per measurement: option, criterion, metric, and value. It isn't a workspace member, so the workspace build doesn't compile SQLite.
+The [archived harness](https://github.com/Azure/double/tree/29a4c96/experiments/state-store) runs each workload against both candidates and prints the option, criterion, metric, and value for each measurement. Azure Double removed the harness from the repository after choosing the in-memory store.
 
 **Environment.** The measurements run in the [acceptance environment](../factory/README.md#acceptance-environment): a container from `mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5` with Rust 1.100.1 and GCC 15.3.1 added, running as user `dev` with `--network none` and `--pull=never`. Crates and packages come in during a separate provisioning step, so the measurement container has no network.
 
 **Hardware.** An AMD Ryzen AI 7 PRO 350 (8 cores, 16 threads) with 32 GB of memory runs Podman 5.8.10 in a WSL 2 virtual machine with 16 CPUs, 15.2 GiB of memory, and Linux 6.18.58.1. Other workloads share the host, and the 1-minute load average is between 9.3 and 18.9 at the start and end of each run. Each option therefore runs three times on each filesystem, and every table lists all three results in ascending order, so the middle value is the median.
 
 **Filesystems.** Three runs keep SQLite's files on the container's overlay root filesystem, and three keep them on a 4 GiB tmpfs. The `TMPDIR` variable selects the filesystem.
-
-**Commands.** From the repository root inside the container, each run is `cargo run --release --locked --manifest-path experiments/state-store/Cargo.toml --target-dir target/state-store-experiment`. The portability builds add `--no-default-features --features memory` or `--features sqlite`.
 
 **Workloads.**
 
