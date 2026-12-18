@@ -35,11 +35,18 @@ impl Graph {
 /// Answers an authenticated call from the caller's tenant.
 fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> {
     let tenant = &identity.tenant;
+    // Every `/me` path refuses an app-only token whatever its roles (see [`signed_in`]).
+    if !call.route.starts_with("service-principal") && !is_me(call) {
+        auth::allow(call, identity, None)?;
+    }
     let scope = match call.route {
-        "me" | "user" | "group" | "object" => query::Scope::Single,
-        "users" | "groups" => query::Scope::Collection,
+        "me" | "user" | "group" | "object" | "service-principal" | "service-principal-app" => {
+            query::Scope::Single
+        }
+        "service-principals" => query::Scope::Collection(query::SERVICE_PRINCIPAL_FIELDS),
+        "users" | "groups" => query::Scope::Collection(query::DIRECTORY_FIELDS),
         route if route.ends_with("-member") || route.ends_with("-transitive") => {
-            query::Scope::Collection
+            query::Scope::Collection(query::DIRECTORY_FIELDS)
         }
         _ => query::Scope::None,
     };
@@ -71,7 +78,10 @@ fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> 
                 .filter(|r| query.matches(r.graph()))
                 .map(|r| project(r, collection, &query))
                 .collect();
-            collection_page(call, &query, values)
+            collection_page(call, &query, values, "directoryObjects")
+        }
+        "service-principals" | "service-principal" | "service-principal-app" => {
+            service_principals(call, identity, &id, &query)
         }
         "me" => Ok(project(
             signed_in(call, identity)?,
@@ -102,6 +112,74 @@ fn answer(call: &Call<'_>, identity: &auth::Identity) -> Result<Value, Failure> 
         }
         _ => Err(unsupported(call, "This Graph operation is not modeled.")),
     }
+}
+
+/// Answers the service principal reads. A caller without application
+/// permissions sees only its own service principal (see [`auth::allow`]).
+fn service_principals(
+    call: &Call<'_>,
+    identity: &auth::Identity,
+    id: &str,
+    query: &query::Query,
+) -> Result<Value, Failure> {
+    let tenant = &identity.tenant;
+    if call.route == "service-principals" {
+        let found: Vec<&Resource> = tenant
+            .resources(Collection::ServicePrincipals)
+            .filter(|r| query.matches(r.graph()))
+            .collect();
+        let ids: Vec<&str> = found.iter().map(|r| r.id()).collect();
+        auth::allow(call, identity, Some(&ids))?;
+        let values = found
+            .into_iter()
+            .map(|r| project(r, Collection::ServicePrincipals, query))
+            .collect();
+        return collection_page(call, query, values, &service_principal_set(query));
+    }
+    let (found, key) = if call.route == "service-principal" {
+        (tenant.resource(Collection::ServicePrincipals, id), id)
+    } else {
+        let app_id = id
+            .strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\''))
+            .filter(|app_id| !app_id.is_empty())
+            .ok_or_else(|| unsupported(call, "Only a quoted appId key is modeled."))?;
+        (tenant.service_principal_by_app_id(app_id), app_id)
+    };
+    let ids: Vec<&str> = found.iter().map(|r| r.id()).collect();
+    auth::allow(call, identity, Some(&ids))?;
+    let resource = found.ok_or_else(|| not_found(call, key))?;
+    let mut value = project(resource, Collection::ServicePrincipals, query);
+    if query.select.is_some()
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert(
+            "@odata.context".into(),
+            context(call, &format!("{}/$entity", service_principal_set(query))).into(),
+        );
+    }
+    Ok(value)
+}
+
+/// The entity set a service principal read's `@odata.context` names. With `$select`, Graph lists
+/// the selected properties in parentheses, as the examples on List servicePrincipals
+/// (`$metadata#servicePrincipals(id,displayName)`) and Get servicePrincipal
+/// (`$metadata#servicePrincipals(customSecurityAttributes)/$entity`) show.
+fn service_principal_set(query: &query::Query) -> String {
+    match &query.select {
+        Some(fields) => format!("servicePrincipals({})", fields.join(",")),
+        None => "servicePrincipals".into(),
+    }
+}
+
+/// Whether the call is `/me` or a path under it, which all answer through [`signed_in`].
+fn is_me(call: &Call<'_>) -> bool {
+    call.request
+        .uri()
+        .path()
+        .split('/')
+        .nth(2)
+        .is_some_and(|segment| segment.eq_ignore_ascii_case("me"))
 }
 
 /// The signed-in user of a `/me` request. Learn's `/me` forms take delegated
@@ -203,8 +281,8 @@ const SINGLE_USER_ONLY: [&str; 11] = [
 /// (<https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user>),
 /// and a maintainer reproduced them for a missing user's `memberOf`
 /// (<https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435>), with status 404 in
-/// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290>. Groups and other directory
-/// objects get the same answer by inference.
+/// <https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/290>. Groups, service principals and
+/// other directory objects get the same answer by inference.
 fn not_found(call: &Call<'_>, id: &str) -> Failure {
     error(
         call,
@@ -216,10 +294,15 @@ fn not_found(call: &Call<'_>, id: &str) -> Failure {
     )
 }
 
+/// A resource as a read returns it. The service principal resource page marks no property as
+/// returned by default, so a service principal read without `$select` returns every stored
+/// property, except that each certificate's `key` is null (see [`hide_keys_in`]).
 fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value {
     let mut value = resource.graph().clone();
     if let Some(fields) = &query.select {
         value.retain(|name, _| fields.contains(name) || name == "id");
+    } else if kind == Collection::ServicePrincipals {
+        hide_keys_in(&mut value);
     } else {
         let defaults: &[&str] = match kind {
             Collection::Users => &USER_DEFAULTS,
@@ -231,11 +314,26 @@ fn project(resource: &Resource, kind: Collection, query: &query::Query) -> Value
         "@odata.type".into(),
         match kind {
             Collection::Users => "#microsoft.graph.user",
+            Collection::ServicePrincipals => "#microsoft.graph.servicePrincipal",
             _ => "#microsoft.graph.group",
         }
         .into(),
     );
     Value::Object(value)
+}
+
+/// Nulls each certificate's `key` in a read without `$select`. List servicePrincipals and Get
+/// servicePrincipal both return the key when `$select` names `keyCredentials`, "For example,
+/// `$select=id,appId,keyCredentials`"
+/// (<https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0#optional-query-parameters>).
+/// The keyCredential resource page limits that to single object requests, but the operation pages
+/// describe the request itself, so a list that selects `keyCredentials` returns the key too.
+fn hide_keys_in(value: &mut Map<String, Value>) {
+    if let Some(Value::Array(credentials)) = value.get_mut("keyCredentials") {
+        for credential in credentials.iter_mut().filter_map(Value::as_object_mut) {
+            credential.insert("key".into(), Value::Null);
+        }
+    }
 }
 
 fn context(call: &Call<'_>, suffix: &str) -> String {
@@ -251,6 +349,7 @@ fn collection_page(
     call: &Call<'_>,
     query: &query::Query,
     values: Vec<Value>,
+    entity_set: &str,
 ) -> Result<Value, Failure> {
     let count = values.len();
     let start = query.offset;
@@ -263,10 +362,7 @@ fn collection_page(
     }
     let more = count - start > top;
     let mut body = Map::from_iter([
-        (
-            "@odata.context".into(),
-            context(call, "directoryObjects").into(),
-        ),
+        ("@odata.context".into(), context(call, entity_set).into()),
         (
             "value".into(),
             Value::Array(values.into_iter().skip(start).take(top).collect()),
@@ -361,6 +457,17 @@ impl Provider for Graph {
             ("user", Method::GET, "/v1.0/users/{id}"),
             ("group", Method::GET, "/v1.0/groups/{id}"),
             ("object", Method::GET, "/v1.0/directoryObjects/{id}"),
+            ("service-principals", Method::GET, "/v1.0/servicePrincipals"),
+            (
+                "service-principal",
+                Method::GET,
+                "/v1.0/servicePrincipals/{id}",
+            ),
+            (
+                "service-principal-app",
+                Method::GET,
+                "/v1.0/servicePrincipals(appId={id})",
+            ),
             ("me", Method::GET, "/v1.0/me"),
             ("me-member", Method::GET, "/v1.0/me/memberOf"),
             ("me-check", Method::POST, "/v1.0/me/checkMemberGroups"),
@@ -450,6 +557,7 @@ mod tests {
             tenant: directory.tenant(TENANT).expect("the seed's tenant"),
             oid: ALEX.to_owned(),
             delegated: true,
+            self_only: false,
         }
     }
 

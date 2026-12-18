@@ -673,6 +673,113 @@
           "version": "5.99.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "lookup-service-principal-by-name",
+        "kind": "positive",
+        "initial_state": "An isolated tenant holds 2 synthetic service principals with distinct GUID ids and appIds. Each servicePrincipalNames holds its own appId. A locally generated, valid application token carries an application role.",
+        "action": "Using Microsoft.Graph 5.99.0, call ServicePrincipals.GetAsync with $filter servicePrincipalNames/any(c:c eq '<appId>') for the first service principal's appId, selecting id, appId and displayName. Azure CLI 2.94.1 sends the same filter to find a service principal's object id (src/azure-cli/azure/cli/command_modules/role/util.py#L19 and _msgrpah/_graph_client.py#L361 at commit 4e50574c20036bc712cf918e63d211c2a35eb32a).",
+        "expected_result": "The request returns 200. The value collection holds only the first service principal, with its id, appId and displayName.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0#properties",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
+          "retrieved_on": "2026-12-17",
+          "content": "servicePrincipalNames: \"The any operator is required for filter expressions on multi-valued properties. Not nullable. Supports $filter (eq, not, ge, le, startsWith).\" appId: \"Alternate key. Supports $filter (eq, ne, not, in, startsWith).\""
+        },
+        "comparison_rules": "Compare the ID set exactly and the selected strings exactly. Ignore JSON property order and properties not selected.",
+        "api_version": "v1.0",
+        "conditions": "Valid signature, issuer, audience and lifetime. Trusted localhost HTTPS, no faults and stable tenant data.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-service-principal-by-id",
+        "kind": "positive",
+        "initial_state": "An isolated tenant holds 2 synthetic service principals with distinct GUID ids and appIds. Each servicePrincipalNames holds its own appId. A locally generated, valid application token carries an application role.",
+        "action": "Using Microsoft.Graph 5.99.0, call ServicePrincipals[id].GetAsync (GET /servicePrincipals/{id}) for the first service principal, selecting id, appId and displayName.",
+        "expected_result": "The request returns 200 with the service principal's id, appId and displayName.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare the id, appId and displayName exactly. Ignore JSON property order and properties not selected.",
+        "api_version": "v1.0",
+        "conditions": "Valid signature, issuer, audience and lifetime. Trusted localhost HTTPS, no faults and stable tenant data.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-service-principal-by-app-id",
+        "kind": "positive",
+        "initial_state": "An isolated tenant holds 2 synthetic service principals with distinct GUID ids and appIds. Each servicePrincipalNames holds its own appId. A locally generated, valid application token carries an application role.",
+        "action": "Using Microsoft.Graph 5.99.0, call ServicePrincipalsWithAppId(appId).GetAsync (GET /servicePrincipals(appId='{appId}')) with the first service principal's appId.",
+        "expected_result": "The request returns 200 with the service principal's id, appId and displayName.",
+        "source": {
+          "location": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs",
+          "license": "MIT",
+          "version": "5.99.0"
+        },
+        "comparison_rules": "Compare the id, appId and displayName exactly. Ignore JSON property order and other properties.",
+        "api_version": "v1.0",
+        "conditions": "Valid signature, issuer, audience and lifetime. Trusted localhost HTTPS, no faults and stable tenant data.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "reject-roleless-other-service-principal",
+        "kind": "negative",
+        "initial_state": "The isolated tenant holds 2 synthetic service principals. A valid application token for the first service principal carries no application role.",
+        "action": "Using Microsoft.Graph 5.99.0, call ServicePrincipalsWithAppId(appId).GetAsync for the caller's own appId, then ServicePrincipals[id].GetAsync for the other service principal.",
+        "expected_result": "The own read returns 200 with the caller's service principal. The other read returns 403, and the SDK throws ODataError with code Authorization_RequestDenied and message \"Insufficient privileges to complete the operation.\" The error body carries an innerError request-id.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/graph/json-batching#example-json-batch-response",
+          "license": "Microsoft Learn terms of use; short quotation for reference",
+          "retrieved_on": "2026-12-17",
+          "content": "\"status\": 403, ... \"error\": { \"code\": \"Authorization_RequestDenied\", \"message\": \"Insufficient privileges to complete the operation.\" ... }. https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0#permissions-for-specific-scenarios: \"A service principal can retrieve its own application and service principal details without being granted any application permissions.\" https://learn.microsoft.com/en-us/graph/errors#http-status-codes: 403 Forbidden, \"Access is denied to the requested resource. The user does not have enough permission or does not have a required license.\""
+        },
+        "comparison_rules": "Compare the statuses, the error code and the message exactly. Require a non-null innerError request-id. Do not compare innerError date or request-id values.",
+        "api_version": "v1.0",
+        "conditions": "Valid signature, issuer, audience and lifetime. Trusted localhost HTTPS, no faults and stable tenant data.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "read-missing-service-principal-app-id",
+        "kind": "negative",
+        "initial_state": "The isolated tenant holds 2 synthetic service principals, and no service principal has the requested appId. A valid application token carries an application role.",
+        "action": "Using Microsoft.Graph 5.99.0, call ServicePrincipalsWithAppId(appId).GetAsync with an appId that no service principal has.",
+        "expected_result": "The request returns 404, and the SDK throws ODataError with code Request_ResourceNotFound. The error body carries an innerError request-id.",
+        "source": {
+          "location": "https://github.com/microsoft/SharePoint-Embedded-VS-Code-Extension/blob/b93365a6f4cf265bae2c7697689f41d33f9b332e/src/services/Graph/ApplicationService.ts#L806-L813",
+          "license": "MIT",
+          "version": "b93365a6f4cf265bae2c7697689f41d33f9b332e"
+        },
+        "comparison_rules": "Compare the status and error code exactly. Require a non-null innerError request-id. Do not compare the message, which no Microsoft recording shows for this request, or innerError date and request-id values.",
+        "api_version": "v1.0",
+        "conditions": "Valid signature, issuer, audience and lifetime. Trusted localhost HTTPS, no faults and stable tenant data.",
+        "client": {
+          "name": "Microsoft.Graph",
+          "version": "5.99.0"
+        }
+      }
     }
   ]
 }

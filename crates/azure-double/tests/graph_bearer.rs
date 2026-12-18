@@ -258,7 +258,8 @@ fn graph_accepts_each_of_its_audiences() {
 }
 
 /// A valid token for another resource is refused even though it carries a role, and a valid
-/// Microsoft Graph token is refused when it carries neither a role nor a delegated scope.
+/// Microsoft Graph token that carries neither a role nor a delegated scope is denied the read with
+/// Graph's 403 `Authorization_RequestDenied`.
 #[test]
 fn graph_refuses_other_audiences_and_callers_without_a_role() {
     let server = Server::start();
@@ -276,7 +277,17 @@ fn graph_refuses_other_audiences_and_callers_without_a_role() {
     assert_eq!(roleless_claims["aud"], "https://graph.microsoft.com");
     assert_eq!(roleless_claims.get("roles"), None);
     assert_eq!(roleless_claims.get("scp"), None);
-    server.refuses(Some(&format!("Bearer {roleless}")));
+    let denied = server.read(
+        &format!("/v1.0/users/{USER}"),
+        Some(&format!("Bearer {roleless}")),
+    );
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    assert_eq!(
+        denied.json()["error"]["code"],
+        "Authorization_RequestDenied",
+        "{}",
+        denied.body
+    );
 }
 
 /// A missing, malformed or altered token is refused, while the same token unaltered is accepted.

@@ -523,4 +523,87 @@ static class Scenarios
       f.Members(0); await f.Import();
     }
   }
+
+  static async Task<(string Id, string AppId, string OtherId)> SeedServicePrincipals(Fixture f)
+  {
+    var (id, appId) = (Values.Guid("sp-self"), Values.Guid("app-self"));
+    var (otherId, otherAppId) = (Values.Guid("sp-other"), Values.Guid("app-other"));
+    f.Document["servicePrincipals"] = new JsonArray(
+        new JsonObject
+        {
+          ["id"] = id, ["appId"] = appId, ["displayName"] = Values.Name("sp-self-name"),
+          ["servicePrincipalType"] = "Application", ["servicePrincipalNames"] = new JsonArray(appId)
+        },
+        new JsonObject
+        {
+          ["id"] = otherId, ["appId"] = otherAppId, ["displayName"] = Values.Name("sp-other-name"),
+          ["servicePrincipalType"] = "Application", ["servicePrincipalNames"] = new JsonArray(otherAppId)
+        });
+    await f.Import();
+    return (id, appId, otherId);
+  }
+
+  static void CheckServicePrincipal(ServicePrincipal? found, Fixture f, string id)
+  {
+    var source = f.Document["servicePrincipals"]!.AsArray().Single(x => x!["id"]!.ToString() == id)!;
+    Check(found?.Id == id && found.AppId == source["appId"]!.ToString()
+        && found.DisplayName == source["displayName"]!.ToString(), "Service principal differs");
+  }
+
+  public static async Task test_lookup_service_principal_by_name(Fixture f)
+  {
+    var (id, appId, _) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    var page = await f.Graph.ServicePrincipals.GetAsync(c =>
+    {
+      f.Auth(c.Headers); c.QueryParameters.Filter = $"servicePrincipalNames/any(c:c eq '{appId}')";
+      c.QueryParameters.Select = ["id", "appId", "displayName"];
+    });
+    SetEqual(page!.Value!.Select(x => x.Id), id);
+    CheckServicePrincipal(page.Value!.Single(), f, id);
+  }
+
+  public static async Task test_read_service_principal_by_id(Fixture f)
+  {
+    var (id, _, _) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    CheckServicePrincipal(await f.Graph.ServicePrincipals[id].GetAsync(c =>
+    { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "appId", "displayName"]; }), f, id);
+  }
+
+  public static async Task test_read_service_principal_by_app_id(Fixture f)
+  {
+    var (id, appId, _) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    CheckServicePrincipal(await f.Graph.ServicePrincipalsWithAppId(appId).GetAsync(c => f.Auth(c.Headers)), f, id);
+  }
+
+  public static async Task test_reject_roleless_other_service_principal(Fixture f)
+  {
+    var (id, appId, otherId) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true, roles: [], oid: id);
+    CheckServicePrincipal(await f.Graph.ServicePrincipalsWithAppId(appId).GetAsync(c => f.Auth(c.Headers)), f, id);
+    try { await f.Graph.ServicePrincipals[otherId].GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("Roleless read of another service principal succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 403 && error.Error?.Code == "Authorization_RequestDenied"
+          && error.Error.Message == "Insufficient privileges to complete the operation."
+          && error.Error.InnerError?.RequestId != null,
+          $"Roleless read answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
+    }
+  }
+
+  public static async Task test_read_missing_service_principal_app_id(Fixture f)
+  {
+    await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    var absent = Values.Guid("app-absent");
+    try { await f.Graph.ServicePrincipalsWithAppId(absent).GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("Missing appId read succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 404 && error.Error?.Code == "Request_ResourceNotFound"
+          && error.Error.InnerError?.RequestId != null,
+          $"Missing appId read answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
+    }
+  }
 }

@@ -42,7 +42,8 @@ pub struct Operation {
     /// The HTTP method. `GET` reads; every other method changes state.
     pub method: Method,
     /// The path template after [`MANAGEMENT_PREFIX`], such as `/example/items/{name}`. A segment
-    /// written `{name}` captures the input field of that name.
+    /// written `{name}` captures the input field of that name. A capture is always a whole
+    /// segment: registration refuses a capture inside a segment, such as `/items({name})`.
     pub path: &'static str,
     /// The input fields: those named in the path, then those sent in the JSON body, or for a
     /// `GET`, in the query string.

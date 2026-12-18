@@ -32,7 +32,7 @@ pub(super) fn read(
         .filter(|group| query.matches(group.graph()))
         .map(|group| project(group, Collection::Groups, query))
         .collect();
-    collection_page(call, query, values)
+    collection_page(call, query, values, "directoryObjects")
 }
 
 /// Answers checkMemberGroups and getMemberGroups. No published contract or recorded result shows
