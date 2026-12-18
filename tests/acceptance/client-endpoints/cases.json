@@ -255,7 +255,7 @@
       "package": "azure-keyvault-secrets",
       "endpoint": "vault",
       "variant": "loopback",
-      "configuration": "SecretClient(<endpoint>, credential, verify_challenge_resource=False)",
+      "configuration": "SecretClient(<endpoint>, credential)",
       "expect": "refused",
       "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
     },
@@ -265,7 +265,7 @@
       "package": "azure-keyvault-secrets",
       "endpoint": "vault",
       "variant": "named",
-      "configuration": "SecretClient(<endpoint>, credential, verify_challenge_resource=False)",
+      "configuration": "SecretClient(<endpoint>, credential)",
       "expect": "refused",
       "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
     },
@@ -275,7 +275,7 @@
       "package": "azure-keyvault-secrets",
       "endpoint": "vault",
       "variant": "loopback",
-      "configuration": "SecretClient(<endpoint>, verify_challenge_resource=False); get_secret(..., enforce_https=False)",
+      "configuration": "SecretClient(<endpoint>, credential); get_secret(..., enforce_https=False)",
       "expect": "refused",
       "detail": "Bearer token authentication is not permitted for non-TLS protected (non-https) URLs."
     },
@@ -495,7 +495,7 @@
       "package": "Azure.Security.KeyVault.Secrets",
       "endpoint": "vault",
       "variant": "loopback",
-      "configuration": "new SecretClient(<endpoint>, credential, new SecretClientOptions { DisableChallengeResourceVerification = true })",
+      "configuration": "new SecretClient(<endpoint>, credential)",
       "expect": "refused",
       "detail": "Bearer token authentication is not permitted for non TLS protected (https) endpoints."
     },
@@ -505,7 +505,7 @@
       "package": "Azure.Security.KeyVault.Secrets",
       "endpoint": "vault",
       "variant": "named",
-      "configuration": "new SecretClient(<endpoint>, credential, new SecretClientOptions { DisableChallengeResourceVerification = true })",
+      "configuration": "new SecretClient(<endpoint>, credential)",
       "expect": "refused",
       "detail": "Bearer token authentication is not permitted for non TLS protected (https) endpoints."
     },

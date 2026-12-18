@@ -243,7 +243,7 @@ def resource_manager_without_https(endpoint):
 def vault_secret(endpoint, **call_options):
     from azure.keyvault.secrets import SecretClient
 
-    client = SecretClient(endpoint, StaticCredential(), verify_challenge_resource=False)
+    client = SecretClient(endpoint, StaticCredential())
     secret = client.get_secret("stand-in", **call_options)
     if secret.value != SECRET_VALUE:
         raise RuntimeError(f"unexpected secret {secret.value!r}")

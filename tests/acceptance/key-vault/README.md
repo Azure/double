@@ -4,7 +4,7 @@ The suite runs the named tests with the released [Azure Key Vault Secrets client
 
 The .NET `delete-recover-purge` case purges the same deleted secret twice. The first call returns HTTP 204. The second call must raise `RequestFailedException` with HTTP 404 and `SecretNotFound`. Reading the secret after the first purge alone doesn't check what a repeated purge returns.
 
-The product image starts a loopback-only launch adapter on port 18445. Each test's `start` command asks that adapter to start the packaged executable with fresh state. The client image contains no product executable. The adapter returns the endpoints and exported public root certificate, so the existing clients retain TLS verification. The data plane listens on HTTPS port 18444.
+The product image starts a loopback-only launch adapter on port 18445. Each test's `start` command asks that adapter to start the packaged executable with fresh state and the test's own `start` arguments, so the Key Vault listener serves the origin the test names, `https://vault.azure-double.localhost`, with the host certificate the test generated for that name. The client image contains no product executable. The adapter returns the endpoints and exported public root certificate, so the existing clients retain TLS verification and their default challenge-resource verification.
 
 Build the executable for Linux with `cargo build -j 4 --locked -p azure-double`. Use a build context containing that executable as `azure-double`, this directory at its repository-relative path, and the compiled .NET harness in `dotnet`. Build the images with Podman and the `Product.Containerfile` and `Client.Containerfile` recipes. Set the locally built image IDs in `suite.toml`.
 
