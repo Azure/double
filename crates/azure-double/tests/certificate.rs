@@ -683,6 +683,71 @@ fn trust_with_a_browser_profile_refuses_a_database_with_unfinished_changes() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn trust_with_a_browser_profile_refuses_a_linked_default_directory_or_database() {
+    let home = test_directory("browser-profile-linked-parts");
+    let other_state = home.join("other");
+    fs::create_dir(&other_state).expect("created");
+    let target = home.join("target");
+    let target_arg = target.to_str().expect("a UTF-8 path");
+    let trusted = certificate(
+        &["certificate", "trust", "--browser-profile", target_arg],
+        &home,
+        &[],
+    );
+    assert_eq!(trusted.status.code(), Some(0), "{}", text(&trusted.stderr));
+    let target_database = target.join("Default/ServerCertificate");
+    let written = fs::read(&target_database).expect("the database");
+    let target_tree = tree(&target);
+
+    let linked_default = home.join("linked-default");
+    fs::create_dir(&linked_default).expect("created");
+    std::os::unix::fs::symlink(target.join("Default"), linked_default.join("Default"))
+        .expect("a link");
+    let linked_database = home.join("linked-database");
+    fs::create_dir_all(linked_database.join("Default")).expect("created");
+    std::os::unix::fs::symlink(
+        &target_database,
+        linked_database.join("Default/ServerCertificate"),
+    )
+    .expect("a link");
+    for (profile, link) in [
+        (&linked_default, "Default"),
+        (&linked_database, "Default/ServerCertificate"),
+    ] {
+        for (command, state) in [("trust", &other_state), ("untrust", &home)] {
+            let output = certificate(
+                &[
+                    "certificate",
+                    command,
+                    "--browser-profile",
+                    profile.to_str().expect("UTF-8"),
+                ],
+                state,
+                &[],
+            );
+            assert_eq!(output.status.code(), Some(1), "{command} {link}");
+            assert_eq!(output.stdout, b"", "{command} {link}");
+            assert!(
+                text(&output.stderr).contains(&format!("/{link} is a symbolic link")),
+                "{command} {link}: {}",
+                text(&output.stderr)
+            );
+            assert!(
+                fs::symlink_metadata(profile.join(link))
+                    .expect("kept")
+                    .file_type()
+                    .is_symlink(),
+                "{command} {link}"
+            );
+        }
+    }
+    assert_eq!(fs::read(&target_database).expect("kept"), written);
+    assert_eq!(tree(&target), target_tree);
+    assert_eq!(tree(&other_state), []);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn trust_with_a_browser_profile_refuses_directories_others_can_change() {
     use std::os::unix::fs::PermissionsExt as _;
 
