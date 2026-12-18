@@ -9,7 +9,7 @@ Import a synthetic tenant through [the shared tenant management API](../../manag
 | `grants` | An object mapping user, service-principal object or direct-member group IDs to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
 | `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |
 
-Key Vault has no per-vault time override: service time and token validation always follow the shared service clock, the same clock every other provider uses.
+Key Vault has no per-vault time override: service time and token validation always follow the shared service clock, the same clock every other provider uses. One `azure-double time set` command moves a Key Vault token and a Microsoft Graph token past their `exp` together, and the [service time test](../../../crates/azure-double/tests/key_vault_service_time.rs) checks it.
 
 Read the configuration with `azure-double key vault show`. Supply the returned version through `--if-match` when replacing it. Configuration changes affect subsequent requests without creating another directory store. These commands configure the emulator. See [provider differences](README.md#differences-from-azure) for the boundary between local configuration and Azure Resource Manager.
 
