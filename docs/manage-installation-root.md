@@ -73,33 +73,45 @@ The command creates missing directories readable only by their owner. These exam
 
 ```console
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
-Change: Write /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, to hold only the installation root 17:84:48:20:AA:CE:0E:8C:A3:DA:97:F8:66:8C:A1:2D:C0:9E:97:25:19:37:D1:C6:2F:EA:73:3C:D9:48:BA:22.
+Change: Write /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, to hold only the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
 Affects: Microsoft Edge or Chromium started with --user-data-dir=/home/dev/edge-test accepts the certificates the installation root issues for localhost, 127.0.0.0/8, and ::1, and still validates them. The system trust store and other profiles don't change.
 Undo: azure-double certificate untrust --browser-profile /home/dev/edge-test, or delete /home/dev/edge-test
-Trusted the installation root 17:84:48:20:AA:CE:0E:8C:A3:DA:97:F8:66:8C:A1:2D:C0:9E:97:25:19:37:D1:C6:2F:EA:73:3C:D9:48:BA:22 in the browser profile /home/dev/edge-test.
+Trusted the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD in the browser profile /home/dev/edge-test.
 $ echo "exit $?"
 exit 0
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
-Nothing changed: the browser profile /home/dev/edge-test already trusts the installation root 17:84:48:20:AA:CE:0E:8C:A3:DA:97:F8:66:8C:A1:2D:C0:9E:97:25:19:37:D1:C6:2F:EA:73:3C:D9:48:BA:22.
+Nothing changed: the browser profile /home/dev/edge-test already trusts the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
+$ echo "exit $?"
+exit 0
 ```
 
 Then start the browser with that profile, for example `microsoft-edge --user-data-dir="$HOME/edge-test" https://localhost:8443/`, or pass the directory to `launchPersistentContext` in Playwright. A profile started without the opt-in shows `NET::ERR_CERT_AUTHORITY_INVALID` for the same page.
 
-`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. Deleting the directory also undoes the opt-in. `untrust` refuses the same profiles as `trust`, so it never removes certificates that Azure Double didn't add:
+`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. Deleting the directory also undoes the opt-in. `untrust` refuses the same profiles as `trust`, so it never removes certificates that Azure Double didn't add. These examples also show three refusals, including a profile that a running browser holds:
 
 ```console
 $ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
-Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 17:84:48:20:AA:CE:0E:8C:A3:DA:97:F8:66:8C:A1:2D:C0:9E:97:25:19:37:D1:C6:2F:EA:73:3C:D9:48:BA:22.
+Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 94:BC:08:DB:B7:9F:67:16:6D:BD:6E:DD:0C:D8:CC:86:A0:52:7D:06:08:00:CA:82:41:9C:4A:65:FE:81:5F:FD.
 Affects: Microsoft Edge or Chromium started with --user-data-dir=/home/dev/edge-test stops accepting the certificates that root issues, and creates an empty certificate database.
 Undo: azure-double certificate trust --browser-profile /home/dev/edge-test
 Removed the Azure Double installation root from the browser profile /home/dev/edge-test.
+$ echo "exit $?"
+exit 0
 $ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
 Nothing changed: the browser profile /home/dev/edge-test holds no Azure Double installation root.
+$ echo "exit $?"
+exit 0
 $ mkdir -p /tmp/shared/Default && chmod 777 /tmp/shared/Default
 $ ./target/debug/azure-double certificate trust --browser-profile /tmp/shared
 /tmp/shared/Default isn't a directory that only you can change, so Azure Double doesn't change the browser profile. Use a new directory, or one you own that others can't write to.
 $ echo "exit $?"
 exit 1
+$ microsoft-edge --headless --user-data-dir=/tmp/busy about:blank > /dev/null 2>&1 & sleep 5
+$ ./target/debug/azure-double certificate trust --browser-profile /tmp/busy
+A browser is using the profile /tmp/busy, and reads its certificates only when it starts. Close the browser, then run this command again.
+$ echo "exit $?"
+exit 1
+$ kill $!
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/.config/microsoft-edge
 /home/dev/.config/microsoft-edge is in /home/dev/.config, where browsers keep the profiles people use every day. Name a new directory for a browser profile only tests use.
 $ echo "exit $?"
