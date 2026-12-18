@@ -14,8 +14,12 @@ use azure_double_provider::usage_error;
 use azure_double_tls::InstallationRoot;
 
 #[cfg(target_os = "linux")]
+mod browser_profile;
+#[cfg(target_os = "linux")]
 mod trust_store;
 
+#[cfg(target_os = "linux")]
+use browser_profile::{trust as trust_browser_profile, untrust as untrust_browser_profile};
 #[cfg(target_os = "linux")]
 use trust_store::{rotate, trust, untrust};
 
@@ -34,10 +38,14 @@ Commands:
   untrust  Remove every Azure Double root from this Azure Linux 4 system's trust store.
   rotate   Replace the root with a new one, and trust the new root in place of the old.
 
-Before trust, untrust, or rotate changes the trust store, it states the change, what the change
+Before trust, untrust, or rotate changes a trust store, it states the change, what the change
 affects, and how to undo it.
 
 Options:
+  --browser-profile <dir>
+           With trust or untrust, change only the browser profile that Microsoft Edge or
+           Chromium uses when started with --user-data-dir=<dir>, on Linux, instead of the
+           system trust store. Runs as any user. Use a new directory that only tests use.
   --help   Show this help.
 ";
 
@@ -85,7 +93,7 @@ impl Command {
         }
     }
 
-    fn run(self) -> io::Result<ExitCode> {
+    fn run(self, browser_profile: Option<&Path>) -> io::Result<ExitCode> {
         if matches!(self, Self::Trust | Self::Rotate)
             && refused_under_sudo(env::var_os("SUDO_UID").as_deref())
         {
@@ -102,22 +110,38 @@ impl Command {
             Some(state) => action(&state),
             None => fail(NO_STATE_DIRECTORY),
         };
-        match self {
-            Self::Env => in_state_directory(env_settings),
-            Self::Export => in_state_directory(export),
-            Self::Trust => in_state_directory(trust),
-            Self::Untrust => untrust(),
-            Self::Rotate => in_state_directory(rotate),
+        match (self, browser_profile) {
+            (Self::Trust, Some(profile)) => match state_directory() {
+                Some(state) => trust_browser_profile(&state, profile),
+                None => fail(NO_STATE_DIRECTORY),
+            },
+            (Self::Untrust, Some(profile)) => untrust_browser_profile(profile),
+            (Self::Env, _) => in_state_directory(env_settings),
+            (Self::Export, _) => in_state_directory(export),
+            (Self::Trust, _) => in_state_directory(trust),
+            (Self::Untrust, _) => untrust(),
+            (Self::Rotate, _) => in_state_directory(rotate),
         }
     }
 }
 
-pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
+pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
     let mut command = None;
+    let mut browser_profile = None;
     let mut wants_help = false;
-    for arg in args {
+    while let Some(arg) = args.next() {
         if arg == "--help" && !wants_help {
             wants_help = true;
+        } else if arg == "--browser-profile"
+            && browser_profile.is_none()
+            && matches!(command, Some(Command::Trust | Command::Untrust))
+        {
+            match args.next() {
+                Some(directory) if !directory.is_empty() => {
+                    browser_profile = Some(PathBuf::from(directory));
+                }
+                _ => return usage_error("Missing a directory for", &arg, HELP_COMMAND),
+            }
         } else if command.is_none() && !wants_help {
             let Some(parsed) = Command::parse(&arg) else {
                 return usage_error("Unknown certificate command or option", &arg, HELP_COMMAND);
@@ -128,7 +152,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
         }
     }
     match command {
-        Some(command) if !wants_help => command.run(),
+        Some(command) if !wants_help => command.run(browser_profile.as_deref()),
         _ => {
             io::stdout().lock().write_all(HELP.as_bytes())?;
             Ok(ExitCode::SUCCESS)
@@ -331,6 +355,16 @@ fn untrust() -> io::Result<ExitCode> {
 #[cfg(not(target_os = "linux"))]
 fn rotate(_state: &Path) -> io::Result<ExitCode> {
     only_on_linux(Command::Rotate)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trust_browser_profile(_state: &Path, _profile: &Path) -> io::Result<ExitCode> {
+    fail("azure-double certificate trust --browser-profile works only on Linux.")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn untrust_browser_profile(_profile: &Path) -> io::Result<ExitCode> {
+    fail("azure-double certificate untrust --browser-profile works only on Linux.")
 }
 
 #[cfg(not(target_os = "linux"))]

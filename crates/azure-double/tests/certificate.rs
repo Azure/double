@@ -328,3 +328,172 @@ fn trust_and_rotate_refuse_to_run_under_sudo() {
         );
     }
 }
+
+/// Every file and directory under `directory`, relative to it, with its Unix mode.
+#[cfg(target_os = "linux")]
+fn tree(directory: &Path) -> Vec<(PathBuf, u32)> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut found = Vec::new();
+    let mut pending = vec![directory.to_owned()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next).expect("readable") {
+            let path = entry.expect("an entry").path();
+            let metadata = fs::symlink_metadata(&path).expect("metadata");
+            if metadata.is_dir() {
+                pending.push(path.clone());
+            }
+            let relative = path.strip_prefix(directory).expect("under the directory");
+            found.push((relative.to_owned(), metadata.permissions().mode() & 0o7777));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_writes_only_its_certificate_database() {
+    let home = test_directory("browser-profile");
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let trust = ["certificate", "trust", "--browser-profile", profile_arg];
+    let output = certificate(&trust, &home, &[]);
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+
+    let root = azure_double_tls::InstallationRoot::load(&home.join("azure-double"))
+        .expect("a readable root")
+        .expect("trust creates the root");
+    let stdout = text(&output.stdout);
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    assert!(
+        lines[0].starts_with("Change: Write ") && lines[0].contains(root.fingerprint().as_str())
+    );
+    assert!(
+        lines[1].contains(&format!("--user-data-dir={profile_arg}")),
+        "{stdout}"
+    );
+    assert!(lines[1].contains("other profiles don't change"), "{stdout}");
+    assert_eq!(
+        lines[2],
+        format!(
+            "Undo: azure-double certificate untrust --browser-profile {profile_arg}, or delete {profile_arg}"
+        )
+    );
+    assert_eq!(
+        lines[3],
+        format!(
+            "Trusted the installation root {} in the browser profile {profile_arg}.",
+            root.fingerprint()
+        )
+    );
+    assert_eq!(
+        tree(&profile),
+        [
+            (PathBuf::from("Default"), 0o700),
+            (PathBuf::from("Default/ServerCertificate"), 0o600),
+        ]
+    );
+
+    // The row holds the root's hash, its certificate, and the protocol buffer that marks it
+    // trusted, one after another.
+    let database = fs::read(profile.join("Default/ServerCertificate")).expect("the database");
+    assert!(database.starts_with(b"SQLite format 3\0"));
+    let hash = root.fingerprint().replace(':', "").to_ascii_lowercase();
+    let row = [
+        hash.as_bytes(),
+        root.certificate_der(),
+        &[0x0a, 0x02, 0x08, 0x03],
+    ]
+    .concat();
+    assert_eq!(
+        database
+            .windows(row.len())
+            .filter(|window| *window == row)
+            .count(),
+        1
+    );
+
+    let again = certificate(&trust, &home, &[]);
+    assert_eq!(again.status.code(), Some(0));
+    assert!(
+        text(&again.stdout).starts_with("Nothing changed: "),
+        "{}",
+        text(&again.stdout)
+    );
+    assert_eq!(
+        fs::read(profile.join("Default/ServerCertificate")).expect("kept"),
+        database
+    );
+
+    let untrust = ["certificate", "untrust", "--browser-profile", profile_arg];
+    let removed = certificate(&untrust, &home, &[]);
+    assert_eq!(text(&removed.stderr), "");
+    assert_eq!(removed.status.code(), Some(0));
+    assert!(
+        text(&removed.stdout).starts_with("Change: Remove "),
+        "{}",
+        text(&removed.stdout)
+    );
+    assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
+    let none = certificate(&untrust, &home, &[]);
+    assert_eq!(none.status.code(), Some(0));
+    assert!(
+        text(&none.stdout).starts_with("Nothing changed: "),
+        "{}",
+        text(&none.stdout)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refuses_profiles_it_mustn_t_change() {
+    let home = test_directory("browser-profile-refused");
+    let running = home.join("running");
+    fs::create_dir(&running).expect("created");
+    std::os::unix::fs::symlink("host-1234", running.join("SingletonLock")).expect("a lock");
+    let linked = home.join("linked");
+    std::os::unix::fs::symlink(&running, &linked).expect("a link");
+    let everyday = home.join(".config/microsoft-edge");
+    let home_variable = home.to_str().expect("a UTF-8 path");
+    for (profile, reason) in [
+        (&running, "A browser is using the profile"),
+        (&linked, "is a symbolic link"),
+        (
+            &everyday,
+            "where browsers keep the profiles people use every day",
+        ),
+    ] {
+        for command in ["trust", "untrust"] {
+            let output = certificate(
+                &[
+                    "certificate",
+                    command,
+                    "--browser-profile",
+                    profile.to_str().expect("UTF-8"),
+                ],
+                &home,
+                &[("HOME", home_variable)],
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{command} {}",
+                profile.display()
+            );
+            assert_eq!(output.stdout, b"", "{command} {}", profile.display());
+            assert!(
+                text(&output.stderr).contains(reason),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+    }
+    assert_eq!(tree(&running), [(PathBuf::from("SingletonLock"), 0o777)]);
+    assert!(!home.join(".config").exists());
+
+    let missing = certificate(&["certificate", "trust", "--browser-profile"], &home, &[]);
+    assert_eq!(missing.status.code(), Some(2));
+}
