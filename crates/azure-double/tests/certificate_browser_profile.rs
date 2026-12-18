@@ -61,6 +61,7 @@ fn azure_double(args: &[&str], home: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_azure-double"))
         .args(args)
         .env_remove("HOME")
+        .env_remove("XDG_CONFIG_HOME")
         .env_remove("SUDO_UID")
         .env("XDG_STATE_HOME", home)
         .stdin(Stdio::null())
