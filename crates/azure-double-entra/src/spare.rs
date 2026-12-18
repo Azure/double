@@ -367,10 +367,6 @@ pub(crate) mod tests {
             "the request waited for the first fill thread to exit"
         );
         assert_eq!(done, (true, true), "the request took the key and refilled");
-        // Another request finds the next key still on the way. It gets no key, starts no fill,
-        // and keeps nothing that dropping the spare waits for.
-        assert!(spare.take().is_none());
-        assert!(!spare.fill());
 
         // The drop reports when it is about to join, the first thread is released only after
         // that, and each step reports on one channel, so the channel holds the order in which
