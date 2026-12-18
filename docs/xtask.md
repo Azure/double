@@ -25,6 +25,10 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  contoso-sample Sign two users in and out of the Contoso Expenses sample
+                 in Microsoft Edge with Podman, offline.
+                 --browser-image <image> --sample-image <image>
+                 [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
@@ -313,6 +317,17 @@ exit 1
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
 To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`, with `DOUBLE_TEST_CI_STEPS` unset so that it runs the whole suite. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+
+## cargo xtask contoso-sample
+
+This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance/contoso-dotnet-sample/README.md). It runs the sample's one command, `./run.sh`, in the sample's dev container image and signs two fictional users in and out through Microsoft Edge in the portal check image, in one Podman pod with no network. The test's README describes how to build both images, what the browser checks, and each outcome. [xtask/src/contoso_sample.rs](../xtask/src/contoso_sample.rs) holds the runner.
+
+```shell
+cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--output-directory <directory>]
+```
+
+Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. The task exits with status 0 when every check passes and Podman confirms that the run's pod and volume are gone, 1 (`FAIL`) when a check fails, and 2 (`ERROR`) when it can't verify the result. `cargo xtask ci` runs the runner's [isolation test](../xtask/src/contoso_sample.rs), which needs no images, but not the browser checks.
+
 ## cargo xtask deny
 
 This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it. The task runs cargo-deny with `--color never`, because it reads cargo-deny's log. The output has no colors, even when `CARGO_TERM_COLOR` asks for them.

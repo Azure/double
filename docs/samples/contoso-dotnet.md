@@ -48,13 +48,11 @@ Port forwarding doesn't make a host browser accept the installation root. For a 
 
 1. Build the [sample and portal check images](../../tests/acceptance/contoso-dotnet-sample/README.md) from this checkout. The portal check image includes Azure Double with the [profile-scoped certificate command](../manage-installation-root.md), `azure-double certificate trust --browser-profile` with `--certificate`. The portal check recipe provides [Microsoft Edge](https://learn.microsoft.com/en-us/microsoft-edge/) in Azure Linux 4. Use rootless Podman to run the images; the run itself does not pull images or use the network.
 
-2. From the repository root in PowerShell, list the local images. Enter the portal check image name or ID from that list. Use the sample tag from the sample recipe:
+2. The runner is a [cargo xtask task](../xtask.md#cargo-xtask-contoso-sample), so it needs the repository's Rust toolchain. From the repository root, list the local images. Replace `<portal check image>` with the portal check image name or ID from that list. Use the sample tag from the sample recipe:
 
-   ```powershell
+   ```shell
    podman images
-   $browserImage = Read-Host 'Local portal check image name or ID'
-   $receipts = Join-Path $HOME 'contoso-acceptance'
-   ./tests/acceptance/contoso-dotnet-sample/run.ps1 -BrowserImage $browserImage -SampleImage localhost/contoso-dotnet-sample:test -OutputDirectory $receipts
+   cargo xtask contoso-sample --browser-image <portal check image> --sample-image localhost/contoso-dotnet-sample:test --output-directory "$HOME/contoso-acceptance"
    ```
 
 3. The runner opts in to trust for a new Edge profile only. It puts the app and Edge in the same pod with only loopback, so `http://localhost:5000` and `https://localhost:7402` reach the same app and authority in both containers. After startup, the sample container runs `azure-double certificate export`. The browser container gets only the exported public certificate, read-only, and passes it to `azure-double certificate trust --browser-profile` with `--certificate`. It doesn't receive the signing key, installation state, or either home directory. If the export is missing or unusable, or the browser image doesn't support the required command, the run stops.
