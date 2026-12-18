@@ -94,6 +94,21 @@ describe("reading a service document", () => {
     assert.deepEqual(acceptance("secret-get"), { result: "passed", clients: ["azure-keyvault-secrets 4.12.0"] });
   });
 
+  test("a runner name with spaces still credits only the client that ran on it", () => {
+    const doc = [
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `secret-set` | Supported | Required. Acceptance: passed with Azure.Security.KeyVault.Secrets 4.12.0 on runner dotnet key vault; suite dependencies: Azure.Core 1.64.0, Azure.Security.KeyVault.Keys 4.8.0. |",
+      "| `secret-get` | Supported | Required. Acceptance: passed with azure-keyvault-secrets 4.12.0 on runner python secrets, v2. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const entries = parseDocument(doc, RULES).entries;
+    const acceptance = (id) => entries.find((entry) => entry.id === id).acceptance;
+    assert.deepEqual(acceptance("secret-set"), { result: "passed", clients: ["Azure.Security.KeyVault.Secrets 4.12.0"] });
+    assert.deepEqual(acceptance("secret-get"), { result: "passed", clients: ["azure-keyvault-secrets 4.12.0"] });
+  });
+
   test("a row whose name is a sentence still becomes a record, with the first link as its source", () => {
     const sentence = parsed.entries.find((entry) => entry.name === "Scenarios need roles.");
     assert.equal(sentence.state, "discovered");
