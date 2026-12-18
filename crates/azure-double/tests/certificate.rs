@@ -995,3 +995,37 @@ fn trust_with_a_browser_profile_refuses_a_database_that_isn_t_a_file() {
     );
     assert_eq!(tree(&state), []);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_refusal_creates_no_installation_root() {
+    let home = test_directory("browser-profile-no-root");
+    let state = home.join("state");
+    fs::create_dir(&state).expect("created");
+    let profile = home.join("profile");
+    fs::create_dir_all(profile.join("Default")).expect("created");
+    let database = profile.join("Default/ServerCertificate");
+    fs::write(&database, b"not a certificate database").expect("written");
+    let output = certificate(
+        &[
+            "certificate",
+            "trust",
+            "--browser-profile",
+            profile.to_str().expect("UTF-8"),
+        ],
+        &state,
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    assert!(
+        text(&output.stderr).contains("because it isn't a SQLite database"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(tree(&state), []);
+    assert_eq!(
+        fs::read(&database).expect("kept"),
+        b"not a certificate database"
+    );
+}
