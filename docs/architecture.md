@@ -10,9 +10,9 @@ The [Microsoft Graph provider](services/graph/routes.md) in [src/graph.rs](../cr
 
 The server gives each provider call a gate over the instance's authorizer. Graph and Key Vault send the results of their own checks through that gate. The standard authorizer keeps each provider's decision and response unchanged.
 
-Azure Double is one Cargo workspace, defined in the root [Cargo.toml](../Cargo.toml). The workspace members are every crate under [crates](../crates) plus [xtask](../xtask). The [lint fixtures](../tests/lint-fixtures) crate sits outside the workspace, so its deliberate lint violations never fail a workspace build. The [state store experiment](../experiments/state-store) also sits outside it, so its SQLite dependency never enters the emulator's dependency graph.
+The root [Cargo.toml](../Cargo.toml) lists the members of Azure Double's Cargo workspace. The [lint fixtures](../tests/lint-fixtures) crate sits outside the workspace, so its deliberate lint violations never fail a workspace build.
 
-The graph shows the workspace members, the code outside the workspace, and how they relate:
+The graph shows how the emulator crates, Portal build, and lint fixtures fit together:
 
 ```mermaid
 graph LR
@@ -33,7 +33,6 @@ graph LR
         tls["azure-double-tls<br/>installation root and TLS configuration"]
         portalext["azure-double-portal-extension<br/>what providers add to the portal"]
     end
-    experiment["experiments/state-store<br/>excluded from the workspace"]
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
     portal["portal<br/>static pages, built with Node.js"]
     policy["Cargo.toml and clippy.toml<br/>lint policy"]
@@ -77,7 +76,6 @@ graph LR
     policy -- "applies to" --> ambient
     policy -- "applies to" --> tls
     policy -- "applies to" --> portalext
-    experiment -- "chose the design of" --> state
     cli -- "creates the one service clock with" --> ambient
     example -- "runs its executable through, sharing its service clock with" --> cli
     server -- "dates throttling errors and serves the time commands with" --> ambient
@@ -279,5 +277,5 @@ The planned implementation uses this stack:
 - [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 is the target platform for building and testing Azure Double. Other Azure Linux major versions and operating systems aren't targeted for support.
 - A [dev container](../CONTRIBUTING.md#use-the-dev-container) based on Azure Linux 4, run as the `dev` account, is the development environment for building and checking Azure Double. It's also the planned environment for running the complete local end-to-end experience.
 - [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
-- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state store experiment](design/state-store.md) compares it with [SQLite](https://sqlite.org/) and records the decision.
+- The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state-store design](design/state-store.md) records the SQLite comparison and the decision.
 - [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](design/certificates.md) describes them.
