@@ -11,9 +11,9 @@ permissions:
 jobs:
   release:
     if: github.repository == 'Azure/double' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    uses: dblock/rust-crate-release/.github/workflows/release.yml@9b2691c4af26db2fdb3b1a9cea0fb2a6507adeab # v0.2.1
+    uses: dblock/rust-crate-release/.github/workflows/release.yml@580df281292c0a3629aba4b43270547d82b98b30 # v0.2.2 development (PR #47)
     with:
-      tool-ref: 9b2691c4af26db2fdb3b1a9cea0fb2a6507adeab
+      tool-ref: 580df281292c0a3629aba4b43270547d82b98b30
       toolchain: '1.100.1'
       setup-command: >-
         ["bash", "-euo", "pipefail", "-c",

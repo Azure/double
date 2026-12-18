@@ -43,7 +43,7 @@ The factory design describes the intended design. It links to the code for each 
 
 | Page | What it covers |
 |---|---|
-| [Changelog](CHANGELOG.md) | The notable changes in each release, with the pull request and contributor for each entry |
+| [Release notes](https://github.com/Azure/double/releases) | The changes generated from merged pull requests for each release |
 | [Dependency policy](docs/dependency-policy.md) | The rules every dependency meets, how `cargo xtask deny` checks them, and its output |
 | [Development tasks](docs/xtask.md) | The `cargo xtask` tasks, with their output, including `cargo xtask ci`, the standard CI suite |
 | [Releases](docs/releases.md) | Release access, version preparation, the manual GitHub-only release workflow, and failure recovery |
@@ -199,7 +199,7 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 ## Releases
 
-Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version and changelog, and create a Git tag and GitHub Release.
+Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version, generate release notes from merged pull requests, and create a Git tag and GitHub Release.
 
 ## Submitting a pull request
 
@@ -208,7 +208,7 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the [pull request instructions](.github/instructions/pull-requests.instructions.md) require.
 5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
-6. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
+6. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
 
 A documentation-only contribution needs no build dependencies installed. It still needs the contribution review that the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, which also say what to do when you can't run an AI agent. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
@@ -238,7 +238,7 @@ git fetch origin main && base=$(git rev-parse FETCH_HEAD) && description=$(cat .
 $description"
 ```
 
-The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files. The agent can't run the changelog check this way. Run the changelog check yourself as the [contribution review](.github/skills/contribution-review/SKILL.md) describes it, with the same commit as its base, and put the command and its result in your description.
+The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files.
 
 The command prints the report. The report's heading line is `Contribution review: <result>`, sometimes after `###`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`. A script can find that line with `grep -E '^(### )?Contribution review: '`. The heading alone doesn't say whether you can open the pull request: read the rows under **What to fix**, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, and check the two commits the report names: the reviewed head is the commit you mean to push, and the base is the commit you fetched.
 
