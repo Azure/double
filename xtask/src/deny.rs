@@ -106,11 +106,19 @@ fn manifest_path(
 }
 
 /// Builds a cargo-deny command for `manifest` that runs in `directory`, so the
-/// Cargo configuration beside the manifest applies.
+/// Cargo configuration beside the manifest applies. The task reads cargo-deny's
+/// log, so the command turns off colors even when `CARGO_TERM_COLOR` asks for them.
 fn cargo_deny(manifest: &Path, directory: &Path, config: &Path) -> Command {
     let mut command = Command::new(cargo());
     command
-        .args(["deny", "--offline", "--locked", "--manifest-path"])
+        .args([
+            "deny",
+            "--offline",
+            "--locked",
+            "--color",
+            "never",
+            "--manifest-path",
+        ])
         .arg(manifest)
         .arg("--config")
         .arg(config)
