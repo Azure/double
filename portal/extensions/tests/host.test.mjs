@@ -235,7 +235,7 @@ describe("the resource panel", () => {
     assert.deepEqual(await dialogNames(), ["dialog: storage1"], "the panel shown for another resource carries that resource's name");
     await page.keyboard.press("Escape");
     await waitUntil(page, () => document.querySelector("fluent-drawer[data-surface=resource]")?.dialog?.open === false);
-    await page.evaluate((target) => window.portalExtensions.openResource(target), VAULT);
+    await openResource(page, VAULT);
     await page.getByRole("heading", { name: "contoso-vault" }).waitFor();
     assert.deepEqual(await dialogNames(), ["dialog: contoso-vault"], "the panel reopened for the first resource carries its name again");
   });
