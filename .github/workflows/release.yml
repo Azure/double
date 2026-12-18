@@ -2,6 +2,11 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Stop before pushing, tagging, and creating the release
+        type: boolean
+        default: true
 
 permissions:
   actions: read
@@ -23,3 +28,4 @@ jobs:
       # tool's build need. The setup command then installs the rest from xtask/ci/prepare.sh.
       system-setup-command: '["tdnf", "install", "-y", "ca-certificates", "gcc", "git", "glibc-devel", "gzip", "tar"]'
       setup-command: '["bash", "xtask/ci/prepare.sh", "system", "tools"]'
+      dry-run: ${{ inputs.dry-run }}
