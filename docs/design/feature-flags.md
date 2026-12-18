@@ -8,7 +8,7 @@ A flag lets a release ship functionality that is still in preview. The functiona
 
 ## Declare a flag
 
-`FLAGS` in [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) declares every flag once, following [Don't repeat yourself (DRY)](principles.md#p14-dont-repeat-yourself-dry). Everything that lists, reads, or checks flags reads this declaration. Each entry has these fields:
+[`FLAGS`](../../crates/azure-double-flags/src/lib.rs) declares every flag once, following [Don't repeat yourself (DRY)](principles.md#p14-dont-repeat-yourself-dry). Everything that lists, reads, or checks flags reads this declaration. Each entry has these fields:
 
 | Field | Value |
 |---|---|
@@ -18,11 +18,11 @@ A flag lets a release ship functionality that is still in preview. The functiona
 | `on_by_default` | The workspace version in the change that turns the flag on by default, or `None` while it's off by default. |
 | `remove_by` | The version by which the flag and the code it guards are removed. |
 
-The declaration has one flag, `test`. It guards no functionality, so tests and people can turn it on and off to try the flag system. It's off by default, and its remove-by version is `1.0.0`.
+The declaration has one flag, `test`. It guards no functionality, so tests and people can turn it on and off to try the flag system.
 
 ## Read a flag
 
-Code reads a flag with `flags.is_on("name")`, where `flags` is a `Flags` value, and names the flag with a string literal so the build check finds every read. A name that no flag has reads as off. A new `Flags` value starts each flag on when the declaration says it's on by default, and every clone of it reads and changes the same flags.
+Code reads a flag with `flags.is_on("name")`, where `flags` is a `Flags` value, and names the flag with a string literal so the build check finds every read. A name that no flag has reads as off. Each call to `Flags::new()` starts a separate store, with each flag on when the declaration says it's on by default. A clone shares the original store's flag values and versions. A change to one store leaves the values and versions in separately constructed stores unchanged.
 
 Each flag is one entry in a [state engine](state-store.md#state-engine) store. A change can require the version its caller last read, as `If-Match` does, and a change at an older version fails and changes nothing. No change takes a lock, following [No locks](principles.md#p9-no-locks).
 
@@ -63,4 +63,4 @@ The build also fails when the code and the declaration disagree. The check reads
 1. Remove each read. For a flag that's on by default, keep the code that runs when the flag is on and remove the other path. For a dropped preview, remove the code the flag guards.
 2. Remove the flag's entry from `FLAGS`, and the tests that turn it on or off.
 
-The `test` flag follows the same rule. The change that sets the workspace version to `1.0.0` either removes it or moves its `remove_by` in a reviewed change.
+The `test` flag follows the same rule.

@@ -78,7 +78,8 @@ pub const FLAGS: &[Flag] = &[Flag {
 
 /// Whether each declared flag is on in one running instance.
 ///
-/// Every clone reads and changes the same flags. Each flag is one entry in an
+/// Every clone reads and changes the same flag values and versions. Each call to [`Flags::new`]
+/// starts a separate store with independent values and versions. Each flag is one entry in an
 /// `azure-double-state` store, so a change can require the version its caller last read, and no
 /// change takes a lock.
 ///
