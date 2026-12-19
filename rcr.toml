@@ -88,3 +88,6 @@ assets = ["target/release-assets/*"]
 # Every push to main whose CI run passes publishes a GitHub prerelease, such as 0.1.0-next.3, of
 # the manifest's version. The release workflow selects it by its build version.
 [channels.next]
+# CI passes on main up to about 24 times a day, and builds run one at a time, so 20 builds
+# cover about a day at the busiest pace.
+keep = 20
