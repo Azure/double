@@ -8,6 +8,12 @@
 #   musl    Builds the musl C library into Cargo's home and installs Rust's musl target for
 #           the machine, x86_64-unknown-linux-musl or aarch64-unknown-linux-musl, for the
 #           static Linux executable. Runs after tools, as the same user.
+#   portal  Installs the portal's locked npm packages into portal/node_modules. Runs from the
+#           repository root. The tools step runs it unless PORTAL=false, and the portal test
+#           image runs it on its own, so every portal restore follows the same rule.
+#
+# The portal step restores from the public npm registry. Set NPM_REGISTRY to restore from
+# another registry, such as a mirror; npm's own registry setting doesn't apply.
 #
 # The script runs on x86_64 and aarch64 machines, and downloads the tools for the machine's
 # architecture.
@@ -28,6 +34,7 @@ CARGO_DENY_AARCH64_SHA256=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b
 # together.
 MUSL_VERSION=1.2.5
 MUSL_SHA256=a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
+PUBLIC_NPM_REGISTRY=https://registry.npmjs.org/
 
 portal=${PORTAL:-true}
 
@@ -106,8 +113,13 @@ tools() {
   retry cargo deny fetch db
   cargo fetch --locked
   if [[ $portal == true ]]; then
-    npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier
+    portal_packages
   fi
+}
+
+portal_packages() {
+  npm ci --prefix portal --registry="${NPM_REGISTRY:-$PUBLIC_NPM_REGISTRY}" \
+    --ignore-scripts --no-audit --no-fund --no-update-notifier
 }
 
 # ring and aws-lc-sys compile C code. Rust's musl target brings musl's libc.a but not its headers,
@@ -142,14 +154,15 @@ if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
   return 0
 fi
 if [[ $# == 0 ]]; then
-  echo "Usage: prepare.sh system|tools|musl..." >&2
+  echo "Usage: prepare.sh system|tools|musl|portal..." >&2
   exit 2
 fi
 for step in "$@"; do
   case $step in
     system | tools | musl) "$step" ;;
+    portal) portal_packages ;;
     *)
-      echo "Unknown step $step. Use system, tools, or musl." >&2
+      echo "Unknown step $step. Use system, tools, musl, or portal." >&2
       exit 2
       ;;
   esac

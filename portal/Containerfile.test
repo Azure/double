@@ -32,8 +32,9 @@ COPY --from=portal /workspaces/double/target/release/azure-double /workspaces/do
 USER dev
 WORKDIR /home/dev/portal
 COPY --chown=dev:dev portal/package*.json ./
-ARG NPM_REGISTRY
-RUN test -n "$NPM_REGISTRY" && npm ci --registry="$NPM_REGISTRY" --ignore-scripts --no-audit --no-fund --no-update-notifier
+COPY --chown=dev:dev xtask/ci/prepare.sh ../xtask/ci/
+ARG NPM_REGISTRY=
+RUN cd .. && bash xtask/ci/prepare.sh portal
 COPY --chown=dev:dev THIRD-PARTY-NOTICES.txt ../
 COPY --chown=dev:dev portal/dist ./dist
 COPY --chown=dev:dev portal/*.mjs portal/portal.js portal/shell.css portal/shell.html ./
