@@ -117,20 +117,26 @@ impl Scratch {
             .unwrap_or_default()
     }
 
+    /// The stand-ins, then the real programs.
+    fn search_path(&self) -> String {
+        format!(
+            "{}:{}",
+            self.path("bin").display(),
+            self.path("programs").display()
+        )
+    }
+
     /// Runs the script with `HOME` and `CARGO_HOME` in this folder.
     fn run(&self) -> Output {
+        self.run_with_path(&self.search_path())
+    }
+
+    fn run_with_path(&self, path: &str) -> Output {
         Command::new(self.path("programs/bash"))
             .arg(root().join(SCRIPT))
             .current_dir(root())
             .env_clear()
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}",
-                    self.path("bin").display(),
-                    self.path("programs").display()
-                ),
-            )
+            .env("PATH", path)
             .env("HOME", self.path("home"))
             .env("CARGO_HOME", self.path("cargo-home"))
             .env("SCRATCH", &self.0)
@@ -171,6 +177,8 @@ const RUSTUP_URL: &str =
 const ZIG_URL: &str = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz";
 /// Where the script writes its cc and ar, relative to the scratch folder, given `HOME` there.
 const SHIMS: &str = "home/.local/share/azure-double/bin";
+/// The env file the script writes, relative to the scratch folder.
+const ENV: &str = "home/.local/share/azure-double/env";
 
 /// On a machine with no C compiler, the first run installs rustup, the toolchain, and Zig, and
 /// a second run downloads nothing and leaves the installation working. Neither run changes the
@@ -217,9 +225,18 @@ fn a_second_run_downloads_nothing_and_keeps_the_cargo_configuration() {
     );
     let stdout = text(&second.stdout);
     assert!(stdout.contains("rustup is already installed"), "{stdout}");
+    let stderr = text(&second.stderr);
     assert!(
-        stdout.contains("Zig 0.17.1 is already installed"),
-        "{stdout}"
+        stderr.contains("Zig 0.17.1 is already installed"),
+        "{stderr}"
+    );
+    assert_eq!(
+        scratch.lines(ENV),
+        [format!(
+            "export PATH=\"{}:{}:$PATH\"",
+            scratch.path(SHIMS).display(),
+            scratch.path("cargo-home/bin").display()
+        )]
     );
 
     // The cc and ar the script wrote run Zig for the machine's architecture, and cc drops the
@@ -262,11 +279,65 @@ fn a_system_c_compiler_is_kept() {
     succeeded(&output);
     assert_eq!(scratch.lines("urls"), [RUSTUP_URL]);
     assert!(!scratch.path(SHIMS).exists());
-    let stdout = text(&output.stdout);
+    let stderr = text(&output.stderr);
     assert!(
-        stdout.contains("Linking with the C compiler at"),
-        "{stdout}"
+        stderr.contains("Linking with the C compiler at"),
+        "{stderr}"
     );
+}
+
+/// When a native cc appears after an earlier run installed Zig, the native cc is the one the
+/// env file selects, even for a shell that still has the old commands first on PATH.
+#[test]
+fn a_native_cc_replaces_leftover_zig_commands() {
+    let scratch = Scratch::new("native-after-zig");
+    succeeded(&scratch.run());
+    assert!(scratch.path(SHIMS).join("cc").is_file());
+    scratch.stand_in("cc", "echo \"$*\" >> \"$SCRATCH/native-cc-calls\"");
+    let old_path = format!(
+        "{}:{}",
+        scratch.path(SHIMS).display(),
+        scratch.search_path()
+    );
+    let output = scratch.run_with_path(&old_path);
+    succeeded(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "Linking with the C compiler at {}",
+            scratch.path("bin/cc").display()
+        )),
+        "{stderr}"
+    );
+
+    let compile = Command::new(scratch.path("programs/bash"))
+        .args(["-c", ". \"$1\" && cc -o main main.o", "bash"])
+        .arg(scratch.path(ENV))
+        .env_clear()
+        .env("PATH", &old_path)
+        .env("SCRATCH", &scratch.0)
+        .output()
+        .expect("bash runs");
+    succeeded(&compile);
+    assert_eq!(scratch.lines("native-cc-calls"), ["-o main main.o"]);
+    assert_eq!(scratch.lines("zig-calls"), Vec::<String>::new());
+}
+
+/// The workflow is tested only on x86-64, so the script stops on any other machine before it
+/// downloads anything.
+#[test]
+fn an_arm64_machine_is_refused_before_any_download() {
+    let scratch = Scratch::new("arm64");
+    scratch.stand_in("uname", "[[ $1 == -m ]]\necho aarch64");
+    let output = scratch.run();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr
+            .contains("This workflow requires an x86-64 Podman machine; this machine is aarch64."),
+        "{stderr}"
+    );
+    assert_eq!(scratch.lines("urls"), Vec::<String>::new());
 }
 
 /// The cc and ar commands go into the script's own folder, so an `ar` the user keeps in the Cargo
@@ -282,10 +353,10 @@ fn an_existing_ar_is_left_alone() {
     assert_eq!(fs::read(&ar).expect("the user's ar is read"), before);
     assert!(!scratch.path("cargo-home/bin/cc").exists());
     assert!(scratch.path(SHIMS).join("ar").is_file());
-    let stdout = text(&output.stdout);
+    let env = scratch.lines(ENV);
     assert!(
-        stdout.contains(&format!("Add {} to PATH", scratch.path(SHIMS).display())),
-        "{stdout}"
+        env[0].contains(&scratch.path(SHIMS).display().to_string()),
+        "{env:?}"
     );
 }
 

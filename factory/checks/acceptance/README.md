@@ -35,7 +35,7 @@ The check runs the product image in the evaluation's `package.image` with the su
 
 The check needs cargo and rootless Podman on the same Linux system, as on the CI engine host. On Linux, both are on the host, so run the check from a checkout there. On Windows and macOS, run it inside the Podman machine, the Linux virtual machine that Podman uses on those systems, as the machine's own user. This is the one supported way on those systems: the check never runs with a container-engine socket mounted into a container.
 
-[podman-machine.sh](podman-machine.sh) prepares the machine's user. It installs rustup, pinned and checked as in [xtask/ci/prepare.sh](../../../xtask/ci/prepare.sh), and the toolchain in [rust-toolchain.toml](../../../rust-toolchain.toml), all under the user's home, with no system package and no `sudo`. Rust links through a C compiler, and the machine has none, so when no `cc` is on `PATH` the script also installs [Zig](https://ziglang.org/) 0.17.1, pinned by checksum, under `~/.local/share/azure-double`, and writes `cc` and `ar` commands that run `zig cc` and `zig ar` into `~/.local/share/azure-double/bin`, a folder of its own, so it never replaces a program of yours. It neither reads nor writes `~/.cargo/config.toml`, so Cargo downloads crates from the registry that the user's own Cargo settings name, or from crates.io when there are none. Running it again installs only what is missing. These steps are tested on x86-64 machines only; on an arm64 machine, such as a Mac with Apple silicon, they are untested.
+[podman-machine.sh](podman-machine.sh) prepares the machine's user. It installs rustup, pinned and checked as in [xtask/ci/prepare.sh](../../../xtask/ci/prepare.sh), and the toolchain in [rust-toolchain.toml](../../../rust-toolchain.toml), all under the user's home, with no system package and no `sudo`. Rust links through a C compiler, and the machine has none, so when no `cc` is on `PATH` the script also installs [Zig](https://ziglang.org/) 0.17.1, pinned by checksum, and writes `cc` and `ar` commands that run `zig cc` and `zig ar` into a folder of its own, so it never replaces a program of yours. When a native `cc` is on `PATH`, the script uses it and removes any `cc` and `ar` commands an earlier run wrote. It installs everything under `${XDG_DATA_HOME:-~/.local/share}/azure-double`, and ends by writing an `env` file there that puts the selected tools on `PATH`. It neither reads nor writes `~/.cargo/config.toml`, so Cargo downloads crates from the registry that the user's own Cargo settings name, or from crates.io when there are none. Running it again installs only what is missing. This workflow requires an x86-64 Podman machine, the only kind it is tested on; on any other machine, such as an arm64 Mac with Apple silicon, the script stops with an error before it downloads anything.
 
 1. In PowerShell on Windows, or a terminal on macOS, create the machine if you have none, and start it:
 
@@ -66,12 +66,13 @@ The check needs cargo and rootless Podman on the same Linux system, as on the CI
    bash factory/checks/acceptance/podman-machine.sh
    ```
 
-   The script ends with the versions of `rustc`, `cargo`, and `podman`, and `rustc` reports the channel in `rust-toolchain.toml`. When it installed Zig, it also prints the folder to add to `PATH`, which step 4 adds.
+   The script ends with the versions of `rustc`, `cargo`, and `podman`, and `rustc` reports the channel in `rust-toolchain.toml`. Its last line names the `env` file that step 4 loads.
 
 4. In the same shell, set the environment the CI engine host uses, and pull the pinned Azure Linux 4 image and build the tools image:
 
    ```shell
-   export PATH="$HOME/.local/share/azure-double/bin:$HOME/.cargo/bin:$PATH" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+   . "${XDG_DATA_HOME:-$HOME/.local/share}/azure-double/env"
+   export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
    podman pull "$(cat xtask/ci/azure-linux-image)"
    podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
    ```
@@ -88,7 +89,7 @@ The check needs cargo and rootless Podman on the same Linux system, as on the CI
 
    One sample scenario asks the sample app, not the product, so it would still pass under `--control`, and the sample runs without that option. To run a service's suite, build its product and client images in the machine as the suite's page describes, then set `product` to the product image's ID or name, `suite` to the suite file, relative to `~/double`, and `report` to the file the check writes its JSON report to, and run the same command with `--control` added.
 
-To confirm that the machine is ready before you run a suite, run the container tests in [Run the tests](#run-the-tests) from the same shell. Each later session needs only step 2 and the `export` command of step 4, run from `~/double`.
+To confirm that the machine is ready before you run a suite, run the container tests in [Run the tests](#run-the-tests) from the same shell. Each later session needs only step 2 and the first two commands of step 4, run from `~/double`.
 
 ## Output and exit codes
 
