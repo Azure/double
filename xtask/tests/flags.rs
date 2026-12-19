@@ -62,8 +62,8 @@ fn write_fixture(root: &Path, version: &str, source: &str) {
     fs::write(product.join("src/main.rs"), source).expect("the fixture source is written");
 }
 
-/// Copies tracked inputs from the working tree so Cargo can build the real xtask with the same
-/// lockfile and a test-owned `FLAGS`. No production command accepts alternate declarations.
+/// Copies tracked files present in the working tree so Cargo can build the real xtask with the
+/// same lockfile and test-owned declarations. Cargo reports any missing build input.
 fn copy_workspace_with_expiry_declaration(root: &Path) {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -76,10 +76,14 @@ fn copy_workspace_with_expiry_declaration(root: &Path) {
     assert!(files.status.success(), "git ls-files: {}", stderr(&files));
     let files = String::from_utf8(files.stdout).expect("the tracked paths are UTF-8");
     for file in files.split_terminator('\0') {
+        let source = workspace.join(file);
+        if !source.try_exists().expect("the workspace path is checked") {
+            continue;
+        }
         let destination = root.join(file);
         fs::create_dir_all(destination.parent().expect("the file has a parent"))
             .expect("the copy's directory is created");
-        fs::copy(workspace.join(file), destination).expect("the workspace file is copied");
+        fs::copy(source, destination).expect("the workspace file is copied");
     }
 
     let flags_src = root.join("crates/azure-double-flags/src");
@@ -91,7 +95,10 @@ fn copy_workspace_with_expiry_declaration(root: &Path) {
 //! The declaration for the expiry fixture.
 
 pub mod production;
-pub use production::{Flag, ReleaseVersion, TEST};
+pub use production::{Flag, ReleaseVersion};
+
+/// The sample flag name used by the checker's reader exception.
+pub const TEST: &str = \"test\";
 
 /// A flag whose deadline is independent of the product declaration.
 pub const FLAGS: &[Flag] = &[Flag {
