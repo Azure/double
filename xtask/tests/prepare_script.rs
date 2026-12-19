@@ -2,11 +2,13 @@
 //!
 //! The step tests run the script as CI does, `bash xtask/ci/prepare.sh tools`
 //! or `bash -s system` from standard input. Stand-ins for `curl`, `sha256sum`,
-//! `tar`, `sleep`, `rustup`, `rustc`, `cargo`, `tdnf`, `nproc`, `make`, and `uname` come
+//! `tar`, `sleep`, `rustup`, `rustc`, `cargo`, `tdnf`, `nproc`, `make`, `npm`, and `uname` come
 //! first on `PATH`, so no test uses the network or waits, `sleep` records how long
 //! it was asked to wait, and `uname -m` names the machine architecture each test
 //! chooses. The `download` tests source the script, which defines
 //! its functions and runs no step, and call `download` with a stand-in `curl`.
+//! The restore check reads the portal test recipe's `RUN` instructions and the
+//! workflows' `run` scripts as data, and fails when one runs `npm ci` itself.
 //!
 //! Every Bash process starts with a cleared environment that holds only `PATH`,
 //! `HOME`, `CARGO_HOME`, and the test's own variables, so no startup file such
@@ -379,7 +381,7 @@ fn without_a_step_the_script_prints_its_usage() {
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
-            stderr.contains("Usage: prepare.sh system|tools|musl..."),
+            stderr.contains("Usage: prepare.sh system|tools|musl|portal..."),
             "{stderr}"
         );
     }
@@ -522,5 +524,190 @@ fn musl_step(arch: &str, failing: &[&str]) {
     assert_eq!(
         scratch.lines("rustup-calls"),
         [format!("target add {arch}-unknown-linux-musl")]
+    );
+}
+
+/// A stand-in `npm` that writes each argument on its own line of `npm-arguments`.
+fn stand_in_npm(scratch: &Scratch) {
+    scratch.stand_in("npm", "printf '%s\\n' \"$@\" > \"$SCRATCH/npm-arguments\"");
+}
+
+/// The `npm` arguments of a portal restore from `registry`.
+fn portal_restore(registry: &str) -> Vec<String> {
+    [
+        "ci",
+        "--prefix",
+        "portal",
+        &format!("--registry={registry}"),
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-update-notifier",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// The portal step names its registry to npm: the public npm registry, or
+/// `NPM_REGISTRY` when it is set and not empty.
+#[test]
+fn the_portal_step_restores_from_the_public_registry_or_npm_registry() {
+    for (variable, expected) in [
+        (None, "https://registry.npmjs.org/"),
+        (Some(""), "https://registry.npmjs.org/"),
+        (
+            Some("https://example.invalid/npm/"),
+            "https://example.invalid/npm/",
+        ),
+    ] {
+        let scratch = Scratch::new("portal");
+        stand_in_npm(&scratch);
+        let mut command = bash(&scratch);
+        command.args([SCRIPT, "portal"]);
+        if let Some(value) = variable {
+            command.env("NPM_REGISTRY", value);
+        }
+        let output = command.output().expect("bash runs");
+        assert!(
+            output.status.success(),
+            "the portal step fails with NPM_REGISTRY {variable:?}: {}",
+            text(&output.stderr)
+        );
+        assert_eq!(scratch.lines("npm-arguments"), portal_restore(expected));
+    }
+}
+
+/// The tools step restores the portal's packages through the portal step, and
+/// skips them when `PORTAL=false`.
+#[test]
+fn tools_restores_the_portal_packages_through_the_portal_step() {
+    for (portal, expected) in [
+        ("true", portal_restore("https://example.invalid/npm/")),
+        ("false", Vec::new()),
+    ] {
+        let scratch = Scratch::new(&format!("tools-portal-{portal}"));
+        stand_in_tools(&scratch, 0);
+        stand_in_npm(&scratch);
+        let output = bash(&scratch)
+            .args([SCRIPT, "tools"])
+            .env("PORTAL", portal)
+            .env("NPM_REGISTRY", "https://example.invalid/npm/")
+            .output()
+            .expect("bash runs");
+        assert!(
+            output.status.success(),
+            "tools fails with PORTAL={portal}: {}",
+            text(&output.stderr)
+        );
+        assert_eq!(scratch.lines("npm-arguments"), expected);
+    }
+}
+
+/// Whether a shell command runs `npm ci` or `npm install` itself.
+fn runs_npm_restore(command: &str) -> bool {
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.windows(2).any(|pair| {
+        (pair[0] == "npm" || pair[0].ends_with("/npm")) && ["ci", "install", "i"].contains(&pair[1])
+    })
+}
+
+/// The commands of a Containerfile's `RUN` instructions, with continued lines joined.
+fn run_instructions(containerfile: &str) -> Vec<String> {
+    let mut instructions = Vec::new();
+    let mut current = String::new();
+    for line in containerfile.lines() {
+        let line = line.trim();
+        if current.is_empty() && (line.is_empty() || line.starts_with('#')) {
+            continue;
+        }
+        if let Some(start) = line.strip_suffix('\\') {
+            current.push_str(start);
+            current.push(' ');
+        } else {
+            current.push_str(line);
+            instructions.push(std::mem::take(&mut current));
+        }
+    }
+    instructions
+        .into_iter()
+        .filter_map(|instruction| {
+            let mut words = instruction.split_whitespace();
+            let keyword = words.next()?;
+            keyword
+                .eq_ignore_ascii_case("RUN")
+                .then(|| words.collect::<Vec<_>>().join(" "))
+        })
+        .collect()
+}
+
+/// Every `run` script in a workflow file.
+fn workflow_scripts(yaml: &yaml_rust2::Yaml, scripts: &mut Vec<String>) {
+    match yaml {
+        yaml_rust2::Yaml::Hash(map) => {
+            for (key, value) in map {
+                if key.as_str() == Some("run")
+                    && let Some(script) = value.as_str()
+                {
+                    scripts.push(script.to_owned());
+                }
+                workflow_scripts(value, scripts);
+            }
+        }
+        yaml_rust2::Yaml::Array(items) => {
+            for item in items {
+                workflow_scripts(item, scripts);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The portal test image and the workflows restore the portal's packages only
+/// through the portal step, so every restore uses the same registry rule.
+#[test]
+fn every_portal_restore_goes_through_the_portal_step() {
+    let containerfile = fs::read_to_string(root().join("portal/Containerfile.test"))
+        .expect("the portal test recipe reads");
+    let runs = run_instructions(&containerfile);
+    assert!(
+        !runs.iter().any(|run| runs_npm_restore(run)),
+        "portal/Containerfile.test restores npm packages itself: {runs:?}"
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.contains("xtask/ci/prepare.sh portal")),
+        "portal/Containerfile.test doesn't run the portal step: {runs:?}"
+    );
+    let workflows = root().join(".github/workflows");
+    for entry in fs::read_dir(&workflows).expect("the workflows folder reads") {
+        let path = entry.expect("a workflow entry").path();
+        let text = fs::read_to_string(&path).expect("the workflow reads");
+        let mut scripts = Vec::new();
+        for doc in yaml_rust2::YamlLoader::load_from_str(&text).expect("the workflow parses") {
+            workflow_scripts(&doc, &mut scripts);
+        }
+        for script in scripts {
+            assert!(
+                !runs_npm_restore(&script),
+                "{} restores npm packages itself: {script}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_restore_check_finds_npm_restores() {
+    assert!(runs_npm_restore(
+        "test -n \"$R\" && npm ci --registry=\"$R\""
+    ));
+    assert!(runs_npm_restore("cd portal; /usr/bin/npm install"));
+    assert!(!runs_npm_restore("npm run build && npm test"));
+    assert_eq!(
+        run_instructions("FROM x\nRUN a && \\\n    npm ci\nCOPY a b\nRUN b\n"),
+        ["a && npm ci", "b"]
     );
 }

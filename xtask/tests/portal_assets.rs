@@ -101,7 +101,8 @@ fn missing_node_modules_explains_how_to_install() -> Result<(), Box<dyn Error>> 
     assert!(!result.status.success());
     let message = String::from_utf8(result.stderr)?;
     assert!(
-        message.contains("portal/node_modules") && message.contains("npm ci --prefix portal"),
+        message.contains("portal/node_modules")
+            && message.contains("bash xtask/ci/prepare.sh portal"),
         "{message}"
     );
     Ok(())
