@@ -411,10 +411,10 @@
         "action": "Change the vault configuration's authority to the test issuer's HTTPS metadata origin. Then set a secret through SecretClient using the released credential flow, and get it.",
         "expected_result": "The vault reads the issuer's discovery document and signing keys over HTTPS, trusting the issuer's root only because the product started with --trust-root naming it. The authenticated SET returns 200, and GET returns the supplied value.",
         "source": {
-          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
-          "license": "Microsoft Learn documentation",
-          "retrieved_on": "2026-12-18",
-          "content": "The Microsoft identity platform serves an OpenID configuration document at a publicly accessible HTTPS endpoint, whose jwks_uri names the authority's public signing keys at an HTTPS URL."
+          "location": "https://github.com/MicrosoftDocs/entra-docs/blob/2d697ab23dd8a24b454b2248332752b16287232f/docs/identity-platform/v2-protocols-oidc.md",
+          "license": "MIT",
+          "retrieved_on": "2026-12-19",
+          "content": "The Microsoft identity platform serves its OpenID Provider Configuration Document at a publicly accessible endpoint, the authority URL followed by /.well-known/openid-configuration, such as https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration. The document's jwks_uri, such as https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys, names the authority's public signing keys."
         },
         "comparison_rules": "Compare the SET status and the replayed synthetic value exactly. Do not lock the number of discovery or key requests, which depends on the vault's metadata cache. Keep bearer bytes only in process memory; retain no token or key material.",
         "api_version": "2026-04-01",
