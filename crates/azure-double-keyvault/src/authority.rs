@@ -76,11 +76,9 @@ mod tests {
     use super::fetch_with_ttl;
 
     /// Starts a minimal HTTP/1.1 server on loopback that always answers the same JSON body and
-    /// counts how many requests it fully answered, so a test can observe whether `fetch` talks to
-    /// the network on every call or answers a cached call without it. Counts only completed
-    /// exchanges (not bare accepted sockets), so a transient reset on a half-open connection,
-    /// which this sandboxed host occasionally raises independently of this cache's own logic,
-    /// does not inflate the count past what `fetch` actually read an answer from.
+    /// counts each connection whose request it read, before it writes the answer, so the count
+    /// is in place by the time `fetch` returns. A cached call opens no connection and adds
+    /// nothing, so a test can observe whether `fetch` talks to the network on every call.
     fn serve(body: &'static str) -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback listener");
         let address = listener.local_addr().expect("listener local address");

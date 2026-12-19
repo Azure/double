@@ -203,6 +203,22 @@ fn a_response_is_read_by_length_by_chunks_or_to_the_end() {
     ));
 }
 
+/// Chunk framing has a total allowance as well as a per-line one: an issuer that sends one-byte
+/// chunks with long extensions can't make one fetch read far more framing than body.
+#[test]
+fn chunk_framing_has_a_total_allowance() {
+    let extension = "x".repeat(4000);
+    let chunk = format!("1;{extension}\r\na\r\n");
+    let chunks = 2200;
+    // The decoded body is 2,200 bytes, far under the body limit; only the framing is too long.
+    let body = format!("{}0\r\n\r\n", chunk.repeat(chunks));
+    assert!(body.len() > 64 * 1024 + 8 * FETCH_LIMIT);
+    assert!(matches!(
+        dechunk(&mut body.as_bytes()),
+        Err(Problem::Response("has more chunk framing than it allows"))
+    ));
+}
+
 /// Answers one request on a loopback port with `answer`, and returns the port and the request
 /// head the client sent.
 fn answer_once(answer: impl AsRef<[u8]> + Send + 'static) -> (u16, thread::JoinHandle<String>) {
