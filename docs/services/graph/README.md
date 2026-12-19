@@ -38,7 +38,7 @@ For the signed-in user's memberships, see [Routes and queries](routes.md#routes-
 
 ## Point a client at the emulator
 
-Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [Getting Started group-membership walkthrough](../../getting-started.md#try-it-check-a-group-membership) gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
+Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [group-membership walkthrough](../../building.md#try-it-check-a-group-membership) in Build from source gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
 
 To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 

@@ -171,7 +171,7 @@ AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xta
 
 The target reports `test result: ok. 1 passed`.
 
-After a change to the [getting-started guide](docs/getting-started.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
+After a change to the [build guide](docs/building.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
 
 ## Use the dev container
 

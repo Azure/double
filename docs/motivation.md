@@ -32,7 +32,7 @@ The people who build a service are also well placed to maintain its emulator. Th
 
 Several Azure services already have dedicated emulators, including [Azurite for Azure Storage](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite), the [Azure Cosmos DB emulator](https://learn.microsoft.com/en-us/azure/cosmos-db/emulator), and the [Azure Service Bus emulator](https://learn.microsoft.com/en-us/azure/service-bus-messaging/overview-emulator).
 
-However, an application often crosses service boundaries. For example, it can get a token from [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/) and use it to [check group membership](getting-started.md#try-it-check-a-group-membership) through Microsoft Graph. Two independent fakes can each return a plausible response even if they disagree about which tenant the caller belongs to. The test needs both services to agree on the caller and the directory, and a way to change one condition at a time.
+However, an application often crosses service boundaries. For example, it can get a token from [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/) and use it to [check group membership](building.md#try-it-check-a-group-membership) through Microsoft Graph. Two independent fakes can each return a plausible response even if they disagree about which tenant the caller belongs to. The test needs both services to agree on the caller and the directory, and a way to change one condition at a time.
 
 That said, The [factory workflow](factory/workflows/official-integration.md) explains how contributors integrate official emulators and local runtimes through documented controls and record gaps.
 

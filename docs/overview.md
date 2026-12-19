@@ -12,7 +12,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 | Page | What it covers |
 |---|---|
-| [Get started](getting-started.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
+| [Build from source](building.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
 | [Run in a container](container-image.md) | Load a release image or build one locally, run it, export its root certificate, and import a tenant |
 | [CLI guide](cli.md) | Find the task you need: [install or build the CLI](install-cli.md), [check a tenant document](check-tenant-document.md), [manage the installation root](manage-installation-root.md), or [read CLI output](cli-output.md) |
 | [Start Azure Double](start-azure-double.md) | The listeners that `azure-double start` runs, their default ports, and the options that change them |
