@@ -358,6 +358,8 @@ See [Versions and If-Match](#versions-and-if-match) for how to make a clock chan
 
 The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
 
+Token lifetimes are where this matters most. A token response carries the lifetime twice: `expires_in` counts seconds from issuance, and `expires_on` and the token's `exp` claim are instants on the service clock. A released SDK checks expiry against its own wall clock, so `expires_in` stays valid in real time wherever the service clock stands. While the service clock is away from the host's, a client that compares `expires_on`, `not_before`, `nbf`, or `exp` with its own clock sees the token start or expire early or late. A test that moves the service clock and still uses a released client either keeps the clock near the host's time or runs `azure-double time synchronize` before the client needs a token.
+
 ### Reproduce token expiry without waiting
 
 A test that checks how a provider refuses an expired token, code, or session doesn't wait for it to expire. It moves the service time past the lifetime instead:
