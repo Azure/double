@@ -2,7 +2,9 @@
 // as Microsoft Graph's 429 Too Many Requests. Every action runs a declared fault operation,
 // and the form shows the command that makes the same change. A refused request changes a rule's
 // version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
-// so saving keeps what the form doesn't change.
+// so saving keeps what the form doesn't change. A rule whose JSON holds an integer outside the safe
+// range still lists and deletes, because neither shows nor sends that value, but Edit refuses it so
+// saving can't round it.
 
 import { bare, busy, call, commandLine, count, empty, field, h, start, table } from "./api.js";
 
@@ -100,7 +102,7 @@ void start([SET, LIST, SHOW, DELETE], "No fault service installed", "This instan
   const refresh = h("button", { type: "button" }, "Refresh");
   let editor;
   const reload = async () => {
-    const listed = await call(find(LIST), {});
+    const listed = await call(find(LIST), {}, undefined, { omitInexact: true });
     rules.replaceChildren(listed.length === 0
       ? empty("No fault rules", "Set a rule above to make a service answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests.")
       : table("Fault rules", ["Name", "Service", "Method", "Path", "Caller", "Answer", "Requests left", "Retry after", "Actions"],
@@ -118,7 +120,7 @@ void start([SET, LIST, SHOW, DELETE], "No fault service installed", "This instan
       return `Editing ${name}. Change it, then save.`;
     }));
     remove.addEventListener("click", () => void busy(notice, async () => {
-      const rule = await current(name);
+      const rule = await call(find(SHOW), { name }, undefined, { omitInexact: true });
       await call(find(DELETE), { name }, rule.etag);
       await reload();
       refresh.focus();
