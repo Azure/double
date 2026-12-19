@@ -370,6 +370,14 @@ const TESTS: &[harness::Test] = &[
         docs::coverage_credits_only_the_observed_runner,
     ),
     (
+        "coverage_credits_only_the_case_client",
+        docs::coverage_credits_only_the_case_client,
+    ),
+    (
+        "coverage_credits_no_blank_client_release",
+        docs::coverage_credits_no_blank_client_release,
+    ),
+    (
         "coverage_matrix_links_resolve_from_the_page",
         docs::coverage_matrix_links_resolve_from_the_page,
     ),

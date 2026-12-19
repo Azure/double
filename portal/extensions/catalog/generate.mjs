@@ -47,8 +47,16 @@ function surfaceFor(rules, text) {
   return "data-plane";
 }
 
-/** Parses the acceptance clients out of an evidence cell such as "Acceptance: passed with A 1.0, B 2.0." */
+/**
+ * Parses the acceptance clients out of an evidence cell. A generated cell names the one client that
+ * ran on its runner, as in "Acceptance: passed with A 1.0 on runner r; suite dependencies: B 2.0.",
+ * and only that client gets the credit. The runner's name runs to the suite dependencies or to the
+ * end of the cell, so it may contain spaces. An older cell lists every client, as in
+ * "Acceptance: passed with A 1.0, B 2.0."
+ */
 function acceptanceOf(evidence) {
+  const runner = evidence.match(/Acceptance:\s*passed with (.+?) on runner .+?(?:; suite dependencies: .*)?\.\s*$/);
+  if (runner) return { result: "passed", clients: [runner[1].trim()] };
   const match = evidence.match(/Acceptance:\s*passed with (.+?)\.(?:\s|$)/);
   if (!match) return { result: "not-recorded", clients: [] };
   return { result: "passed", clients: match[1].split(/,\s*/).map((client) => client.trim()).filter(Boolean) };
