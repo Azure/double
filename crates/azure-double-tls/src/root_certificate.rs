@@ -50,10 +50,7 @@ impl RootCertificate {
         contents: &[u8],
         now: SystemTime,
     ) -> Result<Self, RootCertificateError> {
-        if contents
-            .windows(b"PRIVATE KEY".len())
-            .any(|window| window == b"PRIVATE KEY")
-        {
+        if holds_private_key(contents) {
             return Err(RootCertificateError::PrivateKey);
         }
         let text = contents.trim_ascii();
@@ -104,6 +101,19 @@ impl fmt::Display for RootCertificateError {
 }
 
 impl Error for RootCertificateError {}
+
+/// Whether `contents` has a line that begins a PEM private key block, such as `-----BEGIN
+/// PRIVATE KEY-----` or `-----BEGIN EC PRIVATE KEY-----`. Only a block's label shows a key: the
+/// bytes of a DER certificate, such as its serial number, may spell anything, and the DER parser
+/// refuses a file with bytes after the certificate.
+fn holds_private_key(contents: &[u8]) -> bool {
+    contents.split(|&byte| byte == b'\n').any(|line| {
+        line.trim_ascii()
+            .strip_prefix(b"-----BEGIN ")
+            .and_then(|rest| rest.strip_suffix(b"-----"))
+            .is_some_and(|label| label.ends_with(b"PRIVATE KEY"))
+    })
+}
 
 /// Reads one certificate block, checking the framing and payload that the PEM decoder can skip.
 fn read_pem(contents: &[u8]) -> Result<Vec<u8>, RootCertificateError> {
