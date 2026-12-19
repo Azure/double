@@ -16,6 +16,10 @@ use std::{
 
 const USAGE: &str = "usage: contribution-review --base <revision> --head <revision>";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((base, head)) = options(&args) else {

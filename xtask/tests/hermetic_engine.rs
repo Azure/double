@@ -31,6 +31,10 @@ struct Fixture {
 }
 
 impl Fixture {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new() -> Self {
         let runtime = env::var("DOUBLE_TEST_RUNTIME")
             .expect("set DOUBLE_TEST_RUNTIME=podman for the real engine lane");
@@ -155,6 +159,10 @@ impl Drop for Fixture {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn image() -> String {
     let image = env::var("DOUBLE_TEST_IMAGE")
         .expect("set DOUBLE_TEST_IMAGE to a local digest-pinned image with sh, sleep, and python3");

@@ -54,6 +54,10 @@ struct TrustStoreClaim {
 }
 
 impl TrustStoreClaim {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(test: &str) -> Self {
         assert!(
             Path::new("/run/.containerenv").exists() || Path::new("/.dockerenv").exists(),

@@ -139,6 +139,10 @@ struct Paths {
     packages: PathBuf,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn paths() -> Result<Paths, Stop> {
     let sample =
         env::current_dir().map_err(|error| failed("could not read the current folder", &error))?;

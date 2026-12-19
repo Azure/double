@@ -117,6 +117,10 @@ enum Mode {
     },
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn arguments() -> Result<Mode, String> {
     let mut args = env::args().skip(1);
     let mut flags = std::collections::BTreeMap::new();

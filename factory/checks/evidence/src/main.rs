@@ -101,6 +101,10 @@ fn evidence(options: &Options) -> Result<(serde_json::Value, bool), String> {
     Ok((report, problems.is_empty()))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let options = match options(env::args_os().skip(1)) {
         Ok(options) => options,

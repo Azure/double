@@ -15,6 +15,10 @@ fn fixtures() -> PathBuf {
 }
 
 /// Returns an empty directory under the system temporary directory for one test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn scratch(name: &str) -> PathBuf {
     let directory =
         std::env::temp_dir().join(format!("factory-similarity-{}-{name}", std::process::id()));
@@ -51,6 +55,10 @@ fn run(directory: &Path, args: &[&OsStr]) -> Output {
 }
 
 /// Runs the check on the fixture trees and returns its output and the report it wrote.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn check(name: &str, extra: &[&str]) -> (Output, Value) {
     let report = std::env::temp_dir().join(format!(
         "factory-similarity-report-{}-{name}.json",

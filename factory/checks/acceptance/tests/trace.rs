@@ -27,6 +27,10 @@ fn read_json(path: &Path) -> Value {
 
 /// Writes a copy of a fixture suite and its pack to the temporary directory. The copied suite
 /// names the copied pack, and `edit` changes the pack's scenarios first.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn suite_with_pack(suite: &str, pack: &str, edit: impl FnOnce(&mut Vec<Value>)) -> PathBuf {
     let mut scenarios = read_json(&fixture(pack))["scenarios"]
         .as_array()
@@ -74,6 +78,10 @@ fn check(suite: &Path, report: &Path) -> Output {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn untraced_scenarios_are_refused() {
     let suite = suite_with_pack("counts.toml", "counts-pack.json", |scenarios| {
         scenarios.retain(|scenario| scenario["case"]["id"] != "product-answers");
@@ -111,6 +119,10 @@ fn untraced_scenarios_are_refused() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn invalid_pack_cannot_run() {
     let suite = suite_with_pack("pass.toml", "pass-pack.json", |scenarios| {
         case(scenarios, "app-answers")["expected"] = json!("Status 200.");
@@ -253,6 +265,10 @@ fn only_the_product_and_the_control_run() {
 
 #[cfg(feature = "engine")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn scenarios_trace_to_sources() {
     let report = env::temp_dir().join(scratch("traced.json"));
     let output = check(&fixture("pass.toml"), &report);

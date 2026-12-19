@@ -83,6 +83,10 @@ fn read_seed() -> Value {
 struct DocumentFile(PathBuf);
 
 impl DocumentFile {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str, document: &Value) -> Self {
         let path = std::env::temp_dir().join(format!(
             "azure-double-tenant-{}-{name}.json",
@@ -231,6 +235,10 @@ fn commands_print_text_for_a_person() {
 /// A subscription seeded with its tenant reads back in ARM's shape through the management API and
 /// through the commands generated from the same declaration, and both give the same answer.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
     const SUBSCRIPTION: &str = "3f2b8c1e-5a47-4d0b-9c6e-2a8f71d4e905";
     let text = std::fs::read_to_string(seed()).expect("the seed is readable");
@@ -588,6 +596,10 @@ const BODY_LIMIT: usize = 16 * 1024 * 1024;
 /// body limit: the import sends `{"document": ...}` as compact JSON, so a document whose request
 /// is one byte over the limit fails both, and one exactly at the limit passes both.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn directory_check_and_import_agree_at_the_body_limit() {
     let text = std::fs::read_to_string(seed()).expect("the seed is readable");
     let mut document: Value = serde_json::from_str(&text).expect("JSON");

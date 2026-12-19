@@ -15,6 +15,10 @@ impl Drop for App {
 }
 
 impl App {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         let root = env::temp_dir().join(format!("factory-sdk-inventory-{name}-{}", process::id()));
         fs::create_dir(&root).expect("create synthetic application directory");

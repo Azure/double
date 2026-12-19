@@ -120,6 +120,10 @@ fn run(setup: &[Op], programs: &[&[Op]]) {
 
 /// Runs the random and the PCT series of schedules, or replays only the schedule that
 /// `LINEARIZABILITY_SCHEDULE` holds.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn check(setup: &'static [Op], programs: &'static [&'static [Op]]) {
     if let Ok(schedule) = std::env::var(SCHEDULE) {
         shuttle::replay(move || run(setup, programs), schedule.trim());

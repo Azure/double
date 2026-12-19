@@ -86,6 +86,10 @@ const TESTS: &[harness::Test] = &[
 ];
 
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     let mut args = env::args_os();
     if args

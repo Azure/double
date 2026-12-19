@@ -81,10 +81,15 @@ impl SigningKey {
             URL_SAFE_NO_PAD.encode(claims.to_string())
         );
         let mut signature = vec![0; self.pair.public().modulus_len()];
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "RSA signing draws its padding from the operating system's random source"
+        )]
+        let random = SystemRandom::new();
         self.pair
             .sign(
                 &signature::RSA_PKCS1_SHA256,
-                &SystemRandom::new(),
+                &random,
                 input.as_bytes(),
                 &mut signature,
             )

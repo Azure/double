@@ -116,6 +116,10 @@ impl Drop for Tree {
 }
 
 impl Tree {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn new(test: &str) -> Self {
         let root = env::temp_dir().join(format!("factory-prompts-{test}-{}", std::process::id()));
         if root.exists() {
@@ -187,6 +191,10 @@ impl Tree {
     }
 
     /// `PATH` with this tree's private tools before anything built beside `prompts`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn path(&self) -> OsString {
         let prompts = Path::new(env!("CARGO_BIN_EXE_prompts")).parent().unwrap();
         let mut dirs: Vec<_> = self.acceptance_bin.get().cloned().into_iter().collect();

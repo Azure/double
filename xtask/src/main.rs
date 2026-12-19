@@ -109,6 +109,10 @@ Tasks:
                  leaving portal/dist as it found it either way
   run            Manage one worktree's hermetic run (cargo xtask run for usage)";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let task = args.next();
@@ -173,6 +177,10 @@ fn workspace_root() -> &'static Path {
         .expect("the xtask crate sits in the workspace root")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn cargo() -> OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }

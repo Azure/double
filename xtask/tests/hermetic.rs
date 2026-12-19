@@ -438,6 +438,10 @@ fn non_utf8_run_argument_reports_an_error() {
 struct Scratch(std::path::PathBuf);
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         for index in 0.. {
             let dir = std::env::temp_dir().join(format!(

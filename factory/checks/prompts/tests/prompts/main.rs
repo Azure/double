@@ -503,6 +503,10 @@ const TESTS: &[harness::Test] = &[
     ),
 ];
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     if stand_in::started_as_acceptance() {
         return stand_in::acceptance();

@@ -70,6 +70,10 @@ impl Run {
     }
 
     /// Creates a directory recorded in the run and returns its path.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling reads its configuration from its own command line and environment"
+    )]
     pub fn directory(&self, role: &str) -> Result<PathBuf, String> {
         let name = xtask(&["create", &self.id, "directory", role])?;
         let cwd = env::current_dir().map_err(|e| e.to_string())?;

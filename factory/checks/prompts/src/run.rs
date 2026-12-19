@@ -9,6 +9,10 @@ use std::{
 
 /// A command for `program` found on `PATH`. Setting `PATH` explicitly makes Windows search it
 /// before the directory `prompts` runs from, so a stale build beside `prompts` isn't used.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn on_path(program: &str) -> Command {
     let mut command = Command::new(program);
     if let Some(path) = std::env::var_os("PATH") {
@@ -21,6 +25,10 @@ fn on_path(program: &str) -> Command {
 /// Runs `acceptance` on the image and suite the evaluation recorded, with the control run,
 /// prints its report, and returns its exit status, so a rejection reaches the runner as a
 /// failed command.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(crate) fn acceptance(evaluation: &Path) -> Result<ExitCode, String> {
     let evaluation = read_json(evaluation)?
         .map_err(|error| format!("{} isn't JSON: {error}", evaluation.display()))?;

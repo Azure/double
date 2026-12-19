@@ -320,6 +320,10 @@ const TESTS: &[harness::Test] = &[
     ),
 ];
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if let [mode, script, order] = args.as_slice()

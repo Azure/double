@@ -58,6 +58,10 @@ struct Run {
 }
 
 impl Run {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         let parent = env::temp_dir().join("azure-double-notices-tests");
         fs::create_dir_all(&parent).expect("the parent of the test runs is created");

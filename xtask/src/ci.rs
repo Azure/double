@@ -157,6 +157,10 @@ pub fn lint(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Erro
 /// # Errors
 ///
 /// Returns an error for a value that isn't Unicode, an empty list, or a name that isn't a step.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(crate) fn requested() -> Result<Option<String>, Box<dyn Error>> {
     match env::var(STEPS_VARIABLE) {
         Ok(requested) => selected(STEPS_VARIABLE, &requested).map(|_| Some(requested)),

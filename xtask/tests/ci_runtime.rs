@@ -11,6 +11,10 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn runtime() -> String {
     let runtime = env::var("DOUBLE_TEST_RUNTIME").expect("set DOUBLE_TEST_RUNTIME=podman");
     assert_eq!(runtime, "podman", "Azure Double uses Podman only");
@@ -93,6 +97,10 @@ fn single_runtime_acceptance() {
     assert_no_resources(&runtime, id);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn failed_acceptance(failure: &str) -> (Output, String) {
     let runtime = runtime();
     let path = env::var_os("PATH").expect("the engine is on PATH");

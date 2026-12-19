@@ -48,6 +48,10 @@ struct Play<'a> {
 }
 
 /// Plays `case` and reports the result as `name`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(crate) fn play(setup: &Setup, name: &str, case: &Case) -> Outcome {
     let root = env::temp_dir().join(format!("factory-workflows-{}-{name}", process::id()));
     let mut play = Play {

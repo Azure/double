@@ -103,7 +103,9 @@ Generated values, such as object identifiers, come from the environment's `Rando
 
 A `Guid` displays as 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens. It carries the version and variant bits of a random UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them.
 
-The sequence comes from the SplitMix64 algorithm. The same seed gives the same values in the same order, and anyone who knows the seed can predict every value. Keys, secrets, and any other value that must be unpredictable never come from `Randomness`. Code that generates them reads the operating system's random source.
+The sequence comes from the SplitMix64 algorithm. The same seed gives the same values in the same order, and anyone who knows the seed can predict every value. Keys, secrets, and any other value that must be unpredictable never come from `Randomness`. Code that generates them reads the operating system's random source through `ring::rand::SystemRandom`, under a narrowly scoped `#[expect(clippy::disallowed_methods, reason = "...")]` attribute whose reason names the key or secret. Identifiers, such as a response's request identifier, aren't secrets, so they come from a seed.
+
+The [Clippy configuration](../clippy.toml) rejects every other source of unseeded values: `RandomState::new`, the `rand` crate's thread and operating-system generators, `getrandom`, and the `uuid` crate's `new_v4` and time-based constructors. `Randomness::new` is the one place that draws a seed from the host.
 
 A test in [`seeded_randomness.rs`](../crates/azure-double-ambient/tests/seeded_randomness.rs) compares the identifiers for one seed with reference values computed outside Azure Double, so a change to the algorithm fails the build.
 
@@ -112,6 +114,18 @@ These steps reproduce the generated identifiers of a scenario.
 1. Run the scenario and record the environment's `seed()`.
 2. Rerun the scenario with `Randomness::from_seed` or `set_seed` and the recorded seed, and send the same requests in the same order.
 3. Check that the rerun generates the same identifiers as the first run.
+
+## Configuration and the environment
+
+Service code reads configuration only from what the instance declares: the command-line arguments that `azure-double start` parses, and the process environment variables that the `Environment` type in [`crates/azure-double/src/environment.rs`](../crates/azure-double/src/environment.rs) names. The executable reads both once, when it starts, and passes the values to the code that uses them. A test passes its own `Environment` and arguments instead of changing the test process's environment, so two tests never share a variable.
+
+The Clippy configuration rejects `std::env::var`, `var_os`, `vars`, `args`, `temp_dir`, `home_dir`, and `current_dir` everywhere else. Code outside the services reads them under a narrowly scoped `#[expect]` attribute whose reason names the source:
+
+- A build script reads the configuration Cargo declares in its environment variables.
+- A test's scratch directory lives in the system's temporary directory, which the test harness owns.
+- Contributor tooling, such as `xtask`, reads its own command line and environment, which are its configuration interface.
+
+To add an environment variable, add a `Variable` to `environment.rs` and read it with `Environment::get`.
 
 ## Test the sources
 

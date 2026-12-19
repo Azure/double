@@ -28,6 +28,10 @@ fn run(args: &[&str]) -> Output {
 struct TempFile(PathBuf);
 
 impl TempFile {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(contents: &[u8]) -> Self {
         let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
@@ -227,6 +231,10 @@ fn assert_refused(output: &Output, path: &str, message: &str) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn check_reports_a_file_it_cannot_read() {
     let missing =
         std::env::temp_dir().join(format!("azure-double-missing-{}.json", std::process::id()));
