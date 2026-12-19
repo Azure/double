@@ -190,6 +190,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-flags"
+version = "0.1.0"
+dependencies = [
+ "azure-double-state",
+]
+
+[[package]]
 name = "azure-double-keyvault"
 version = "0.1.0"
 dependencies = [

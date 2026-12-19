@@ -29,6 +29,7 @@ graph LR
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
+        flags["azure-double-flags<br/>feature flag declaration and state"]
         ambient["azure-double-ambient<br/>time, space, and randomness sources"]
         tls["azure-double-tls<br/>installation root and TLS configuration"]
         portalext["azure-double-portal-extension<br/>what providers add to the portal"]
@@ -71,6 +72,7 @@ graph LR
     policy -- "applies to" --> contract
     policy -- "applies to" --> xtask
     policy -- "applies to" --> state
+    policy -- "applies to" --> flags
     policy -- "applies to" --> directory
     policy -- "applies to" --> mail
     policy -- "applies to" --> ambient
@@ -81,6 +83,7 @@ graph LR
     server -- "dates throttling errors and serves the time commands with" --> ambient
     example -- "issues and checks token lifetimes with" --> ambient
     ambient -- "keeps the service clock in" --> state
+    flags -- "keeps whether each flag is on in" --> state
 ```
 
 | Crate | Path | Role |
@@ -98,6 +101,7 @@ graph LR
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. Its `ServiceClock`, in [src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs), is an instance's one service clock, kept as one entry in an `azure-double-state` store. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal: [src/declaration.rs](../crates/azure-double-portal-extension/src/declaration.rs) declares the tabs, the pages, the header action, the search providers, and the files, and [src/registry.rs](../crates/azure-double-portal-extension/src/registry.rs) checks the declarations of the installed providers, leaves out and reports a provider whose declaration breaks a rule, builds the descriptor the portal reads, and looks up the files to serve. [src/host.rs](../crates/azure-double-portal-extension/src/host.rs) embeds the extension host that [portal/extensions](../portal/extensions) builds. The [portal extensions design](design/portal-extensions.md) describes the declarations, and the [portal extension host design](design/portal-extension-host.md) describes the host. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
+| `azure-double-flags` | [crates/azure-double-flags](../crates/azure-double-flags) | The one declaration of every [feature flag](design/feature-flags.md), with its description, versions, and remove-by version, and `Flags`, which holds whether each flag is on in one instance and keeps each flag in an `azure-double-state` store. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 
