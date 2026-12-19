@@ -4,6 +4,8 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+pub(super) mod manifests;
+
 pub(super) fn call(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("run")
@@ -20,20 +22,12 @@ pub(super) fn run_dir(id: &str) -> PathBuf {
         .join(id)
 }
 
-/// The run's current manifest: the highest-numbered version in its `manifest`
-/// directory.
+/// The run's current manifest, as [`manifests::newest`] finds it.
 pub(super) fn manifest(id: &str) -> Value {
-    let dir = run_dir(id).join("manifest");
-    let latest = fs::read_dir(&dir)
+    let path = manifests::newest(&run_dir(id).join("manifest"))
         .expect("manifest directory")
-        .filter_map(|entry| {
-            let name = entry.expect("manifest entry").file_name();
-            name.to_str()?.strip_suffix(".json")?.parse::<u64>().ok()
-        })
-        .max()
         .expect("a manifest version");
-    serde_json::from_slice(&fs::read(dir.join(format!("{latest}.json"))).expect("read manifest"))
-        .expect("manifest JSON")
+    serde_json::from_slice(&fs::read(path).expect("read manifest")).expect("manifest JSON")
 }
 
 /// Every path under `dir`, with the contents of each file, in a stable order.
