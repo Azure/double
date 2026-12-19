@@ -5,6 +5,7 @@
 //! only as a `.crate` file the test packs. Cargo runs with its home in the scratch folder, so no
 //! test reads the account's Cargo settings or uses a network.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -60,7 +61,10 @@ fn text(bytes: &[u8]) -> String {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
 }
 
 /// Packs `tiny 1.0.0` as a registry `.crate` file and returns its SHA-256.
