@@ -219,6 +219,25 @@ fn chunk_framing_has_a_total_allowance() {
     ));
 }
 
+/// A chunk-size line may take 4 KiB with its line end, and not one byte more, even when the
+/// decoded body and the framing in total stay far under their own limits.
+#[test]
+fn a_chunk_size_line_may_take_four_kibibytes() {
+    let line = |length: usize| format!("1;{}\r\n", "x".repeat(length - "1;\r\n".len()));
+    let at_limit = line(4 * 1024);
+    assert_eq!(at_limit.len(), 4 * 1024);
+    let body = format!("{at_limit}a\r\n0\r\n\r\n");
+    assert_eq!(
+        dechunk(&mut body.as_bytes()).expect("a chunk-size line at the limit"),
+        b"a"
+    );
+    let over = format!("{}a\r\n0\r\n\r\n", line(4 * 1024 + 1));
+    assert!(matches!(
+        dechunk(&mut over.as_bytes()),
+        Err(Problem::Response("has an invalid chunk size"))
+    ));
+}
+
 /// Answers one request on a loopback port with `answer`, and returns the port and the request
 /// head the client sent.
 fn answer_once(answer: impl AsRef<[u8]> + Send + 'static) -> (u16, thread::JoinHandle<String>) {
