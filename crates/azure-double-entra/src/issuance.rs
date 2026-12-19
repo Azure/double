@@ -240,10 +240,10 @@ pub fn app_token_claims(
         TokenVersion::V2 => text(subject.resource, "appId").ok_or(IssueError::UnknownResource)?,
     };
     // Released SDKs check a token's expiry against their own wall clock, not the service clock.
-    // `expires_in` is relative to issuance, so it stays valid in real time wherever the service
-    // clock stands. `nbf`, `exp`, and the response's `not_before` and `expires_on` are service
-    // time: while the service clock is away from the host's, a client that compares them with its
-    // own clock sees the token start or expire early or late.
+    // `expires_in` is a duration from issuance: moving the service clock does not change the
+    // duration in `expires_in`. `nbf`, `exp`, and the response's `not_before` and `expires_on`
+    // are timestamps on the service clock: while the service clock is away from the host's, a
+    // client that compares them with its own clock sees the token start or expire early or late.
     let not_before = now.saturating_sub(NOT_BEFORE_SKEW);
     let expires_on = now.saturating_add(lifetime);
     let mut claims = Map::new();
