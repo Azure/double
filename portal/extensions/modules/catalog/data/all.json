@@ -799,7 +799,7 @@
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 19,
+        "requiredScenarios": 20,
         "passedRecorded": 0,
         "clients": [
           "Azure.Security.KeyVault.Secrets 4.12.0",
@@ -1370,6 +1370,20 @@
           "service": "key-vault",
           "id": "purge-protection-preserves-recovery",
           "name": "Purge protection preserves recovery",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Required acceptance scenario.",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "https-authority-metadata",
+          "name": "Https authority metadata",
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",

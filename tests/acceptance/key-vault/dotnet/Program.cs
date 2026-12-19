@@ -390,9 +390,13 @@ sealed class Product : IDisposable
   internal Product(Authority authority)
   {
     var start = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
+    // The vault reads the issuer's HTTPS metadata with what the product trusts.
+    var issuerRoot = Path.Combine(state, "issuer-root.pem");
+    Directory.CreateDirectory(state);
+    File.WriteAllText(issuerRoot, authority.Root);
     foreach (var arg in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
-            "--host-certificate", authority.ExportHostCertificate(state),
+            "--host-certificate", authority.ExportHostCertificate(state), "--trust-root", issuerRoot,
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;
     start.Environment.Remove("AZURE_DOUBLE_AUTHORITY_ROOT");
@@ -458,7 +462,6 @@ sealed class Product : IDisposable
     {
       ["tenant"] = Authority.Tenant,
       ["authority"] = authority.MetadataOrigin,
-      ["authorityCertificate"] = authority.Root,
       ["grants"] = new JsonObject
       {
         [Authority.Principal] =

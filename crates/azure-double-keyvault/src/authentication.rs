@@ -160,11 +160,11 @@ fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) 
         .or_else(|| call.origins.get(Host::Authority))?;
     let metadata = authority::fetch(
         &vault.authority_cache,
+        call.origins,
         &format!(
             "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
             origin.trim_end_matches('/')
         ),
-        configuration["authorityCertificate"].as_str(),
         now,
     )
     .ok()?;
@@ -178,8 +178,8 @@ fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) 
     }
     let keys = authority::fetch(
         &vault.authority_cache,
+        call.origins,
         metadata["jwks_uri"].as_str()?,
-        configuration["authorityCertificate"].as_str(),
         now,
     )
     .ok()?;

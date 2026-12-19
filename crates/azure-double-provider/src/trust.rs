@@ -11,6 +11,10 @@
 //! [`Origins::fetch`] calls only Azure Double's own listeners, so it trusts less: for each name,
 //! what the listener presents for it. That is the operator's certificate for a name an operator
 //! gave one, and otherwise a certificate that chains to a recorded root.
+//!
+//! [`Origins::fetch_metadata`] reads a sign-in authority's metadata for every provider that checks
+//! a token: like [`Origins::fetch`] from a running listener, and with this configuration from a
+//! local issuer outside Azure Double.
 
 use std::error::Error;
 use std::fmt::{self, Display};
@@ -134,8 +138,9 @@ impl Origins {
     /// `azure-double start` records the installation root, each certificate an operator gave with
     /// `--host-certificate`, and each root an operator names with `--trust-root`, so a provider
     /// that builds its HTTPS client from this configuration needs no trust setting of its own.
-    /// Use [`Origins::fetch`] to call Azure Double's own listeners; use this for an issuer
-    /// outside Azure Double. Building it is cheap; a provider can build one per request.
+    /// Use [`Origins::fetch`] to call Azure Double's own listeners, and
+    /// [`Origins::fetch_metadata`] to read an authority's metadata; use this for another request
+    /// to an issuer outside Azure Double. Building it is cheap; a provider can build one per request.
     ///
     /// # Errors
     ///

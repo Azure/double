@@ -99,6 +99,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     server::startup(&executable, options.samples, &mut measurements)?;
     server::requests(&executable, options.samples, &mut measurements)?;
     server::first_keys(&executable, options.samples, &mut measurements)?;
+    server::signed_in(&executable, options.samples, &mut measurements)?;
     store(&cargo(), options.samples, &mut measurements)?;
     let mut out = io::stdout().lock();
     out.write_all(table(&measurements).as_bytes())?;

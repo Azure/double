@@ -1,5 +1,7 @@
 //! [`Origins::fetch`]: a blocking `GET` from one of Azure Double's own running listeners, over
-//! HTTPS that trusts what Azure Double trusts, or over plain HTTP.
+//! HTTPS that trusts what Azure Double trusts, or over plain HTTP. [`Origins::fetch_metadata`]:
+//! the same request for a sign-in authority's JSON metadata, from a listener or from a local
+//! issuer outside Azure Double, with the same trust.
 //!
 //! A provider that checks a token from the emulated sign-in authority reads the authority's
 //! signing keys from its `jwks_uri`, an address on another of Azure Double's listeners. In HTTPS
@@ -9,15 +11,16 @@
 
 use std::error::Error;
 use std::fmt::{self, Display};
-use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::time::Duration;
 
 use azure_double_tls::host_matches;
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, StatusCode};
 use rustls::pki_types::ServerName;
-use rustls::{ClientConnection, StreamOwned};
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
 use crate::{Host, Origins, Response, TrustError};
 
@@ -28,11 +31,17 @@ pub const FETCH_LIMIT: usize = 1024 * 1024;
 /// How long [`Origins::fetch`] waits to connect, and for each read and write, before it gives up.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The most response header lines [`Origins::fetch`] reads.
-const MAX_HEADERS: usize = 64;
+/// The most bytes the response's status line and headers may take.
+const HEAD_LIMIT: usize = 64 * 1024;
 
-/// How much more than [`FETCH_LIMIT`] the response head and chunk framing may take.
-const HEAD_ALLOWANCE: usize = 64 * 1024;
+/// The most bytes one chunk-size line of a chunked body may take, with its line end.
+const CHUNK_LINE_LIMIT: u64 = 4 * 1024;
+
+/// The most bytes a chunked body's framing may take in total: its chunk-size lines with their
+/// line ends, and the line end after each chunk. This is 64 KiB plus eight times
+/// [`FETCH_LIMIT`]: sixteen-byte chunks of a body at the limit take well under it, and one-byte
+/// chunks with long extensions don't.
+const FRAMING_LIMIT: u64 = 64 * 1024 + 8 * 1024 * 1024;
 
 /// Why [`Origins::fetch`] returned no response. Its message names the URL and the problem.
 #[derive(Debug)]
@@ -60,6 +69,10 @@ enum Problem {
     Response(&'static str),
     /// The body is larger than [`FETCH_LIMIT`].
     TooLarge,
+    /// [`Origins::fetch_metadata`] got a status other than `200 OK`.
+    Status(StatusCode),
+    /// [`Origins::fetch_metadata`] got a body that isn't JSON.
+    Json(serde_json::Error),
 }
 
 impl Display for FetchError {
@@ -78,6 +91,8 @@ impl Display for FetchError {
             Problem::Io(error) => write!(f, "{error}"),
             Problem::Response(problem) => write!(f, "the response {problem}"),
             Problem::TooLarge => write!(f, "the body is over {FETCH_LIMIT} bytes"),
+            Problem::Status(status) => write!(f, "the response status is {status}, not 200 OK"),
+            Problem::Json(error) => write!(f, "the body isn't JSON: {error}"),
         }
     }
 }
@@ -88,6 +103,7 @@ impl Error for FetchError {
             Problem::Trust(error) => Some(error),
             Problem::Tls(error) => Some(error),
             Problem::Io(error) => Some(error),
+            Problem::Json(error) => Some(error),
             _ => None,
         }
     }
@@ -217,39 +233,103 @@ impl Origins {
         };
         let target = split(url).map_err(|problem| failed(Problem::Url(problem)))?;
         let host = self
-            .entries
-            .iter()
-            .chain(&self.aliases)
-            .find(|(_, origin)| target.is_at(origin))
-            .map(|&(host, _)| host)
+            .listener(&target)
             .ok_or_else(|| failed(Problem::NotAzureDouble))?;
         let address = self
             .address(host)
             .ok_or_else(|| failed(Problem::NoAddress(host)))?;
-        // The TLS client comes first, so a fetch that can't trust the listener never connects.
         let tls = if target.https {
-            let config = self
-                .fetch_config(target.name)
-                .map_err(|error| failed(Problem::Trust(error)))?;
-            let name = server_name(target.name).map_err(|problem| failed(Problem::Url(problem)))?;
-            let connection =
-                ClientConnection::new(config, name).map_err(|error| failed(Problem::Tls(error)))?;
-            Some(connection)
+            Some(
+                self.fetch_config(target.name)
+                    .map_err(|error| failed(Problem::Trust(error)))?,
+            )
         } else {
             None
         };
-        let socket = connect(SocketAddr::new(address, target.port))
-            .map_err(|error| failed(Problem::Io(error)))?;
-        let head = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-            target.request_path(),
-            target.authority,
-        );
-        let received = match tls {
-            Some(connection) => exchange(StreamOwned::new(connection, socket), &head),
-            None => exchange(socket, &head),
+        send(&target, address, tls).map_err(failed)
+    }
+
+    /// Reads the JSON document at `url`, such as a sign-in authority's discovery document or its
+    /// key set, for a provider that checks a token. It is the one way a provider reads authority
+    /// metadata, so every provider reaches an authority with the same trust.
+    ///
+    /// When the URL is a running Azure Double listener's, it sends the request as
+    /// [`Origins::fetch`] does. Otherwise the URL names an issuer outside Azure Double that runs
+    /// on this machine: it connects to IPv4 loopback at the URL's port, and keeps the URL's host
+    /// for the `Host` header and the TLS server name, so a name with no hosts file entry and a
+    /// name such as `login.microsoftonline.com` reach the local issuer and nothing else. Over
+    /// HTTPS it trusts what [`Origins::tls_client_config`] trusts, which `azure-double start`
+    /// sets to the installation root, each `--host-certificate`, and each `--trust-root`, and
+    /// nothing else. A provider has no trust setting of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that names the URL and the problem when [`Origins::fetch`] would, when
+    /// HTTPS has nothing to trust, as in plain-HTTP mode, before it connects, when the status
+    /// isn't `200 OK`, or when the body isn't JSON.
+    pub fn fetch_metadata(&self, url: &str) -> Result<serde_json::Value, FetchError> {
+        let failed = |problem| FetchError {
+            url: url.to_owned(),
+            problem,
         };
-        parse(&received.map_err(failed)?).map_err(failed)
+        let response = if split(url)
+            .ok()
+            .and_then(|target| self.listener(&target))
+            .is_some()
+        {
+            self.fetch(url)?
+        } else {
+            let target = split(url).map_err(|problem| failed(Problem::Url(problem)))?;
+            let tls = if target.https {
+                Some(
+                    self.tls_client_config()
+                        .map_err(|error| failed(Problem::Trust(error)))?,
+                )
+            } else {
+                None
+            };
+            send(&target, Ipv4Addr::LOCALHOST.into(), tls).map_err(failed)?
+        };
+        if response.status() != StatusCode::OK {
+            return Err(failed(Problem::Status(response.status())));
+        }
+        serde_json::from_slice(response.body()).map_err(|error| failed(Problem::Json(error)))
+    }
+
+    /// The running host whose listener has `target`'s scheme, host, and port.
+    fn listener(&self, target: &Target<'_>) -> Option<Host> {
+        self.entries
+            .iter()
+            .chain(&self.aliases)
+            .find(|(_, origin)| target.is_at(origin))
+            .map(|&(host, _)| host)
+    }
+}
+
+/// Sends `GET` for `target` to `address`, over TLS with `tls` when the target is HTTPS, and
+/// reads the response. The TLS client is set up before the connection opens, so a fetch that
+/// can't trust the server never connects.
+fn send(
+    target: &Target<'_>,
+    address: IpAddr,
+    tls: Option<Arc<ClientConfig>>,
+) -> Result<Response, Problem> {
+    let tls = match tls {
+        Some(config) => {
+            let name = server_name(target.name).map_err(Problem::Url)?;
+            Some(ClientConnection::new(config, name).map_err(Problem::Tls)?)
+        }
+        None => None,
+    };
+    let socket = connect(SocketAddr::new(address, target.port)).map_err(Problem::Io)?;
+    let head = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        target.request_path(),
+        target.authority,
+    );
+    match tls {
+        Some(connection) => exchange(StreamOwned::new(connection, socket), &head),
+        None => exchange(socket, &head),
     }
 }
 
@@ -272,39 +352,60 @@ fn connect(address: SocketAddr) -> io::Result<TcpStream> {
     Ok(socket)
 }
 
-/// Sends `head` and reads until the server closes the connection, up to the limit.
-fn exchange(mut stream: impl Read + Write, head: &str) -> Result<Vec<u8>, Problem> {
+/// Sends `head`, then reads the response as it arrives.
+fn exchange(mut stream: impl Read + Write, head: &str) -> Result<Response, Problem> {
     stream.write_all(head.as_bytes()).map_err(Problem::Io)?;
     stream.flush().map_err(Problem::Io)?;
-    let limit = FETCH_LIMIT + HEAD_ALLOWANCE;
-    let mut received = Vec::new();
-    let read = stream
-        .take(u64::try_from(limit + 1).unwrap_or(u64::MAX))
-        .read_to_end(&mut received);
-    match read {
-        // A server may close the connection without a TLS close_notify once it has answered.
-        Err(error) if error.kind() == ErrorKind::UnexpectedEof && !received.is_empty() => {}
-        Err(error) => return Err(Problem::Io(error)),
-        Ok(_) => {}
-    }
-    if received.len() > limit {
-        return Err(Problem::TooLarge);
-    }
-    Ok(received)
+    parse(BufReader::new(stream))
 }
 
-/// Reads an HTTP/1.1 response: its head, then a body framed by `Content-Length`, by chunks, or
-/// by the end of the connection.
-fn parse(received: &[u8]) -> Result<Response, Problem> {
-    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+/// The problem for a read that failed: the stream ending early is a response that `ended`, and
+/// anything else is the read's own error.
+fn read_failed(error: io::Error, ended: &'static str) -> Problem {
+    if error.kind() == ErrorKind::UnexpectedEof {
+        Problem::Response(ended)
+    } else {
+        Problem::Io(error)
+    }
+}
+
+/// Reads an HTTP/1.1 response: its head, of at most [`HEAD_LIMIT`] bytes with any number of fields,
+/// then a body framed by `Content-Length`, by chunks, or by the end of the connection. The body is
+/// read as its framing says, and only the body itself counts against [`FETCH_LIMIT`]. A
+/// `Transfer-Encoding` other than `chunked` alone is refused, because the reader can't decode it.
+fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
+    let mut received = Vec::new();
+    let mut lines = 0;
+    loop {
+        let room = HEAD_LIMIT + 1 - received.len();
+        let start = received.len();
+        let read = reader
+            .by_ref()
+            .take(u64::try_from(room).unwrap_or(u64::MAX))
+            .read_until(b'\n', &mut received)
+            .map_err(|error| read_failed(error, "ended before its head did"))?;
+        if received.len() > HEAD_LIMIT {
+            return Err(Problem::Response("has a head over 64 KiB"));
+        }
+        if read == 0 || !received.ends_with(b"\n") {
+            return Err(Problem::Response("ended before its head did"));
+        }
+        let line = &received[start..];
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+        lines += 1;
+    }
+    // Only the head's bytes are limited, so there is room for as many fields as it has lines.
+    let mut headers = vec![httparse::EMPTY_HEADER; lines];
     let mut parsed = httparse::Response::new(&mut headers);
-    let end = match parsed.parse(received) {
-        Ok(httparse::Status::Complete(end)) => end,
+    match parsed.parse(&received) {
+        Ok(httparse::Status::Complete(_)) => {}
         Ok(httparse::Status::Partial) => {
             return Err(Problem::Response("ended before its head did"));
         }
         Err(_) => return Err(Problem::Response("isn't HTTP/1.1")),
-    };
+    }
     let status = parsed
         .code
         .and_then(|code| StatusCode::from_u16(code).ok())
@@ -312,7 +413,8 @@ fn parse(received: &[u8]) -> Result<Response, Problem> {
     let mut response = Response::new(Bytes::new());
     *response.status_mut() = status;
     let mut length = None;
-    let mut chunked = false;
+    let mut encoded = false;
+    let mut codings = Vec::new();
     for header in parsed.headers.iter() {
         let (Ok(name), Ok(value)) = (
             HeaderName::from_bytes(header.name.as_bytes()),
@@ -329,57 +431,107 @@ fn parse(received: &[u8]) -> Result<Response, Problem> {
             );
         }
         if name == http::header::TRANSFER_ENCODING {
-            chunked = header.value.eq_ignore_ascii_case(b"chunked");
+            encoded = true;
+            codings.extend(
+                header
+                    .value
+                    .split(|byte| *byte == b',')
+                    .map(<[u8]>::trim_ascii)
+                    .filter(|coding| !coding.is_empty()),
+            );
         }
         response.headers_mut().append(name, value);
     }
-    let rest = &received[end..];
-    let body = if chunked {
-        dechunk(rest)?
-    } else if let Some(length) = length {
-        rest.get(..length)
-            .ok_or(Problem::Response("ended before its body did"))?
-            .to_vec()
-    } else {
-        rest.to_vec()
-    };
-    if body.len() > FETCH_LIMIT {
-        return Err(Problem::TooLarge);
+    // A body is read only as it was sent: chunked alone is the one coding this reader decodes, so
+    // any other list, an empty one included, is refused rather than read by its length or to the
+    // end.
+    if encoded && !(codings.len() == 1 && codings[0].eq_ignore_ascii_case(b"chunked")) {
+        return Err(Problem::Response(
+            "has a transfer encoding other than chunked",
+        ));
     }
+    let body = if encoded {
+        dechunk(&mut reader)?
+    } else if let Some(length) = length {
+        if length > FETCH_LIMIT {
+            return Err(Problem::TooLarge);
+        }
+        let mut body = vec![0; length];
+        reader
+            .read_exact(&mut body)
+            .map_err(|error| read_failed(error, "ended before its body did"))?;
+        body
+    } else {
+        let mut body = Vec::new();
+        let read = reader
+            .take(u64::try_from(FETCH_LIMIT + 1).unwrap_or(u64::MAX))
+            .read_to_end(&mut body);
+        match read {
+            // A server may close the connection without a TLS close_notify once it has answered.
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => {}
+            Err(error) => return Err(Problem::Io(error)),
+            Ok(_) => {}
+        }
+        if body.len() > FETCH_LIMIT {
+            return Err(Problem::TooLarge);
+        }
+        body
+    };
     *response.body_mut() = Bytes::from(body);
     Ok(response)
 }
 
-/// Joins a chunked body's chunks, up to the last, empty one.
-fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, Problem> {
+/// Reads a chunked body's chunks, up to the last, empty one. Each chunk-size line may take at
+/// most [`CHUNK_LINE_LIMIT`] bytes, all the framing together at most [`FRAMING_LIMIT`], and the
+/// joined chunks at most [`FETCH_LIMIT`].
+fn dechunk(reader: &mut impl BufRead) -> Result<Vec<u8>, Problem> {
+    const OVER: Problem = Problem::Response("has more chunk framing than it allows");
     let mut body = Vec::new();
+    let mut line = Vec::new();
+    let mut framing = FRAMING_LIMIT;
     loop {
-        let line_end = rest
-            .windows(2)
-            .position(|pair| pair == b"\r\n")
-            .ok_or(Problem::Response("ended inside a chunk size"))?;
-        let size = std::str::from_utf8(&rest[..line_end])
+        line.clear();
+        reader
+            .by_ref()
+            .take(CHUNK_LINE_LIMIT.min(framing))
+            .read_until(b'\n', &mut line)
+            .map_err(|error| read_failed(error, "ended inside a chunk size"))?;
+        let taken = u64::try_from(line.len()).unwrap_or(u64::MAX);
+        let Some(size) = line.strip_suffix(b"\r\n") else {
+            return Err(if taken >= framing {
+                OVER
+            } else if taken >= CHUNK_LINE_LIMIT {
+                Problem::Response("has an invalid chunk size")
+            } else {
+                Problem::Response("ended inside a chunk size")
+            });
+        };
+        framing = framing.saturating_sub(taken);
+        let size = std::str::from_utf8(size)
             .ok()
             .map(|line| line.split(';').next().unwrap_or_default().trim())
             .and_then(|size| usize::from_str_radix(size, 16).ok())
             .ok_or(Problem::Response("has an invalid chunk size"))?;
-        rest = &rest[line_end + 2..];
         if size == 0 {
             return Ok(body);
         }
-        if body.len() + size > FETCH_LIMIT {
+        if size > FETCH_LIMIT - body.len() {
             return Err(Problem::TooLarge);
         }
-        let chunk = rest
-            .get(..size)
-            .ok_or(Problem::Response("ended inside a chunk"))?;
-        body.extend_from_slice(chunk);
-        rest = rest
-            .get(size..)
-            .and_then(|after| after.strip_prefix(b"\r\n"))
-            .ok_or(Problem::Response("has a chunk without its line end"))?;
+        let start = body.len();
+        body.resize(start + size, 0);
+        reader
+            .read_exact(&mut body[start..])
+            .map_err(|error| read_failed(error, "ended inside a chunk"))?;
+        let mut end = [0; 2];
+        reader
+            .read_exact(&mut end)
+            .map_err(|error| read_failed(error, "has a chunk without its line end"))?;
+        if &end != b"\r\n" {
+            return Err(Problem::Response("has a chunk without its line end"));
+        }
+        framing = framing.checked_sub(2).ok_or(OVER)?;
     }
 }
-
 #[cfg(test)]
 mod tests;

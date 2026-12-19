@@ -10,7 +10,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-const MEASUREMENTS: [&str; 14] = [
+const MEASUREMENTS: [&str; 18] = [
     "startup: ready line",
     "startup: first response",
     "request: portal status",
@@ -20,6 +20,10 @@ const MEASUREMENTS: [&str; 14] = [
     "request: Key Vault without a token",
     "request: Resource Manager without a route",
     "request: authority signing keys, first for a new tenant",
+    "request: Key Vault with a token, first",
+    "request: Key Vault with a token, second",
+    "request: Graph with a token, first",
+    "request: Graph with a token, second",
     "store: put",
     "store: get",
     "store: snapshot",

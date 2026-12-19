@@ -225,7 +225,7 @@ describe("this repository's services", () => {
     const { records } = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
     const { required } = parseSuite(await readFile(join(repoRoot, "tests/acceptance/key-vault/suite.toml"), "utf8"));
     const vault = records["key-vault"];
-    assert.equal(vault.acceptance.requiredScenarios, 19);
+    assert.equal(vault.acceptance.requiredScenarios, 20);
     assert.equal(vault.acceptance.passedRecorded, 0);
     for (const id of required) {
       assert.equal(vault.entries.find((entry) => entry.id === id)?.acceptance.result, "not-recorded", id);

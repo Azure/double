@@ -182,23 +182,240 @@ fn a_url_that_cant_be_a_request_target_is_refused_without_a_connection() {
 #[test]
 fn a_response_is_read_by_length_by_chunks_or_to_the_end() {
     let response = parse(
-        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}extra",
+        &b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}extra"[..],
     )
     .expect("a response");
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "application/json");
     assert_eq!(response.body().as_ref(), b"{}");
-    let response = parse(b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n")
+    let response = parse(&b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n"[..])
         .expect("a response");
     assert_eq!(response.status(), 404);
     assert_eq!(response.body().as_ref(), b"abcde");
-    let response = parse(b"HTTP/1.1 200 OK\r\n\r\nto the end").expect("a response");
+    let response = parse(&b"HTTP/1.1 200 OK\r\n\r\nto the end"[..]).expect("a response");
     assert_eq!(response.body().as_ref(), b"to the end");
-    parse(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort").unwrap_err();
-    parse(b"not http\r\n\r\n").unwrap_err();
+    parse(&b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort"[..]).unwrap_err();
+    parse(&b"not http\r\n\r\n"[..]).unwrap_err();
     let oversized = format!("{:x}\r\n", FETCH_LIMIT + 1);
     assert!(matches!(
-        dechunk(oversized.as_bytes()),
+        dechunk(&mut oversized.as_bytes()),
         Err(Problem::TooLarge)
     ));
+}
+
+/// Chunk framing has a total allowance as well as a per-line one: an issuer that sends one-byte
+/// chunks with long extensions can't make one fetch read far more framing than body.
+#[test]
+fn chunk_framing_has_a_total_allowance() {
+    let extension = "x".repeat(4000);
+    let chunk = format!("1;{extension}\r\na\r\n");
+    let chunks = 2200;
+    // The decoded body is 2,200 bytes, far under the body limit; only the framing is too long.
+    let body = format!("{}0\r\n\r\n", chunk.repeat(chunks));
+    assert!(body.len() > 64 * 1024 + 8 * FETCH_LIMIT);
+    assert!(matches!(
+        dechunk(&mut body.as_bytes()),
+        Err(Problem::Response("has more chunk framing than it allows"))
+    ));
+}
+
+/// Answers one request on a loopback port with `answer`, and returns the port and the request
+/// head the client sent.
+fn answer_once(answer: impl AsRef<[u8]> + Send + 'static) -> (u16, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
+    let port = listener.local_addr().expect("a bound address").port();
+    let request = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("the client connects");
+        let mut head = [0; 1024];
+        let read = stream.read(&mut head).expect("the client sends a request");
+        // A client that refuses the answer part way through closes the connection, so the rest
+        // of the answer may not be sent.
+        let _ = stream.write_all(answer.as_ref());
+        String::from_utf8_lossy(&head[..read]).into_owned()
+    });
+    (port, request)
+}
+
+/// A `200 OK` chunked answer whose JSON body is `size` bytes long, sent in 16-byte chunks, so
+/// the chunk framing adds more than a third to what the body takes on the wire.
+fn chunked_metadata(size: usize) -> Vec<u8> {
+    let open = b"{\"keys\":[],\"padding\":\"";
+    let close = b"\"}";
+    let mut body = open.to_vec();
+    body.resize(size - close.len(), b'a');
+    body.extend_from_slice(close);
+    let mut answer =
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+            .to_vec();
+    for chunk in body.chunks(16) {
+        answer.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+        answer.extend_from_slice(chunk);
+        answer.extend_from_slice(b"\r\n");
+    }
+    answer.extend_from_slice(b"0\r\n\r\n");
+    answer
+}
+
+/// The body limit applies to the decoded body, not to the chunk framing around it: a chunked
+/// key set of exactly [`FETCH_LIMIT`] bytes is read, however many bytes its framing takes, and
+/// one byte more is refused as too large.
+#[test]
+fn chunk_framing_doesnt_count_against_the_body_limit() {
+    let answer = chunked_metadata(FETCH_LIMIT);
+    assert!(answer.len() > FETCH_LIMIT + FETCH_LIMIT / 4);
+    let (port, request) = answer_once(answer);
+    let metadata = Origins::default()
+        .fetch_metadata(&format!(
+            "http://localhost:{port}/tenant/discovery/v2.0/keys"
+        ))
+        .expect("a key set within the body limit is read");
+    request.join().expect("the issuer answers");
+    assert_eq!(metadata["keys"], serde_json::json!([]));
+    assert_eq!(
+        metadata["padding"].as_str().map(str::len),
+        Some(FETCH_LIMIT - 24)
+    );
+
+    let (port, request) = answer_once(chunked_metadata(FETCH_LIMIT + 1));
+    let error = Origins::default()
+        .fetch_metadata(&format!(
+            "http://localhost:{port}/tenant/discovery/v2.0/keys"
+        ))
+        .expect_err("a key set over the body limit is refused");
+    request.join().expect("the issuer answers");
+    assert!(matches!(error.problem, Problem::TooLarge), "{error}");
+}
+
+/// An issuer outside Azure Double is reached on IPv4 loopback at the URL's port, whatever host
+/// the URL names, and the URL's host is the one the request carries.
+#[test]
+fn metadata_from_an_issuer_outside_azure_double_is_read_on_loopback() {
+    let (port, request) = answer_once(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n\
+          e\r\n{\"issuer\":\"x\"}\r\n0\r\n\r\n",
+    );
+    let url =
+        format!("http://login.example.test:{port}/tenant/v2.0/.well-known/openid-configuration");
+    let metadata = origins()
+        .fetch_metadata(&url)
+        .expect("the local issuer answers");
+    assert_eq!(metadata["issuer"], "x");
+    let head = request.join().expect("the issuer answers");
+    assert!(
+        head.starts_with("GET /tenant/v2.0/.well-known/openid-configuration HTTP/1.1\r\n"),
+        "{head}"
+    );
+    assert!(
+        head.contains(&format!("Host: login.example.test:{port}\r\n")),
+        "{head}"
+    );
+}
+
+/// In plain-HTTP mode Azure Double records nothing to trust, so metadata from an HTTPS issuer
+/// outside Azure Double fails closed before a connection opens. No provider can add trust of its
+/// own.
+#[test]
+fn metadata_over_https_with_nothing_trusted_fails_before_connecting() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
+    listener
+        .set_nonblocking(true)
+        .expect("the listener can stop waiting");
+    let port = listener.local_addr().expect("a bound address").port();
+    let url = format!("https://localhost:{port}/tenant/v2.0/.well-known/openid-configuration");
+    let error = Origins::new(Vec::new())
+        .fetch_metadata(&url)
+        .expect_err("nothing is trusted");
+    assert!(matches!(error.problem, Problem::Trust(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        format!("can't fetch {url}: Azure Double recorded no root or certificate to trust")
+    );
+    match listener.accept() {
+        Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+        Err(error) => panic!("the listener failed: {error}"),
+        Ok((_, from)) => panic!("the client connected from {from} before it checked trust"),
+    }
+}
+
+/// Metadata is a `200 OK` JSON document; any other status or body is an error that says which.
+#[test]
+fn metadata_needs_a_200_json_answer() {
+    let (port, request) = answer_once(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}");
+    let error = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/keys"))
+        .expect_err("a 404 isn't metadata");
+    request.join().expect("the issuer answers");
+    assert!(matches!(error.problem, Problem::Status(_)), "{error}");
+    assert!(
+        error
+            .to_string()
+            .ends_with("the response status is 404 Not Found, not 200 OK"),
+        "{error}"
+    );
+    let (port, request) = answer_once(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys");
+    let error = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/keys"))
+        .expect_err("text isn't metadata");
+    request.join().expect("the issuer answers");
+    assert!(matches!(error.problem, Problem::Json(_)), "{error}");
+}
+
+/// Metadata at a running listener's origin is fetched as [`Origins::fetch`] fetches it: at the
+/// address recorded for the listener, with the trust it uses for that name.
+#[test]
+fn metadata_at_a_listener_is_fetched_from_its_recorded_address() {
+    let origins = origins().with_addresses(vec![(Host::Authority, Ipv4Addr::LOCALHOST.into())]);
+    let error = origins
+        .fetch_metadata("http://127.0.0.1:7403/keys")
+        .expect_err("Graph has no address");
+    assert!(
+        matches!(error.problem, Problem::NoAddress(Host::Graph)),
+        "{error}"
+    );
+}
+
+/// Metadata framed by a transfer encoding other than `chunked` alone is refused, whatever else
+/// the response says about its length: the reader never returns a body it hasn't decoded.
+#[test]
+fn metadata_with_a_transfer_encoding_it_cant_decode_is_refused() {
+    let answers: [&[u8]; 4] = [
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: \r\nContent-Length: 2\r\n\r\n{}",
+    ];
+    for answer in answers {
+        let (port, request) = answer_once(answer);
+        let error = Origins::default()
+            .fetch_metadata(&format!("http://localhost:{port}/keys"))
+            .expect_err("an encoding the reader can't decode isn't metadata");
+        request.join().expect("the issuer answers");
+        assert!(
+            matches!(
+                error.problem,
+                Problem::Response("has a transfer encoding other than chunked")
+            ),
+            "{error}"
+        );
+    }
+}
+
+/// The head has a byte limit and no field limit of its own: a key set whose head carries more
+/// than 64 short fields, well within 16 KiB, is read.
+#[test]
+fn metadata_with_many_short_header_fields_is_read() {
+    let fields = (0..200)
+        .map(|n| format!("X-Field-{n}: {n}\r\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{fields}Content-Length: 11\r\n\r\n{{\"keys\":[]}}"
+    );
+    assert!(answer.len() < 16 * 1024);
+    let (port, request) = answer_once(answer.into_bytes());
+    let metadata = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/keys"))
+        .expect("a head of many short fields within the byte limit is read");
+    request.join().expect("the issuer answers");
+    assert_eq!(metadata["keys"], serde_json::json!([]));
 }

@@ -24,11 +24,13 @@ class Product:
       self.state.cleanup()
       self.state = None
 
-  def start(self, args, certificates):
+  def start(self, args, certificates, trust_roots):
     """Start the product with a test's own `start` arguments.
 
     Each `--host-certificate` argument carries only its name; `certificates` maps that name to
-    the PEM certificate and key the test generated, which are written to this run's state.
+    the PEM certificate and key the test generated, which are written to this run's state. Each
+    `--trust-root` argument likewise carries only its name, and `trust_roots` maps it to the PEM
+    certificates the test wrote.
     """
     self.stop()
     if args[:1] != ["start"]:
@@ -47,6 +49,10 @@ class Product:
           path.write_text(pem[part], encoding="ascii")
           paths.append(str(path))
         args[index + 1] = f"{name}={paths[0]},{paths[1]}"
+      elif arg == "--trust-root":
+        path = Path(self.state.name) / f"trust-root-{index}.pem"
+        path.write_text(trust_roots[args[index + 1]], encoding="ascii")
+        args[index + 1] = str(path)
     env = dict(os.environ, XDG_STATE_HOME=self.state.name)
     self.process = subprocess.Popen(
       ["/usr/local/bin/azure-double", *args], env=env, stdout=subprocess.PIPE, text=True)
@@ -86,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
       self.send_error(404)
       return
     body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-    self.reply(product.start(body["args"], body["hostCertificates"]))
+    self.reply(product.start(body["args"], body["hostCertificates"], body["trustRoots"]))
 
   def reply(self, value):
     body = json.dumps(value).encode()

@@ -74,7 +74,10 @@ sealed class Fixture : IAsyncDisposable
     var ca = new CertificateRequest("CN=Graph acceptance root", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
     ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-    var root = ca.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+    // A client image carries these files for as long as its ID is pinned, so they stay valid for years.
+    var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
+    var notAfter = notBefore.AddYears(10);
+    var root = ca.CreateSelfSigned(notBefore, notAfter);
     using var leafKey = RSA.Create(2048);
     var request = new CertificateRequest("CN=localhost", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     var san = new SubjectAlternativeNameBuilder();
@@ -83,8 +86,7 @@ sealed class Fixture : IAsyncDisposable
     request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
     request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
         new System.Security.Cryptography.OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
-    using var publicLeaf = request.Create(root, DateTimeOffset.UtcNow.AddHours(-1),
-        DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
+    using var publicLeaf = request.Create(root, notBefore, notAfter, RandomNumberGenerator.GetBytes(16));
     using var keyedLeaf = publicLeaf.CopyWithPrivateKey(leafKey);
     var leaf = X509CertificateLoader.LoadPkcs12(keyedLeaf.Export(X509ContentType.Pfx), null);
     File.WriteAllText(Path.Combine(temporary, "root.pem"), root.ExportCertificatePem());
