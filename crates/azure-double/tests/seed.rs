@@ -422,17 +422,28 @@ fn a_seed_that_cannot_be_imported_stops_start_before_any_listener_binds() {
     );
 }
 
+/// A free loopback port below every operating system's ephemeral range. Other tests bind port 0
+/// while this one runs, so a port released from a port 0 bind could go to one of their listeners
+/// before the server takes it, and the first connection would reach that listener instead.
+fn free_port_outside_the_ephemeral_range() -> u16 {
+    const FIRST: u16 = 20_000;
+    const END: u16 = 32_768;
+    let offset =
+        u16::try_from(std::process::id() % u32::from(END - FIRST)).expect("a small offset");
+    let start = FIRST + offset;
+    (start..END)
+        .chain(FIRST..start)
+        .find(|&port| TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .expect("a free port below the ephemeral range")
+}
+
 /// A connection made as soon as the authority's port takes one, before start reports that it's
 /// ready, finds the seeded tenant.
 #[test]
 fn a_connection_made_as_soon_as_the_authority_listens_finds_the_seeded_tenant() {
     let folder = folder("first-connection");
     let seed = contoso(&folder);
-    let port = TcpListener::bind(("127.0.0.1", 0))
-        .expect("a free port")
-        .local_addr()
-        .expect("an address")
-        .port();
+    let port = free_port_outside_the_ephemeral_range();
     let first = thread::spawn(move || {
         for _ in 0..HANG_LIMIT.as_millis() {
             // A connection to a free local port can connect to itself, so only a connection to
