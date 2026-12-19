@@ -1,6 +1,6 @@
 //! Stand-ins for the programs around `prompts`, so tests control what they report.
 //!
-//! - Copied to a directory on `PATH` as `acceptance`, this binary answers the acceptance check:
+//! - Linked into a directory on `PATH` as `acceptance`, this binary answers the acceptance check:
 //!   it reads `<suite>.stand-in.json`, `{"exit": N, "report": {...}}`, sets the report's
 //!   `product` to `--image`, writes it to `--report`, prints it, records the report path in
 //!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N.
@@ -8,12 +8,12 @@
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
 //!   `<script>.log`.
+use crate::support::Tree;
 use serde_json::{Value, json};
 use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
-    path::Path,
     process::ExitCode,
 };
 
@@ -25,10 +25,9 @@ pub(crate) fn started_as_acceptance() -> bool {
         .is_some_and(|stem| stem == "acceptance")
 }
 
-/// Copies this binary into `bin` as the `acceptance` stand-in.
-pub(crate) fn install_acceptance(bin: &Path) {
-    let name = format!("acceptance{}", env::consts::EXE_SUFFIX);
-    fs::copy(env::current_exe().unwrap(), bin.join(name)).unwrap();
+/// Installs this binary as the tree's `acceptance` stand-in.
+pub(crate) fn install_acceptance(tree: &Tree) {
+    tree.install_acceptance(&env::current_exe().unwrap());
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> &'a str {
