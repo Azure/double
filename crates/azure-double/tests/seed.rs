@@ -10,7 +10,7 @@ mod unseeded;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -18,7 +18,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use instance::{HANG_LIMIT, Instance, send};
+use instance::{HANG_LIMIT, Instance, send, send_on};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
@@ -438,7 +438,7 @@ fn free_port_outside_the_ephemeral_range() -> u16 {
 }
 
 /// A connection made as soon as the authority's port takes one, before start reports that it's
-/// ready, finds the seeded tenant.
+/// ready, finds the seeded tenant: the first connection that the port accepts carries the request.
 #[test]
 fn a_connection_made_as_soon_as_the_authority_listens_finds_the_seeded_tenant() {
     let folder = folder("first-connection");
@@ -446,23 +446,24 @@ fn a_connection_made_as_soon_as_the_authority_listens_finds_the_seeded_tenant() 
     let port = free_port_outside_the_ephemeral_range();
     let first = thread::spawn(move || {
         for _ in 0..HANG_LIMIT.as_millis() {
-            // A connection to a free local port can connect to itself, so only a connection to
-            // another socket shows that the authority listens.
-            if let Ok(probe) = TcpStream::connect(("127.0.0.1", port))
-                && probe.local_addr().ok() != probe.peer_addr().ok()
-            {
-                return Some(send(port, "GET", &discovery_path(CONTOSO), &[], b""));
+            match TcpStream::connect(("127.0.0.1", port)) {
+                // A connection to a free local port can connect to itself, so only a connection to
+                // another socket shows that the authority listens.
+                Ok(stream) if stream.local_addr().ok() != stream.peer_addr().ok() => {
+                    let host = format!("127.0.0.1:{port}");
+                    return send_on(stream, &host, "GET", &discovery_path(CONTOSO), &[], b"");
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => {}
+                Err(error) => panic!("the connection to the authority's port fails: {error}"),
             }
             thread::sleep(Duration::from_millis(1));
         }
-        None
+        panic!("the authority listens");
     });
     let port = port.to_string();
     let _server = Instance::start(BIN, &["--authority-port", &port, "--seed", &seed]);
-    let answer = first
-        .join()
-        .expect("the connecting thread finishes")
-        .expect("the authority listened");
+    let answer = first.join().expect("the connecting thread finishes");
     assert_eq!(answer.status, 200, "{}", answer.text());
 }
 
