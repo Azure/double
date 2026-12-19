@@ -105,6 +105,8 @@ The coverage matrix distinguishes required [acceptance scenarios](../../../tests
 
 The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable, and that a write at an unsupported API version, or without one, is rejected and stores nothing, and that only the configured vault name reaches the vault.
 
+The vault keeps each secret name's versions and its active or deleted state in one record. Set, Update, Delete, Recover and Purge each write that record only if it is still the version they read, and read it again and retry when another write lands first, so no write discards a version that another write acknowledged. The [interleaving tests](../../../crates/azure-double-keyvault/src/store/tests.rs) run a competing write at each point where the state store lets two writes interleave and check that every acknowledged version remains and that interleaved Delete and Recover keep the latest record.
+
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
 |---|---|---|
