@@ -367,7 +367,7 @@ impl Provider for KeyVault {
             // would accept a setting that does nothing, so the error names the setting to use.
             if document.contains_key("authorityCertificate") {
                 return Err(ManagementError::invalid_input(
-                    "The vault configuration is invalid. authorityCertificate isn't a vault setting: Key Vault trusts what Azure Double trusts. Remove authorityCertificate, and start Azure Double with --trust-root <file> naming the root that the authority's certificate chains to.",
+                    "The vault configuration is invalid. authorityCertificate isn't a vault setting: Key Vault trusts what Azure Double trusts. Remove authorityCertificate, and start Azure Double with --trust-root <file> naming the root that the authority's certificate chains to. --trust-root needs at least one HTTPS listener, so also choose one with an origin option, such as --key-vault-origin, when every listener serves HTTP.",
                 ));
             }
             let valid = document.keys().all(|key| {

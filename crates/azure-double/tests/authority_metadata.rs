@@ -378,7 +378,8 @@ fn both_providers_trust_another_issuer_only_through_the_instances_trust_root() {
 }
 
 /// A vault configuration that names its own authority certificate is refused, and the error names
-/// what to do instead, so no certificate can be trusted by Key Vault alone.
+/// what to do instead, including the HTTPS listener that --trust-root needs, so no certificate
+/// can be trusted by Key Vault alone.
 #[test]
 fn a_vault_configuration_with_its_own_certificate_is_refused_with_the_fix() {
     let state = Scratch::new("certificate");
@@ -390,6 +391,13 @@ fn a_vault_configuration_with_its_own_certificate_is_refused_with_the_fix() {
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("authorityCertificate"), "{body}");
     assert!(body.contains("--trust-root"), "{body}");
+    // On an instance whose listeners all serve HTTP, start refuses --trust-root alone, so the
+    // message also names the HTTPS listener the fix needs.
+    assert!(
+        body.contains("--trust-root needs at least one HTTPS listener"),
+        "{body}"
+    );
+    assert!(body.contains("--key-vault-origin"), "{body}");
 
     let (status, body) = http(
         &instance.portal,
