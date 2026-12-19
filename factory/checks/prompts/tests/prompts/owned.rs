@@ -348,7 +348,11 @@ pub(crate) fn malformed_relevant_provider_manifests_are_reported() {
     git(&work, &["init", "--quiet"]);
     write(&tree, MANIFEST, "[missing-closing-bracket\n");
     let base = commit(&work, "Malformed provider manifest");
-    write(&tree, "crates/azure-double/src/arm.rs", "// legacy ARM\n");
+    write(
+        &tree,
+        "crates/azure-double/src/arm/fixture.rs",
+        "// legacy ARM\n",
+    );
     let legacy = commit(&work, "Change only legacy ARM");
     check(&tree, &base, &legacy, "arm").passes("build-the-fake");
     write(&tree, SOURCE, "// provider change\n");
