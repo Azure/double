@@ -18,7 +18,7 @@ Each row pairs an event or request with the workflow it starts, where that workf
 
 ## From a request to a stack
 
-Suppose a contributor asks, "Build Service Bus with both its official emulator and a double, and build Key Vault." The planner looks for the application's use cases in the request and its tests. For example, the application sends a message to a queue and wraps and unwraps a key. Two service names alone do not authorize implementing Key Vault's entire API. The Service Bus double, built for the `both` outcome, takes its scope from Service Bus's released clients and REST specification, as [Services with an official emulator](../../design/official-emulators.md#why-the-person-picks) describes.
+Suppose a contributor asks, "Build Service Bus with its official emulator, and build Key Vault." The planner looks for the application's use cases in the request and its tests. For example, the application sends a message to a queue and wraps and unwraps a key. Two service names alone do not authorize implementing Key Vault's entire API.
 
 The two middle paths run in parallel. Each returns a tested commit to the same plan.
 
@@ -28,17 +28,20 @@ flowchart TD
     Plan --> Bus["Service Bus worktree"]
     Plan --> Vault["Key Vault worktree"]
     Bus --> Integrate["Integrate the Microsoft emulator"]
-    Integrate --> BusDouble["Build the Service Bus double"]
     Vault --> Fake["Build the scoped fake"]
-    BusDouble --> Queue["Test send and receive offline"]
+    Integrate --> Queue["Test send and receive offline"]
     Fake --> Key["Test wrap and unwrap offline"]
     Queue --> Deliver["Check combined changes and open the authorized stack"]
     Key --> Deliver
 ```
 
 1. The planner records two service runs. If the services need the same change to the CLI, the plan gives that change its own branch below both. Otherwise the services can start immediately. Each has a worktree and its own acceptance environment.
-2. Both runs begin with scope selection. Service Bus has a [Microsoft emulator](https://learn.microsoft.com/en-us/azure/service-bus-messaging/overview-emulator), and the request picks the `both` [outcome](../../design/official-emulators.md#three-outcomes) for it, so that run integrates the emulator, then builds the double, and tests each against the released clients' scenarios, including the application's send and receive. For Key Vault, if scope selection finds no official implementation, its run validates the application's wrap and unwrap scenarios against Azure evidence and builds the fake.
+2. Both runs begin with scope selection. Service Bus has a [Microsoft emulator](https://learn.microsoft.com/en-us/azure/service-bus-messaging/overview-emulator), and the request picks the `official` [outcome](../../design/official-emulators.md#three-outcomes) for it, so that run integrates the emulator and tests it against the released clients' scenarios, including the application's send and receive. A successful integration completes the Service Bus run. For Key Vault, if scope selection finds no official implementation, its run validates the application's wrap and unwrap scenarios against Azure evidence and builds the fake.
 3. The runner publishes tested changes in the plan's review order. For this request, the Service Bus pull request targets the project base (or the shared change); the Key Vault pull request targets the Service Bus branch. Key Vault can build in parallel, but it must pass its checks on that base before publication. Review order does not create a runtime dependency between the services.
 4. If review changes the base, the runner updates affected open and unpublished branches and reruns the affected checks. The plan reports both coverage results and, when publication is authorized, both pull requests. A missing Key Vault result stays visible even if Service Bus passes. Opening the stack does not merge or release it.
+
+### Planned: the `both` outcome
+
+A request that picks `both` for Service Bus continues the Service Bus run after the integration. The run builds the double in the same worktree, scoped from Service Bus's released clients and REST specification as [Services with an official emulator](../../design/official-emulators.md#why-the-person-picks) describes, and tests each side against its [required scenarios](official-integration.md#required-scenarios-for-each-side). The runner doesn't route this branch yet: in [`service-build.yaml`](../../../factory/workflows/service-build.yaml), a successful official integration completes the run.
 
 The [runner](../README.md#workflow-execution) records the current step, its inputs, checked outputs, and next step. A child returns its result to its caller. Time, attempt, and spending limits apply across the request; starting a child does not grant another budget. The [restart rules](../README.md#recovery-and-spending) apply to every workflow.
