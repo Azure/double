@@ -1,7 +1,7 @@
 // Runs an Azure Double executable, its generated commands, and its portal in a headless browser, so
 // a test can make the same change through each and compare what they send and what they leave.
-// Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable and PORTAL_BROWSER to
-// a Chromium-based browser.
+// Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable. portal/browser.mjs
+// chooses the browser.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,6 +11,7 @@ import { createServer, request as forward } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../../browser.mjs";
 import { supervise } from "../../supervisor.mjs";
 
 export const PREFIX = "/api/management";
@@ -113,7 +114,7 @@ export async function recordingProxy(t, target) {
 
 // Launches the headless browser. It closes when the test ends.
 export async function launch(t) {
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   return browser.newContext({ serviceWorkers: "block" });
 }

@@ -224,7 +224,7 @@ The checks don't cover two things, and neither is verified: the **screen reader 
 
 ## Check the host
 
-Run these from `portal`, with `PORTAL_BROWSER` set to the path of a Chromium-based browser:
+Run these from `portal`; [`browser.mjs`](../../portal/browser.mjs) chooses the browser:
 
 ```console
 npm run build

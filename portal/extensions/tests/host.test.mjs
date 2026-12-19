@@ -3,7 +3,7 @@
 // pages from the fixture server, with the host's one script added, and drives them with the
 // keyboard and pointer the way a person would.
 //
-// Run with PORTAL_BROWSER set to a Chromium-based browser's executable, from the portal folder:
+// Run from the portal folder; portal/browser.mjs chooses the browser:
 //   node --test --test-concurrency=1 extensions/tests/host.test.mjs
 
 import assert from "node:assert/strict";

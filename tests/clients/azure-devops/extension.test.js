@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import gitTypes from "azure-devops-node-api/interfaces/GitInterfaces.js";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../../../portal/browser.mjs";
 import yauzl from "yauzl";
 import { binary, client, createProject, createReviewWorkflow, instant, marker, start } from "./scenario-client.js";
 
@@ -246,7 +247,7 @@ test("the genuine VSIX installs and its unchanged SDK and reviewer UI save the f
     body: JSON.stringify({ package: { base64: Buffer.from("not a VSIX").toString("base64") } }),
   });
   assert.equal(invalid.status, 400);
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   const directory = process.env.ADO_DEMO_VIDEO_DIR;
   if (directory) await mkdir(directory, { recursive: true });

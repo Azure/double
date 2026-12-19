@@ -1,9 +1,10 @@
-// Opens the portal's pages from the fixture server in a headless Chromium-based browser.
-// Set PORTAL_BROWSER to the browser's executable, as the portal's other browser tests do.
+// Opens the portal's pages from the fixture server in the headless browser that portal/browser.mjs
+// chooses.
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../../browser.mjs";
 import { contrast, readRing } from "../../tests/focus.mjs";
 import { startFixture } from "./fixture-server.mjs";
 
@@ -16,8 +17,7 @@ const require = createRequire(import.meta.url);
 const axePath = require.resolve("axe-core/axe.min.js");
 
 export async function launch() {
-  assert.ok(process.env.PORTAL_BROWSER, "Set PORTAL_BROWSER to a Chromium-based browser's executable.");
-  return chromium.launch({ executablePath: process.env.PORTAL_BROWSER, headless: true });
+  return launchBrowser(chromium, { headless: true });
 }
 
 /**
