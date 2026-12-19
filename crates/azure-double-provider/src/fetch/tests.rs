@@ -249,15 +249,22 @@ fn chunk_framing_doesnt_count_against_the_body_limit() {
     assert!(answer.len() > FETCH_LIMIT + FETCH_LIMIT / 4);
     let (port, request) = answer_once(answer);
     let metadata = Origins::default()
-        .fetch_metadata(&format!("http://localhost:{port}/tenant/discovery/v2.0/keys"))
+        .fetch_metadata(&format!(
+            "http://localhost:{port}/tenant/discovery/v2.0/keys"
+        ))
         .expect("a key set within the body limit is read");
     request.join().expect("the issuer answers");
     assert_eq!(metadata["keys"], serde_json::json!([]));
-    assert_eq!(metadata["padding"].as_str().map(str::len), Some(FETCH_LIMIT - 24));
+    assert_eq!(
+        metadata["padding"].as_str().map(str::len),
+        Some(FETCH_LIMIT - 24)
+    );
 
     let (port, request) = answer_once(chunked_metadata(FETCH_LIMIT + 1));
     let error = Origins::default()
-        .fetch_metadata(&format!("http://localhost:{port}/tenant/discovery/v2.0/keys"))
+        .fetch_metadata(&format!(
+            "http://localhost:{port}/tenant/discovery/v2.0/keys"
+        ))
         .expect_err("a key set over the body limit is refused");
     request.join().expect("the issuer answers");
     assert!(matches!(error.problem, Problem::TooLarge), "{error}");

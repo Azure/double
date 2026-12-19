@@ -98,9 +98,10 @@ mod tests {
                     body.len(),
                     body
                 );
-                if std::io::Write::write_all(&mut stream, answer.as_bytes()).is_ok() {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                }
+                // Count the connection before answering: the client returns once it has read
+                // Content-Length bytes, which can be before a count made after the write.
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = std::io::Write::write_all(&mut stream, answer.as_bytes());
                 // Shut down the write half and drain any trailing bytes before the socket drops,
                 // instead of letting the OS tear down a socket that still has unread data: on
                 // this host that produces a client-visible connection reset instead of a clean
