@@ -10,7 +10,7 @@
 
 </div>
 
-> **Experimental.** Azure Double is an experimental project. Its commands, output, and behavior may change in any version.
+> **Experimental, for development and testing only.** Azure Double is an experimental project, and its commands, output, and behavior may change in any version. Don't use it in production or as a substitute for Azure services, and never enter production credentials.
 
 **Local test doubles for Azure applications.**
 
@@ -18,86 +18,40 @@ Azure Double is a project for testing Azure applications locally, with control o
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
-> **For development and testing only. Do not use in production or as a substitute for Azure services. Never enter production credentials.**
-
 ## Installation
 
-Azure Double has no published release. Build and install it from its source code on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 with an x86-64 processor. On another version of Azure Linux or another Linux distribution, install the same packages with its package manager. On Windows, build in the [Azure Linux 4 dev container](CONTRIBUTING.md#use-the-dev-container).
+Azure Double runs in a container. Install [Podman](https://podman.io/docs/installation) or Docker, and the [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`. On a Mac, run `podman machine init` once, then `podman machine start`.
 
-1. Install Git, the C compiler and linker that Rust uses, and curl. Then install [rustup](https://rustup.rs/), which installs Rust, and put its commands on the `PATH` of this terminal:
+Pushes to `main` that pass CI publish builds on the [releases page](https://github.com/Azure/double/releases). To download the newest one and load its image, paste:
 
-   ```bash
-   sudo dnf install -y git gcc curl
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-   . "$HOME/.cargo/env"
-   ```
+```bash
+tag=$(gh release list --repo Azure/double --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+gh release download "$tag" --repo Azure/double --pattern "*-linux-$arch.tar.gz"
+podman load -i "azure-double-${tag#v}-linux-$arch.tar.gz"
+```
 
-2. Get the source code and go to its folder:
-
-   ```bash
-   git clone https://github.com/Azure/double.git "$HOME/double"
-   cd ~/double
-   ```
-
-3. Build the installer. The first run installs the Rust version that the repository asks for and downloads the libraries:
-
-   ```bash
-   cargo xtask package
-   ```
-
-4. Run the installer. It copies `azure-double` to `~/.local/bin`:
-
-   ```bash
-   sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
-   ```
-
-   ```console
-   Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
-   ```
-
-   The installer installs only into a folder that is on `PATH`. If it says that `~/.local/bin` is not on `PATH` and that nothing was installed, add that folder to `PATH` and run the installer again.
-
-[Get started](docs/getting-started.md) explains each step and shows what each command prints.
+With Docker, use `docker load` in place of `podman load`. [Run a release image](docs/container-image.md#run-a-release-image) shows how to check the download against `SHA256SUMS`. To build Azure Double from its source code or run its command-line tool on your machine instead, follow [Build from source](docs/building.md).
 
 ## Usage
 
-1. Start Azure Double. It prints the address of the portal and of each fake, and runs until you press Ctrl+C:
+In the same terminal, start Azure Double, then print the address of each fake:
 
-   ```bash
-   azure-double start
-   ```
+```bash
+podman run -d --name double --read-only --pull=never -p 127.0.0.1:7401-7404:7401-7404 "localhost/azure-double:${tag#v}"
+podman logs double
+```
 
-   ```console
-   Azure Double is running on this machine. It never stands in for Azure in production.
+The portal and the management API listen only inside the container. With Docker, use `docker` in place of `podman` and add `--tmpfs /tmp` to `docker run`. Stop Azure Double with `podman rm -f double`.
 
-     Portal             http://127.0.0.1:7400/
-     Resource Manager   http://localhost:7401/
-     Sign-in authority  http://localhost:7402/
-     Microsoft Graph    http://localhost:7403/
-     Key Vault          http://localhost:7404/
-   ...
-   ```
-
-2. In a second terminal, ask the portal for its status. `"status":"ready"` means that Azure Double is ready for requests:
-
-   ```bash
-   curl -sS http://127.0.0.1:7400/api/status
-   ```
-
-   ```console
-   {"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
-   ```
-
-3. Run a first test. [Try it: check a group membership](docs/getting-started.md#try-it-check-a-group-membership) loads a tenant, gets an access token from the sign-in authority, and checks a group membership through Microsoft Graph.
-
-To use Azure Double from your own application, open the [guide of the service](docs/overview.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that `azure-double start` prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
+To use Azure Double from your own application, open the [guide of the service](docs/overview.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that Azure Double prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
 
 ## Documentation
 
 | Page | What it covers |
 |---|---|
 | [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, and prior art |
-| [Get started](docs/getting-started.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
+| [Build from source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Supported functionality](docs/supported-functionality.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
 | [Services](docs/overview.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
 | [CLI guide](docs/cli.md) | Every `azure-double` command, HTTPS listeners, and exit statuses |

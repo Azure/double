@@ -143,7 +143,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> 
                 .map_err(|value| format!("--version {} is not UTF-8. {USAGE}", value.display()))?;
             if !release::is_version(&version) {
                 return Err(format!(
-                    "--version must be a version such as 1.2.3, not {version:?}. {USAGE}"
+                    "--version must be a version such as 1.2.3 or 1.2.3-rc.1, not {version:?}. {USAGE}"
                 ));
             }
             parsed.version = Some(version);
@@ -1486,6 +1486,13 @@ mod tests {
                 version: Some("0.2.0".to_owned())
             })
         );
+        assert_eq!(
+            parse(args(&["--version", "0.2.0-next.14"])),
+            Ok(Arguments {
+                dir: None,
+                version: Some("0.2.0-next.14".to_owned())
+            })
+        );
     }
 
     #[test]
@@ -1493,7 +1500,7 @@ mod tests {
         assert_eq!(
             parse(args(&["--version", "v0.2.0"])),
             Err(format!(
-                "--version must be a version such as 1.2.3, not \"v0.2.0\". {USAGE}"
+                "--version must be a version such as 1.2.3 or 1.2.3-rc.1, not \"v0.2.0\". {USAGE}"
             ))
         );
         assert_eq!(parse(args(&["--version"])), Err(USAGE.to_owned()));
@@ -1688,6 +1695,55 @@ mod tests {
         assert_eq!(
             local.error(),
             format!("{SUMS} lists {amd64}, but not the static build whose executable it holds.")
+        );
+    }
+
+    #[test]
+    fn reads_the_files_of_a_pre_release_build() {
+        const VERSION: &str = "0.1.0-next.3";
+        let scratch = Scratch::new("pre-release");
+        let mut sums = String::new();
+        for target in release::STATIC_TARGETS {
+            let executable = test_executable(target);
+            sums += &scratch.write(
+                &package::installer_name(VERSION, target),
+                &test_installer(VERSION, target, &executable, b"license", b"n"),
+            );
+            sums += &scratch.write(
+                &package::archive_name(VERSION, target),
+                &test_archive(VERSION, target, &executable, b"license", b"n"),
+            );
+            let (image, _) = test_image(VERSION, target, &executable);
+            sums += &scratch.write(&package::image_name(VERSION, target), &image);
+        }
+        scratch.sums(&sums);
+        let listing = read_listing(&scratch.0, VERSION).expect("the listing");
+        let release = read_release(listing, VERSION.to_owned(), "x86_64").expect("the release");
+        assert_eq!(
+            names(&release),
+            [
+                "azure-double-0.1.0-next.3-x86_64-unknown-linux-musl-install.sh",
+                "azure-double-0.1.0-next.3-x86_64-unknown-linux-musl.tar.gz",
+                "azure-double-0.1.0-next.3-aarch64-unknown-linux-musl-install.sh",
+                "azure-double-0.1.0-next.3-aarch64-unknown-linux-musl.tar.gz",
+                "azure-double-0.1.0-next.3-linux-amd64.tar.gz",
+                "azure-double-0.1.0-next.3-linux-arm64.tar.gz",
+            ]
+        );
+        assert_eq!(release.images.len(), 2);
+        assert_eq!(
+            package::image_tag(VERSION),
+            "localhost/azure-double:0.1.0-next.3"
+        );
+
+        // The files of the stable version aren't these.
+        let error = read_listing(&scratch.0, "0.1.0")
+            .err()
+            .expect("another version's listing is refused")
+            .to_string();
+        assert!(
+            error.contains("is not a file of the release of azure-double 0.1.0"),
+            "{error}"
         );
     }
 

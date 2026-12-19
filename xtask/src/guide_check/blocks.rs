@@ -452,7 +452,7 @@ Installed.
     }
 
     #[test]
-    fn the_getting_started_guide_parses_with_a_build_a_background_command_and_windows_commands() {
+    fn the_build_guide_parses_with_a_build_a_background_command_and_windows_commands() {
         let guide = fs::read_to_string(workspace_root().join(GUIDE)).unwrap();
         let steps = parse(&guide).unwrap();
         assert!(steps.iter().any(|step| matches!(

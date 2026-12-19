@@ -72,7 +72,7 @@ Tasks:
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
-  guide-check    Run each command in docs/getting-started.md, or in the given
+  guide-check    Run each command in docs/building.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
   image [--dir <directory>]

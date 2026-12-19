@@ -1,4 +1,4 @@
-# Get started with Azure Double
+# Build and run Azure Double from source
 
 > **Experimental.** Azure Double is an experimental project. Its commands, output, and behavior may change in any version.
 
@@ -98,7 +98,7 @@ The repository asks for Rust 1.100.1 in `rust-toolchain.toml`, and the first `ca
 
 ## Install
 
-Azure Double has no published release to download, so you build it from the source code.
+To run a published build in a container, follow [Installation](../README.md#installation). This guide builds Azure Double from its source code instead.
 
 ### Install on Linux
 

@@ -1,4 +1,4 @@
-//! Runs the commands of a guide, such as the [getting-started guide](../../docs/getting-started.md),
+//! Runs the commands of a guide, such as the [build guide](../../docs/building.md),
 //! the way a reader runs them, and checks that each command prints what the guide shows.
 //!
 //! A fenced block whose info string has the word `runnable` after its language holds one
@@ -61,7 +61,7 @@ use shell::{Container, Shell};
 
 const USAGE: &str = "Usage: cargo xtask guide-check [<guide>]";
 /// The guide the task checks when no path is given, relative to the workspace root.
-const GUIDE: &str = "docs/getting-started.md";
+const GUIDE: &str = "docs/building.md";
 /// Azure Linux 4 core, tag `4-2026120601`, the image `.github/workflows/ci.yml` pins.
 const MACHINE_IMAGE: &str = "mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5";
 /// Azure CLI 2.94.1, the release that the CLI guide cites for `az cloud register`.
@@ -76,7 +76,7 @@ const COMMAND_LIMIT: Duration = Duration::from_secs(60);
 const READY_POLLS: u32 = 150;
 const POLL: Duration = Duration::from_millis(200);
 
-/// Runs the guide given as the only argument, or `docs/getting-started.md`.
+/// Runs the guide given as the only argument, or `docs/building.md`.
 ///
 /// # Errors
 ///
