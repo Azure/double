@@ -70,7 +70,7 @@ enum SecretState {
 }
 
 /// A stateful Key Vault secrets provider.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct KeyVault {
     secrets: Store<SecretState>,
     directory: Arc<Directory>,
@@ -87,13 +87,6 @@ pub struct KeyVault {
 }
 
 impl KeyVault {
-    /// Creates a provider that reads the runtime's shared tenant store, on its own clock that
-    /// follows the host.
-    #[must_use]
-    pub fn new(directory: Arc<Directory>) -> Self {
-        Self::with_clock(directory, ServiceClock::new())
-    }
-
     /// Creates a provider that reads the runtime's shared tenant store on the instance's service
     /// clock, which dates secret versions and deletions and checks token lifetimes.
     #[must_use]
