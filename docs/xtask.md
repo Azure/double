@@ -14,7 +14,7 @@ Usage: cargo xtask <task>
 
 Tasks:
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
-                 the portal's npm packages, and PORTAL_BROWSER
+                 the portal's npm packages, and Microsoft Edge
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener, and check
                  every file against SHA256SUMS. It runs the Linux build
@@ -92,7 +92,7 @@ exit 1
 
 ## cargo xtask ai-scan
 
-This task checks every [portal](portal.md) page in the light, dark, and high contrast themes. It builds `azure-double` and runs the portal's `ai-scan.mjs`, which starts the portal on a free loopback port and uses Playwright and axe-core. It needs Node.js, the portal's npm packages, and `PORTAL_BROWSER` set to a Chromium-based browser such as Microsoft Edge. The [portal README](../portal/README.md#check-accessibility) describes the report and the review it leaves for a person.
+This task checks every [portal](portal.md) page in the light, dark, and high contrast themes. It builds `azure-double` and runs the portal's `ai-scan.mjs`, which starts the portal on a free loopback port and uses Playwright and axe-core. It needs Node.js, the portal's npm packages, and Microsoft Edge or another browser that `PORTAL_BROWSER` names, as the [portal README](../portal/README.md) describes. The [portal README](../portal/README.md#check-accessibility) describes the report and the review it leaves for a person.
 
 The task prints the axe-core version and one line per page and theme. Each line counts the page's failures and names the checks that need manual review. When every page passes, the task exits with status 0. This run is shortened in the build output and between the first and last page:
 

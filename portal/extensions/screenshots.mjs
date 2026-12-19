@@ -1,8 +1,8 @@
 // Writes the documentation screenshots of the portal's extension surfaces into docs/images.
 //
 // Each screenshot is a real render of the built portal from the fixture server, with the reduced
-// motion preference set so a panel is captured at rest. Run it from the portal folder with
-// PORTAL_BROWSER set to a Chromium-based browser's executable:
+// motion preference set so a panel is captured at rest, in the browser that portal/browser.mjs
+// chooses. Run it from the portal folder:
 //   node extensions/screenshots.mjs
 
 import { mkdir } from "node:fs/promises";
