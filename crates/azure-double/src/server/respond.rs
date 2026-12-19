@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::{ServiceClock, SystemClock};
+use azure_double_provider::authority;
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, Authorizer, Call, Gate, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
@@ -93,19 +94,21 @@ impl Served {
         response
     }
 
-    /// Answers a request for a name the connection can't serve with 421 (Misdirected Request),
-    /// which tells the client to retry on a new connection (RFC 9110, sections 7.4 and 15.5.20),
-    /// and records it in the request log under `host`. Like every answer no provider gives, it
-    /// comes after the body is read, unless the client waits for `100 Continue`.
+    /// Answers a request for a name the connection can't serve with the
+    /// [`misdirected`](azure_double_provider::authority::misdirected) 421, which names the
+    /// request's target, and records it in the request log under `host`. Like every answer no
+    /// provider gives, it comes after the body is read, unless the client waits for
+    /// `100 Continue`.
     pub(super) async fn misdirected(
         &self,
         host: Host,
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
         let arrival = self.arrival(host, &request);
+        let target = authority::target_name(&request);
         let response = answer_unread(
             request,
-            text(StatusCode::MISDIRECTED_REQUEST, "Misdirected request.\n"),
+            authority::misdirected(target.as_deref()).map(Full::new),
         )
         .await;
         self.answered(arrival, &response, &Answerer::Misdirected);

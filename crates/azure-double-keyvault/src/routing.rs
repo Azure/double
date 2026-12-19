@@ -1,11 +1,14 @@
 //! Route declarations and request dispatch for the secrets data plane: maps each declared
 //! [`Route`] id to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
-//! serves it, after [`crate::authentication`] authorizes the call and its `api-version` is one the
-//! provider serves.
+//! serves it, after it checks that the request names the instance's vault,
+//! [`crate::authentication`] authorizes the call, and its `api-version` is one the provider
+//! serves.
 
-use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, http::Method};
+use azure_double_provider::authority::{misdirected, misdirected_serving, target_name};
+use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route};
 
-use crate::{KeyVault, authentication, backup, paging, store};
+use crate::{KeyVault, authentication, backup, paging, store, vault_origin};
 
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = vec![
@@ -113,6 +116,9 @@ pub(crate) fn routes() -> Vec<Route> {
 }
 
 pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
+    if let Some(response) = other_vault(vault, call) {
+        return response;
+    }
     let configuration = vault.configuration.get("vault");
     let configuration = configuration
         .as_ref()
@@ -147,7 +153,7 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
         "recover-secret" => store::recover(vault, call, name),
         "purge-secret" => store::purge(vault, name),
         _ => vault.response(
-            azure_double_provider::http::StatusCode::NOT_FOUND,
+            StatusCode::NOT_FOUND,
             &serde_json::json!({"error":{"code":"NotFound"}}),
         ),
     }
@@ -176,7 +182,30 @@ fn unsupported_version(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
         |version| format!("Azure Double doesn't serve api-version {version}. It serves {served}."),
     );
     Some(vault.response(
-        azure_double_provider::http::StatusCode::BAD_REQUEST,
+        StatusCode::BAD_REQUEST,
         &serde_json::json!({"error":{"code": "BadParameter", "message": message}}),
     ))
+}
+
+/// Answers a request for a vault other than the instance's one vault with Azure Double's own
+/// [`misdirected`] 421 before the request is authorized or reaches an operation, so it reads and
+/// changes nothing. The body names the requested host and, once the instance has one, the vault
+/// host it serves, so the client knows which URL to use. [`vault_origin::serves`] says which
+/// names the vault answers. 421 says that this server can't answer for the request's target (RFC
+/// 9110, section 15.5.20), as a listener says for a name it doesn't serve.
+fn other_vault(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
+    let target = target_name(call.request)?;
+    let origin = call.origins.get(Host::KeyVault)?;
+    let configuration = vault.configuration.get("vault");
+    let vault_name = configuration
+        .as_ref()
+        .and_then(|entry| entry.value.get("vaultName"))
+        .and_then(serde_json::Value::as_str);
+    if vault_origin::serves(origin, vault_name, &target) {
+        return None;
+    }
+    Some(match vault_origin::served_host(origin, vault_name) {
+        Some(served) => misdirected_serving(&target, &served),
+        None => misdirected(Some(&target)),
+    })
 }

@@ -66,5 +66,8 @@
   ],
   "python-unsupported-api-version-error": [
     "tests/acceptance/key-vault/run.py::test_python_unsupported_api_version_error"
+  ],
+  "python-unconfigured-vault-name": [
+    "tests/acceptance/key-vault/run.py::test_python_unconfigured_vault_name_is_misdirected"
   ]
 }

@@ -1190,6 +1190,102 @@ fn malformed_json_error_explains_the_input_without_echoing_it() {
     assert!(!message.contains("synthetic-do-not-echo"), "{error}");
 }
 
+/// Sends `PUT /secrets/{name}` to the vault's listener with `host` in the `Host` header and
+/// returns the raw response status line and body.
+fn put_secret_at_host(server: &Server, host: &str, name: &str) -> (String, String) {
+    let mut stream = TcpStream::connect(&server.address).expect("connect to vault");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("bounded response read");
+    let body = json!({"value": host}).to_string();
+    write!(
+        stream,
+        "PUT /secrets/{name}?api-version=7.5 HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        server.token,
+        body.len()
+    )
+    .expect("send request");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read response");
+    let (headers, body) = response.split_once("\r\n\r\n").expect("HTTP response");
+    let status = headers.lines().next().expect("status line").to_owned();
+    (status, body.to_owned())
+}
+
+/// The instance serves one vault, named by the Key Vault listener's origin. A request for that
+/// name, or for an IP address, reaches it; a request for any other name gets `421` and changes
+/// nothing.
+#[test]
+fn only_the_configured_vault_name_reaches_the_vault() {
+    let server = Server::start();
+    let (vault_host, port) = server.address.rsplit_once(':').expect("host and port");
+    for (other, named) in [
+        ("fabrikam.vault.localhost", "fabrikam.vault.localhost"),
+        ("Contoso.Vault.LocalHost.", "contoso.vault.localhost"),
+        (
+            "vault.azure-double.localhost",
+            "vault.azure-double.localhost",
+        ),
+    ] {
+        let (status, body) =
+            put_secret_at_host(&server, &format!("{other}:{port}"), "other-vault-secret");
+        assert!(
+            status.starts_with("HTTP/1.1 421"),
+            "{other}: {status} {body}"
+        );
+        assert_eq!(
+            body,
+            format!(
+                "Misdirected request: this listener doesn't serve {named}. It serves {vault_host}.\n"
+            ),
+            "the answer names the requested host and the vault's host"
+        );
+    }
+    let (status, missing) = server.request("GET", "/secrets/other-vault-secret", &json!({}));
+    assert_eq!(status, 404, "{missing}");
+    for configured in [
+        server.address.clone(),
+        format!("LOCALHOST.:{port}"),
+        format!("127.0.0.1:{port}"),
+    ] {
+        let (status, body) = put_secret_at_host(&server, &configured, "configured-vault-secret");
+        assert!(
+            status.starts_with("HTTP/1.1 200"),
+            "{configured}: {status} {body}"
+        );
+    }
+}
+
+/// Under a concrete origin the origin's host names the vault, so a configured `vaultName` must
+/// match the host's first label, in any case.
+#[test]
+fn a_concrete_origin_accepts_only_its_own_vault_name() {
+    let server = Server::start();
+    let configure = |vault_name: &str| {
+        let (status, _, body) = request_at_with_extra_header(
+            &server.portal,
+            "PUT",
+            "/api/management/key-vault/configuration",
+            &json!({
+                "document": {
+                    "tenant": TENANT, "authority": server.authority, "vaultName": vault_name,
+                    "grants": {PRINCIPAL: ["set", "get"]}
+                }
+            }),
+            None,
+            "If-Match: \"1\"\r\n",
+        );
+        (status, body)
+    };
+    let (status, error) = configure("fabrikam");
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["error"]["code"], "InvalidInput", "{error}");
+    let (status, body) = configure("LocalHost");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = server.request("GET", "/secrets/configured", &json!({}));
+    assert_eq!(status, 404, "the vault still answers at its origin: {body}");
+}
+
 /// Item 4: Restore refuses to overwrite an existing live secret of the same name instead of
 /// silently replacing it, matching `Restore-AzKeyVaultSecret`'s documented behavior ("If the key
 /// vault already has a secret by the same name, this cmdlet fails instead of overwriting the
